@@ -70,8 +70,17 @@ FAIL_STREAK_AT = 3
 BUDGET_LEFT = 3
 BUDGET_MIN_STEPS = 10      # 最大步数太小（测试、特殊设置）时不提醒，否则刚开始就提醒
 
-HINT_REPEAT = ("【提醒】这是第 {n} 次用完全一样的参数调用 {name}，结果不会变。"
-               "换个办法（换路径、换关键词、先看看别的文件），或者用 update_plan 调整计划。")
+HINT_REPEAT = ("【提醒】这是第 {n} 次用完全一样的参数调用 {name}，结果也一模一样——再调一次还是这样。"
+               "先弄清它为什么是这个结果（报错原文说的是什么、前提对不对），再决定改哪里；或者用 update_plan 换条路。")
+# 同一个工具报同样的错（参数可能改过）：小改重试一般没用，先找原因（12-06 NEON ASSAULT：同一个 SyntaxError 撞了十几次）
+SAME_ERROR_AT = 2
+HINT_SAME_ERROR = ("【提醒】{name} 第 {n} 次报同样的错：{err}\n"
+                   "小改一下再试一般没用。先在回复里写一句你认为的原因（具体到哪一行、哪个前提），"
+                   "再用一步最小的检查证实它（读出错的那一行、看服务还在不在、看文件在不在、单独跑一小段），证实了再改。")
+# 一模一样的调用、一模一样地失败了几次，中间也没有任何一步成功过（环境没变）：不再执行，直接告诉她
+BLOCK_AT = 2
+BLOCKED = ("错误：这次没有执行。这个调用和前面 {n} 次一字不差，那 {n} 次都是同样的错，之后也没有别的步骤成功过——"
+           "环境没变，再跑结果还是一样。上次的错：{err}\n先找出原因再改参数或换办法。")
 HINT_FAILS = ("【提醒】已经连续 {n} 次工具调用失败。先想清楚为什么失败（路径、参数、权限、前提对不对），"
               "用 update_plan 换条路；实在做不到就如实告诉用户做到了哪一步、卡在哪里。")
 HINT_BUDGET = ("【提醒】这个任务最多还能再走 {n} 轮。先把最关键的部分做完；做不完就在回答里说清楚"
@@ -477,11 +486,30 @@ def _note(text: str = "") -> str:
     return "记下了。以后较早的步骤收成摘要时，这条会原样留着。"
 
 
+def error_line(result: str) -> str:
+    """出错结果里最能说明问题的一行（跳过“错误：”“### Error”这类开头），最多 160 字。"""
+    text = str(result or "")
+    if text.startswith("错误："):
+        text = text[3:]
+    for raw in text.split("\n"):
+        line = raw.strip().strip("#").strip()
+        if line and line.lower() not in ("error", "result", "错误") and not line.startswith("【"):
+            return line[:160]
+    return text.strip()[:160]
+
+
+def _err_sig(err: str) -> str:
+    """同样的错：去掉数字、引号里的具体内容，只看样子。"""
+    return re.sub(r"\d+", "#", re.sub(r"(['\"]).*?\1", "…", err.lower()))[:100]
+
+
 @dataclass
 class LoopWatch:
     """一个任务里的自我提醒：同样的调用反复做、连续失败、步数快用完。"""
     counts: dict = field(default_factory=dict)
     fail_streak: int = 0
+    failed_calls: dict = field(default_factory=dict)   # 调用（名字+参数）→ (连着同样失败几次, 结果指纹, 报错第一行)
+    same_errors: dict = field(default_factory=dict)    # 工具 + 报错的样子 → 出现几次（成功一次就清空）
     budget_warned: bool = False
     unfinished_asked: bool = False
     promise_asked: bool = False     # 答应了以后的事却没安排好（later.py）：这一轮已经提醒过了
@@ -491,15 +519,29 @@ class LoopWatch:
     repaired: bool = False          # 检查员要她修正过（之后的回答他才第一次看到）
     meta_asked: bool = False        # 修正后的回答在提“上一版”（他根本没看过）：已经让她重写过一次
 
+    @staticmethod
+    def _call_key(name: str, args: dict) -> str:
+        try:
+            return name + json.dumps(args or {}, ensure_ascii=False, sort_keys=True)
+        except (TypeError, ValueError):
+            return name + repr(args)
+
+    def blocked(self, name: str, args: dict) -> str:
+        """一模一样的调用已经一模一样地失败了 BLOCK_AT 次、之后没有任何一步成功过：返回不执行的说明（否则空字符串）。"""
+        if name == TOOL_NAME:
+            return ""
+        got = self.failed_calls.get(self._call_key(name, args))
+        if not got or got[0] < BLOCK_AT:
+            return ""
+        return BLOCKED.format(n=got[0], err=got[2])
+
     def after_tool(self, name: str, args: dict, result: str) -> str:
         """返回要附在工具结果后面的提醒（没有就是空字符串）。"""
         if name == TOOL_NAME:
             return ""
         hints = []
-        try:
-            key = name + json.dumps(args or {}, ensure_ascii=False, sort_keys=True)
-        except (TypeError, ValueError):
-            key = name + repr(args)
+        key = self._call_key(name, args)
+        call = key
         # 结果也一样才算重复（12-01：她在微店后台点一下、看一眼页面——browser_snapshot 每次参数都是空的，
         # 页面却变了；以前第 3 次就提醒“结果不会变”，还因此换成更贵的模型，那个模型又超时）
         key += "\n" + hashlib.sha1(str(result).encode("utf-8", "replace")).hexdigest()
@@ -507,11 +549,22 @@ class LoopWatch:
         if self.counts[key] >= REPEAT_AT:
             hints.append(HINT_REPEAT.format(n=self.counts[key], name=name))
         if result.startswith("错误"):
+            digest = key.rsplit("\n", 1)[-1]
+            err = error_line(result)
+            if not result.startswith("错误：这次没有执行"):
+                old = self.failed_calls.get(call)
+                self.failed_calls[call] = ((old[0] + 1) if old and old[1] == digest else 1, digest, err)
+                sig = name + "\n" + _err_sig(err)
+                self.same_errors[sig] = self.same_errors.get(sig, 0) + 1
+                if self.same_errors[sig] == SAME_ERROR_AT and self.counts[key] < REPEAT_AT:
+                    hints.append(HINT_SAME_ERROR.format(name=name, n=self.same_errors[sig], err=err))
             self.fail_streak += 1
             if self.fail_streak == FAIL_STREAK_AT:
                 hints.append(HINT_FAILS.format(n=self.fail_streak))
         else:
             self.fail_streak = 0
+            self.failed_calls.clear()          # 有一步成功了：环境可能变了（服务开起来了、文件写好了），之前失败的可以再试
+            self.same_errors.clear()
         return "\n".join(hints)
 
     def budget_hint(self, steps: int, max_steps: int) -> str:

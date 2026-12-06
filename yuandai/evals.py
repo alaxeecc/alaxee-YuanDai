@@ -104,6 +104,7 @@ def runtime_fingerprint(guidance: list[str] | None = None, planning: bool = True
     text = prompt_template(planning) + "\n" + REVIEW_PROMPT + "\n" + "\n".join(guidance or [])
     if planning:
         text += "\n".join(["", plan_mod.HINT_REPEAT, plan_mod.HINT_FAILS, plan_mod.HINT_BUDGET,
+                            plan_mod.HINT_SAME_ERROR, plan_mod.BLOCKED,
                             plan_mod.UNFINISHED_PROMPT,
                             json.dumps([plan_mod.REPEAT_AT, plan_mod.FAIL_STREAK_AT, plan_mod.BUDGET_LEFT])])
     h = hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]

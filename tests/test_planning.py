@@ -94,7 +94,7 @@ def test_loop_watch_hints():
         assert w.after_tool("browser__browser_snapshot", {}, page) == ""
     assert w.after_tool("update_plan", {"steps": []}, "x") == ""     # 计划工具本身不提醒
     assert w.after_tool("read_file", {"path": "x"}, "错误：没有") == ""
-    assert w.after_tool("read_file", {"path": "y"}, "错误：没有") == ""
+    assert "第 2 次报同样的错" in w.after_tool("read_file", {"path": "y"}, "错误：没有")   # 同样的错第二次：先找原因
     assert "连续 3 次" in w.after_tool("read_file", {"path": "z"}, "错误：没有")
     assert "连续" not in w.after_tool("read_file", {"path": "w"}, "错误：没有")  # 只提醒一次（到 3 次那一下）
     assert w.after_tool("read_file", {"path": "ok"}, "好") == "" and w.fail_streak == 0
@@ -187,9 +187,10 @@ def test_repeat_and_failure_hints_are_appended_to_tool_results(settings):
     assert "【提醒】" not in tools[1]["content"]
     assert "第 3 次用完全一样的参数调用 read_file" in tools[2]["content"]
     assert tools[2]["content"].startswith("    1│ 1")               # 原来的结果还在，提醒附在后面
-    assert "连续 3 次工具调用失败" in tools[5]["content"] and "【提醒】" not in tools[4]["content"]
+    assert "连续 3 次工具调用失败" in tools[5]["content"] and "连续" not in tools[4]["content"]
+    assert "第 2 次报同样的错" in tools[4]["content"]               # 同样的错第二次：先找原因（12-06）
     hints = [e for e in agent.tasks.events(r.task_id) if e["type"] == "loop.hint"]
-    assert len(hints) == 2
+    assert len(hints) == 3
 
 
 def test_budget_hint_near_max_steps(settings):

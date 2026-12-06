@@ -38,6 +38,7 @@ from .pulse import Pulse, bind as bind_pulse
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
 from .skills import SKILL_TAG, loaded_skill_names
+from . import diagnose
 from . import stepback as sb
 from . import tryout
 from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT, TaskRun,
@@ -159,7 +160,8 @@ WORKFLOW_PLANNING = """## 工作方式（先判断任务的大小，再决定怎
 - 填表、注册要用他的资料（名字、邮箱、电话、地址、邮编）：先用记忆里他给过的，直接填，不要再问他；记忆里没有的才问，他给了就用 remember 记成 fact、原样写下（以后一直记着）。你自己查到、推出来的（比如按地址查的邮编）写明是你查的，填之前跟他说一声。密码只进账号密码本。
 - 要跑好几分钟以上的命令（装依赖、编译、长测试、大批数据）用 start_command（“后台命令”组）放到后台，别用 run_command 干等到超时：
   用户在等结果的，用 check_command（“后台命令”组）带 wait 等它跑完再回答；要跑很久的，先告诉用户开始跑了、大概要多久，之后再看结果。
-- 连续失败、或反复做同一件事没有进展时，停下来想原因、换办法；实在做不到就如实告诉用户做到了哪一步。
+- 出了错先找原因再动手：读报错原文，想清楚是哪个前提不对（服务还开着吗、文件在它找的那个位置吗、代码哪一行写错了、页面到了那个状态吗），用一步最小的检查证实，再按原因改；不要原样重试，也不要没想清楚就换着写法乱试。同样的错出现第二次，先在回复里写一句你认为的原因。实在做不到就如实告诉用户做到了哪一步、卡在哪。
+- 缺工具、缺知识时自己补：先看手头的工具（上面的工具目录，没打开的组用 open_tools 打开）里有没有合适的；没有就用已有的拼（run_command 跑个小脚本、web_search 查做法）。摸索出来、以后还用得上的做法用 save_skill（“技能”组）存成技能；问题出在远黛程序本身的，用 fix_myself（“修你自己”组）记下；要接新的外部服务，用 connect_platform（“平台账号”组）准备好、告诉他要做什么。
 - 要做很多步的长任务（上网操作、查一大堆资料）：查到以后还要用的（网址、数字、结论、试过不行的办法）随手用 task_note 记一句。做久了较早的步骤会收成每步一行的摘要、原始结果不再给你看，笔记会原样留着。
 - 最终回答直接给结果，不要提“计划”“技能”“工具”这些你自己的工作过程（例如不要说“计划已全部完成”“根据技能”）。"""
 
@@ -1404,6 +1406,24 @@ class Agent:
             self._stuck = True      # 和 LoopWatch 一样：请复杂任务的模型退一步看
         return ("\n\n" + note) if note else ""
 
+    def _cause_clue(self, run: TaskRun, name: str, args: dict, raw: str) -> str:
+        """出错了：程序看得出原因的（自己关掉的服务、代码哪一行语法错、服务从哪找文件……），把原因和证据附上（diagnose.py）。"""
+        if not (raw.startswith("错误") or "Error" in raw[:200]) or raw.startswith("错误：这次没有执行"):
+            return ""
+        try:
+            from .jobs import JOBS
+            mcp = getattr(getattr(self, "extensions", None), "mcp", None)
+            mcp_dir = getattr(mcp, "files_dir", None) or Path(self.settings.data_dir) / "mcp-files"
+            text, kind = diagnose.clue(name, args, raw, JOBS.jobs(), mcp_dir)
+        except Exception as e:  # noqa: BLE001 — 查原因出错不能挡住任务
+            from .checkup import fell_back
+            fell_back("diagnose", e)
+            return ""
+        if not text:
+            return ""
+        run.event("diagnose.clue", name=name, kind=kind)
+        return "\n\n" + text
+
     def _exec_tool(self, run: TaskRun, messages: list[dict], tc: dict, emit, result: RunResult,
                    stopped: Callable[[], bool] = lambda: False) -> str:
         """做一个工具调用，结果放进 messages。返回工具原本的结果（不含附加的提醒，用来判断有没有原地打转）。"""
@@ -1422,6 +1442,9 @@ class Agent:
             tool_result = f"技能 {args.get('name')} 的说明前面已经加载过了（上文的 skill_content），直接照着做，不用再加载。"
         elif self.planning and (held := self._precheck(run, name, args)):
             tool_result = held                              # 做了收不回来：先对一下他立过的规矩（precheck.py）
+        elif self.planning and (same := self._watch.blocked(name, args)):
+            tool_result = same                              # 一模一样地失败过、环境也没变：不再跑（12-06 同一段代码跑了 6 次）
+            run.event("loop.blocked", name=name)
         elif name == PLAN_TOOL or self.tools.is_bookkeeping(name):
             tool_result = self.tools.call(name, args)       # 只改远黛自己的记录，很快，不用另开线程
         else:
@@ -1475,6 +1498,7 @@ class Agent:
                 self._stuck = True      # 反复做同一件事、或者连着出错：请复杂任务的模型退一步看（不再换它来做）
         if self.planning:
             tool_result += self._obstacle_note(run, name, raw)
+            tool_result += self._cause_clue(run, name, args, raw)
         messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_result})
         if name == "load_skill" and tool_result.startswith(SKILL_TAG) and self._library() is not None:
             skill = self._library().get(str(args.get("name", "")))
@@ -1507,15 +1531,22 @@ class Agent:
                                         "result_preview": tool_result[:500], "ms": ms, "images": images}))
         return raw
 
-    def _step_back(self, run: TaskRun, messages: list[dict], back, goal: str, emit, stopped) -> None:
-        """退一步看（stepback.py）：更强的模型读这一段的摘要，判断附在最新的工具结果后面。出错就跳过。"""
+    def _step_back(self, run: TaskRun, messages: list[dict], back, goal: str, emit, stopped, stuck: bool = False) -> None:
+        """退一步看（stepback.py）：更强的模型读这一段的摘要，判断附在最新的工具结果后面。出错就跳过。
+        没有能从外面看的模型（没设 / 就是正在做事的这个 / 本机的）而她卡住了：请她自己退一步（sb.SELF_NOTE），不多问一次模型。"""
         thinker = self._judge_llm()
-        if thinker is None:             # 没设复杂任务的模型 / 它就是正在做事的模型：什么都不多做
+        if thinker is not None and (getattr(thinker, "local", False)
+                                    or is_local_url(getattr(getattr(thinker, "settings", None), "base_url", "") or "")):
+            # 本机模型只有一个位置：另问一段会把她正在做的这段上文挤掉，下一步要从头再读（慢好几分钟）。本机的不另问
+            thinker = None
+        if thinker is None:
             back.take("")
-            return
-        if getattr(thinker, "local", False) or is_local_url(getattr(getattr(thinker, "settings", None), "base_url", "") or ""):
-            # 本机模型只有一个位置：另问一段会把她正在做的这段上文挤掉，下一步要从头再读（慢好几分钟）。本机的不做
-            back.take("")
+            # 12-06：用本机模型做 NEON ASSAULT，同一段代码报同一个错跑了 6 次，没有任何人从外面看一眼。
+            # 她自己停下来写清“报的什么错、原因是什么、怎么证实”，下一步就不是原样重试
+            if stuck and messages and messages[-1].get("role") == "tool":
+                messages[-1]["content"] += "\n\n" + sb.SELF_NOTE
+                run.event("stepback.self")
+                run.checkpoint(messages)
             return
         who = label_of(thinker) or "更强的模型"
         plan = self._plan.render() if self.planning and not self._plan.empty() else ""
@@ -2002,7 +2033,7 @@ class Agent:
                 # 到了一段 / 卡住了（反复、连着出错，上次看过以后又做了几步）：退一步看
                 stuck, self._stuck = self._stuck and back.every > 0 and back.since >= sb.STUCK_MIN, False
                 if (back.due() or stuck) and not stopped():
-                    self._step_back(run, messages, back, goal, emit, stopped)
+                    self._step_back(run, messages, back, goal, emit, stopped, stuck=stuck)
                 hint = self._watch.budget_hint(steps, cap) if self.planning and cap else ""
                 if hint and messages[-1].get("role") == "tool":
                     messages[-1]["content"] += "\n\n" + hint
