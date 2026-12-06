@@ -1125,7 +1125,7 @@ class ToolRegistry:
         timeout = min(int(timeout or self.settings.tool_timeout), 600)
         where = self._resolve(cwd) if cwd else self.settings.working_dir
         if not Path(where).is_dir():
-            return f"错误：目录不存在 {cwd}"
+            return f"错误：目录不存在 {cwd}" + _missing_dir_note(Path(where), Path(self.settings.working_dir))
         what = self._command_touches_own(command, Path(where))
         if what:
             return "错误：这条命令会改远黛程序自己的东西，没有执行。" + OWN_FILES_HINT.format(what=what)
@@ -1289,7 +1289,7 @@ class ToolRegistry:
             return "错误：命令是空的"
         where = self._resolve(cwd) if cwd else self.settings.working_dir
         if not Path(where).is_dir():
-            return f"错误：目录不存在 {cwd}"
+            return f"错误：目录不存在 {cwd}" + _missing_dir_note(Path(where), Path(self.settings.working_dir))
         what = self._command_touches_own(command, Path(where))
         if what:
             return "错误：这条命令会改远黛程序自己的东西，没有执行。" + OWN_FILES_HINT.format(what=what)
@@ -1319,7 +1319,7 @@ class ToolRegistry:
                               else f"跑完了，退出码 {j.code}") + "）" for j in jobs[-20:])
         job = JOBS.get(job_id)
         if job is None:
-            return f"错误：没有编号是 {job_id} 的后台命令（不填 job_id 可以列出全部）"
+            return f"错误：没有编号是 {job_id} 的后台命令。" + _jobs_list(JOBS.jobs())
         try:
             secs = int(wait or 0)
         except (TypeError, ValueError):
@@ -1349,7 +1349,7 @@ class ToolRegistry:
         from .jobs import JOBS
         job = JOBS.get(job_id)
         if job is None:
-            return f"错误：没有编号是 {job_id} 的后台命令"
+            return f"错误：没有编号是 {job_id} 的后台命令。" + _jobs_list(JOBS.jobs())
         if not job.running:
             return "它已经结束了：\n" + JOBS.report(job)
         JOBS.stop(job)
@@ -1511,3 +1511,25 @@ def _bing_results(html: str) -> str:
         p = re.search(r'<p[^>]*>(.*?)</p>', block, re.S)
         out.append(f"{len(out) + 1}. {_clean(m.group(2))}\n   {m.group(1)}\n   {_clean(p.group(1) if p else '')[:300]}")
     return "\n".join(out)
+
+
+def _jobs_list(jobs: list) -> str:
+    """编号写错时：直接列出有哪些（12-06 她猜了一个不存在的 job1-17987）。"""
+    if not jobs:
+        return "现在一个后台命令都没有。"
+    return "现在有这些：\n" + "\n".join(
+        f"- {j.id}：{j.label()}（" + ("在跑" if j.running else "被结束了" if j.stopped else f"跑完了，退出码 {j.code}") + "）"
+        for j in jobs[-10:])
+
+
+def _missing_dir_note(where: Path, root: Path) -> str:
+    """目录不存在时：说清楚按哪里算的、实际有哪些（12-06 她在 workspace\\neon-assault 里开服务，那个目录根本没有）。"""
+    try:
+        base = where.parent
+        while not base.is_dir() and base != base.parent:
+            base = base.parent
+        kids = sorted(p.name for p in base.iterdir() if p.is_dir() and not p.name.startswith("."))[:12]
+    except OSError:
+        return f"（按 {where} 找的；工作目录是 {root}）"
+    listed = ("、".join(kids) if kids else "（没有子目录）")
+    return f"（按 {where} 找的；工作目录是 {root}）。{base} 里实际有的目录：{listed}"

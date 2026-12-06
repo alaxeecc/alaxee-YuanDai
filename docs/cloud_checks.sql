@@ -398,3 +398,28 @@ select to_char(ts, 'MM-DD') d,
 from pi.task_events
 where type = 'tool.finished' and ts > now() - interval '21 days'
 group by 1 order by 1;
+
+-- 22. 出了错先查原因（12-06，diagnose.py + LoopWatch 的“同样的错 / 不再原样重跑”）。成功标准（先写好）：
+--     ① 一模一样的调用一模一样地失败 3 次以上的，从 12-06 前 14 天的 4 组（3 个是 NEON ASSAULT 的 SyntaxError）降到 0（loop.blocked 接住，第三次不再跑）；
+--     ② 浏览器代码语法错每个任务的次数下降（之前 14 天 47 次 / 4 个任务，最多的一个任务 41 次）：有 diagnose.clue(kind=syntax) 以后，同一个任务里一般一两次就改对；
+--     ③ diagnose.clue 每天有，各种类的数量和之前同类报错的数量差不多（多了说明认错的多，翻 result_preview 看）。
+select to_char(ts, 'MM-DD') d,
+       count(*) filter (where type = 'diagnose.clue') clues,
+       count(*) filter (where type = 'loop.blocked') blocked,
+       count(*) filter (where type = 'stepback.self') self_stepback,
+       string_agg(distinct data->>'kind', ',') filter (where type = 'diagnose.clue') kinds
+from pi.task_events
+where ts > now() - interval '14 days' and type in ('diagnose.clue', 'loop.blocked', 'stepback.self')
+group by 1 order by 1;
+--     一模一样的失败重复 3 次以上（结果去掉附加的提醒再比）：
+with c as (select task_id, data->>'call_id' cid, data->>'name' n, md5((data->'arguments')::text) h
+           from pi.task_events where type = 'tool.called' and ts > now() - interval '14 days'),
+     f as (select task_id, data->>'call_id' cid, md5(split_part(coalesce(data->>'result_preview', ''), E'\n\n【', 1)) rh
+           from pi.task_events where type = 'tool.finished' and (data->>'ok') = 'false' and ts > now() - interval '14 days')
+select c.task_id, c.n, count(*) k from c join f on f.task_id = c.task_id and f.cid = c.cid
+group by c.task_id, c.n, c.h, f.rh having count(*) >= 3 order by k desc;
+--     浏览器代码语法错每个任务几次：
+select task_id, count(*) from pi.task_events
+where type = 'tool.finished' and (data->>'ok') = 'false' and data->>'name' ~ '(run_code|evaluate)'
+  and data->>'result_preview' ~ 'SyntaxError' and ts > now() - interval '14 days'
+group by 1 order by 2 desc;

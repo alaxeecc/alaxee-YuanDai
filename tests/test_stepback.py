@@ -154,3 +154,22 @@ def test_judge_sees_her_tool_groups_and_no_hardcoded_rules(settings):
     a.tools.lazy_groups = lambda tools=None: {"github": ["github__get_me"], "browser": ["browser_navigate"]}
     a.chat("帮我查一下这几个网站的价格")
     assert "browser、github" in strong.calls[0][0]["content"]
+
+
+def test_stuck_without_an_outside_judge_she_steps_back_herself(settings):
+    """12-06：本机模型做 NEON ASSAULT，同一个错撞了十几次，没人从外面看。卡住时请她自己退一步（不多问一次模型）。"""
+    import types
+    script = [call("web_fetch", i, url=f"https://s{i}.example.com") for i in range(5)] + [say("网站都连不上")]
+    strong = MockLLM([say(GO_ON)])
+    strong.settings = types.SimpleNamespace(base_url="http://127.0.0.1:8080/v1", model="yuandai-brain")
+    a = agent(settings, script, strong)
+    a.tools._tools["web_fetch"].fn = lambda url: "错误：连不上"
+    r = a.chat("查价格")
+    assert r.answer == "网站都连不上" and strong.calls == [] and len(a.llm.calls) == 6
+    seen = "\n".join(m["content"] for m in a.llm.calls[-1] if m.get("role") == "tool")
+    assert "自己退一步看" in seen and "你认为的原因" in seen
+    assert "stepback.self" in [e["type"] for e in a.tasks.events(r.task_id)]
+    # 没卡住、只是到了一段：不打扰
+    ok = agent(settings, [call("web_fetch", i, url=f"https://o{i}.example.com") for i in range(5)] + [say("好")], None)
+    ok.chat("查价格")
+    assert all("自己退一步看" not in m["content"] for m in ok.llm.calls[-1] if m.get("role") == "tool")
