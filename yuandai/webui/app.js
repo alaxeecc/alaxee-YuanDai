@@ -6545,6 +6545,8 @@ function renderBrain(b) {
   // 4. 她自己做的
   if (b.tuning && b.note) add("did", "正在试", b.note);
   else if (b.idle_why) add("did", (b.away || []).length ? "现在没在试" : "还没试", b.idle_why);
+  const plan = b.plan || {};
+  if ((plan.steps || []).length) add("did", "还要试的", plan.steps.map((x) => `${x.what}（约 ${x.min} 分钟）`).join("；") + `，一共约 ${plan.min} 分钟（你离开 5 分钟后她才试，回来就停，试过的都记着）`);
   add("did", "换了模型", b.switched);
   add("did", "上次留下的", b.leftover);
   const ad = b.advice;
@@ -6799,6 +6801,8 @@ function renderBrainModels(b) {
     const real = m.speed ? `${m.measured ? "实测" : "估计"}每秒写 ${m.speed >= 20 ? Math.round(m.speed) : String(+m.speed.toFixed(1))} tok` : "";
     const quant = m.quant ? `${m.quant} 量化${m.bpw ? `（每个参数约 ${m.bpw} 位，完整的是 16 位）` : ""}` : "";
     const tag = m.using ? "在用 · " : (m.verdict === "best" ? "她会用这个 · " : "");
+    // 能力：考过题的写成绩，没考过的写明是估的（12-06 他：判断强弱可能不靠谱）
+    const smart = m.exam ? `考题对了 ${m.exam.right}/${m.exam.n}` : (m.skill_src === "sibling" ? "能力按同一个模型考过的折算" : (m.ability && !["no", "bad", "excluded"].includes(m.verdict) ? "能力是估的（还没考）" : ""));
     row.append(el("b", "", m.name));
     const acts = el("div", "brain-model-acts");
     const pinned = c.gguf && c.gguf.toLowerCase() === m.path.toLowerCase();
@@ -6819,7 +6823,7 @@ function renderBrainModels(b) {
     lab.append(cb, el("span", "", "不用"));
     acts.append(lab);
     row.append(acts);
-    row.append(el("small", "hint", [tag + [size, quant, m.gb ? `${m.gb} GB` : "", m.mtp ? "带 MTP" : "", real].filter(Boolean).join(" · "), m.why].filter(Boolean).join(" — ")));
+    row.append(el("small", "hint", [tag + [size, quant, m.gb ? `${m.gb} GB` : "", m.mtp ? "带 MTP" : "", real, smart].filter(Boolean).join(" · "), m.why].filter(Boolean).join(" — ")));
     wrap.append(row);
   });
 }

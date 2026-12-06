@@ -1711,6 +1711,8 @@ def test_a_new_round_when_the_free_vram_changes(env):
     b.tick()
     assert b.tuned()
     n = len(popen.calls)
+    b.tick()                                                             # 考一套题（不用重开）
+    assert len(popen.calls) == n and b._exam_rec(b.model["path"])
     b.tick()
     assert len(popen.calls) == n and "都试过了" in b.info()["idle_why"]      # 没事做也说清楚为什么
     b._rec()["vram_free"] = b.vram["free"] - 4.0                          # 上一轮试的时候 UE 开着
@@ -3086,3 +3088,189 @@ def test_a_half_finished_engine_try_is_forgotten_when_she_restarts(env):
     b2.tick()
     assert "engine_try" not in b2._state and lb.engine_kind(b2.engine_path()) == ""
     assert "b12900-rocm" not in popen.calls[-1][0]
+
+
+# ---------------------------------------------------------------- 能力考试（12-06 他：判断强弱可能不靠谱）+ 引擎先快筛
+from yuandai import brain_exam  # noqa: E402
+
+RIGHT = {"discount": "162", "ages": "14 岁", "liars": "B", "py_sum": "35", "py_slice": "adn", "weekday": "星期四",
+         "remind": '{"time": "15:00", "task": "开会"}', "tool": '{"tool": "get_weather", "args": {"city": "杭州", "days": 3}}',
+         "stock": "15", "memory_cat": "芝麻", "memory_trip": "杭州", "letters": "3", "speed": "20", "nearly": "没摔倒",
+         "fruits": "香蕉、橙子、葡萄", "multiples": "53", "bug": "第 2 行", "dice": "1/6"}
+
+
+def test_the_exam_is_graded_by_the_program_and_a_broken_engine_is_not_a_score():
+    assert set(RIGHT) == {q for q, *_ in brain_exam.ITEMS}
+    full = brain_exam.grade(RIGHT)
+    assert full["right"] == full["n"] == len(brain_exam.ITEMS) and full["valid"]
+    half = brain_exam.grade({**RIGHT, "liars": "A", "letters": "2", "tool": '{"tool": "weather"}', "fruits": "苹果、梨、桃"})
+    assert half["right"] == full["n"] - 4 and set(half["wrong"]) == {"liars", "letters", "tool", "fruits"}
+    assert brain_exam.grade({**RIGHT, "py_sum": "<think>想一想 1+9+25</think>35"})["right"] == full["n"]   # 想的部分不算
+    broken = brain_exam.grade({q: "好" for q in RIGHT})
+    assert broken["right"] == 0 and not broken["valid"]                  # 一道都不对：引擎坏了，不算成绩
+    a, b = brain_exam.fit([(1.4, 0.3), (3.3, 0.7)])
+    assert 0.04 <= b <= 0.4 and abs(a + b * 3.3 - 0.7) < 0.05
+    a1, b1 = brain_exam.fit([(3.3, 0.7)])
+    assert b1 == brain_exam.SLOPE and abs(a1 + b1 * 3.3 - 0.7) < 1e-9
+    asked = []
+    assert brain_exam.run(lambda q, n: asked.append(q) or "", stop=lambda: len(asked) >= 3) is None   # 他回来了：停，下次再考
+
+
+def test_exam_scores_decide_between_different_models_before_parameter_counts(tmp_path):
+    """27B 稠密按参数算更强；实际考下来 35B-A3B 对得多得多：按考的。没考过的按考过的那几个“参数 → 分数”估。"""
+    dense = sized(tmp_path / "Qwen3.8-27B-IQ4_XS.gguf", 14.5, experts=0, name="Qwen3.8 27B")
+    moe = sized(tmp_path / "Qwen3.6-35B-A3B-Q4_K_M.gguf", 19.7, experts=128, name="Qwen3.6 35B A3B")
+    small = sized(tmp_path / "Qwen3-14B-Q4_K_M.gguf", 8.4, experts=0, name="Qwen3 14B")
+    found = [{"path": str(p), "name": p.name} for p in (dense, moe, small)]
+    hw = {"vram_gb": 15.9, "ram_gb": 31.9, "vram_free_gb": 13.0, "ram_free_gb": 12.0}
+    m = {str(dense): {"write": 12.0, "read": 200.0, "turn": 90.0}, str(moe): {"write": 22.0, "read": 300.0, "turn": 40.0},
+         str(small): {"write": 30.0, "read": 500.0, "turn": 20.0}}
+    rank = lambda ex: lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE, exam=ex)  # noqa: E731
+    best = lambda rows: next(r for r in rows if r["verdict"] == "best")  # noqa: E731
+    assert best(rank(None))["name"] == dense.name                        # 只按参数：27B
+    exams = {str(dense): {"valid": True, "score": 8 / 18, "right": 8, "n": 18},
+             str(moe): {"valid": True, "score": 15 / 18, "right": 15, "n": 18}}
+    rows = rank(exams.get)
+    top = best(rows)
+    assert top["name"] == moe.name and "考题对了 15/18" in top["why"]
+    d = next(r for r in rows if r["name"] == dense.name)
+    assert d["why"] == "备选：考题对了 8/18，她用的那个对了 15/18"
+    s = next(r for r in rows if r["name"] == small.name)
+    assert s["skill_src"] == "est" and s["skill"] < top["skill"]
+    # 差一道（误差）：分不出高下，按参数和量化比
+    exams[str(dense)] = {"valid": True, "score": 14 / 18, "right": 14, "n": 18}
+    rows = rank(exams.get)
+    assert best(rows)["name"] == dense.name
+    assert "分不出高下" in next(r for r in rows if r["name"] == moe.name)["why"]
+    # 只有一个考过：另一个说清楚是估的（一道题都没比过的不说“弱一点”说得那么肯定）
+    rows = rank({str(moe): exams[str(moe)]}.get)
+    assert best(rows)["name"] == dense.name                              # 照参数估的分和 35B 分不出：按参数
+    assert "她用的那个还没考过" in next(r for r in rows if r["name"] == moe.name)["why"]
+    rows = rank({str(dense): exams[str(dense)]}.get)
+    assert "还没考过，按参数估计弱一点" in next(r for r in rows if r["name"] == moe.name)["why"]
+
+
+def test_quants_of_the_same_model_are_not_reordered_by_exam_noise(tmp_path):
+    """同一个模型的 IQ3_S 碰巧多对一道：还是压得少的 Q4_K_M 强（他 12-06：不能当成差不多、挑压得狠的）。"""
+    a = sized(tmp_path / "Qwen3.8-27B-IQ3_S.gguf", 13.0, experts=0, name="Qwen3.8 27B")
+    b = sized(tmp_path / "Qwen3.8-27B-Q4_K_M.gguf", 16.5, experts=0, name="Qwen3.8 27B")
+    found = [{"path": str(a), "name": a.name}, {"path": str(b), "name": b.name}]
+    hw = {"vram_gb": 15.9, "ram_gb": 31.9, "vram_free_gb": 13.0, "ram_free_gb": 12.0}
+    m = {str(a): {"write": 20.7, "read": 200.0, "turn": 100.0}, str(b): {"write": 15.4, "read": 190.0, "turn": 190.0}}
+    ex = {str(a): {"valid": True, "score": 13 / 18, "right": 13, "n": 18}, str(b): {"valid": True, "score": 11 / 18, "right": 11, "n": 18}}
+    rows = lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE, exam=ex.get)
+    best = next(r for r in rows if r["verdict"] == "best")
+    assert best["name"] == b.name and best["skill"] > next(r for r in rows if r is not best)["skill"]
+    rows = lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE, exam={str(a): ex[str(a)]}.get)
+    other = next(r for r in rows if r["name"] == a.name)
+    assert next(r for r in rows if r["verdict"] == "best")["name"] == b.name and other["skill_src"] == "exam"
+    assert next(r for r in rows if r["name"] == b.name)["skill_src"] == "sibling"
+
+
+def exam_transport(b, right_for):
+    """在假的引擎外面包一层：考题按 right_for(正在跑的模型文件名) 答对前几道，别的交给原来的。"""
+    inner = b.transport
+    items = {q: qid for qid, q, *_ in brain_exam.ITEMS}
+
+    def handler(req):
+        if req.url.path.endswith("/chat/completions"):
+            body = json.loads(req.content or b"{}")
+            q = str((body.get("messages") or [{}])[-1].get("content") or "")
+            if q in items:
+                args = b._fake["args"]
+                model = Path(args[args.index("-m") + 1]).name if "-m" in args else ""
+                k = right_for(model)
+                ids = [qid for qid, *_ in brain_exam.ITEMS]
+                a = RIGHT[items[q]] if ids.index(items[q]) < k else "不知道"
+                return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": a}}],
+                                                 "usage": {"completion_tokens": 4},
+                                                 "timings": {"prompt_per_second": 300.0, "predicted_per_second": 20.0}})
+        return inner.handle_request(req)
+    b.transport = httpx.MockTransport(handler)
+
+
+def test_she_takes_the_exam_when_idle_and_remembers_it(env):
+    b, h, popen = make(env, prefer="ability")
+    exam_transport(b, lambda name: 12)
+    b.tick()
+    h["idle"] = True
+    b.tick()                                                             # 先试设置
+    assert b.tuned() and b.exam_due()
+    n = len(popen.calls)
+    b.tick()                                                             # 再考一套题（不用重开）
+    rec = b.exam_of(b.model["path"])
+    assert rec and rec["right"] == 12 and len(popen.calls) == n and not b.exam_due()
+    assert "对了 12/18" in b._state["away"][-1]["what"]
+    mine = next(m for m in b.info()["models"] if m["using"])
+    assert mine["exam"]["right"] == 12 and mine["skill_src"] == "exam"
+    b2, _, _ = make(env, prefer="ability")                               # 重开以后还记得，不再考
+    b2.tick()
+    assert b2.exam_of(b2.model["path"])["right"] == 12 and not b2.exam_due()
+
+
+def test_an_unexamined_model_that_may_be_smarter_is_opened_and_examined(env):
+    """Qwen4 这类以前只按参数说“弱一点”、从没实际比过的：他不在时换过去考一下，考得好就留下。"""
+    other = write_gguf(env["tmp"] / "models" / "Qwen3.6-35B-A3B-Abliterated-Q4_K_M.gguf", mtp=True)
+    b, h, popen = make(env, prefer="ability", gguf="")
+    exam_transport(b, lambda name: 16 if "Abliterated" in name else 9)
+    b.tick()
+    first = b.model["path"]
+    h["idle"] = True
+    for _ in range(8):
+        b.tick()
+        if b.exam_of(str(other)) and b.exam_of(first):
+            break
+    assert b.exam_of(first) and b.exam_of(str(other))
+    assert b.exam_of(str(other))["right"] == 16
+    assert str(b.model["path"]) == str(other) or b._state.get("model") == str(other)
+
+
+def several_engines(env):
+    out = {}
+    for build, kind in (("b12800", ""), ("b12700", ""), ("b12900", "rocm")):
+        d = env["tmp"] / "data" / "brain" / "engine" / (f"{build}-{kind}" if kind else build)
+        d.mkdir(parents=True)
+        (d / lb.exe_name()).write_text("x", encoding="utf-8")
+        out[build] = d / lb.exe_name()
+    return out
+
+
+def test_engines_are_screened_quickly_and_only_the_close_ones_are_measured_in_full(env):
+    """12-06 他：一种一种、一版一版试太慢。四个引擎各快测一次（同一种设置），慢 15% 以上的不再细测。"""
+    eng = several_engines(env)
+    speeds = {"b12833": 14.0, "b12800": 20.0, "b12700": 9.0, "b12900-rocm": 22.0}
+
+    def speed(args, body):
+        tg = next((v for k, v in speeds.items() if f"{os.sep}{k}{os.sep}" in args[0]), 10.0)
+        return 300.0, tg
+    b, h, popen = make(env, speed=speed)
+    b.tick()
+    path = b.model["path"]
+    assert len(b.engine_candidates(path)) == 4 and len(b.engine_screen_target()) == 4
+    h["idle"] = True
+    b.tick()                                                             # 快筛：四个各开一次
+    assert b.engine_screen_target() == []
+    trials = b._state["engine_trials"]
+    assert trials[f"{path}|{eng['b12700']}"]["screened_out"]
+    assert str(b.engine_path()) == str(eng["b12900"])                    # 现在的比最快的慢 15% 以上：先换成快的
+    away = b._state["away"][-1]["what"]
+    assert "b12900 ROCm 最快" in away and "不再细测" in away and "先换成它" in away
+    assert b.status == lb.READY and "b12900-rocm" in popen.calls[-1][0]
+    left = []
+    for _ in range(10):
+        e = b.engine_trial_target()
+        if e is None:
+            break
+        left.append(lb.engine_label(e))
+        b.engine_trial(e)
+    assert "b12700" not in " ".join(left)                                # 筛掉的不细测
+    assert left and all("b12800" in x for x in left)                    # 只细测和最快的差不多的（b12800）
+
+
+def test_the_page_shows_what_she_still_has_to_try_and_how_long(env):
+    several_engines(env)
+    b, h, _ = make(env)
+    b.tick()
+    plan = b.info()["plan"]
+    assert plan and plan["min"] > 0 and any("快筛" in s["what"] for s in plan["steps"])
+    assert any("设置" in s["what"] for s in plan["steps"])
