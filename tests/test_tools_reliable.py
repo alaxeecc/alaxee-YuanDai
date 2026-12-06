@@ -472,3 +472,32 @@ def test_argument_names_from_other_tool_sets_still_work(reg, tmp_path):
     assert "a.txt" in out and "没有 max_results、output_mode 这个参数" in out, out
     out = reg.call("read_file", {"file_path": str(sub / "a.txt"), "max_lines": 1})
     assert "line1" in out and "line2" not in out
+
+
+def test_fold_summary_sorts_notes_and_keeps_walls_she_hit():
+    """结构化笔记（顶级 Agent 第 5 条）：收成摘要时按“已经确认的 / 挡路的 / 接下来要做的”排；
+    出过错的步骤即使早到只剩“数一下”，那道坎也留在“挡路的”里（同一句错、数字不同算一道）。"""
+    from yuandai.context import fold_summary
+
+    def call(i, name, args):
+        return {"role": "assistant", "content": "", "tool_calls": [{"id": f"c{i}", "name": name, "arguments": args}]}
+
+    def res(i, text):
+        return {"role": "tool", "tool_call_id": f"c{i}", "content": text}
+    folded = [call(0, "task_note", {"text": "提现最低 50 美元（payouts 页原文）", "kind": "confirmed"}), res(0, "记下了"),
+              call(1, "task_note", {"text": "上传页要先实名，别再点", "kind": "blocker"}), res(1, "记下了"),
+              call(2, "task_note", {"text": "随手记一句"}), res(2, "记下了")]
+    for i in range(3, 100):
+        folded += [call(i, "browser_click", {"ref": f"e{i}"}),
+                   res(i, f"错误：TimeoutError: locator.click: Timeout {i}000ms exceeded" if i in (5, 9, 40) else "ok")]
+    head = fold_summary(folded, {f"c{i}": i + 1 for i in range(100)})
+    assert head.index("已经确认的：") < head.index("挡路的（别再原样试）：") < head.index("其他：")
+    assert "- 提现最低 50 美元（payouts 页原文）" in head and "- 上传页要先实名，别再点" in head and "- 随手记一句" in head
+    assert "browser_click：TimeoutError: locator.click: Timeout 5000ms exceeded（第 6、10、41 步，共 3 次，程序从出错结果里收的）" in head
+    assert head.count("程序从出错结果里收的") == 1
+
+
+def test_task_note_kind_is_checked():
+    from yuandai.planning import _note
+    assert _note("x", "blocker").startswith("记下了") and _note("x").startswith("记下了")
+    assert _note("x", "随便").startswith("错误：kind")

@@ -679,6 +679,25 @@ class Ventures:
             out += "。交稿时间清掉了"
         return out + note
 
+    def preflight(self, vid: str, items) -> str:
+        """开工前预检（preflight.py）：六条都查了才收；有一条过不去就把项目停下、告诉他。"""
+        from . import preflight as pf
+        got, err = pf.check(items)
+        if err:
+            return err
+        now = self.clock()
+        v, _ = self._edit(vid, lambda x: pf.record(x, got, now))
+        if v is None:
+            return f"错误：没有项目 {vid}"
+        if pf.state(v) == "failed":
+            reason = pf.stop_reason(v)
+            self.finish(vid, "stop", reason)
+            return (f"记下了。{reason}。项目停了，已经告诉他（他看了觉得你查错了会让你接着做）。"
+                    "这次用 venture_log 写一句查到了什么就结束。")
+        him = [pf.NAMES[k] for k in pf.KEYS if got[k]["result"] == pf.HIM]
+        return ("记下了，预检过了。" + (f"要他做一次的（{'、'.join(him)}）现在可以用 venture_ask 找他了。" if him else "")
+                + "接着按做法做。")
+
     def money(self, vid: str, kind: str, amount, what: str, evidence: str = "", currency: str = "元") -> str:
         kind = str(kind or "").strip().lower()
         if kind not in ("income", "expense"):
@@ -708,6 +727,11 @@ class Ventures:
         what, why, url = _clean(what, 300), _clean(why, 300), str(url or "").strip()[:500]
         if not what:
             return "错误：what 要写清楚要他做什么 / 回答什么"
+        from . import preflight as pf
+        if pf.state(self.get(vid) or {}) == "todo":
+            # 没查清楚就让他去注册、花钱，最后发现路子不通，白折腾他一趟
+            return ("错误：这个项目还没做开工前预检。先去官方页面查清楚那六条、用 venture_preflight 记下"
+                    "（要他做的写 him），过了再找他。")
         if url and not url.startswith(("http://", "https://")):
             return "错误：url 写他要去的那一页的完整网址（https:// 开头），没有就不写"
         record = self.flips.for_him(vid)      # 倒卖项目：他看到的是模拟单的真实成绩，不只是她的估计
@@ -973,6 +997,10 @@ class Ventures:
             else:
                 lines += ["", f"## 交稿时间 {day_label(dl, with_time=True)} 已经过了 {_left(now - dl)}：{what}",
                           "交了就用 venture_log 写 deadline=\"none\" 清掉；没交上就马上交能交的、照实跟买家说。"]
+        from .preflight import brief_text
+        check = brief_text(v)
+        if check:                       # 开工前预检（preflight.py）：没做的放在最前面，这次先做
+            lines += ["", check]
         lines += ["", "## 账",
                   f"这个月模型花费 ${t['model']:.2f}（预算 ${float(v['budget']):g}，所有项目合计不超过 ${TOTAL_BUDGET:g}）；"
                   f"收入 {t['income']:g} 元，真钱支出 {t['expense']:g} 元。"]
@@ -1027,7 +1055,8 @@ class Ventures:
             lines += ["", "## 倒卖账本（程序按你记的价格算的）", flips]
         lines += ["", "## 规矩（每条都要守）", RULES, "",
                   "## 这次",
-                  "从上次的“下一步”接着做一小段（几步就停，别贪多），文件都写在当前工作目录（这个项目自己的文件夹）。"
+                  ("先做开工前预检（上面那六条），查完用 venture_preflight 记下；过了再" if check.startswith("## 开工前预检（还没做") else "")
+                  + "从上次的“下一步”接着做一小段（几步就停，别贪多），文件都写在当前工作目录（这个项目自己的文件夹）。"
                   "做完一定调用 venture_log：做了什么、产出在哪、下一步是什么、多久以后再来（next_in_hours，要等结果就隔久一点）。"
                   "真实到账的钱用 venture_money 记；需要他的用 venture_ask；不值得做了用 venture_finish。"
                   "最后用一两句话说说这次做了什么（他看不到这段，是给日志的）。"]
@@ -1163,6 +1192,14 @@ def register_worker_tools(registry, ventures: Ventures, vid: str) -> None:
         }, "required": ["summary", "next_step", "next_in_hours"]},
         fn=lambda summary, next_step="", next_in_hours=None, files="", deadline="", deadline_what="": ventures.log(
             vid, summary, next_step, next_in_hours, files, deadline=deadline, deadline_what=deadline_what),
+        bookkeeping=True))
+    from .preflight import tool_spec
+    registry.register(Tool(
+        name="venture_preflight",
+        description="开工前预检：动手前去官方页面查清楚六道硬坎（网页能不能做完、实名和门槛、冷却锁定、合不合规、要不要一直守着、"
+                    "钱能不能到他国内账户），每条写结果和看到的原文 / 网址。有一条 no，程序会停掉这个项目并告诉他。",
+        parameters=tool_spec(),
+        fn=lambda items=None: ventures.preflight(vid, items),
         bookkeeping=True))
     registry.register(Tool(
         name="venture_money",

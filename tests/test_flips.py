@@ -19,6 +19,13 @@ class Registry:
         self._tools[tool.name] = tool
 
 
+
+def preflight_ok(store, *ventures):
+    """开工前预检（preflight.py）过了：没做预检的项目不让找他（venture_ask）。"""
+    from yuandai.preflight import KEYS
+    for v in ventures:
+        store.preflight(v["id"], [{"item": k, "result": "ok", "evidence": "官方帮助页写着可以"} for k in KEYS])
+
 def ts(text: str) -> float:
     return datetime.strptime(text, "%Y-%m-%d %H:%M").timestamp()
 
@@ -128,6 +135,7 @@ def test_ventures_wire_flips_into_tools_brief_and_asks(tmp_path):
     s = Ventures(tmp_path / "ventures", clock=clock, cost_of=lambda _p: 0.0,
                  notify=lambda v, what, detail: told.append((what, detail)))
     _m, v = s.create("点卡差价", "低买高卖点卡", "1. 记价格 2. 模拟单")
+    preflight_ok(s, v)
     assert "倒卖账本" not in s.brief(v)                                                 # 没用过就不占提示
     reg = Registry()
     vt.register_worker_tools(reg, s, v["id"])

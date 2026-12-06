@@ -467,3 +467,19 @@ select to_char(ts, 'MM-DD') d, count(*) from pi.task_events
 where type = 'task.started' and ts > now() - interval '28 days'
   and data->>'goal' ~ '我(不是)?(说过|讲过|告诉过你)|跟你(说|讲)过|和你(说|讲)过'
 group by 1 order by 1 desc;
+
+-- 26. 长任务：开工前预检 + 结构化笔记（12-06，preflight.py + context._note_lines）。成功标准（先写好）：
+--     ① 在做的项目都有一次 venture_preflight（tool.called），六条都写了证据；有 no 的项目当场停下（tool.finished 里“项目停了”）；
+--     ② 没做预检就 venture_ask 被拒（tool.finished 以“错误：这个项目还没做开工前预检”开头）的次数一周后接近 0（她先做预检了）；
+--     ③ 30 步以上的任务里用 task_note 带 kind 的比例上升（基线：12-06 前 14 天 133 个里 21 个记过笔记）。
+select to_char(ts, 'MM-DD') d, data->>'name' tool, count(*) n,
+       count(*) filter (where data->>'result_preview' like '%项目停了%') stopped,
+       count(*) filter (where data->>'result_preview' like '错误：这个项目还没做开工前预检%') refused
+from pi.task_events where type = 'tool.finished' and data->>'name' in ('venture_preflight', 'venture_ask')
+  and ts > now() - interval '14 days' group by 1, 2 order by 1 desc, 2;
+with t as (select task_id, count(*) filter (where type = 'tool.called') calls,
+                  count(*) filter (where type = 'tool.called' and data->>'name' = 'task_note') notes,
+                  count(*) filter (where type = 'tool.called' and data->>'name' = 'task_note' and data->'arguments' ? 'kind') kinded
+           from pi.task_events where ts > now() - interval '14 days' group by 1)
+select count(*) long_tasks, count(*) filter (where notes > 0) with_notes, count(*) filter (where kinded > 0) with_kinds
+from t where calls >= 30;

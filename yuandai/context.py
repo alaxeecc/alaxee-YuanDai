@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from .recall import RECALL_TOOL, steps as _steps
 from .skills import SKILL_TAG
@@ -183,6 +184,48 @@ def _brief(args: dict) -> str:
     return ", ".join(bits)
 
 
+WALLS_SHOW = 6             # 摘要里列几道撞过的坎
+
+
+def _hit(walls: dict, name: str, result: str, step) -> None:
+    """出错的一步记进“撞过的坎”：同一个工具、同一句错（数字不算）算一道。"""
+    from .planning import error_line
+    line = error_line(result)
+    key = (name, re.sub(r"\d+", "#", line)[:80])
+    w = walls.setdefault(key, {"name": name, "line": line, "steps": []})
+    w["steps"].append(step)
+
+
+def _note_lines(notes: list[tuple[str, str]], walls: dict) -> list[str]:
+    """结构化笔记（顶级 Agent 第 5 条）：已经确认的 / 挡路的 / 接下来要做的。挡路的里加上程序从出错结果里收的
+    （云端 14 天：做了 30 步以上的 133 个任务，95 个收过摘要，记过笔记的只有 21 个——更早那几十步撞过什么坎，收完就看不到了）。"""
+    from .planning import NOTE_KINDS
+    out: list[str] = []
+    if not notes and not walls:
+        return out
+    if notes:
+        out.append("你用 task_note 记下的（照原文）：")
+    for kind, head in NOTE_KINDS.items():
+        mine = [n for k, n in notes if k == kind]
+        if kind == "blocker":
+            seen = sorted(walls.values(), key=lambda w: -len(w["steps"]))[:WALLS_SHOW]
+            mine += [f"{w['name']}：{w['line']}（{_where(w['steps'])}，程序从出错结果里收的）" for w in seen]
+        if mine:
+            out.append(f"{head}：")
+            out += [f"- {n}" for n in mine]
+    other = [n for k, n in notes if k not in NOTE_KINDS]
+    if other:
+        out.append("其他：")
+        out += [f"- {n}" for n in other]
+    return out
+
+
+def _where(steps: list) -> str:
+    nums = [str(x) for x in steps if x]
+    head = f"第 {'、'.join(nums[:5])} 步" if nums else "前面"
+    return head + (f"，共 {len(steps)} 次" if len(steps) > 1 else "")
+
+
 def fold_summary(folded: list[dict], ids: dict[str, int] | None = None) -> str:
     """较早的那些步骤（assistant / tool 消息）→ 一份摘要（不调用模型）。每步带步号和原文长度，task_recall 取回。"""
     ids = ids or {}
@@ -191,6 +234,7 @@ def fold_summary(folded: list[dict], ids: dict[str, int] | None = None) -> str:
     skills = [str(c) for c in results.values() if str(c or "").startswith(SKILL_TAG)]   # 技能说明她要照着做：原文留着
     plan = ""
     steps: list[str] = []
+    walls: dict = {}
     for m in folded:
         if m.get("role") != "assistant":
             continue
@@ -202,7 +246,7 @@ def fold_summary(folded: list[dict], ids: dict[str, int] | None = None) -> str:
             if name == NOTE_TOOL:
                 note = _one_line(args.get("text") or args.get("note"), 400)
                 if note:
-                    notes.append(note)
+                    notes.append((str(args.get("kind") or "").strip().lower(), note))
                 continue
             if name == PLAN_TOOL:
                 items = args.get("steps") or []
@@ -214,6 +258,8 @@ def fold_summary(folded: list[dict], ids: dict[str, int] | None = None) -> str:
             n = ids.get(str(tc.get("id") or ""))
             tag = f"【第 {n} 步，原文 {len(res)} 字】" if n else ""
             steps.append(f"{tag}{name}({_brief(args)}) → {_result_gist(res)}")
+            if res.startswith("错误"):
+                _hit(walls, name, res, n)
     early = ""
     if len(steps) > STEP_LINES:
         old, steps = steps[:-STEP_LINES], steps[-STEP_LINES:]
@@ -228,8 +274,7 @@ def fold_summary(folded: list[dict], ids: dict[str, int] | None = None) -> str:
              f"要找某句话、某个数字就 {RECALL_TOOL}(query=…)——别凭印象说，也不用重新上网读。"]
     if skills:
         lines += ["你加载过的技能说明（照原文，接着照着做）："] + skills
-    if notes:
-        lines += ["你用 task_note 记下的（照原文）："] + [f"- {n}" for n in notes]
+    lines += _note_lines(notes, walls)
     if plan:
         lines += ["当时最新的计划：", plan]
     if steps or early:
