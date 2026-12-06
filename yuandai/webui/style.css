@@ -2583,6 +2583,22 @@ body.mode-her .to-latest-wrap { display: none; }
 .bd-doing-n { font-variant-numeric: tabular-nums; color: var(--accent); }
 .bd-doing-now { margin-top: 4px; }
 .bd-tick { font-variant-numeric: tabular-nums; }
+.bd-feed { margin-top: 8px; max-height: 260px; overflow-y: auto; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.6;
+  background: color-mix(in srgb, var(--bg, #000) 35%, transparent); white-space: pre-wrap; word-break: break-word; overscroll-behavior: contain; }
+.fd-blk { padding: 4px 0; border-bottom: 1px dashed color-mix(in srgb, var(--ink) 10%, transparent); }
+.fd-blk:last-child { border-bottom: 0; }
+.fd-blk:not(.cur) { opacity: .62; }
+.fd-h { font-weight: 600; }
+.fd-h .hint { font-weight: 400; }
+.fd-ask { color: var(--muted); }
+.fd-read { color: var(--accent); font-variant-numeric: tabular-nums; }
+.fd-think { color: var(--muted); font-style: italic; }
+.fd-out { color: var(--ink); }
+.fd-stat { font-variant-numeric: tabular-nums; }
+.fd-err { color: var(--danger, #e66); }
+.fd-log { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); white-space: pre; overflow-x: auto; }
+.fd-caret { display: inline-block; width: 6px; height: 1em; vertical-align: -2px; margin-left: 1px; background: var(--accent); animation: fd-blink 1s steps(1) infinite; }
+@keyframes fd-blink { 50% { opacity: 0; } }
 .bd-doing-bar { height: 4px; border-radius: 2px; margin-top: 6px; background: color-mix(in srgb, var(--ink) 8%, transparent); overflow: hidden; }
 .bd-doing-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
 .bd-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; animation: bd-pulse 1.4s ease-in-out infinite; }

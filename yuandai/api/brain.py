@@ -25,6 +25,11 @@ def build(st) -> APIRouter:
         return {"status": b.status, "status_text": STATUS_TEXT.get(b.status, b.status), "model": b.short_label() if b.model else "", "local": b.model.get("name") or "",
                 **b.machine(fresh=True)}
 
+    @router.get("/api/brain/live")
+    def brain_live():
+        """本地模型页“她正在做”一秒问一次（12-07 他要看模型的思考和输出滚动）：在做哪件事、这一问一答、前面几段、开引擎时的运行记录。"""
+        return st.brain.live_info() if st.brain is not None else {}
+
     @router.get("/api/brain/now")
     def brain_now():
         """顶栏模型按钮每半分钟问一次：本地模型现在实际开着哪个（她会自己换：试速度、显存不够、换更好的）。"""

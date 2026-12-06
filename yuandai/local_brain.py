@@ -1588,6 +1588,10 @@ class LocalBrain:
         # 这一步在干嘛（开引擎 / 读资料 / 考第几题）、各用了多久、估计还要多久。页面“她正在做”一栏两秒刷新一次
         self.doing: dict | None = None
         self.done_last: dict | None = None
+        # 她和模型的这一问一答（12-07 他：“是把模型的思考和输出的内容显示出来滚动，进度条还是看不见具体的进度”）：
+        # 问了什么、读到第几个词、想的、写的，一个字一个字进来；做完的留几段，页面里接着往下滚
+        self.feed: dict | None = None
+        self.feeds: list[dict] = []
         self.found: list[dict] = []
         self._restarts: list[float] = []
         self._lock = threading.RLock()
@@ -2673,9 +2677,8 @@ class LocalBrain:
                         "chat_template_kwargs": {"enable_thinking": think}}
                 if think:
                     body["thinking_budget_tokens"] = 48
-                r = http.post(self.url + "/chat/completions", json=body)
-                r.raise_for_status()
-                msg = ((r.json().get("choices") or [{}])[0].get("message") or {})
+                data = self._ask_live(http, body, f"开起来自检：第 {len(answers) + 1}/{len(QUIZ)} 题" + ("（先想一下）" if think else ""), q)
+                msg = ((data.get("choices") or [{}])[0].get("message") or {})
                 a = str(msg.get("content") or "").strip()
                 ok = quiz_ok(a, expect, prev)
                 answers.append(a[:60])
@@ -3007,9 +3010,9 @@ class LocalBrain:
         self._phase(f"读 {depth // 1000} 千 token 的资料（和你们聊天一样长），再写 {write} token——一次要几分钟")
         t0 = time.time()
         with self._http(1800) as http:
-            r = http.post(self.url + "/chat/completions", json=body)
-        r.raise_for_status()
-        data = r.json()
+            data = self._ask_live(http, body, f"按聊天的长度实测：先读约 {depth // 1000} 千 token 的资料，再写 {write} token",
+                                  f"（前面是约 {depth // 1000} 千 token 的资料：她自己的程序和说明）\n上面是一些资料。请用中文写一段读后总结："
+                                  "它们大概在做什么，哪些地方值得注意，有什么可以改进的。")
         t = data.get("timings") or self._engine_timings()
         n_out = (data.get("usage") or {}).get("completion_tokens") or write
         n_in = int(t.get("prompt_n") or (data.get("usage") or {}).get("prompt_tokens") or 0)
@@ -3075,9 +3078,8 @@ class LocalBrain:
                 break                           # 他回来了：测一次就够，别跟他抢显卡
             t0 = time.time()
             with self._http(600) as http:
-                r = http.post(self.url + "/chat/completions", json=body)
-            r.raise_for_status()
-            data = r.json()
+                data = self._ask_live(http, body, f"快测{'（第二次，取快的）' if i else ''}：读约 1500 字、接着写 128 个 token",
+                                      "照这个口吻接着写一段。（前面约 1500 字的示例文字）")
             t = data.get("timings") or {}
             n_out = (data.get("usage") or {}).get("completion_tokens") or 128
             pp = float(t.get("prompt_per_second") or 0) or 1500 / max(time.time() - t0, 0.1)
@@ -3136,6 +3138,102 @@ class LocalBrain:
                 seen.add(p)
                 uniq.append(p)
         return uniq
+
+    # ---------- 她和模型的一问一答，边出边给页面看 ----------
+    def _ask_live(self, http: httpx.Client, body: dict, title: str, show: str = "") -> dict:
+        """发给引擎，回答一个字一个字收（stream），收的同时记进 self.feed（页面“她正在做”下面滚动）。
+        返回和不流式时一样的样子（choices[0].message、usage、timings）。Strata 照旧不流式（它流式时不一定带 timings）。"""
+        feed = {"title": title, "ask": show[-400:], "read": 0, "read_total": 0, "think": "", "out": "",
+                "n_out": 0, "at": time.time(), "first_at": 0.0, "done": False, "error": ""}
+        self.feed = feed
+        url = self.url + "/chat/completions"
+        try:
+            if isinstance(self.proc, strata.StrataProc):
+                r = http.post(url, json=body)
+                r.raise_for_status()
+                data = r.json()
+            else:
+                data = self._stream(http, url, {**body, "stream": True, "return_progress": True,
+                                                "stream_options": {"include_usage": True}}, feed)
+            msg = ((data.get("choices") or [{}])[0].get("message") or {})
+            if not feed["out"] and not feed["think"]:
+                feed["think"], feed["out"] = str(msg.get("reasoning_content") or ""), str(msg.get("content") or "")
+            t = data.get("timings") or {}
+            feed.update(n_out=int((data.get("usage") or {}).get("completion_tokens") or feed["n_out"] or 0),
+                        read_total=int(t.get("prompt_n") or (data.get("usage") or {}).get("prompt_tokens") or feed["read_total"] or 0),
+                        read_tps=float(t.get("prompt_per_second") or 0), write_tps=float(t.get("predicted_per_second") or 0))
+            feed["read"] = feed["read_total"]
+            return data
+        except Exception as e:  # noqa: BLE001
+            feed["error"] = str(e)[:160]
+            raise
+        finally:
+            feed["done"], feed["end"] = True, time.time()
+            self.feeds = (self.feeds + [feed])[-6:]
+
+    @staticmethod
+    def _stream(http: httpx.Client, url: str, body: dict, feed: dict) -> dict:
+        """收 llama-server 的流式回答（OpenAI 的 SSE）：读提示时有 prompt_progress（读到第几个词），写的时候一段段 delta。
+        引擎不流式（老版本 / 测试里的假引擎）就按整段的回答读。"""
+        content, reasoning, last, usage = [], [], {}, {}
+        with http.stream("POST", url, json=body) as r:
+            r.raise_for_status()
+            if "event-stream" not in r.headers.get("content-type", ""):
+                r.read()
+                return r.json()
+            for line in r.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                raw = line[5:].strip()
+                if raw == "[DONE]":
+                    break
+                try:
+                    ch = json.loads(raw)
+                except ValueError:
+                    continue
+                pg = ch.get("prompt_progress")
+                if isinstance(pg, dict) and pg.get("total"):
+                    feed["read_total"], feed["read"] = int(pg["total"]), int(pg.get("processed") or 0)
+                d = ((ch.get("choices") or [{}])[0] or {}).get("delta") or {}
+                piece_r, piece_c = d.get("reasoning_content") or "", d.get("content") or ""
+                if piece_r or piece_c:
+                    if not feed["first_at"]:
+                        feed["first_at"] = time.time()
+                        feed["read"] = feed["read_total"] or feed["read"]
+                    reasoning.append(piece_r)
+                    content.append(piece_c)
+                    feed["n_out"] += 1
+                    if piece_r:
+                        feed["think"] = (feed["think"] + piece_r)[-4000:]
+                    if piece_c:
+                        feed["out"] = (feed["out"] + piece_c)[-6000:]
+                if ch.get("timings"):
+                    last = ch["timings"]
+                if ch.get("usage"):
+                    usage = ch["usage"]
+        return {"choices": [{"message": {"role": "assistant", "content": "".join(content),
+                                         "reasoning_content": "".join(reasoning)}}],
+                "usage": usage, "timings": last}
+
+    def live_info(self) -> dict:
+        """页面“她正在做”一秒问一次：在做哪件事、这一问一答（问的、读到哪、想的、写的）、前面几段做完的；开引擎时是运行记录。"""
+        now = time.time()
+
+        def one(f: dict) -> dict:
+            out = {k: f.get(k) for k in ("title", "ask", "read", "read_total", "think", "out", "n_out", "done", "error")}
+            if f.get("first_at") and f.get("n_out"):
+                span = (f.get("end") or now) - f["first_at"]
+                out["write_tps"] = round(f.get("write_tps") or (f["n_out"] / span if span > 0.5 else 0), 1)
+            out["read_tps"] = round(f.get("read_tps") or 0, 1)
+            out["secs"] = round((f.get("end") or now) - f["at"])
+            return out
+        cur = self.feed
+        recent = [one(f) for f in self.feeds[-5:] if (f is not cur or f.get("done")) and now - float(f.get("end") or 0) < 3600]
+        info = {"doing": self.doing_info(), "feed": one(cur) if cur and not cur.get("done") else None, "recent": recent}
+        if self.status == STARTING or (self.doing and not info["feed"] and self.proc is not None
+                                       and now - float(self.started_at or 0) < 300):
+            info["log"] = "\n".join(line[-200:] for line in self.log_tail(14).splitlines())
+        return info
 
     # ---------- 她正在做的（页面“她正在做”） ----------
     def _begin(self, what: str, n: int = 0, eta_s: float | None = None) -> bool:
@@ -4237,9 +4335,8 @@ class LocalBrain:
                                  {"role": "user", "content": q}],
                     "chat_template_kwargs": {"enable_thinking": False}}
             with self._http(300) as http:
-                r = http.post(self.url + "/chat/completions", json=body)
-            r.raise_for_status()
-            msg = ((r.json().get("choices") or [{}])[0].get("message") or {})
+                data = self._ask_live(http, body, f"考题 第 {asked[0]}/{total} 题", q)
+            msg = ((data.get("choices") or [{}])[0].get("message") or {})
             return str(msg.get("content") or "")
         res = None
         try:
