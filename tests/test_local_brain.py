@@ -2606,16 +2606,17 @@ def test_ability_first_goes_by_tok_s_not_by_seconds_per_turn(tmp_path):
     rows = lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE)
     assert next(r for r in rows if r["verdict"] == "best")["name"] == moe.name
     assert "每秒只写 6 tok，不到 10" in next(r for r in rows if r["name"] == strong.name)["why"]
-    # 都不到 10：能力够的里面挑最快的
+    # 都不到 10：挑最快的
     m[str(moe)] = {"write": 8.0, "read": 100.0, "turn": 60.0}
     best = next(r for r in lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE) if r["verdict"] == "best")
     assert best["name"] == moe.name and best["why"].startswith("哪个都写不到每秒 10 tok")
 
 
-def test_a_much_stronger_model_that_is_too_slow_does_not_make_every_usable_one_weak(tmp_path):
+def test_ability_is_the_models_own_and_never_judged_against_other_models_or_speed(tmp_path):
     """12-07 云端：Flash-Next（能力 70.6）实测每秒 4.5 tok、一句 15 分钟。“能力够”的线按电脑上最强的六成算 = 42，
     Qwen4 Q4_K_M（22.5，每秒 23）这些全成了“能力不够”，剩 Flash-Next 一个 → “哪个都写不到 10，它最快”。
-    能力优先比的是写得到每秒 10 tok 的里面最强的那个。"""
+    他：“能力强弱就是模型能力强弱，跟 token 速度有什么关系”——能力不拿别的模型比、不受速度影响；
+    挑的是写得到每秒 10 tok 的里面能力最强的。"""
     flash = sized(tmp_path / "Qwen3.8-Flash-Next-IQ3_S-00001-of-00002.gguf", 78.1, experts=512, name="Qwen3.8 Flash Next")
     q4 = sized(tmp_path / "Qwen4-35B-A3B-Abliterated-Q4_K_M.gguf", 33.6, experts=256, name="Qwen4 35B A3B")
     tiny = sized(tmp_path / "Qwen3-4B-Q4_K_M.gguf", 2.4, experts=0, name="Qwen3 4B")
@@ -2627,10 +2628,15 @@ def test_a_much_stronger_model_that_is_too_slow_does_not_make_every_usable_one_w
     assert rows[flash.name]["ability"] > rows[q4.name]["ability"] / lb.ENOUGH            # 真的强很多
     assert rows[q4.name]["verdict"] == "best" and rows[q4.name]["why"].startswith("能力优先：每秒能写 10 tok 以上")
     assert rows[flash.name]["verdict"] == "ok" and "每秒只写 4.5 tok，不到 10" in rows[flash.name]["why"]
-    assert rows[tiny.name]["verdict"] == "weak" and "写得够快的里面最强的" in rows[tiny.name]["why"]
+    assert rows[tiny.name]["verdict"] == "weak" and rows[tiny.name]["why"].startswith("能力太弱")   # 小模型：看它本身
+    abilities = {n: r["ability"] for n, r in rows.items()}
     m[str(flash)] = {"write": 18.0, "read": 300.0, "turn": 80.0}                        # Strata 让它够快了：用它
     rows = {r["name"]: r for r in lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE)}
-    assert rows[flash.name]["verdict"] == "best" and rows[q4.name]["verdict"] == "weak"
+    assert rows[flash.name]["verdict"] == "best"
+    assert rows[q4.name]["verdict"] == "ok" and "能力" in rows[q4.name]["why"]           # 只是比它弱，不是“能力不够”
+    assert {n: r["ability"] for n, r in rows.items()} == abilities                       # 速度变了，能力一点没变
+    for r in rows.values():
+        assert "能力不够" not in r["why"]
 
 
 def test_the_same_model_picks_the_less_squeezed_quant_when_both_are_fast_enough(tmp_path):
