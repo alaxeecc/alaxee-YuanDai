@@ -42,9 +42,10 @@ from . import net as netmod
 
 PORT = 8091
 ALIAS = "yuandai-brain"
-PICK_V = 5                 # 挑模型的规则版本：规则改了，以前挑的重新挑一次（#67 先看能力再看速度；#68 参数量从张量数出来；
+PICK_V = 6                 # 挑模型的规则版本：规则改了，以前挑的重新挑一次（#67 先看能力再看速度；#68 参数量从张量数出来；
                            # #83 不再因为“快”换成弱得多的模型——11/29 她把 27B 换成了 4B；
-                           # 12-06 能力优先改按 tok/s：每秒写 USABLE 以上算能用，不再按“一句 150 秒”）
+                           # 12-06 能力优先改按 tok/s：每秒写 USABLE 以上算能用，不再按“一句 150 秒”；
+                           # 12-06 够快的里面按能力挑不再分档，同一个模型挑量化压得少的）
 RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15"
 HF_HOSTS = ("https://huggingface.co", "https://hf-mirror.com")   # 第二个是国内镜像
 MS_HOST = "https://modelscope.cn"      # 魔搭社区：unsloth 的模型在这里有一模一样的副本，国内最快
@@ -369,6 +370,18 @@ def short_model_name(name: str) -> str:
     return (m.group(1) if m else stem)[:40]
 
 
+_QUANT_NAME = re.compile(r"(?<![A-Za-z0-9])(I?Q\d(?:_[A-Z0-9]+)*|MXFP4(?:_MOE)?|BF16|F16|F32)(?![A-Za-z0-9])", re.I)
+
+
+def quant_label(name: str, gguf_quant: str = "") -> str:
+    """量化版本的名字，按他认得的写（文件名里的 IQ3_S、Q4_K_M）；文件名里没有才用文件里占参数最多的那种（Q4_K）。
+    12-06 他：模型页上看不到用的是哪个量化；以前写的是文件里占得最多的类型，IQ3_S 的文件显示成“Q4_0”。"""
+    stem = re.sub(r"\.gguf$", "", str(name or ""), flags=re.I)
+    stem = re.sub(r"-\d{5}-of-\d{5}$", "", stem)
+    found = _QUANT_NAME.findall(stem)
+    return (found[-1].upper() if found else str(gguf_quant or ""))[:16]
+
+
 def split_parts(path: Path) -> list[Path]:
     m = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", path.name, re.I)
     if not m:
@@ -573,6 +586,22 @@ def _size_b(text: str) -> tuple[float, float]:
     return total, active
 
 
+# 每个参数几位 → 比完整模型留下多少能力（中间按直线连起来）。公开的量化对比（和完整模型的 KL 散度、首选词一致率）里
+# Q8 和完整的几乎分不出，Q5 / Q4 差一点，3 位明显，2 位很多
+_KEEP = ((2.0, 0.65), (2.5, 0.78), (3.2, 0.87), (3.8, 0.93), (4.5, 0.96), (5.0, 0.975), (6.0, 0.99), (8.0, 1.0))
+
+
+def quant_keep(bpw: float) -> float:
+    if not bpw or bpw >= _KEEP[-1][0]:
+        return 1.0
+    if bpw <= _KEEP[0][0]:
+        return _KEEP[0][1]
+    for (b0, k0), (b1, k1) in zip(_KEEP, _KEEP[1:]):
+        if bpw <= b1:
+            return k0 + (k1 - k0) * (bpw - b0) / (b1 - b0)
+    return 1.0
+
+
 def assess(f: dict, hw: dict) -> dict:
     """一个模型的能力和速度（大概）：
     total / active：参数量（B）；ability：折合稠密模型的能力（MoE 激活少，打个折；量化太狠也打折）；
@@ -610,11 +639,9 @@ def assess(f: dict, hw: dict) -> dict:
         elif not active or active > total:
             active = total * min(1.0, (used or 8) / experts) + total * 0.05   # 按用几个专家估（加上共享层）
     ability = total if active >= total else total * 0.6 + active * 0.4
-    # 量化越狠，比完整模型损失越多（Q8 几乎不损失，Q4 少一点，Q3 / Q2 明显）
-    for lim, k in ((6.0, 1.0), (4.5, 0.97), (3.8, 0.93), (3.2, 0.87), (2.5, 0.78), (0.0, 0.65)):
-        if not bpw or bpw >= lim:
-            ability *= k if bpw else 1.0
-            break
+    # 量化越狠，比完整模型损失越多（Q8 几乎不损失，Q4 少一点，Q3 / Q2 明显）。
+    # 按位数连续算（12-06 他：同一个模型 Q4_K_M 和 IQ3_S 她说“能力差不多”就挑了快的；以前分几档，两个落在同一档）
+    ability *= quant_keep(bpw)
     not_chat = ""
     if info.get("arch") in NOT_CHAT_ARCHS or re.search(r"embed|rerank|bge-|e5-|gte-", low):
         not_chat = "是向量 / 排序模型，不能对话"
@@ -867,6 +894,13 @@ def est_turn(write: float, read: float | None = None, work: tuple | None = None)
     return round(rn / r + wn / w, 1)
 
 
+def same_model(a: dict, b: dict) -> bool:
+    """两个文件是不是同一个模型的不同量化（参数量一样）。"""
+    ta, tb = float(a.get("total") or 0), float(b.get("total") or 0)
+    aa, ab = float(a.get("active") or ta), float(b.get("active") or tb)
+    return bool(ta and tb and abs(ta - tb) <= max(ta, tb) * 0.02 and abs(aa - ab) <= max(aa, ab, 0.1) * 0.05)
+
+
 def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], str] | None = None,
                 measured: Callable[[str], dict | None] | None = None, wait: float | None = None,
                 work: tuple | None = None, usable: float | None = None) -> list[dict]:
@@ -923,8 +957,10 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
         def key(r):
             ab = round(r["ability"] / max(strongest * 0.08, 0.5))
             if usable:
+                # 能力优先：够快（每秒 usable tok 以上）的里面按能力挑，不再分档——分档时同一个模型的 Q4_K_M 和 IQ3_S
+                # 落在一档，就比谁快，挑了压得更狠的那个（12-06 他）。能力一样才看 MTP、速度
                 fast = r["speed"] >= usable
-                return (r["verdict"] == "ok", fast, ab if fast else 0, 0 if fast else r["speed"],
+                return (r["verdict"] == "ok", fast, round(r["ability"], 1) if fast else 0, 0 if fast else r["speed"],
                         bool(r.get("mtp")), r["speed"], r.get("mtime", 0))
             if wait:
                 fast = r["turn_est"] <= wait
@@ -955,9 +991,10 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             for r in good[1:]:
                 if usable and r["speed"] < usable:
                     slow_why = f"备选：每秒只写 {r['speed']:.0f} tok，不到 {usable:.0f}"
+                elif usable and same_model(r, good[0]) and float(r.get("bpw") or 0) < float(good[0].get("bpw") or 0):
+                    slow_why = "备选：同一个模型压得更狠，能力弱一点"     # 哪个量化那一行已经写着，这里不重复
                 elif usable and key(r)[2] == key(good[0])[2] and r["speed"] < good[0]["speed"]:
-                    # 同一个模型换个量化这种：能力差不多（同一档），比的是快慢（他 12-06 截图里 Q4_K_M 被写成“能力弱一点”）
-                    slow_why = "备选：能力差不多，写得比她用的那个慢一点"
+                    slow_why = "备选：能力一样，写得比她用的那个慢一点"
                 elif usable:
                     slow_why = ""
                 elif wait and r["turn_est"] > wait:
@@ -1793,7 +1830,8 @@ class LocalBrain:
             out.append({"path": r["path"], "name": r.get("name") or Path(r["path"]).name, "gb": r.get("gb"),
                     "measured": bool(r.get("measured")), "turn": r.get("turn"),
                         "total": r.get("total"), "active": r.get("active"), "mtp": bool(r.get("mtp")),
-                        "quant": r.get("quant", ""), "bpw": r.get("bpw"), "counted": bool(r.get("counted")),
+                        "quant": quant_label(r.get("name") or Path(r["path"]).name, r.get("quant", "")),
+                        "bpw": r.get("bpw"), "counted": bool(r.get("counted")),
                         "speed": r.get("speed"), "verdict": r["verdict"], "why": r.get("why", ""),
                         "ability": r.get("ability"),
                         "using": bool(using) and str(Path(r["path"])).lower() == str(Path(using)).lower()})
@@ -2849,6 +2887,20 @@ class LocalBrain:
         """他发了一句：从这里开始记模型这一句新读了多少、写了多少（note_timings 一次次加上）。"""
         self._acc = {"read_n": 0, "read_ms": 0.0, "write_n": 0, "write_ms": 0.0, "cache_n": 0, "calls": 0, "big": None}
 
+    def quant_info(self) -> dict:
+        """现在用的模型是哪个量化、每个参数约几位（本地模型页顶上那一行；12-06 他：看不到用的是哪个量化）。"""
+        m = self.model or {}
+        if not m.get("name"):
+            return {}
+        out = {"quant": quant_label(m["name"], m.get("quant", ""))}
+        try:
+            params, size = float(m.get("params") or 0), float(m.get("size") or 0)
+            if params > 1e8 and size:
+                out["bpw"] = round(size * 8 / params, 1)
+        except (TypeError, ValueError):
+            pass
+        return {k: v for k, v in out.items() if v}
+
     def short_label(self) -> str:
         """现在用的模型的短名（回答下面那行、顶栏模型按钮）。"""
         return short_model_name((self.model or {}).get("name", ""))
@@ -3036,6 +3088,9 @@ class LocalBrain:
         tried = (self._state.get("tried") or {}).get(top["path"]) or {}
         if time.time() - float(tried.get("at", 0)) < 3600:
             return False
+        if self.ability_first() and not self.slow(best) and self.model.get("path") \
+                and self.ability_of(top["path"]) > self.ability_of(self.model["path"]):
+            return True                         # 能力优先：它实测够快、又比现在这个强（比如同一个模型压得少的量化）
         theirs, mine = float(best["turn"]), float(now["turn"])
         return theirs < mine * 0.8 or (self.slow(now) and not self.slow(best))
 
@@ -3802,8 +3857,8 @@ class LocalBrain:
         return {"conf": c.dump(), "status": self.status, "status_text": STATUS_TEXT.get(self.status, self.status),
                 "error": self.error, "note": self.note, "url": self.url, "alias": ALIAS,
                 "engine": str(engine) if engine else "", "engine_build": _build_no(engine) if engine else 0,
-                "model": {k: self.model.get(k) for k in ("path", "name", "gb", "mtp", "experts", "source")
-                          if self.model.get(k) is not None},
+                "model": {**{k: self.model.get(k) for k in ("path", "name", "gb", "mtp", "experts", "source")
+                             if self.model.get(k) is not None}, **self.quant_info()},
                 "vision": bool(self.profile and self.profile.vision and self.extras.get("mmproj")),
                 "mmproj": self.extras.get("mmproj", ""),
                 "can_mtp": self.can_mtp() if self.model else False,

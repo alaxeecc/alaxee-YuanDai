@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #315 | ARENA | 他 12-06：Q4_K_M 和 IQ3_S 她说“能力差不多”挑了快的；量化在模型页看不到。`yuandai/local_brain.py` 量化按位数连续打折（`quant_keep`），能力优先时够快的里面不分档直接比能力，`worth_going_back` 能力优先时换回更强的，`PICK_V`=6；`quant_label` 按文件名写量化；`yuandai/webui/app.js` 模型页顶上加量化胶囊 | 他电脑上重挑后是不是 Qwen4-35B Abliterated Q4_K_M（15 tok/s）；别的电脑上会不会为了能力高一点点换到明显慢但仍 ≥10 tok/s 的模型（按他的规则这是对的，留意他的反馈） |
 | #314 | ARENA | 他 12-06：每句第一次都从头读、慢。查到几乎都是引擎刚重开后的第一句（`start`）。`yuandai/brain_slot.py` 关引擎前先存聊天那段（`before_stop`），存档按模型 + 缓存设置分开、最多留 2 份；`yuandai/local_brain.py` `stop` 里调用 | 他电脑上远黛更新 / 试设置后第一句是不是几秒读回（设置页 `slot.restores` 涨）；存档在 `data/brain/slots/` 最多两份、占多大 |
 | #313 | ARENA | 他 12-06：“我没要求过一句 150s，不都是看 tok/s 吗”。去掉 `ABILITY_WAIT`，能力优先按 `USABLE`=10 tok/s 挑模型、判断太慢（`yuandai/local_brain.py` `rule` / `slow`），试新模型不再因为快 20% 换成弱的；`PICK_V`=5 重挑一次；理由文字不再出现“比你能等的久” | 他电脑上重挑后还是不是 Qwen4-35B（16 tok/s）；没实测的估计速度偏高时会不会先挑一个其实不到 10 的强模型（测完会按实测换） |
 | #312 | ARENA | 本地模型页第 3 批：每句聊天记进当天的账（`yuandai/local_brain.py` `_note_day` / `speed_days`，只留 7 天），页面画最近 7 天写 tok/s 曲线（10 tok/s 虚线、换模型那天竖线）；换了模型答的那句回答下面写明原因（`yuandai/agent.py` `_swap` → `stats.swap`） | 本机日期跨天时是否记对；`switched` 判断（一天用了两个模型也算）是否合理；swap 只取答话那一步的换模型、不含检查那一步 |

@@ -2222,6 +2222,23 @@ def test_she_goes_back_to_a_measured_faster_model(env):
     assert b.try_model(target) is True and b.model["path"] == str(moe)
 
 
+def test_ability_first_goes_back_to_a_stronger_quant_that_was_already_measured(env, monkeypatch):
+    """12-06：Q4_K_M 早就试过（7 天内不再“试”），以前只有比现在快得多才回去——能力优先时它够快又更强，就回去。"""
+    b, h, popen = make(env, prefer="ability")
+    b.tick()
+    here, top = b.model["path"], "/m/Qwen4-35B-A3B-Q4_K_M.gguf"
+    speeds = {top: {"write": 15.4, "turn": 190.0}, here: {"write": 20.7, "turn": 100.0}}
+    monkeypatch.setattr(b, "measured", lambda p: speeds.get(p))
+    monkeypatch.setattr(b, "speed_now", lambda: speeds[here])
+    monkeypatch.setattr(b, "ability_of", lambda p: 42.3 if p == top else 40.5)
+    assert b.worth_going_back({"path": top}) is True
+    speeds[top] = {"write": 8.0, "turn": 300.0}                           # 不到 10 tok/s：不回去
+    assert b.worth_going_back({"path": top}) is False
+    speeds[top] = {"write": 15.4, "turn": 190.0}
+    b._state["tried"] = {top: {"at": time.time() - 600}}                  # 一小时内回去过：先不来回换
+    assert b.worth_going_back({"path": top}) is False
+
+
 def test_the_first_sentence_after_the_model_starts_is_not_learned(env):
     """刚开模型后的第一句要把整段读一遍（他那里 213 秒、新读 1.9 万个词）：只此一次，不算进平均、不拿来学一句的量。"""
     b, h, popen = make(env)
@@ -2463,15 +2480,39 @@ def test_ability_first_goes_by_tok_s_not_by_seconds_per_turn(tmp_path):
     assert best["name"] == moe.name and best["why"].startswith("哪个都写不到每秒 10 tok")
 
 
-def test_a_backup_with_about_the_same_ability_is_called_slower_not_weaker(tmp_path):
-    """他截图：同一个模型的 Q4_K_M（每秒 15）排在 IQ3_S（每秒 16）后面，理由写成别的；能力同一档时说清楚是慢一点。"""
-    a = sized(tmp_path / "Qwen3.8-27B-IQ4_XS.gguf", 14.5, experts=0, name="Qwen3.8 27B")
+def test_the_same_model_picks_the_less_squeezed_quant_when_both_are_fast_enough(tmp_path):
+    """12-06 他：Q4_K_M 和 IQ3_S 她分不出，说“能力差不多”挑了快的 IQ3_S。能力优先：都到 10 tok/s 就挑压得少的。"""
+    a = sized(tmp_path / "Qwen3.8-27B-IQ3_S.gguf", 13.0, experts=0, name="Qwen3.8 27B")
     b = sized(tmp_path / "Qwen3.8-27B-Q4_K_M.gguf", 16.5, experts=0, name="Qwen3.8 27B")
     found = [{"path": str(a), "name": a.name}, {"path": str(b), "name": b.name}]
     hw = {"vram_gb": 15.9, "ram_gb": 31.9, "vram_free_gb": 13.0, "ram_free_gb": 12.0}
-    m = {str(a): {"write": 16.0, "read": 200.0, "turn": 100.0}, str(b): {"write": 15.0, "read": 190.0, "turn": 190.0}}
+    m = {str(a): {"write": 20.7, "read": 200.0, "turn": 100.0}, str(b): {"write": 15.4, "read": 190.0, "turn": 190.0}}
     rows = lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE)
     best = next(r for r in rows if r["verdict"] == "best")
     other = next(r for r in rows if r is not best)
-    assert best["name"] == a.name and other["why"] == "备选：能力差不多，写得比她用的那个慢一点"
-    assert "能等" not in other["why"] and "秒" not in other["why"]
+    assert best["name"] == b.name and best["ability"] > other["ability"]
+    assert other["why"] == "备选：同一个模型压得更狠，能力弱一点"
+    assert "差不多" not in other["why"] and "秒" not in other["why"]
+    m[str(b)] = {"write": 8.0, "read": 150.0, "turn": 250.0}            # 压得少的写不到 10：不能用，挑够快的
+    best = next(r for r in lb.rank_models(found, hw, measured=lambda p: m.get(p), usable=lb.USABLE) if r["verdict"] == "best")
+    assert best["name"] == a.name
+
+
+def test_quant_keeps_more_ability_the_more_bits_it_has():
+    keep = [lb.quant_keep(b) for b in (2.0, 3.0, 3.5, 4.4, 5.1, 6.6, 8.5, 16.0)]
+    assert keep == sorted(keep) and len(set(keep[:6])) == 6           # 位数多一点能力就高一点，不再分档
+    assert lb.quant_keep(0) == 1.0 and lb.quant_keep(16) == 1.0 and abs(lb.quant_keep(4.5) - 0.96) < 1e-9
+
+
+@pytest.mark.parametrize("name,gguf,label", [
+    ("Qwen4-35B-A3B-Uncensored-AD-IQ3_S.gguf", "Q4_0", "IQ3_S"),       # 文件里占得最多的是 Q4_0，他认的是 IQ3_S
+    ("Qwen4-35B-A3B-Abliterated-Q4_K_M.gguf", "Q4_K", "Q4_K_M"),
+    ("Qwen3-14B-Uncensored.Q4_K_S.gguf", "Q4_K", "Q4_K_S"),
+    ("Qwen3.8-27B-IQ3_S-3.23bpw.gguf", "IQ3_XXS", "IQ3_S"),
+    ("Qwen3.8-Flash-Next-IQ3_S-00001-of-00002.gguf", "IQ4_NL", "IQ3_S"),
+    ("qwen3-4b-heretic-f16.gguf", "F16", "F16"),
+    ("gpt-oss-20b-mxfp4.gguf", "MXFP4", "MXFP4"),
+    ("my-model.gguf", "Q5_K", "Q5_K"),                                   # 文件名里没有：用文件里的
+])
+def test_quant_label_uses_the_name_he_knows(name, gguf, label):
+    assert lb.quant_label(name, gguf) == label
