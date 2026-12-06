@@ -565,3 +565,19 @@ select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->>'eng
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 10;
+
+-- 33. 慢得没法用的强模型不再把别的都压成“能力不够”（12-07，local_brain.rank_models / strata_trial_target(stronger=True)）。
+--     基线 12-07 22:31：Flash-Next IQ3_S（能力 70.6）实测写 4.5、一句 902.7 秒，标 best“哪个都写不到每秒 10 tok：能力够的里面它最快”；
+--     Qwen4-35B-A3B-Abliterated-Q4_K_M（22.5，写 23.4）、Qwen3.8-27B-IQ3_S（23.9，实测 11.9）等全是 weak。成功标准（先写好）：
+--     ① 更新后 models[] 里 best 是写得到 10 的里面能力最强的那个（预计 Qwen3.8-27B-IQ3_S 或 Qwen4 Q4_K_M），why 以“能力优先”开头；
+--        Flash-Next 是 ok，why 里有“不到 10”；model 换成 best，speed.turn 回到一两分钟；
+--     ② 他第一次离开：engines.trials 里出现 Flash-Next @ Strata（不排在新模型的 llama.cpp 版本后面）；
+--     ③ Strata 上 Flash-Next 写 ≥ 10 → 它重新变 best 并被换上；不到 → 留在 ok，不再被硬用。
+select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->'speed' speed,
+       (select jsonb_agg(jsonb_build_object('n', m->>'name', 'v', m->>'verdict', 'a', m->'ability', 's', m->'speed', 'why', m->>'why'))
+        from jsonb_array_elements(e.data->'models') m where m->>'verdict' in ('best', 'ok', 'weak')) ranked,
+       (select jsonb_object_agg(k, val) from jsonb_each(e.data->'engines'->'trials') x(k, val) where k ilike '%flash-next%') flash_trials,
+       e.data->'plan' plan
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 10;
