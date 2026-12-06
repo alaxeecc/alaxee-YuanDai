@@ -796,6 +796,13 @@ def explain_error(text: str) -> str:
                 "要等更久可以把 config.yaml 里 model 下的 timeout 调大（秒）。原始信息：" + raw)
     if "Timeout" in t:
         return "连接模型服务超时，请检查网络或稍后再试。原始信息：" + raw
+    over = _OVERFLOW[0].search(t)
+    if over:
+        # llama.cpp 的引擎（多半是远黛自己开的本机大脑）：是开的时候上下文开短了，不是模型不行，也不是他的问题
+        return (f"这次要带的内容（人设、记忆、工具说明、最近的对话）有 {int(over.group(1)):,} 个词，"
+                f"本机模型这次只开了 {int(over.group(2)):,} 个词的上下文，装不下。"
+                "是开模型时上下文开短了，不是模型不行。她记下了这次要带多少，会按这个量开上下文，点“继续”接着做。"
+                "原始信息：" + raw)
     kind = api_health.classify(t) if "返回 " in t else ""
     if kind in ("region", "balance", "daily", "too_big", "filter"):
         _, why, fix = api_health.KINDS[kind]

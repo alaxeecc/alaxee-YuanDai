@@ -523,3 +523,13 @@ def test_old_leaked_markup_in_history_is_not_sent_back_to_the_model():
     c.chat([{"role": "user", "content": "到点了吗"}, {"role": "assistant", "content": "到点啦\n" + DSML},
             {"role": "user", "content": "嗯"}], None)
     assert [m["content"] for m in sent[0]["messages"]] == ["到点了吗", "到点啦", "嗯"]
+
+
+def test_local_context_overflow_is_explained_as_too_short_a_context_not_a_weak_model():
+    # 12-06 他看到的：“…超过了这个模型一次（或每分钟）能收的量。这个只适合小事…陪你聊天用不了”——那是给免费云端接口的话
+    from yuandai.models import explain_error
+    text = ('RuntimeError: 模型接口返回 400: {"error":{"code":400,"message":"request (31686 tokens) exceeds the available '
+            'context size (16384 tokens), try increasing it","type":"exceed_context_size_error"}}')
+    out = explain_error(text)
+    assert "31,686" in out and "16,384" in out and "上下文" in out
+    assert "只适合小事" not in out and "每分钟" not in out and "关掉" not in out

@@ -273,3 +273,15 @@ def test_a_big_reread_with_an_unchanged_prompt_is_reported_as_evicted(env):  # n
 @pytest.mark.parametrize("a,b,n", [(["ab", "cd"], ["ab", "cx"], 3), (None, ["x"], 0), (["ab"], ["ab", "c"], 2)])
 def test_common_counts_shared_leading_chars(a, b, n):
     assert bs.common(a, b) == n
+
+
+def test_the_slot_folder_exists_before_the_engine_is_told_about_it(env, monkeypatch):  # noqa: F811
+    # 12-06：引擎要求 --slot-save-path 是已有的文件夹，没建就直接退出；一路的设置全起不来，退到“基本参数”只开 16K，
+    # 她一次 3 万多个词的事全被拒
+    write_gguf(env["model"], mtp=False)
+    b, _, _ = make(env)
+    monkeypatch.setattr(b, "caps", lambda: lb.parse_caps("--fit-ctx N --cache-reuse N --slot-save-path PATH"))
+    monkeypatch.setattr(b, "too_slow", lambda: True)
+    assert not b.slot_dir().exists()
+    cmd = b.command(lb.Profile(parallel=1))
+    assert "--slot-save-path" in cmd and b.slot_dir().is_dir()

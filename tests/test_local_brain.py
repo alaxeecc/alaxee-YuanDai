@@ -2516,3 +2516,33 @@ def test_quant_keeps_more_ability_the_more_bits_it_has():
 ])
 def test_quant_label_uses_the_name_he_knows(name, gguf, label):
     assert lb.quant_label(name, gguf) == label
+
+
+def test_basic_launch_still_opens_enough_context_for_what_she_sends(env):
+    # 12-06：完整的设置起不来退到“基本参数”时上下文写死 16384，她一次要带 3.2 万个词，件件失败；开长重开也还是 16384
+    b, h, popen = make(env)
+    b.tick()
+    b.note_timings({"prompt_n": 31000, "cache_n": 0})
+    basic = b.command(lb.Profile(minimal=True))
+    ctx = int(basic[basic.index("-c") + 1])
+    assert ctx >= b.ctx_floor() > 31000 and ctx >= lb.FIT_CTX
+    b.conf = lambda: lb.BrainConf(enabled=True, ctx=20480)                # 他自己指定的照用
+    basic = b.command(lb.Profile(minimal=True))
+    assert basic[basic.index("-c") + 1] == "20480"
+
+
+def test_a_remembered_basic_launch_from_the_old_bug_gets_one_more_full_try(env):
+    b, h, popen = make(env)
+    b.tick()
+    rec = b._rec()
+    rec["works"] = asdict(lb.Profile(parallel=1, minimal=True))           # 旧版本记下的：文件夹没建逼出来的“基本参数”
+    rec["best"] = asdict(lb.Profile(parallel=1, minimal=True))
+    rec.pop("launch_v", None)
+    assert b.initial_profile().minimal is False                          # 再试一次完整的
+    b.stop()
+    b.start()
+    assert "--fit-ctx" in popen.calls[-1] and b._rec()["launch_v"] == lb.LAUNCH_V
+    assert b._rec()["best"]["minimal"] is False and b.initial_profile().minimal is False
+    b._rec()["works"] = asdict(lb.Profile(parallel=1, minimal=True))      # 新版本试过还是只能开基本参数：就记着用
+    b._rec().pop("best")
+    assert b.initial_profile().minimal is True
