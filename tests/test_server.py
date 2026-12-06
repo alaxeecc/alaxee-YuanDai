@@ -550,7 +550,11 @@ def test_her_own_scorecard_and_cases(env):
     st.evolver.llm_getter = _case_writer(PEANUT)
     st.eval_llm_factory = lambda s: _Careful()
     _peanut_batch(st)
-    ev = c.get("/api/evals").json()["evolve"]
+    for _ in range(200):                     # 自动练一遍是在后台跑的：Windows 出包机器慢，等它跑完（12-06 v0.23.1 出包时没等到）
+        ev = c.get("/api/evals").json()["evolve"]
+        if ev["cases"] and ev["cases"][0].get("study") and not st.evolver.running:
+            break
+        time.sleep(0.05)
     assert ev["count"] == 1 and ev["cases"][0]["title"] == "推荐晚饭避开花生"
     assert ev["week"]["counts"]["corrected"] == 1 and ev["week"]["counts"]["ok"] == 1
     # 自动练了一遍：带着记忆她已经会了，不用学
