@@ -3035,3 +3035,54 @@ def test_a_big_moe_model_too_slow_on_llama_is_measured_on_strata(env):
     assert b.trial_target()["path"] == str(flash)
     assert b.strata_trial_target() is None
     assert "以后用 Strata 开" in " ".join(e["what"] for e in b._state["away"])
+
+
+# ---------------------------------------------------------------- 12-07：重开以后“她试过的设置”是空的
+def test_tried_settings_are_found_again_after_a_restart_even_if_the_engine_file_changed(env):
+    """他截图：Qwen3.8-27B IQ3_S 开起来，“她试过的设置”空白、写“还没测过”（顶栏却有 15.1）。记录在，只是键里
+    引擎文件的时间 / 路径写法对不上就找不到——那样还会每次都重新试。"""
+    b, h, _ = make(env, speed=long_or_short())
+    b.tick()
+    h["idle"] = True
+    b.tick()
+    assert b.tuned() and b.info()["results"]
+    old_key = b.tune_key()
+    exe = b.engine_path()
+    t = exe.stat().st_mtime + 3600
+    os.utime(exe, (t, t))                                              # 引擎文件时间变了（被重新解压 / 杀毒软件碰过）
+    b2, h2, popen = make(env, speed=long_or_short())
+    b2.tick()
+    assert b2.status == lb.READY and b2.tune_key() == old_key
+    info = b2.info()
+    assert info["results"] and info["tuned"] and b2.tuned()             # 不用再试一轮
+    h2["idle"] = True
+    n = len(popen.calls)
+    b2.tick()
+    assert len(popen.calls) == n                                        # 他不在也没有重新试
+    assert b2.snapshot()[0]["engines"]["tune_now"]["found"] and not b2.snapshot()[0]["engines"]["tune_now"]["exact"]
+    # 路径写法不一样（Windows 不分大小写、\ 和 /）也算同一个文件
+    assert lb._same_path("C:\\LocModel\\models\\Qwen.gguf", "c:/locmodel/models/qwen.gguf")
+    assert not lb._same_path("C:\\a\\x.gguf", "C:\\a\\y.gguf")
+
+
+def test_page_numbers_match_the_top_bar_when_no_tried_settings_exist(env):
+    b, h, _ = make(env)
+    b.tick()
+    path = b.model["path"]
+    b._state.setdefault("live", {})[b._live_key(path)] = {"write": 15.1, "read": 290.0}
+    b._state["tune"] = {}
+    info = b.info()
+    assert not info["results"] and info["speed_now"]["write"] == 15.1 and info["speed_src"] == "live"
+    assert b.now()["write"] == 15.1
+
+
+def test_a_half_finished_engine_try_is_forgotten_when_she_restarts(env):
+    alt = two_engines(env)
+    b, h, _ = make(env)
+    b.tick()
+    b._state["engine_try"] = {"path": b.model["path"], "engine": str(alt)}   # 试到一半远黛被关掉（更新）
+    b._save_state()
+    b2, _, popen = make(env)
+    b2.tick()
+    assert "engine_try" not in b2._state and lb.engine_kind(b2.engine_path()) == ""
+    assert "b12900-rocm" not in popen.calls[-1][0]
