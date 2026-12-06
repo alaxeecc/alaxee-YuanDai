@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #327 | ARENA | 测试：`test_her_own_scorecard_and_cases` 先等后台自动练完再断言（#326 出包时 Windows 上没等到，`study` 是 None） | 出包通过即可 |
 | #326 | ARENA | 修复（他 12-06 截图）：顶栏本地模型名/速度以后端为准（`/api/state.brain`、`GET /api/brain/now`），旧对话不再改顶栏；Qwen4 等的 n-gram 查表 `per_layer_token_embd` 不算参数、不算每次读的、不算放不放得下（以前 56B/每次 24B、判成放不下）；有查表时加 `--lazy-mode on`；20 tok/s 以下留一位小数；画图模型不写速度 | `machine.brain` 里 Qwen4 的 total≈35、active≈3、有 lookup；顶栏名字与 `data.model` 一致 |
 | #325 | ARENA | 功能（顶级 Agent 第 5 条）长任务：`yuandai/preflight.py` + `Ventures.preflight`：项目动手前查六道硬坎（网页能否做完、实名门槛、冷却锁定、合规、要不要一直守着、钱能否到国内），没做不让 `venture_ask`，有一条 no 自动停下告诉他；`task_note` 加 kind，`context._note_lines` 收摘要时按已确认 / 挡路 / 下一步排，加上程序收的“撞过的坎” | 云端 `docs/cloud_checks.sql` 第 26 条：在做的项目都有预检；被拒的 venture_ask 一周后接近 0；30 步以上任务里带 kind 的笔记比例上升 |
 | #324 | ARENA | 功能（顶级 Agent 第 4 条）做着做着该想起的记忆：`yuandai/moments.py` D2 列好 / 改了计划按目标 + 要求 + 步骤找做事方法和规矩；D3 第一次去某个网站 / 用某个服务，名字在记忆里原样出现才给；D6 计划做完时摆出相关规矩，做得久的附他原话；`agent._moment_note` 附在工具结果后面，不另外问模型；`search_memory` 描述改成“行动前核对” | 云端 `docs/cloud_checks.sql` 第 25 条：`recall.moment` 三个点都有，想起来的比例不是 0 也不是全有；他说“我说过”不升 |
