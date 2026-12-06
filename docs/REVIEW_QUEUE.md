@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #325 | ARENA | 功能（顶级 Agent 第 5 条）长任务：`yuandai/preflight.py` + `Ventures.preflight`：项目动手前查六道硬坎（网页能否做完、实名门槛、冷却锁定、合规、要不要一直守着、钱能否到国内），没做不让 `venture_ask`，有一条 no 自动停下告诉他；`task_note` 加 kind，`context._note_lines` 收摘要时按已确认 / 挡路 / 下一步排，加上程序收的“撞过的坎” | 云端 `docs/cloud_checks.sql` 第 26 条：在做的项目都有预检；被拒的 venture_ask 一周后接近 0；30 步以上任务里带 kind 的笔记比例上升 |
 | #324 | ARENA | 功能（顶级 Agent 第 4 条）做着做着该想起的记忆：`yuandai/moments.py` D2 列好 / 改了计划按目标 + 要求 + 步骤找做事方法和规矩；D3 第一次去某个网站 / 用某个服务，名字在记忆里原样出现才给；D6 计划做完时摆出相关规矩，做得久的附他原话；`agent._moment_note` 附在工具结果后面，不另外问模型；`search_memory` 描述改成“行动前核对” | 云端 `docs/cloud_checks.sql` 第 25 条：`recall.moment` 三个点都有，想起来的比例不是 0 也不是全有；他说“我说过”不升 |
 | #323 | ARENA | 修复（12-06 查进化飞轮）她自己练出来的 / 出门学的记忆上传云端时不再被改成 manual（他手写的）：`yuandai/pi_cloud.py` 按 agent 上传，加标签 `via:evolve`，取回时还原，旧数据 manual+lesson+agent_inferred 也还原成 evolve；`yuandai/evolve.py` + `server.py` 让 `evolve.studied` 带上每道题的结果和 error | 云端 `docs/cloud_checks.sql` 第 24 条：新的“她自己学的”带 `via:` 标签；`evolve.studied` 有 results，0 条时说得出为什么；一周至少一次 learned |
 | #322 | ARENA | 功能（12-06 他说“做”）她自己装开源工具：`yuandai/self_install.py` 查 npm / PyPI / GitHub（年头、下载量、星标、维护、包和仓库对不对得上），钉死版本、不跑安装脚本、只装进她自己的文件夹；`yuandai/platforms.py` 低风险的自己装、装完告诉他，要他账号的 / 敏感的 / 可疑的照旧弹卡片；`yuandai/mcp_client.py` 运行时加的环境变量配置里改不掉；接口搬到 `yuandai/api/platforms.py` | 云端 `docs/cloud_checks.sql` 第 23 条：`install.auto` 和 `install.ask` 都有、ask 说得出为什么；`install.failed` 少；装了的工具真有人用 |
