@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #321 | ARENA | 插队（12-06）出了错先查原因：`yuandai/diagnose.py` 程序看得出的原因附在出错结果后（JS 哪一行语法错、自己关掉的后台服务、外部服务的文件夹、点击超时的 Call log……）；`yuandai/planning.py` 同样的错第二次先想原因、一模一样的失败第三次不再执行；`yuandai/agent.py` 本机模型卡住时自己退一步 | 云端 `docs/cloud_checks.sql` 第 22 条：一模一样的失败 3 次以上降到 0；浏览器代码语法错每个任务的次数下降；`diagnose.clue` 各种类数量和同类报错差不多（多了说明认错） |
 | #320 | ARENA | TOP_AGENT〇-3 工具瘦身：`yuandai/toolbox.py` 常驻 20 个，其余内置工具收进 13 组（每组写“什么时候用”）+“拿哪个工具”；`yuandai/tools.py` `lazy_groups` / `open_mentioned` / 直接调用顺手打开；`yuandai/agent.py` 打开的组同一段对话里一直开着、问模型前打开程序点名的组 | 云端 `docs/cloud_checks.sql` 第 21 条：“未知工具”和 `open_tools` 报错有没有变多，search_chats / start_command / list_ventures 的任务数有没有掉（掉了说明她不知道去打开） |
 | #319 | ARENA | TOP_AGENT〇-2 话要有凭证：`yuandai/honesty.py` 的 `unbacked` 把“记下了 / 测试过了 / 改好了 / 做完了”各对一类凭证（记录 / 跑过 / 改过 / 用过工具），对不上回答前提醒一次并附这一轮实际做过的；`yuandai/agent.py` `_turn_log`；计划没做完时让计划那条先问；`tests/test_honesty.py` 用云端真句子 | 云端 `answer.evidence_check` 每天几次、抓错的多不多（`docs/cloud_checks.sql` 第 20 条看 found 原话）；“写好了”等不查的说法有没有漏掉真问题 |
 | #318 | ARENA | #317 的发布前 Windows 测试挂了：`packaging/should_build.sh` 只认 `packaging/exam_gate.py` 退出码 3 才不出包，`EXAM_GATE=off` 测试不连网；`tests/test_packaging.py` 验 0/1/3/127 | 公开仓库这次 Windows 全量是不是全过、0.17.0 出没出 |
