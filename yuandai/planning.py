@@ -485,6 +485,7 @@ class LoopWatch:
     budget_warned: bool = False
     unfinished_asked: bool = False
     promise_asked: bool = False     # 答应了以后的事却没安排好（later.py）：这一轮已经提醒过了
+    evidence_asked: bool = False    # 说的“记下了 / 测试过了”对不上这一轮的工具记录（honesty.unbacked）：提醒过了，下一版再看一眼
     verify_asks: int = 0            # 交差前让她验了几次（最多 VERIFY_ASKS）
     bench_asked: bool = False       # 副本里的改动没合并回去（workbench.py）：这一轮已经提醒过了
     repaired: bool = False          # 检查员要她修正过（之后的回答他才第一次看到）

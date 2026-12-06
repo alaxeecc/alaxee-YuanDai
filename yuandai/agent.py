@@ -30,7 +30,7 @@ from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_l
                      foreground_turn, inherit_foreground, new_stats, stats_brief, stats_live, with_progress,
                      with_stats)
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
-from .honesty import CLAIM_TAIL, claim_prompt, claimed_work
+from .honesty import CLAIM_TAIL, EVIDENCE_TAIL, claim_prompt, claimed_work, evidence_prompt, tool_kind, unbacked
 from .planning import CHANGES_FOR_CHECKS, CHECK_TOOL, VERIFY_ASKS, TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, \
     needs_own_checks, register_plan_tool, unfinished_prompt, verify_prompt
 from .obstacles import ObstacleLog
@@ -460,9 +460,11 @@ def honesty_reminder(found: dict[str, list[str]]) -> str:
     """回答前那一次提醒：答应以后的事没安排好、没做过的事说成做过，抓到几类放在一起问，最后一段带“然后给最终回答”。"""
     parts = []
     if found.get("ahead"):
-        parts.append(guard_prompt(found["ahead"], tail=not found.get("claims")))
+        parts.append(guard_prompt(found["ahead"], tail=not (found.get("claims") or found.get("unbacked"))))
     if found.get("claims"):
-        parts.append(claim_prompt(found["claims"]) + "\n" + CLAIM_TAIL)
+        parts.append(claim_prompt(found["claims"]) + ("" if found.get("unbacked") else "\n" + CLAIM_TAIL))
+    if found.get("unbacked"):     # 话要有凭证（honesty.unbacked）：附上这一轮实际做过的，让她对着改
+        parts.append(evidence_prompt(found["unbacked"], found.get("log") or []) + "\n" + EVIDENCE_TAIL)
     return "\n\n".join(parts)
 
 
@@ -1722,9 +1724,33 @@ class Agent:
         if self._watch.promise_asked or getattr(self, "_spoken_this_step", False) or not getattr(self, "self_check", True):
             return {}
         ahead = promised_ahead(answer) if LATER_TOOL in self.tools._tools and not later_backed(messages) else []
-        claims = claimed_work(answer) if getattr(self, "check_claims", True) and not self._used_real_tools(messages) \
-            and not self._worked_just_now() else []
-        return {k: v for k, v in (("ahead", ahead), ("claims", claims)) if v}
+        check = getattr(self, "check_claims", True)
+        claims = claimed_work(answer) if check and not self._used_real_tools(messages) and not self._worked_just_now() else []
+        # 话要有凭证（12-06 顶级 Agent 第 2 条）：说“记下了 / 测试过了 / 改好了”，要对得上这一轮的工具记录——
+        # 用过别的工具也查（改了文件没跑就说“测试过了”）；上面那条已经问到的同一句不再问
+        # 计划里还有没做完的步骤：后面那条提醒（做完或标为放弃）问得更准，先让它问
+        plan_first = self.planning and self._plan.open_steps() and not self._watch.unfinished_asked
+        log = self._turn_log(messages) if check and not plan_first else []
+        left = [f for f in unbacked(answer, log) if f["phrase"] not in claims] if check and not plan_first else []
+        found = {k: v for k, v in (("ahead", ahead), ("claims", claims), ("unbacked", left)) if v}
+        if left:
+            found["log"] = log
+        return found
+
+    def _turn_log(self, messages: list[dict]) -> list[dict]:
+        """这一轮的工具记录：[{name, ok, kind, exit}]——ok 是没出错、结果也不是“不明”；exit 是命令的退出码（有的话）。
+        messages 里更早的对话只有文字（plain_context），带 tool_calls 的都是这一轮的。"""
+        results = {m.get("tool_call_id"): str(m.get("content") or "") for m in messages if m.get("role") == "tool"}
+        out = []
+        for m in messages:
+            for tc in (m.get("tool_calls") or []) if m.get("role") == "assistant" else []:
+                name = (tc.get("function") or {}).get("name") or tc.get("name", "")
+                res = results.get(tc.get("id", ""))
+                code = re.match(r"\[exit=(-?\d+)\]", res or "")
+                out.append({"name": name, "kind": tool_kind(name, self.tools.is_read_only(name), self.tools.is_bookkeeping(name)),
+                            "ok": res is not None and not res.startswith("错误") and not res.startswith(UNKNOWN_OUTCOME),
+                            "exit": int(code.group(1)) if code else None})
+        return out
 
     def _worked_just_now(self, within: float = 30 * 60) -> bool:
         """上一句她说的话（30 分钟以内）是不是用工具做过事的：是的话“我刚查到的”说的多半就是那次。"""
@@ -1985,8 +2011,17 @@ class Agent:
                 for kind, event in (("ahead", "answer.promise_check"), ("claims", "answer.claim_check")):
                     if found.get(kind):
                         run.event(event, phrases=found[kind])
+                if found.get("unbacked"):
+                    self._watch.evidence_asked = True
+                    run.event("answer.evidence_check", found=found["unbacked"], did=[e["name"] for e in found["log"]][:30])
                 run.checkpoint(messages)
                 continue
+            if self._watch.evidence_asked and not stopped():
+                # 问过一次以后的回答：还对不上就记下来（只记不再拦，给说话违和检查和云端复查看有没有用）
+                self._watch.evidence_asked = False
+                still = unbacked(answer, self._turn_log(messages))
+                if still:
+                    run.event("answer.evidence_left", found=still)
             # 修正过的回答在提“上一版”（他没看过）：让她去掉重写一次
             if (self._watch.repaired and not self._watch.meta_asked and META_LEAK.search(answer or "")
                     and not stopped() and not getattr(self, "_spoken_this_step", False)):
