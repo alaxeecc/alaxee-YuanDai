@@ -33,6 +33,7 @@ from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt
 from .honesty import CLAIM_TAIL, EVIDENCE_TAIL, claim_prompt, claimed_work, evidence_prompt, tool_kind, unbacked
 from .planning import CHANGES_FOR_CHECKS, CHECK_TOOL, VERIFY_ASKS, TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, \
     needs_own_checks, register_plan_tool, unfinished_prompt, verify_prompt
+from .moments import Moments
 from .obstacles import ObstacleLog
 from .pulse import Pulse, bind as bind_pulse
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
@@ -640,6 +641,7 @@ class Agent:
         self._plan = Plan()
         self._watch = LoopWatch()
         self._obstacles, self._held = ObstacleLog(), set()
+        self._moments = Moments()
         if self.planning:
             register_plan_tool(self.tools, lambda: self._plan, lambda: getattr(self.looker, "media_dir", None))
         # 翻原文（recall.py）：眼前剪短、收成摘要的，原文都在任务记录里，她用 task_recall 一字不差取回 / 在里面找
@@ -1077,6 +1079,7 @@ class Agent:
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
         self._plan, self._watch = Plan(), LoopWatch()
         self._obstacles, self._held = ObstacleLog(), set()
+        self._moments = Moments(goal=user_input, shown={m.id for m in related})   # 做着做着该想起的（moments.py）
         self._compactor = None
         if self.tools.opened_for != self.session_id:   # 收起来的工具组：同一段对话里打开过的一直开着（tools.py）
             self.tools.opened, self.tools.opened_for = set(), self.session_id
@@ -1276,6 +1279,7 @@ class Agent:
         previous = meta.get("status")
         self._plan, self._watch = Plan.from_dict(meta.get("plan")), LoopWatch()
         self._obstacles, self._held = ObstacleLog(), set()
+        self._moments = Moments(goal=str(meta.get("goal") or ""), steps_seen={s["text"] for s in self._plan.steps})
         self._compactor = None
         self.tools.reopen_from(messages)
         self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
@@ -1406,6 +1410,36 @@ class Agent:
             self._stuck = True      # 和 LoopWatch 一样：请复杂任务的模型退一步看
         return ("\n\n" + note) if note else ""
 
+    def _moment_note(self, run: TaskRun, name: str, args: dict, raw: str, result: RunResult) -> str:
+        """做着做着该想起的记忆（moments.py）：D2 列好 / 改了计划、D3 第一次去某个网站或用某个外部服务、D6 计划做完要交差。
+        不问模型，附在这一步结果后面。记一笔 recall.moment（没想起来的也记：知道哪些时候查了却没有）。"""
+        moments = getattr(self, "_moments", None)
+        if moments is None or raw.startswith("错误"):
+            return ""
+        notes = []
+        try:
+            from .memory_cues import annotate
+
+            def memories() -> list:
+                return annotate([m for m in self.memory.list_all() if m.status == "active"], getattr(self, "cues", None))
+            if name == PLAN_TOOL:
+                pool = memories()
+                notes.append(moments.on_plan(self._plan, pool, self.meaning))
+                notes.append(moments.on_done(self._plan, pool, result.tool_calls, self.meaning))
+            elif not self.tools.is_bookkeeping(name):
+                notes.append(moments.on_tool(name, args, raw, memories))
+        except Exception as e:  # noqa: BLE001 — 想不起来不能挡住做事（运行账本记一笔）
+            from .checkup import fell_back
+            fell_back("moments", e)
+            return ""
+        out = ""
+        for text, data in notes:
+            if data:
+                run.event("recall.moment", **data)
+            if text:
+                out += "\n\n" + text
+        return out
+
     def _install_note(self, run: TaskRun, name: str) -> None:
         """她自己装工具（platforms.py + self_install.py）：装了 / 请他确认 / 没装上 记进任务记录；用了自己接的工具记一次（试用期看用没用上）。"""
         p = getattr(self, "platforms", None)
@@ -1515,6 +1549,7 @@ class Agent:
         if self.planning:
             tool_result += self._obstacle_note(run, name, raw)
             tool_result += self._cause_clue(run, name, args, raw)
+            tool_result += self._moment_note(run, name, args, raw, result)
         messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_result})
         if name == "load_skill" and tool_result.startswith(SKILL_TAG) and self._library() is not None:
             skill = self._library().get(str(args.get("name", "")))
