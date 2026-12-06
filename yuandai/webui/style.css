@@ -1495,6 +1495,8 @@ a.msg-file:hover { border-color: var(--accent); }
 .platform-ask .pa-top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .platform-ask .pa-src { font-size: 12px; color: var(--muted); }
 .platform-ask .pa-what { color: var(--muted); font-family: var(--mono, monospace); font-size: 12px; word-break: break-all; }
+.platform-ask .pa-why { color: var(--warn, #c26a1e); font-size: 12.5px; }
+.platform-ask .pa-trust { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .platform-ask .pa-secret { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
 .platform-ask .pa-secret-head { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 13px; }
 .platform-ask .pa-secret-head a { text-decoration: none; }

@@ -40,7 +40,9 @@ def pf(tmp_path):
     env_path.write_text("DEEPSEEK_API_KEY=sk-his-model-key\n", encoding="utf-8")
     mcp = FakeMcp(tmp_path / "data" / "mcp.json")
     shell = {"on": True}
-    p = Platforms(tmp_path / "data", lambda: mcp, env_path, lambda: read_env_file(env_path), lambda: shell["on"])
+    # 查来源时不上网：查不到 = 当可疑，照旧弹卡片（她自己装的那条路在 test_self_install.py）
+    p = Platforms(tmp_path / "data", lambda: mcp, env_path, lambda: read_env_file(env_path), lambda: shell["on"],
+                  fetch=lambda url: None)
     return {"p": p, "mcp": mcp, "env": env_path, "shell": shell}
 
 

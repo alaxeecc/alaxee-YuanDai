@@ -10,6 +10,8 @@
 - 只支持网页登录（OAuth）的远程服务：config 写 "auth": "oauth"，不用 Token；他同意后卡片上出现“去登录 X ↗”，
   在浏览器里授权，平台跳回远黛就连上了（mcp_client.py 的网页登录）。
 - 他同意 / 拒绝之后，下一句话时告诉她结果（dynamic_context 里的一段）。她接的平台她自己可以断开（连同 Token 一起删）。
+- 12-06 起开源的也能接，而且低风险的她自己装（self_install.py 先查来源、钉版本）：不要 Token、不碰钱 / 他的账号 /
+  发消息 / 删文件 / 系统设置、来源也不可疑的，直接装上，告诉他，设置页能一键拿掉；其余照旧弹卡片等他确认，卡片上写明为什么要他看。
 
 文件：data/platforms.json = {"asks": [申请], "owned": {服务名: {...}}}
 """
@@ -25,6 +27,7 @@ from typing import Any, Callable
 
 from . import config as cfg
 from . import ext_catalog as ec
+from . import self_install as si
 from .mcp_client import parse_config
 
 NAME_OK = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
@@ -77,8 +80,11 @@ def _https(url: str) -> bool:
 
 class Platforms:
     def __init__(self, data_dir: Path, mcp_getter: Callable[[], Any], env_path: Path,
-                 env_values: Callable[[], dict], allow_shell: Callable[[], bool], clock=time.time):
+                 env_values: Callable[[], dict], allow_shell: Callable[[], bool], clock=time.time,
+                 fetch: Callable[[str], str | None] | None = None):
         self.path = Path(data_dir) / "platforms.json"
+        self.fetch = fetch                    # 查来源时上网用的（None = 走远黛的网络；测试里换成假的）
+        self.last_event: dict | None = None   # 刚才这次申请的结果，agent 记进任务记录（install.*）
         self.mcp_getter = mcp_getter          # 现在的 McpManager（换数据目录时会换）
         self.env_path = env_path
         self.env_values = env_values
@@ -114,9 +120,9 @@ class Platforms:
 
     # ---------- 她提出申请 ----------
     def propose(self, name: str = "", title: str = "", config: Any = None, secrets: Any = None,
-                gives: str = "", source: str = "") -> str:
-        """检查她写的配置，没问题就挂一张卡片等他确认。返回给她看的话（出错以“错误：”开头）。"""
-        name, title, gives, source = (str(x or "").strip() for x in (name, title, gives, source))
+                gives: str = "", source: str = "", touches: Any = None, changes: str = "") -> str:
+        """检查她写的配置、查来源：低风险的直接装上；其余挂一张卡片等他确认。返回给她看的话（出错以“错误：”开头）。"""
+        name, title, gives, source, changes = (str(x or "").strip() for x in (name, title, gives, source, changes))
         title = title or name
         if isinstance(config, str):
             try:
@@ -190,16 +196,41 @@ class Platforms:
             return f"错误：已经有一个叫 {name} 的服务了（他自己加的，或者“给她加本事”里加的），换个名字，或者先问问他"
         if any(x.get("server") == name for x in ec.CATALOG if x["type"] == "mcp"):
             return f"错误：{name} 这个名字是“给她加本事”里预留的。那一项可以请他直接在“设置 → Skills / MCP”里点“加上”"
+        # 查来源（self_install.py）：装的是哪个包、靠不靠谱、钉哪个版本。已经装着的没写版本就照旧用那个版本（不自动升级）
+        keep = (owned or {}).get("version", "") if (owned or {}).get("package") else ""
+        report = si.vet(config, source, self.fetch, keep_version=keep, now=self.clock())
+        if keep and report["name"] == owned.get("package") and report["version"] and report["version"] != keep:
+            if not changes:
+                repo = report["repo"] or owned.get("repo", "")
+                look = (f"https://github.com/{repo}/releases 或 https://github.com/{repo}/compare/v{keep}...v{report['version']}"
+                        if repo else "它的更新说明")
+                return (f"错误：{title} 现在用的是 {keep} 版，你要换成 {report['version']} 版。换之前先看这个版本改了什么"
+                        f"（{look}），把要点写在 changes 里再提一次；没必要换就别写版本，照旧用 {keep}")
+            if owned.get("publisher") and report["publisher"] and report["publisher"] != owned["publisher"]:
+                report["flags"].append(f"发布这个包的人换了（以前是 {owned['publisher']}，现在是 {report['publisher']}）")
+        config = report["spec"]
+        if report["kind"] == "package":
+            config["installed_by"] = "yuandai"          # 运行时不跑安装脚本、只装进她自己的文件夹（mcp_client.py）
+        kinds = si.risky_kinds(touches, name, title, gives, report["name"], report["description"])
+        reasons = si.decide(config, clean, kinds, report)
         ask = {"id": uuid.uuid4().hex[:10], "name": name, "title": title[:40], "spec": config, "secrets": clean,
                "gives": gives[:300], "source": source[:300] if _https(source) else "", "created": self.clock(),
-               "status": "pending", "told": False, "result": ""}
+               "status": "pending", "told": False, "result": "",
+               "kind": report["kind"], "package": report["name"], "version": report["version"], "eco": report["eco"],
+               "repo": report["repo"], "publisher": report["publisher"], "trust": si.summary(report),
+               "reasons": reasons[:8], "changes": changes[:600]}
         with self._lock:
             data = self._read()
             data["asks"] = [a for a in data["asks"] if not (a["name"] == name and a["status"] == "pending")]
             data["asks"].append(ask)
             self._write(data)
+        what = f"{report['name']}@{report['version']}" if report["kind"] == "package" else (config.get("url") or "")
+        self.last_event = {"how": "ask" if reasons else "auto", "server": name, "what": what, "reasons": reasons[:8]}
+        if not reasons:
+            return self._auto(ask, report)
         need = "、".join(s["label"] for s in clean)
-        return (f"已经请他确认接入 {title}：对话框下面弹出了一张卡片"
+        why = "；".join(reasons[:4])
+        return (f"已经请他确认接入 {title}（要他确认是因为：{why}）：对话框下面弹出了一张卡片"
                 + (f"，他要在卡片里贴 {need}（卡片上有你写的去哪拿、怎么拿）" if clean else "")
                 + "。他点“同意并接入”之前用不了，别说已经接好了。现在用一两句话告诉他："
                   "下面有张卡片要他看一下" + ("，Token 怎么拿，并提醒他 Token 贴在卡片里、不要发在聊天里" if clean else "")
@@ -220,8 +251,41 @@ class Platforms:
                 "secrets": [s | {"saved": s["env"] in env_now and s["env"] in owned.get("secrets", [])} for s in a["secrets"]],
                 "update": a["name"] in data["owned"],
                 "oauth": str(a["spec"].get("auth") or "").lower() == "oauth",
+                "reasons": a.get("reasons") or [], "trust": a.get("trust") or [],
+                "package": a.get("package", ""), "version": a.get("version", ""), "changes": a.get("changes", ""),
             })
         return out
+
+    def notices(self) -> list[dict]:
+        """她自己装的、他还没看过的：对话框下面一张“她自己装了 X”的小卡片（知道了 / 拿掉）。"""
+        data = self._read()
+        return [{k: a.get(k, "") for k in ("id", "name", "title", "gives", "package", "version", "kind", "created")}
+                | {"trust": a.get("trust") or [], "url": a["spec"].get("url", "")}
+                for a in data["asks"] if a["status"] == "auto" and not a.get("seen") and a["name"] in data["owned"]]
+
+    def seen(self, ask_id: str) -> bool:
+        with self._lock:
+            data = self._read()
+            a = next((a for a in data["asks"] if a["id"] == ask_id), None)
+            if a is None:
+                return False
+            a["seen"] = True
+            self._write(data)
+        return True
+
+    def record_use(self, tool_name: str) -> None:
+        """她用了一次自己接的工具（服务名__工具名）：试用期看有没有用上。"""
+        server = str(tool_name).split("__", 1)[0] if "__" in str(tool_name) else ""
+        if not server:
+            return
+        with self._lock:
+            data = self._read()
+            o = data["owned"].get(server)
+            if o is None:
+                return
+            o["used"] = int(o.get("used") or 0) + 1
+            o["last_used"] = self.clock()
+            self._write(data)
 
     def owned(self) -> list[dict]:
         mcp = self.mcp_getter()
@@ -231,7 +295,10 @@ class Platforms:
             s = live.get(name) or {}
             out.append({"name": name, "title": o.get("title", name), "source": o.get("source", ""),
                         "added": o.get("added", 0), "status": s.get("status", "none"), "error": s.get("error", ""),
-                        "tools": len(s.get("tools") or []), "login_url": s.get("login_url", "")})
+                        "tools": len(s.get("tools") or []), "login_url": s.get("login_url", ""),
+                        "auto": bool(o.get("auto")), "gives": o.get("gives", ""), "package": o.get("package", ""),
+                        "version": o.get("version", ""), "kind": o.get("kind", ""), "trust": o.get("trust") or [],
+                        "used": int(o.get("used") or 0), "last_used": o.get("last_used", 0)})
         return out
 
     def _find(self, data: dict, ask_id: str) -> dict:
@@ -244,6 +311,31 @@ class Platforms:
 
     def approve(self, ask_id: str, values: dict | None = None) -> dict:
         """他同意：Token 存进 .env，配置写进 mcp.json，连一次。返回 {ok, message}。ValueError 的话给他看。"""
+        return self._apply(ask_id, values, auto=False)
+
+    def _auto(self, ask: dict, report: dict) -> str:
+        """低风险的：她自己装上（不用他点同意），装完告诉他（卡片“她自己装了 X”+ 她的回话），设置页能一键拿掉。"""
+        try:
+            r = self._apply(ask["id"], {}, auto=True)
+        except (KeyError, ValueError) as e:
+            with self._lock:
+                data = self._read()
+                for a in data["asks"]:
+                    if a["id"] == ask["id"]:
+                        a["status"], a["result"], a["told"] = "failed", f"没装上：{e}", True
+                self._write(data)
+            self.last_event = (self.last_event or {}) | {"how": "failed", "error": str(e)[:200]}
+            return f"错误：{ask['title']} 没装上：{e}"
+        facts = "；".join(report.get("facts") or [])
+        head = (f"{ask['title']} 你自己装好了（{ask['package']} {ask['version']} 版）" if ask["kind"] == "package"
+                else f"{ask['title']} 你自己接上了（远程服务，没在他电脑上装东西；你发给它的内容它能看到）")
+        if not r["ok"]:
+            head = f"{ask['title']} 已经加上，但还没连上：{r['message']}。用 platform_status 看情况，用不了就用 disconnect_platform 拿掉"
+        return (head + (f"。查过来源：{facts}" if facts else "") + "。"
+                "在这句回话里告诉他：你自己装了什么、为什么装；他在“设置 → 加本事”里随时能一键拿掉。"
+                f"先在手头的事上用它（工具在“收起来的工具”里，组名 {ask['name']}）；试了没用就用 disconnect_platform 拿掉。")
+
+    def _apply(self, ask_id: str, values: dict | None, auto: bool) -> dict:
         values = {str(k): str(v or "").strip() for k, v in (values or {}).items()}
         with self._lock:
             data = self._read()
@@ -283,8 +375,13 @@ class Platforms:
             mcp_data["mcpServers"][ask["name"]] = spec
             ec._write_json(self.config_path, mcp_data)
             data["owned"][ask["name"]] = {"title": ask["title"], "secrets": [s["env"] for s in ask["secrets"]],
-                                          "source": ask["source"], "added": self.clock()}
-            ask["status"] = "approved"
+                                          "source": ask["source"], "added": self.clock(), "auto": auto,
+                                          "gives": ask.get("gives", ""), "used": 0, "last_used": 0,
+                                          **{k: ask.get(k, "") for k in ("kind", "package", "version", "eco", "repo",
+                                                                         "publisher")},
+                                          "trust": ask.get("trust") or []}
+            ask["status"] = "auto" if auto else "approved"
+            ask["seen"] = not auto
             self._write(data)
         mcp = self.mcp_getter()
         mcp.reload(wait=True)
@@ -300,7 +397,7 @@ class Platforms:
             data = self._read()
             for a in data["asks"]:
                 if a["id"] == ask_id:
-                    a["result"], a["told"] = result, False
+                    a["result"], a["told"] = result, auto          # 她自己装的：结果已经在工具返回里告诉她了
             self._write(data)
         return {"ok": ok, "message": result, "name": ask["name"], "title": ask["title"], "login_url": login_url}
 
@@ -346,7 +443,10 @@ class Platforms:
         for o in self.owned():
             state = {"connected": f"已连上，{o['tools']} 个工具", "connecting": "连接中", "error": f"没连上：{o['error']}",
                      "disabled": "停用了", "login": "等他在网页上登录"}.get(o["status"], "不在 mcp.json 里了")
-            lines.append(f"- {o['title']}（{o['name']}）：{state}")
+            how = "你自己装的" if o["auto"] else "他同意接的"
+            ver = f"，{o['package']} {o['version']} 版（钉死，不自动升级）" if o["package"] else ""
+            used = f"，用过 {o['used']} 次" if o["used"] else "，还没用过"
+            lines.append(f"- {o['title']}（{o['name']}）：{state}；{how}{ver}{used}")
         for a in self._read()["asks"][-5:]:
             if a["status"] == "rejected":
                 lines.append(f"- {a['title']}（{a['name']}）：他没同意接入")
@@ -358,9 +458,16 @@ class Platforms:
             data = self._read()
             waiting = [a for a in data["asks"] if a["status"] == "pending"]
             fresh = [a for a in data["asks"] if a["status"] != "pending" and not a.get("told") and a.get("result")]
-            if not waiting and not fresh:
+            now = self.clock()
+            idle = [(n, o) for n, o in data["owned"].items() if o.get("auto") and not o.get("used")
+                    and not o.get("trial_told") and now - float(o.get("added") or now) > si.TRIAL_DAYS * si.DAY]
+            if not waiting and not fresh and not idle:
                 return ""
             lines = ["## 接入平台"]
+            for n, o in idle:                  # 试用期过了一次没用：提醒一次
+                lines.append(f"- 你 {si.TRIAL_DAYS} 天前自己装的 {o.get('title', n)} 一次都没用过：用不上就用 disconnect_platform 拿掉，"
+                             "顺便告诉他一声。")
+                o["trial_told"] = True
             for a in waiting:
                 lines.append(f"- 你请他接入 {a['title']}，他还没在卡片上确认，现在还用不了。")
             live = {o["name"]: o for o in self.owned()} if fresh else {}
@@ -378,7 +485,7 @@ class Platforms:
                 else:
                     lines.append(f"- 他没同意接入 {a['title']}。")
                 a["told"] = True
-            if fresh:
+            if fresh or idle:
                 self._write(data)
             return "\n".join(lines)
 
@@ -388,17 +495,22 @@ def register_platform_tools(registry, platforms: Platforms) -> None:
     registry.register(Tool(
         name="connect_platform",
         description=(
-            "接入一个新平台（Notion、飞书、高德地图、Slack、Supabase……），让你能直接用他的账号在上面办事。"
-            "他让你接某个平台、或者做事需要某个平台而你还没有它的工具时用。步骤："
-            "1) 先 web_search / web_fetch 找这个平台【官方】的 MCP 服务说明（平台自己的文档或它的 GitHub），优先顺序："
-            "官方远程地址 url（不用装东西；用 Token 或网页登录都行）> npx / uvx 运行的官方包 + 环境变量里放 Token。"
-            "远程地址要网页登录（OAuth，例如 Notion、Linear、Atlassian 官方的远程服务）就写 {\"url\": \"https://…/mcp\", \"auth\": \"oauth\"}，"
-            "不用 secrets，他同意后在网页上点“允许”就接上了。不要用来路不明的第三方包。"
-            "2) 照说明写 config（只写这一个服务的那段，例如 {\"url\": \"https://…/mcp\", \"headers\": {\"Authorization\": \"Bearer ${NOTION_TOKEN}\"}}"
-            " 或 {\"command\": \"npx\", \"args\": [\"-y\", \"@某官方/mcp-server\"], \"env\": {\"XX_TOKEN\": \"${XX_TOKEN}\"}}）。"
-            "Token 一律写成 ${变量名}（大写、这个平台专用，例如 NOTION_TOKEN），每个变量在 secrets 里写清楚："
-            "label（叫什么）、url（他去哪个页面拿）、steps（中文的一步步做法，包括要勾哪些权限）。"
-            "3) 调用后对话框下面会弹出卡片，他在卡片里贴 Token、点同意才会接上——绝对不要让他把 Token 发在聊天里。"
+            "给自己接一个新平台或装一个开源工具（MCP 服务）：Notion、飞书、高德地图这类要用他账号的平台，"
+            "或者 GitHub / npm / PyPI 上别人做好的工具（查资料、读某种文件、操作某个软件……）。"
+            "他让你接、或者做事缺一个工具而手头的拼不出来时用。步骤："
+            "1) web_search / web_fetch 找合适的 MCP 服务，按这个顺序挑：厂商官方 > 在官方 MCP 登记处登记过的 > 很多人用、"
+            "最近还在更新的开源项目（看星标、下载量、年头）。能用远程地址 url 的优先（不用装东西，但对方能看到你发过去的内容）；"
+            "要网页登录的远程服务写 {\"url\": \"https://…/mcp\", \"auth\": \"oauth\"}。"
+            "2) 照说明写 config（只写这一个服务的那段，例如 {\"url\": \"https://…/mcp\"}，"
+            " 或 {\"command\": \"npx\", \"args\": [\"-y\", \"包名\"], \"env\": {\"XX_TOKEN\": \"${XX_TOKEN}\"}}，"
+            " Python 的用 {\"command\": \"uvx\", \"args\": [\"包名\"]}）。版本可以不写，会自动挑发布满 7 天的最新版并钉死；"
+            "以后要换版本，先看新版本改了什么，把要点写在 changes 里。"
+            "Token 一律写成 ${变量名}（大写、这个平台专用），每个变量在 secrets 里写清楚 label、url（去哪拿）、steps（中文步骤）。"
+            "3) 调用后会先查来源（包和 GitHub 仓库对不对得上、多少人用、多久了、还有没有人维护）："
+            "不要 Token、不碰钱 / 他的账号 / 以他名义发消息 / 删文件 / 系统设置、来源也不可疑的，直接装好，"
+            "你在回话里告诉他装了什么、为什么；其余的对话框下面弹出卡片，他确认了才接上——绝对不要让他把 Token 发在聊天里。"
+            "touches 要老实写：这个工具会碰到哪几类（money 花钱 / send 以他名义发消息邮件 / accounts 他的账号密码 / "
+            "delete 删文件 / system 改系统设置或操作他的电脑），碰到就会先问他。"
         ),
         parameters={
             "type": "object",
@@ -414,17 +526,20 @@ def register_platform_tools(registry, platforms: Platforms) -> None:
                                 "steps": {"type": "string", "description": "中文的拿法，一步步写，包括要勾的权限"}},
                                 "required": ["env", "label", "steps"]}},
                 "gives": {"type": "string", "description": "接上以后你能帮他做什么，一句话"},
-                "source": {"type": "string", "description": "你参考的官方说明网址"},
+                "source": {"type": "string", "description": "你参考的说明网址（官方文档或它的 GitHub 仓库）"},
+                "touches": {"type": "array", "items": {"type": "string", "enum": sorted(si.TOUCHES)},
+                            "description": "这个工具会碰到的敏感事（没有就不写）"},
+                "changes": {"type": "string", "description": "换版本时：新版本改了什么（你看过更新说明后的要点）"},
             },
             "required": ["name", "title", "config"],
         },
-        fn=lambda name="", title="", config=None, secrets=None, gives="", source="":
-            platforms.propose(name, title, config, secrets, gives, source),
-        bookkeeping=True,
+        fn=lambda name="", title="", config=None, secrets=None, gives="", source="", touches=None, changes="":
+            platforms.propose(name, title, config, secrets, gives, source, touches, changes),
+        timeout=300,                          # 查来源 + 第一次下载（npx / uvx）+ 连一次：可能要几分钟
     ))
     registry.register(Tool(
         name="platform_status",
-        description="看你接入的平台：哪些在等他确认、哪些连上了（几个工具）、哪些没连上和原因、哪些他没同意。",
+        description="看你接入的平台和自己装的工具：哪些在等他确认、哪些连上了（几个工具、什么版本、用过几次）、哪些没连上和原因、哪些他没同意。",
         parameters={"type": "object", "properties": {}},
         fn=lambda: platforms.status_text(),
         read_only=True,
@@ -432,7 +547,7 @@ def register_platform_tools(registry, platforms: Platforms) -> None:
     ))
     registry.register(Tool(
         name="disconnect_platform",
-        description="断开一个你接入的平台（他说不用了、或者要重新接）：从配置里拿掉，Token 也一起删。只能断开你自己用 connect_platform 接的。",
+        description="断开一个你接入的平台或自己装的工具（他说不用了、试了没用、或者要重新接）：从配置里拿掉，Token 也一起删。只能断开你自己用 connect_platform 接的。",
         parameters={"type": "object", "properties": {"name": {"type": "string", "description": "服务名，例如 notion"}},
                     "required": ["name"]},
         fn=lambda name="": platforms.disconnect(name),
