@@ -21,6 +21,13 @@ from yuandai.usage import UsageLedger
 from yuandai.ventures import Ventures, quiet_until
 
 
+
+def preflight_ok(store, *ventures):
+    """开工前预检（preflight.py）过了：没做预检的项目不让找他（venture_ask）。"""
+    from yuandai.preflight import KEYS
+    for v in ventures:
+        store.preflight(v["id"], [{"item": k, "result": "ok", "evidence": "官方帮助页写着可以"} for k in KEYS])
+
 def ts(text: str) -> float:
     return datetime.strptime(text, "%Y-%m-%d %H:%M").timestamp()
 
@@ -236,6 +243,7 @@ def test_ask_waits_for_his_answer(tmp_path):
     clock = Clock("2026-11-28 14:00")
     s, told = store(tmp_path, clock)
     _m, v = s.create("模板小店", "卖模板")
+    preflight_ok(s, v)
     out = s.ask(v["id"], "帮我在小红书注册个账号并登录到浏览器里", "发帖要账号", minutes=5, blocking=True)
     assert "停着" in out and s.get(v["id"])["status"] == vt.WAITING
     assert "需要他帮忙" in told[0][0] and "5 分钟" in told[0][0]
@@ -294,6 +302,7 @@ def test_route_stop_days_follow_routes_yaml(tmp_path):
     s.seed_routes(routes)
     fast, slow = (next(v for v in s.all() if v["title"] == t) for t in ("快的", "慢的"))
     assert vt.stop_days(fast) == 3 and vt.stop_days(slow) == vt.GIVE_UP_DAYS
+    preflight_ok(s, fast)
     s.ask(fast["id"], "注册", "要账号", blocking=True)
     for _ in range(5):                                                    # 等他注册的日子不算
         clock.t += 86400
@@ -619,6 +628,7 @@ def test_handoff_page_need_then_she_resumes_right_away(tmp_path):
     s, told = store(tmp_path, clock)
     _m, a = s.create("Apify 爬虫", "上架")
     _m, b = s.create("千图网", "投稿")
+    preflight_ok(s, a, b)
     assert "错误" in s.ask(a["id"], "注册 Apify", "要账号", url="apify.com/sign-up")
     s.ask(a["id"], "在打开的页面注册 Apify 并登录", "上架要账号", minutes=5, blocking=True, url="https://console.apify.com/sign-up")
     s.ask(b["id"], "主擅长方向选哪个？", "注册要填")
@@ -680,6 +690,7 @@ def test_server_handoff_opens_her_browser_and_kicks_the_project(tmp_path):
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
         store_ = st.agent.ventures
         _m, v = store_.create("Apify 爬虫", "上架")
+        preflight_ok(store_, v)
         store_.ask(v["id"], "注册 Apify", "要账号", blocking=True, url="https://console.apify.com/sign-up")
         store_.ask(v["id"], "用哪个邮箱？", "注册要填")
         assert [n["id"] for n in c.get("/api/ventures/needs").json()["items"]] == ["n1", "n2"]
@@ -740,6 +751,7 @@ def test_board_shows_progress_waits_income_cost_and_his_minutes(tmp_path):
     s.money(a["id"], "income", 12, "卖出一张", evidence="订单 58-1234")
     s.money(a["id"], "income", 2, "美元收入", evidence="PayPal 9XY", currency="USD")
     s.money(a["id"], "expense", 3, "会员", evidence="")
+    preflight_ok(s, a, b)
     s.ask(b["id"], "注册 Apify", "要账号", blocking=True, url="https://console.apify.com/sign-up")
     s.ask(a["id"], "选哪个分类？", "投稿要填", minutes=2)
     s.need_opened(b["id"], "n1")

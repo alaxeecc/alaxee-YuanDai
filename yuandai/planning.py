@@ -44,6 +44,8 @@ MAX_CHARS = 200
 
 TOOL_NAME = "update_plan"
 NOTE_TOOL = "task_note"
+# 结构化笔记（顶级 Agent 第 5 条，方案 5.2）：收成摘要时按这几类排，“挡路的”和程序收的“撞过的坎”放在一起
+NOTE_KINDS = {"confirmed": "已经确认的", "blocker": "挡路的（别再原样试）", "next": "接下来要做的"}
 CHECK_TOOL = "record_check"
 
 # 验收条件的结果
@@ -465,22 +467,27 @@ def register_plan_tool(registry: ToolRegistry, get_plan, media_dir=lambda: None)
     registry.register(Tool(
         name=NOTE_TOOL,
         description=(
-            "长任务的笔记：查到以后还要用的东西（网址、数字、名单、结论、试过不行的办法、做到哪了）记一句。"
-            "做得久了，较早的步骤只剩一行摘要、原始结果不再给你看，但这里记的会原样留着。一次记一条，400 字以内；"
+            "长任务的笔记：查到以后还要用的东西记一句。做得久了，较早的步骤只剩一行摘要、原始结果不再给你看，"
+            "这里记的会按类原样留着。kind：confirmed 已经确认的（网址、数字、名单、结论，带出处）/ blocker 挡路的"
+            "（试过不行的办法和原因，以后别再原样试）/ next 接下来要做的。一次记一条，400 字以内；"
             "简单任务不用记。账号密码验证码不要记。"
         ),
         parameters={"type": "object", "properties": {
-            "text": {"type": "string", "description": "要记下的内容"}}, "required": ["text"]},
+            "text": {"type": "string", "description": "要记下的内容"},
+            "kind": {"type": "string", "enum": list(NOTE_KINDS), "description": "confirmed / blocker / next；不好分就不写"},
+        }, "required": ["text"]},
         fn=_note,
         read_only=True,
         bookkeeping=True,
     ))
 
 
-def _note(text: str = "") -> str:
+def _note(text: str = "", kind: str = "") -> str:
     text = " ".join(str(text or "").split())
     if not text:
         return "错误：text 写要记下的内容"
+    if kind and str(kind).strip().lower() not in NOTE_KINDS:
+        return f"错误：kind 只能是 {' / '.join(NOTE_KINDS)}，不好分就不写"
     if len(text) > 400:
         return f"错误：一条笔记 400 字以内（现在 {len(text)} 字），分几条记"
     return "记下了。以后较早的步骤收成摘要时，这条会原样留着。"
