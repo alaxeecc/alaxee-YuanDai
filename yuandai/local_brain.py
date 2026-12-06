@@ -56,6 +56,7 @@ CTX_MIN = 16384            # 上下文最短开这么长（她的人设、记忆
 CHARS_PER_TOKEN = 1.5      # 中文大概一个 token 一个半字（估发多少字对应多少 token）
 FIT_CTX = 32768            # 上下文至少这么长（她的提示加记忆加对话一万多字，留够余地）
 CTX_MAX = 65536            # 她实际发得比 FIT_CTX 还长时最多开到这么长（12-02：开了浏览器的工具一次 3.4 万个词，32K 放不下，项目一开浏览器就失败）
+LAUNCH_V = 2                # 启动参数的版本：记着的“基本参数”比这个旧就再试一次完整的（2 = 12-06 修好存聊天文件夹）
 PROMPT_KEEP = 7 * 86400    # 她发过的最长一次记多久（后来发的变短了，上下文也跟着回来）
 OVERFLOW = re.compile(r"request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)")   # llama.cpp
 CONTEXT_FULL = re.compile(r"context size has been exceeded", re.I)   # llama.cpp：发的放得下，写着写着（想得长）满了
@@ -1853,6 +1854,9 @@ class LocalBrain:
             mtp = bool(c.mtp and self.can_mtp())
             # MTP 只开一路：多路共用缓存时 MTP 的状态坏了会传给所有路（llama.cpp #23577），多路也不会更快
             prof = Profile(mtp=mtp, parallel=1 if mtp else 2, vision=bool(c.vision and self.extras.get("mmproj")))
+        if prof.minimal and int(rec.get("launch_v") or 0) < LAUNCH_V:
+            # 记着的是“基本参数”，但那是旧版本的毛病逼出来的（存聊天的文件夹没建）：完整的设置再试一次，起不来照样会退
+            prof = replace(prof, minimal=False)
         if prof.mtp and not (c.mtp and self.can_mtp()):          # 后来发现 MTP 不稳 / 关掉了
             prof = replace(prof, mtp=False, parallel=2)
         if rec.get("safe") and not prof.safe:
@@ -1932,6 +1936,15 @@ class LocalBrain:
     def slot_dir(self) -> Path:
         return self.root / "slots"
 
+    def _slot_dir_ready(self) -> bool:
+        """存聊天的文件夹先建好：引擎要求 --slot-save-path 是已有的文件夹，不在就直接退出（“not a directory”）。
+        以前没建：一路的设置全起不来，退到“基本参数”，上下文只有 16K（12-06 他的事全失败）。建不了就不存。"""
+        try:
+            self.slot_dir().mkdir(parents=True, exist_ok=True)
+            return True
+        except OSError:
+            return False
+
     def keep_slot(self, payload: dict, chat: bool) -> str:
         """每次发给本机大脑之前（models.slot_keeper）：聊天那段要被挤掉就先存，下一句聊天来时读回来（brain_slot.py）。"""
         k = getattr(self, "_keeper", None)
@@ -1987,7 +2000,8 @@ class LocalBrain:
         cmd = [str(server), "-m", self.model.get("path", c.gguf), "--host", "127.0.0.1", "--port", str(c.port),
                "--alias", ALIAS, "--jinja"]
         if prof.minimal:
-            cmd += ["-c", str(c.ctx or 16384)]
+            # 基本参数也要按她要带的量开上下文：以前写死 16384，起不来退到这一档以后她一次 3 万多个词的事全被拒（12-06）
+            cmd += ["-c", str(c.ctx or max(prof.ctx or FIT_CTX, self.ctx_floor()))]
         else:
             if c.ctx:
                 cmd += ["-c", str(c.ctx)]
@@ -2010,7 +2024,7 @@ class LocalBrain:
                     cmd += ["-ctk", "q8_0", "-ctv", "q8_0"]
                 if caps.get("cache_reuse", True):
                     cmd += ["--cache-reuse", "256"]
-            if parallel == 1 and caps.get("slot_save"):
+            if parallel == 1 and caps.get("slot_save") and self._slot_dir_ready():
                 # 只开一路：聊天那段要被检查、后台的事挤掉前存到硬盘，下一句读回来，不用从头读（brain_slot.py）
                 cmd += ["--slot-save-path", str(self.slot_dir())]
                 if caps.get("cache_ram") and self.spills():
@@ -2417,6 +2431,9 @@ class LocalBrain:
         tune = self._state.setdefault("tune", {})
         rec = tune.setdefault(self.tune_key(), {})
         rec["works"] = asdict(self.profile)
+        if not self.profile.minimal and (rec.get("best") or {}).get("minimal"):
+            rec["best"] = {**rec["best"], "minimal": False}   # 完整的设置起来了：试出来的那套也不用再只开基本参数
+        rec["launch_v"] = LAUNCH_V
         self._save_state()
 
     def _close_log(self) -> None:
