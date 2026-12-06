@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #338 | ARENA | 他 12-07：“能力强弱就是模型能力强弱，跟 token 速度有什么关系……这是你乱定的规则”——#337 把“能力够不够”的线按写得到 10 的里面最强的算，能力判断掺了速度。能力优先时去掉相对的线：能力只看模型本身，只有小于 `MIN_ABILITY` 的标 weak（“能力太弱（约 xB 的小模型）”）；挑哪个照旧是写得到 10 的里面最强的，都写不到挑最快的。老的 prefer=speed 规则不动。全量 1864 passed | 云端检查 #33 ④：weak 只剩小模型，没有“能力不够，比……弱太多”，ability 不随 speed 变 |
 | #337 | ARENA | 12-07 云端：Flash-Next（能力 70.6）实测写 4.5、一句 902.7 秒，却标 best“哪个都写不到每秒 10 tok：能力够的里面它最快”，Qwen4 Q4_K_M（写 23.4）、Qwen3.8-27B-IQ3_S（实测 11.9）全成 weak——“能力够”的线按电脑上最强的六成（42）算。`rank_models` 改按写得到 USABLE 的里面最强的算（都写不到才按最强的），`PICK_V` 7；`strata_trial_target` 放不下 / 太慢的先试，`stronger=True` 时 `_idle_work` 紧接 `strata_first` 先用 Strata 试更强的大 MoE，plan 写出来。新增 2 个测试，改 1 个，全量 1867 passed | 云端检查 #33：best 换成写得到 10 的里面最强的，Flash-Next 是 ok；他离开后 trials 出现 Flash-Next @ Strata |
 | #336 | ARENA | 他 12-07：“Flash-Next 引擎试的都是 llama，没有试过 strata”——云端：他的 Flash-Next GSQ-RCO-abliterated IQ3_S（78.1 GB）在 4 个 llama.cpp 版本上快筛 / 细测，Strata 一次没试（排在每个 llama.cpp 版本后面、太慢时又先换模型）。新 `strata_first()`：Strata 认的架构、放不下或在 llama.cpp 上太慢、还没用 Strata 实测过 → `_idle_work` 最前面先用 Strata 试（没装先装）；plan 第一步写出来；开不起来记 Strata 原话。新增 2 个测试 | 云端检查 #32：trials 里出现 Flash-Next @ Strata（done），开得起来看 speed，开不起来看 why |
 | #335 | ARENA | 他 12-07：“把模型的思考和输出的内容显示出来滚动，不是进度条”——她发给引擎的每一问（快测、实测、自检、考题）改成流式收（`stream`+`return_progress`），边收边记 `feed`（问的、读到第几个 token、想的、写的）；新 `GET /api/brain/live`；页面“她正在做”去掉进度条，下面滚动框一秒刷新，做完的几段留着，开引擎时滚运行记录。新增 2 个测试，全量 1864 passed | 他电脑上实际看：读长资料时“正在读 x / y token”在涨；字一个个出来；llama-server 老版本不给 `prompt_progress` 时显示“正在读提示…”不报错；Strata 照旧能测出速度 |
