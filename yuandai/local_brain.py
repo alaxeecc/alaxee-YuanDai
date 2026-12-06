@@ -507,7 +507,7 @@ def read_gguf(path) -> dict:
 def sidecars(model: Path) -> dict:
     """模型旁边的看图文件（mmproj）和 MTP 头（mtp-*.gguf）。名字和模型越像、精度越合适的越优先。"""
     model = Path(model)
-    out = {"mmproj": "", "mtp": ""}
+    out = {"mmproj": "", "mtp": "", "lora": ""}
     try:
         files = [p for p in model.parent.iterdir() if p.is_file() and p.suffix.lower() == ".gguf" and p != model]
     except OSError:
@@ -548,7 +548,32 @@ def sidecars(model: Path) -> dict:
         out["mmproj"] = str(max(mm, key=rank))
     if mt:
         out["mtp"] = str(max(mt, key=rank))
+    out["lora"] = _lora_for(model, [p for p in files if small(p)])
     return out
+
+
+def _lora_for(model: Path, files: list[Path]) -> str:
+    """模型旁边的 LoRA 补丁（文件头写着 general.type=adapter、adapter.type=lora，架构和模型一样），比如去掉拒答的
+    abliteration-lora.gguf：开的时候带上（--lora）。12-06 他想要无审查的 Qwen3.8-Flash-Next：12G32G 那个文件本身
+    没去审查，mrfakename 的补丁只改注意力输出和共享专家，不碰被裁掉的专家，可以叠在上面。不看名字，看文件头。"""
+    if not files:
+        return ""
+    try:
+        arch = str(read_gguf(model).get("arch") or "")
+    except Exception:  # noqa: BLE001
+        arch = ""
+    found = []
+    for p in files:
+        try:
+            kv, _n, _s = _read_gguf_file(p, tensors=False)
+        except (OSError, ValueError, struct.error):
+            continue
+        if str(kv.get("general.type") or "") != "adapter" or str(kv.get("adapter.type") or "lora") != "lora":
+            continue
+        if arch and str(kv.get("general.architecture") or arch) != arch:
+            continue
+        found.append(p)
+    return str(sorted(found, key=lambda p: p.name.lower())[0]) if found else ""
 
 
 # ---------------------------------------------------------------- 找模型文件
@@ -1382,7 +1407,7 @@ def parse_caps(help_text: str) -> dict:
             "mmproj": "--mmproj" in h, "cache_reuse": "--cache-reuse" in h, "flash": "--flash-attn" in h,
             "template_kwargs": "--chat-template-kwargs" in h, "mmproj_offload": "--no-mmproj-offload" in h,
             "device": "--device" in h, "no_mmap": "--no-mmap" in h, "lazy": "--lazy-mode" in h,
-            "slot_save": "--slot-save-path" in h, "cache_ram": "--cache-ram" in h,
+            "slot_save": "--slot-save-path" in h, "cache_ram": "--cache-ram" in h, "lora": "--lora" in h,
             "known": bool(h.strip())}
 
 
@@ -1556,7 +1581,7 @@ class LocalBrain:
         self.started_at = 0.0
         self.profile: Profile | None = None
         self.model: dict = {}
-        self.extras: dict = {"mmproj": "", "mtp": ""}
+        self.extras: dict = {"mmproj": "", "mtp": "", "lora": ""}
         self.job: dict = {"running": False, "what": "", "progress": "", "error": ""}   # 下载引擎 / 模型
         self.tuning = False
         self.found: list[dict] = []
@@ -2362,6 +2387,9 @@ class LocalBrain:
                 if self.extras.get("mtp") and not self.model.get("mtp"):
                     cmd += ["--spec-draft-model", self.extras["mtp"]]
                 cmd += ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"]
+        lora = self.lora_now()
+        if lora:
+            cmd += ["--lora", lora]            # 模型旁边的 LoRA 补丁（比如去审查的）：带不上的话 _wait_ready 记下来、不带它再开
         if prof.vision and self.extras.get("mmproj"):
             cmd += ["--mmproj", self.extras["mmproj"]]
             if prof.mm_cpu and caps.get("mmproj_offload"):
@@ -2381,6 +2409,31 @@ class LocalBrain:
             import shlex
             cmd += shlex.split(c.extra, posix=not sys.platform.startswith("win"))
         return cmd
+
+    def lora_now(self) -> str:
+        """这次开要带的 LoRA 补丁：模型旁边有、引擎认 --lora、这个模型带它没失败过。"""
+        lora = str(self.extras.get("lora") or "")
+        if not lora or not self.caps().get("lora", True):
+            return ""
+        if str(self.model.get("path") or "") in self._state.get("lora_bad", {}):
+            return ""
+        return lora
+
+    def _lora_failed(self, tail: str) -> bool:
+        """带着 LoRA 补丁没起来：记下这个模型带不上它，不带再开一次（他要的是能用；补丁对不上不该把模型也判成坏的）。"""
+        if "--lora" not in (self._args_used or []):
+            return False
+        path = str(self.model.get("path") or "")
+        last = tail.strip().splitlines()[-1][:160] if tail.strip() else ""
+        self._state.setdefault("lora_bad", {})[path] = {"lora": Path(str(self.extras.get("lora") or "")).name,
+                                                         "why": last, "at": time.time()}
+        self._save_state()
+        self.note = f"补丁 {Path(str(self.extras.get('lora') or '')).name} 带不上（{last[:60]}），先不带它开"
+        self.away(f"{short_model_name(str(self.model.get('name') or ''))} 旁边的补丁 "
+                  f"{Path(str(self.extras.get('lora') or '')).name} 引擎带不上，先不带它用；"
+                  "要去审查的话得换已经去过审查的模型文件")
+        self._launch()
+        return True
 
     def strata_command(self, prof: Profile, cli: Path) -> list[str]:
         """用 Strata 开（strata_engine.py）：上下文和 llama.cpp 一样按她要带的量；他不在、第一次试的时候让它自己调参数
@@ -2518,6 +2571,10 @@ class LocalBrain:
             if proc.poll() is not None:
                 tail = self.log_tail(60)
                 kind, why = load_error(tail)
+                with self._lock:
+                    if self._lora_failed(tail):
+                        proc = self.proc
+                        continue
                 if kind in ("arch", "corrupt", "load"):     # 模型本身的问题：少开几样也没用，换模型
                     with self._lock:
                         if self._model_failed(kind, why):
@@ -3903,9 +3960,14 @@ class LocalBrain:
         # 找最优解：比现在这个聪明、估计也许他等得起的（估的不准，实际跑一下才知道）
         mine = next((r for r in rows if str(Path(r["path"])).lower() == here), None)
         if mine is not None and mine.get("ability"):
+            def room(r: dict) -> float:
+                # 估的速度偏保守：很稀疏的大 MoE（Qwen3.8-Flash-Next 12G32G）按 12 GB 显卡实测每秒 26-32，估出来只有十几。
+                # 强得多（1.5 倍以上）的给两倍余地，值得实际跑一次看看
+                return 2.0 if float(r.get("ability") or 0) > float(mine["ability"]) * 1.5 else 1.5
             return next((r for r in rows if r["verdict"] in ("best", "ok", "slow") and str(Path(r["path"])).lower() != here
                          and float(r.get("ability") or 0) > float(mine["ability"]) * 1.05
-                         and not self.slow({"write": float(r.get("speed") or 0) * 1.5, "turn": float(r.get("turn_est") or 1e9) / 1.5})
+                         and not self.slow({"write": float(r.get("speed") or 0) * room(r),
+                                            "turn": float(r.get("turn_est") or 1e9) / room(r)})
                          and fresh(r) and not self.measured(r["path"])), None)
         return None
 
@@ -4974,7 +5036,8 @@ class LocalBrain:
                 "vram": i.get("vram"), "vulkan": [{k: d.get(k) for k in ("name", "driver", "uma", "coopmat", "used")}
                                                  for d in self.vulkan][:4],
                 "engine": name(engine), "engine_dir": PureWindowsPath(engine).parent.name if engine else "",
-                "engine_build": i.get("engine_build"), "model": model, "vision": i.get("vision"),
+                "engine_build": i.get("engine_build"), "model": model, "vision": i.get("vision"), "lora": i.get("lora") or None,
+                "lora_bad": i.get("lora_bad") or None,
                 "has_mtp": i.get("has_mtp"), "profile": i.get("profile_name"), "lean": i.get("lean"),
                 "placement": i.get("placement"), "gpu": gpu, "speed": self.speed_now() if self.model else None,
                 "chat_turns": i.get("chat_turns"), "prompt_max": i.get("prompt_max"), "prompt_shape": i.get("prompt_shape"), "ctx_floor": i.get("ctx_floor"), "wait_ok": i.get("wait_ok"), "patience_s": i.get("patience_s"), "prefer": i.get("prefer"), "too_slow": i.get("too_slow"),
@@ -5026,6 +5089,8 @@ class LocalBrain:
                              if self.model.get(k) is not None}, **self.quant_info()},
                 "vision": bool(self.profile and self.profile.vision and self.extras.get("mmproj")),
                 "mmproj": self.extras.get("mmproj", ""),
+                "lora": Path(self.lora_now()).name if self.model and self.lora_now() else "",
+                "lora_bad": (self._state.get("lora_bad") or {}).get(str(self.model.get("path") or "")) if self.model else None,
                 "can_mtp": self.can_mtp() if self.model else False,
                 "has_mtp": self.has_mtp() if self.model else False,
                 "mtp_reason": self.mtp_reason(), "switched": self.switched, "memory": self.memory_note,
