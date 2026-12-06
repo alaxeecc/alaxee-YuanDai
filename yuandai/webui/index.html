@@ -407,7 +407,7 @@
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="appearance">界面外观</button>
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="avatar">UE5 形象</button>
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="eyes">摄像头与刷脸</button>
-          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="perm">权限</button>
+          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="perm">文件与权限</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="ext">扩展</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="skills">已安装</button>
           <button type="button" class="set-tab" role="tab" data-group="account" data-tab="cloud">云端账号</button>
@@ -478,10 +478,7 @@
               <span>温度 <b id="temp-value">0.7</b> <small class="hint">她遣词造句有多随意。调低：同一个问题每次答得差不多，做事、写代码更稳；调高：说法更多变，写东西更有新意，也更容易跑偏。不确定就用 0.7</small></span>
               <input id="f-temperature" type="range" min="0" max="1.5" step="0.1" value="0.7">
             </label>
-            <label class="field">
-              <span>工作目录 <small class="hint">远黛读写文件的范围</small></span>
-              <input id="f-working-dir" spellcheck="false">
-            </label>
+            <!-- 工作目录搬到了 能力 → 文件与权限 最上面的“工作文件夹”（12-06 他：藏在这里找不到、改不了） -->
           </details>
         </div>
 
@@ -860,6 +857,29 @@
         </div>
         </div>
         <div class="set-pane" data-pane="perm">
+        <!-- 工作文件夹（12-06 他：“工作区是默认的改不了，所有文件都混在一起”）：选位置单独存、马上生效；每件事一个文件夹 -->
+        <div class="card" id="ws-card">
+          <h3>工作文件夹 <span class="hint">她写的文件、做的东西都放在这里</span></h3>
+          <div class="ws-path-row">
+            <input id="ws-path" spellcheck="false" aria-label="工作文件夹的位置" placeholder="例如 D:\远黛的文件">
+            <button type="button" id="ws-pick" class="small">选择文件夹…</button>
+          </div>
+          <p class="hint" id="ws-note"></p>
+          <div class="test-row">
+            <button type="button" id="ws-save" class="primary small" hidden>用这个文件夹</button>
+            <button type="button" id="ws-open" class="ghost small">打开文件夹</button>
+            <button type="button" id="ws-reset" class="ghost small" hidden>恢复默认位置</button>
+            <span class="test-result" id="ws-msg"></span>
+          </div>
+          <label class="switch-line">
+            <input type="checkbox" id="ws-tidy">
+            <span><b>每件事一个文件夹</b><small>她开始一件新的事，先建一个“日期 + 这件事”的文件夹（如“2026-12-06 霓虹雨城小游戏”），这件事的文件都放进去；接着做以前的事放回原来的文件夹。工作文件夹本身是一个项目（git 仓库）时不管。</small></span>
+          </label>
+          <div class="ws-loose" id="ws-loose" hidden>
+            <span id="ws-loose-text"></span>
+            <button type="button" id="ws-tidy-now" class="ghost small">把它们收起来</button>
+          </div>
+        </div>
         <div class="card">
           <h3>权限</h3>
           <label class="switch-line">

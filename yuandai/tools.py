@@ -860,6 +860,10 @@ class ToolRegistry:
             what = self._own_part(p)
             if what:
                 raise OutsideRootError(f"不能改 {path}：" + OWN_FILES_HINT.format(what=what))
+            from .workspace import loose_write      # 工作文件夹里每件事一个文件夹：最外层不直接放新文件（12-06 他）
+            loose = loose_write(self.settings, p)
+            if loose:
+                raise OutsideRootError(loose)
         if not self._inside_root(p) and not (not write and self._received(p)):
             allowed = self.settings.allow_write_outside_root if write else self.settings.allow_read_outside_root
             if not allowed:

@@ -58,6 +58,7 @@ GET /api/ventures/needs
 GET /api/voice
 GET /api/voice/design/ref/{vid}
 GET /api/voice/remote
+GET /api/workspace
 GET /api/world
 GET /api/world/shares
 GET /pi/confirmed
@@ -183,5 +184,9 @@ POST /api/voice/settings
 POST /api/voice/timing
 POST /api/voice/use
 POST /api/voice/wake
+POST /api/workspace
+POST /api/workspace/open
+POST /api/workspace/pick
+POST /api/workspace/tidy
 POST /api/world/call
 POST /api/world/settings

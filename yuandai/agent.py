@@ -840,6 +840,11 @@ class Agent:
             system = re.sub(r"\n- 要跑好几分钟以上的命令.*?再看结果。", "", system, count=1, flags=re.S)
         # 日历：这周、下周每天几号。他说“下周六”“这周三”时看一眼就知道是哪天（记忆大考里两次把“下周六”算成了这周六）
         system = system.replace("\n- 工作目录：", f"\n- 日历（周一算一周的开始）：{week_calendar(self.now())}\n- 工作目录：", 1)
+        # 工作文件夹里每件事一个文件夹（workspace.py，12-06 他：所有文件都混在一起）
+        from .workspace import PROMPT_RULE, tidy_active
+        if tidy_active(self.settings):
+            system = system.replace("\n- 你的文件读写、命令执行都以这个目录为基准。",
+                                    "\n- 你的文件读写、命令执行都以这个目录为基准。\n" + PROMPT_RULE, 1)
         # 顺序：不常变的在前（规矩、心得、技能、语音提示），每次都可能变的在后（她此刻在做什么、相关的记忆）。
         # 云端服务对“和上次开头一样”的部分按缓存价收费（便宜很多），变的东西放前面会让后面整段都命中不了。
         rules = self.guidance()

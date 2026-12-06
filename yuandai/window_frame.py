@@ -234,6 +234,21 @@ class WindowApi:
         ok, why = fn(bool(on))
         return {"on": ok, "why": why}
 
+    def pick_folder(self, start: str = "") -> str | None:
+        """设置里“工作文件夹”的“选择文件夹…”：弹系统的选择框，返回选中的路径（取消 = ""；弹不出来 = None，页面换别的办法）。"""
+        w = getattr(self._owner, "window", None)
+        if w is None:
+            return None
+        try:
+            import webview  # type: ignore
+            kind = getattr(getattr(webview, "FileDialog", None), "FOLDER", None) or getattr(webview, "FOLDER_DIALOG", 20)
+            got = w.create_file_dialog(kind, directory=start or "")
+        except Exception:  # noqa: BLE001 — 弹不出来：页面换别的办法
+            return None
+        if not got:
+            return ""
+        return str(got[0] if isinstance(got, (list, tuple)) else got)
+
 
 def run_on(form: Any) -> Callable[[Callable[[], Any]], Any]:
     """把一个函数放到 WinForms 窗口自己的线程里跑，等它跑完拿结果。"""

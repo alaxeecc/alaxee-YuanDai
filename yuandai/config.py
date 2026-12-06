@@ -48,6 +48,9 @@ class Settings:
     allow_shell: bool = False             # 执行系统命令：默认关闭，需要在 config.yaml 明确开启
     allow_read_outside_root: bool = False # 读取/列出/搜索工作目录以外的文件：默认关闭
     allow_write_outside_root: bool = False
+    # 工作文件夹里每件事一个文件夹（workspace.py）：往最外层直接写新文件会被拦下来。装好的程序默认开（load_settings），
+    # 这里默认关：做项目、修程序、评估用的她有自己的文件夹，不用守
+    tidy: bool = False
     search_provider: str = "duckduckgo"
     tavily_api_key: str = ""
     data_dir: Path = field(default_factory=lambda: DATA_DIR)
@@ -283,6 +286,8 @@ def load_settings(
         allow_shell=bool(p.get("allow_shell", False)),
         allow_read_outside_root=bool(p.get("allow_read_outside_root", False)),
         allow_write_outside_root=bool(p.get("allow_write_outside_root", False)),
+        # 每件事一个文件夹：装好的程序默认开（他的工作文件夹）；git 拿下来的（开发用、测试）没设就不管
+        tidy=str(raw.get("tidy_workspace", bool(_paths.installed()))).lower() not in ("off", "false", "0", "no"),
         search_provider=s.get("provider", "duckduckgo"),
         tavily_api_key=env.get(s.get("tavily_api_key_env", "TAVILY_API_KEY"), ""),
         verify="off" if str(raw.get("verify", "auto")).lower() in ("off", "false", "0", "no") else "auto",
