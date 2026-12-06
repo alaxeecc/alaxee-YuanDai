@@ -93,8 +93,9 @@ SLOW = {"ventures": 600.0, "venture_lessons": 600.0, "sites": 600.0, "core": 600
 MAX_BODY = 7_500_000
 KEEP_BACKUPS = 5
 ASK_ON_CONFLICT = {"env", "mcp", "platforms", "skills_files"}   # 技能里有会在他电脑上跑的脚本            # 两边都改了：等他点一下用哪份，不自动按新旧定
-# 跟着这台电脑的设置：发上去时拿掉，拉下来时保留本机的
-LOCAL_ONLY_KEYS = ("data_dir",)
+# 跟着这台电脑的设置：发上去时拿掉，拉下来时保留本机的。
+# 工作文件夹也是（12-06）：一台电脑上的 D:\远黛的文件 换到另一台不一定有，同步过去还会把那台他自己选的盖掉
+LOCAL_ONLY_KEYS = ("data_dir", "working_dir")
 
 
 def sha(text: str) -> str:

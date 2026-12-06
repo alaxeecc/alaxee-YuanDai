@@ -112,7 +112,7 @@ function renderMarkdown(src) {
 // 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
 // 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
-const TAB_LOADERS = { perm: () => loadPaint(), ext: () => { loadCatalog(); loadPlatforms(); }, skills: () => loadExtensions(true), evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork() };
+const TAB_LOADERS = { perm: () => { loadWorkspace(); loadPaint(); }, ext: () => { loadCatalog(); loadPlatforms(); }, skills: () => loadExtensions(true), evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork() };
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
@@ -356,7 +356,6 @@ function fillSettings() {
   const s = state.settings;
   $("#f-temperature").value = s.temperature;
   $("#temp-value").textContent = s.temperature;
-  $("#f-working-dir").value = s.working_dir;
   $("#p-shell").checked = s.permissions.allow_shell;
   $("#p-verify").checked = s.verify !== false;
   $("#p-stall").value = s.stall_minutes || 10;
@@ -811,7 +810,6 @@ async function saveSettings(stay = false, use = true) {
   const body = {
     ...probeBody(),
     temperature: parseFloat($("#f-temperature").value),
-    working_dir: $("#f-working-dir").value.trim(),
     verify: $("#p-verify").checked,
     stall_minutes: Math.max(3, Math.min(60, parseInt($("#p-stall").value, 10) || 10)),
     permissions: {
@@ -872,6 +870,106 @@ $("#save-only-btn").addEventListener("click", () => saveSettings(true, false));
 $("#perm-save").addEventListener("click", () => saveSettings(true));
 
 // ---------- 画画（硅基流动 Kolors） ----------
+// ---------- 工作文件夹（12-06 他：“工作区是默认的改不了，所有文件都混在一起”）----------
+// 选文件夹：远黛自己的窗口里用它的选择框（pywebview），浏览器 / Edge 应用窗口里让程序弹系统的；都不行就直接填路径
+let wsNow = null;
+function wsShow(w) {
+  wsNow = w;
+  const input = $("#ws-path");
+  if (document.activeElement !== input) input.value = w.path;
+  $("#ws-save").hidden = true;
+  $("#ws-reset").hidden = !!w.is_default;
+  $("#ws-tidy").checked = !!w.tidy;
+  const where = w.is_default ? "现在用的是默认位置。点“选择文件夹…”可以换到别处（比如 D 盘），马上生效。"
+                             : `默认位置是 ${w.default}。`;
+  $("#ws-note").textContent = w.project
+    ? "这个文件夹是一个项目（git 仓库）：她按项目自己的结构放文件。" + (w.is_default ? "" : ` 默认位置是 ${w.default}。`)
+    : where + (w.folders ? `里面有 ${w.folders} 个文件夹。` : "");
+  const box = $("#ws-loose");
+  box.hidden = !(w.loose > 0);
+  if (w.loose > 0) {
+    const names = (w.loose_names || []).join("、");
+    $("#ws-loose-text").textContent = `最外层散着 ${w.loose} 个文件（${names}${w.loose > (w.loose_names || []).length ? "……" : ""}）。` +
+      "可以按修改日期收进“之前散放的文件”，会留一份整理记录写明每个文件搬到了哪。";
+  }
+}
+async function loadWorkspace() {
+  try { wsShow(await api("/api/workspace")); } catch (_) { /* 老程序没有这个接口 */ }
+}
+async function wsSave(body, done) {
+  const msg = $("#ws-msg");
+  msg.textContent = "";
+  msg.className = "test-result";
+  try {
+    const r = await api("/api/workspace", body);
+    $("#ws-path").blur();
+    wsShow(r);
+    if (state && state.settings) state.settings.working_dir = r.path;
+    msg.textContent = done ? "✓ " + done + (r.applied === false ? "（她说完这句就换上）" : "") : "";
+    msg.className = "test-result ok";
+  } catch (e) {
+    msg.textContent = "✗ " + e.message;
+    msg.className = "test-result err";
+  }
+}
+async function wsPick() {
+  const start = $("#ws-path").value.trim() || (wsNow && wsNow.path) || "";
+  const btn = $("#ws-pick");
+  btn.disabled = true;
+  try {
+    let path = null;
+    const win = window.pywebview && window.pywebview.api;
+    if (win && typeof win.pick_folder === "function") {
+      try { path = await win.pick_folder(start); } catch (_) { path = null; }
+    }
+    if (path === null) {
+      const r = await api("/api/workspace/pick", { start });
+      if (r.why) {
+        toast(r.why, true);
+        $("#ws-path").focus();
+        return;
+      }
+      path = r.path;
+    }
+    if (!path) return;                        // 点了取消
+    $("#ws-path").value = path;
+    await wsSave({ path }, "换好了，她以后在这里干活");
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+$("#ws-pick").addEventListener("click", wsPick);
+$("#ws-path").addEventListener("input", () => {
+  $("#ws-save").hidden = !wsNow || $("#ws-path").value.trim() === wsNow.path;
+});
+$("#ws-path").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("#ws-save").hidden) $("#ws-save").click(); });
+$("#ws-save").addEventListener("click", () => wsSave({ path: $("#ws-path").value.trim() }, "换好了，她以后在这里干活"));
+$("#ws-reset").addEventListener("click", () => {
+  if (!wsNow || !confirm(`换回默认位置 ${wsNow.default}？现在这个文件夹里的文件不会动。`)) return;
+  wsSave({ reset: true }, "换回默认位置了");
+});
+$("#ws-tidy").addEventListener("change", (e) => wsSave({ tidy: e.target.checked }, e.target.checked ? "以后每件事一个文件夹" : "关掉了"));
+$("#ws-open").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/workspace/open", {});
+    if (!r.ok) toast(`打不开，位置是：${r.path}`, true);
+  } catch (e) { toast(e.message, true); }
+});
+$("#ws-tidy-now").addEventListener("click", async () => {
+  if (!wsNow || !confirm(`把最外层散着的 ${wsNow.loose} 个文件按修改日期收进“之前散放的文件”？\n会留一份“整理记录.txt”写明每个文件搬到了哪。`)) return;
+  const btn = $("#ws-tidy-now");
+  btn.disabled = true;
+  try {
+    const r = await api("/api/workspace/tidy", {});
+    wsShow(r.state);
+    if (r.why) toast(r.why, true);
+    else toast(`收好了 ${r.moved} 个文件` + (r.skipped ? `；${r.skipped} 个正在用、没动（${(r.skipped_names || []).join("、")}）` : ""));
+  } catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; }
+});
+
 async function loadPaint() {
   try {
     showPaint(await api("/api/paint"));

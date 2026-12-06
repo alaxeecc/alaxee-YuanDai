@@ -83,6 +83,7 @@ from .tasks import INTERRUPTED, RESUMABLE, STOPPED, STATUS_TEXT, TaskStore, chec
 from .api import brain as brain_api, checkup as checkup_api
 from .api import memory as memory_api
 from .api import platforms as platforms_api
+from .api import workspace as workspace_api
 from .api.common import LOCAL_HOSTS, check_base_url as _check_base_url, host_name as _host_name, mask as _mask
 
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
@@ -1715,7 +1716,7 @@ class AppState:
         运行命令跟着你的“允许执行系统命令”（2026-12-02 你说做项目也可以运行命令）：命令从项目文件夹开始跑，
         但命令本身不是沙盒，开着的话和平时聊天时一样能动到电脑上别的东西。"""
         import dataclasses
-        s = dataclasses.replace(self.settings, working_dir=folder, data_dir=folder.parent / "data",
+        s = dataclasses.replace(self.settings, working_dir=folder, data_dir=folder.parent / "data", tidy=False,
                                 allow_shell=bool(self.settings.allow_shell),
                                 allow_read_outside_root=False, allow_write_outside_root=False)
         llm = self.venture_llm_factory(s) if getattr(self, "venture_llm_factory", None) else self.background_llm()
@@ -2037,7 +2038,7 @@ class AppState:
         """修程序用的她：工作目录是程序代码的副本，读写碰不到外面；用复杂任务的模型（没设就用后台的）。
         运行命令跟着他的“允许执行系统命令”。聊天才用的工具（到点说、项目、修程序本身）不给。"""
         import dataclasses
-        s = dataclasses.replace(self.settings, working_dir=code, data_dir=code.parent / "agent-data",
+        s = dataclasses.replace(self.settings, working_dir=code, data_dir=code.parent / "agent-data", tidy=False,
                                 allow_shell=bool(self.settings.allow_shell),
                                 allow_read_outside_root=False, allow_write_outside_root=False)
         main = self.agent
@@ -2998,11 +2999,13 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         model = body.model.strip()
         if not model and body.use:
             raise HTTPException(400, "请选择或填写模型名")
-        working_dir = body.working_dir.strip() or "."
-        wd = Path(working_dir).expanduser()
-        wd_abs = wd if wd.is_absolute() else cfg.work_base() / wd
-        if not wd_abs.is_dir():
-            raise HTTPException(400, f"工作目录不存在：{working_dir}")
+        # 工作文件夹现在在“文件与权限”里单独存（/api/workspace，12-06）：这里没带就不动它（以前没带会被改回 "."）
+        working_dir = body.working_dir.strip()
+        if working_dir:
+            wd = Path(working_dir).expanduser()
+            wd_abs = wd if wd.is_absolute() else cfg.work_base() / wd
+            if not wd_abs.is_dir():
+                raise HTTPException(400, f"工作目录不存在：{working_dir}")
 
         local = cfg.read_local_settings(st.local_path)
         customs = clean_customs(local.get("custom_providers"))
@@ -3042,7 +3045,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     "saved_only": True}
 
         local["provider"] = provider
-        local["working_dir"] = working_dir
+        if working_dir:
+            local["working_dir"] = working_dir
         local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": model,
                           "api_key_env": key_env, "temperature": body.temperature}
         old = st.settings      # 现在实际生效的权限
@@ -5693,6 +5697,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     app.include_router(checkup_api.build(st))
     app.include_router(brain_api.build(st))
     app.include_router(platforms_api.build(st))
+    app.include_router(workspace_api.build(st))
 
     return app
 

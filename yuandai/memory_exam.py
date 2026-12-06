@@ -251,7 +251,7 @@ def ask(task: dict, scenario_data: Path, settings: Settings, llm_factory: Callab
     work, data = tmp / "work", tmp / "data"
     work.mkdir()
     shutil.copytree(scenario_data, data)
-    s = dataclasses.replace(settings, working_dir=work, data_dir=data, allow_shell=False,
+    s = dataclasses.replace(settings, working_dir=work, data_dir=data, tidy=False, allow_shell=False,
                             allow_read_outside_root=False, allow_write_outside_root=False)
     memory = FileMemoryService(s.memory_file)
     llm = (llm_factory or evals._default_llm)(s)

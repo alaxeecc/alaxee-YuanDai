@@ -494,3 +494,18 @@ select e.ts, e.data->>'version' v, e.data->'engines'->'strata' strata, e.data->'
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 5;
+
+-- 28. 工作文件夹：能换位置、每件事一个文件夹（12-06，workspace.py）。成功标准（先写好）：
+--     ① 他更新以后，写进工作文件夹最外层的新文件（write_file / make_document 的 path 不带文件夹）被拦下来
+--        （tool.finished 里“工作文件夹最外层不直接放新文件”），同一个任务里紧接着改成“日期 + 这件事/文件名”写成功；
+--     ② 被拦以后还在原地重试、写不出来的任务接近 0（拦的话说清楚了）；
+--     ③ 基线：12-06 前 14 天 write_file / make_document 一共 308 次，127 次直接写在最外层（核实.md、make_jxc.py……），0 次放进“日期 + 这件事”。
+select to_char(ts, 'MM-DD') d, count(*) writes,
+       count(*) filter (where data->>'result_preview' like '%工作文件夹最外层不直接放新文件%') blocked,
+       count(*) filter (where data->>'result_preview' like '已写入%' or data->>'result_preview' like '已生成%') ok
+from pi.task_events where type = 'tool.finished' and data->>'name' in ('write_file', 'make_document')
+  and ts > now() - interval '14 days' group by 1 order by 1 desc;
+with c as (select task_id, ts, data->'arguments'->>'path' p from pi.task_events
+           where type = 'tool.called' and data->>'name' in ('write_file', 'make_document') and ts > now() - interval '14 days')
+select to_char(ts, 'MM-DD') d, count(*) filter (where p !~ '[/\\]') loose, count(*) filter (where p ~ '^\d{4}-\d{2}-\d{2} ') in_thing_folder
+from c group by 1 order by 1 desc;

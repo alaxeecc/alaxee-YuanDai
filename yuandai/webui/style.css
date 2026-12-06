@@ -2584,3 +2584,11 @@ body.mode-her .to-latest-wrap { display: none; }
 @media (max-width: 760px) { .bd-nums, .bd-two { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .hw-bar i, .bd-scale b { transition: none; } }
 .hw-apps.hw-disk { color: color-mix(in srgb, #f6b28c 80%, var(--ink, #fff)); }
+
+/* 工作文件夹（设置 → 文件与权限）：路径框和“选择文件夹…”一行，散着的文件提示一条 */
+.ws-path-row { display: flex; gap: 8px; align-items: center; margin: 4px 0 6px; }
+.ws-path-row input { flex: 1; min-width: 0; font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 13px; }
+.ws-path-row button { flex: none; }
+.ws-loose { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin-top: 10px;
+            padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, currentColor 6%, transparent); font-size: 13px; }
+.ws-loose button { flex: none; }

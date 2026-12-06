@@ -119,7 +119,7 @@ def run_once(skill_dir: Path, case: dict, with_skill: bool, settings: Settings,
         inputs_dir.mkdir(exist_ok=True)
         shutil.copyfile(src, inputs_dir / name)
         inputs.add(name)
-    s = dataclasses.replace(settings, working_dir=work, data_dir=data, meaning={},
+    s = dataclasses.replace(settings, working_dir=work, data_dir=data, tidy=False, meaning={},
                             allow_read_outside_root=False, allow_write_outside_root=False)
     lib_root = tmp / "skills"
     lib_root.mkdir()
