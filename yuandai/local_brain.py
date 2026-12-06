@@ -1521,6 +1521,8 @@ class LocalBrain:
         self._strata_live_at = 0.0
         self._strata_seen = 0.0
         self._state = self._load_state()
+        if self._state.pop("engine_try", None) is not None:   # 上次试引擎试到一半远黛就关了（更新）：别一直用试的那个
+            self._save_state()
 
     # ---------- 记下来的东西（选了哪个模型、哪种设置最快、引擎多久查过） ----------
     @property
@@ -2075,8 +2077,23 @@ class LocalBrain:
 
     # ---------- 启动参数 ----------
     def tune_key(self) -> str:
+        """试过的设置记在哪：模型文件|大小|引擎|引擎文件的时间。12-07 他：重开以后“她试过的设置”是空的——
+        记录其实在，只是这四样有一样对不上（引擎文件时间变了、路径大小写 / 斜杠写法不一样）就找不到。
+        现在先找完全一样的，没有就找同一个模型文件（同样大小）、同一个引擎的最近那条。"""
         m, e = self.model.get("path", ""), self.engine_path()
-        return f"{m}|{self.model.get('size', 0)}|{e}|{_mtime(e) if e else 0}"
+        exact = f"{m}|{self.model.get('size', 0)}|{e}|{_mtime(e) if e else 0}"
+        tune = self._state.get("tune") or {}
+        if exact in tune or not m:
+            return exact
+        size, found, when = str(self.model.get("size", 0)), None, -1.0
+        for k, rec in tune.items():
+            parts = k.split("|")
+            if len(parts) < 4 or parts[1] != size or not _same_path(parts[0], m) or not _same_path(parts[2], str(e or "")):
+                continue
+            t = _rec_time(rec)
+            if t > when:
+                found, when = k, t
+        return found or exact
 
     def initial_profile(self) -> Profile:
         rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
@@ -2874,6 +2891,20 @@ class LocalBrain:
         one = {"read": round(pp, 1), "write": round(tg, 1), "depth": n_in, "real": BENCH_V}
         one["turn"] = self._turn_of(one)
         return one
+
+    def _tune_now(self) -> dict:
+        """云端看：现在这个模型找没找到试过的记录（12-07 页面“她试过的设置”空白）。"""
+        if not self.model:
+            return {}
+        m, e = self.model.get("path", ""), self.engine_path()
+        key = self.tune_key()
+        rec = (self._state.get("tune") or {}).get(key) or {}
+        res = rec.get("results") or []
+        same = [k for k in (self._state.get("tune") or {}) if _same_path(k.split("|")[0], m)]
+        return {"exact": key == f"{m}|{self.model.get('size', 0)}|{e}|{_mtime(e) if e else 0}", "found": bool(rec),
+                "results": len(res), "ok": len([r for r in res if not r.get("failed")]),
+                "real": len([r for r in res if r.get("real") == BENCH_V]), "done": bool(rec.get("done")),
+                "same_model_keys": len(same)}
 
     def _engine_timings(self) -> dict:
         """回答里没带 timings 时（Strata 的不流式回答可能不带）：问它最近一句的（/v1/status 的 last_timings）。"""
@@ -3743,7 +3774,7 @@ class LocalBrain:
         best, done, n = None, False, 0
         for key, rec in (self._state.get("tune") or {}).items():
             parts = key.split("|")
-            if parts[0] != path or (len(parts) > 2 and parts[2] != engine):
+            if not _same_path(parts[0], path) or (len(parts) > 2 and not _same_path(parts[2], engine)):
                 continue
             done = done or bool(rec.get("done"))
             for r in rec.get("results", []):
@@ -4601,6 +4632,7 @@ class LocalBrain:
                        {x: t.get(x) for x in ("done", "failed", "write", "turn", "n") if t.get(x) is not None}
                        for k, t in list((self._state.get("engine_trials") or {}).items())[-12:] if "|" in k},
             "kind": self._state.get("engine_kind") or "", "have": [engine_label(e) for e in self.own_engines()][:6],
+            "tune_now": self._tune_now(),
             "strata": {k: (_no_paths(v) if k in ("error", "last") else v) for k, v in (self._state.get("strata") or {}).items()
                        if k in ("version", "error", "last", "checked", "hf_ok")},
             "calib": self.calib() if self.model else None}
@@ -4649,6 +4681,9 @@ class LocalBrain:
                 "profile_name": self.profile.name() if self.profile else "",
                 "tuning": self.tuning, "tuned": bool(rec.get("done")),
                 "results": [r for r in rec.get("results", []) if not r.get("failed")],
+                # 页面三个大数没有试过的记录时也和顶栏一样（12-07 他：顶栏 15.1，页面写“还没测过”）
+                "speed_now": self.speed_now() if self.model else None,
+                "speed_src": ("live" if self.live(str(self.model.get("path") or "")) else "real") if self.model and self.speed_now() else "",
                 "hardware": {k: hw.get(k) for k in ("gpu", "vram_gb", "ram_gb")} if hw else {},
                 "recommend": recommend(hw) if hw and not self.model else None,
                 "job": dict(self.job), "found": len(self.found), "models": self.models(), "log": self.log_tail(20), "args": self._args_used}
@@ -4666,6 +4701,21 @@ def _mtime(p: Path | None) -> int:
         return int(Path(p).stat().st_mtime) if p else 0
     except OSError:
         return 0
+
+
+def _same_path(a: str, b: str) -> bool:
+    """同一个文件（Windows 上不分大小写、\\ 和 / 一样）。"""
+    if a == b:
+        return True
+    norm = lambda x: os.path.normpath(str(x).replace("\\", "/")).replace("\\", "/").lower()   # noqa: E731
+    return bool(a and b) and norm(a) == norm(b)
+
+
+def _rec_time(rec) -> float:
+    if not isinstance(rec, dict):
+        return 0.0
+    ats = [float(r.get("at") or 0) for r in rec.get("results") or [] if isinstance(r, dict)]
+    return max([float(rec.get("done") or 0), float(rec.get("round") or 0)] + ats)
 
 
 def _no_paths(v):

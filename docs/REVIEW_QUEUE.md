@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #330 | ARENA | 修复（他 12-07 截图）：重开后“她试过的设置”空白、写“还没测过”而顶栏 15.1——`tune_key()` 找不到完全一样的键时认同一个模型文件、同一个引擎的最近记录（引擎文件时间、路径大小写 / 斜杠不同都算），不再每次重试；启动清掉没收尾的 `engine_try`；`info.speed_now` 让页面大数和顶栏一致；云端加 `engines.tune_now`。设置页开关只认点开关本身。新增 3 个测试，全量 1838 passed | 他更新后看 `machine.brain.engines.tune_now`：`found` 为真 |
 | #329 | ARENA | 功能（他 12-06：“要能用多种引擎，不然不知道哪个更快……网上都用 Strata”）：新 `yuandai/strata_engine.py`，Strata 当第二种引擎；自己装（manifest + sha256 + 它自己核对签名），`strata launch` 包成 `StrataProc`；它认的架构（qwen4exp/qwen35moe/…）进 `engine_candidates`，和 llama.cpp 一样按聊天长度实测，快一成以上记 `engine_for`；Strata 设置轮比 tune/MTP/kv int8·q4_0；开不起来逐级退回；`strata_trial` 让 llama.cpp 放不下的（Flash-Next）也实测一次。新增 8 个测试，全量 1836 passed | 出包通过即可；他更新后看 `docs/cloud_checks.sql` 第 27 条（`engines.strata`、`engines.for`） |
 | #328 | ARENA | 修复（他 12-06：“IQ3_S 实际 12-17，测出 35 是短上下文，对比没意义；先按硬件为每个模型选对引擎和参数再比”）：新 `bench_real` 按聊天的长度（8K–32K 词、不重复资料、正常写 128–400 词）实测；`measured`/`try_model`/`_try_profile` 只认实战测速，快测只在 `tune` 里筛设置；只有快测的旧一轮重做；没实测的模型按现在这个“实际÷估计”打折（`calib`）；`TRIAL_V` 3。每个模型试多个引擎（最新+前 2 版、AMD 另下 ROCm 版、借用的），各自把设置试一轮，快一成以上就记 `engine_for`；`engine_path(path)` 按模型选。新增 8 个测试，全量 1829 passed | 出包通过即可；他更新后看云端 `machine.brain.engines` 和 `results[].real` |
 | #327 | ARENA | 测试：`test_her_own_scorecard_and_cases` 先等后台自动练完再断言（#326 出包时 Windows 上没等到，`study` 是 None） | 出包通过即可 |
