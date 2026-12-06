@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #318 | ARENA | #317 的发布前 Windows 测试挂了：`packaging/should_build.sh` 只认 `packaging/exam_gate.py` 退出码 3 才不出包，`EXAM_GATE=off` 测试不连网；`tests/test_packaging.py` 验 0/1/3/127 | 公开仓库这次 Windows 全量是不是全过、0.17.0 出没出 |
 | #317 | ARENA | TOP_AGENT〇-1 场景考试进发布关卡（高风险：发布流程 + 云端，他看过顺序后说“继续”）。`yuandai/exam_auto.py` 新版本装上后空闲时只用免费云端模型考记忆考试，`exam.memory` 事件传云端；`packaging/exam_gate.py` 由 `packaging/should_build.sh` 调，经匿名可调、只给分数的 `pi_exam_scores`（`memory/supabase/migrations/20261206100000_pi_exam_scores.sql`，已上线）比前 3 版，掉 15 分以上不出包 | 公开仓库 check 日志里是不是打出“记忆考试”提示（说明匿名调用通了）；他电脑上第一次自己考有没有用到付费 / 本机模型；免费额度会不会被考试耗掉影响她白天 |
 | #316 | ARENA | 他 12-06：模型根本跑不起来，每件事都“超过上下文 16384”。`yuandai/local_brain.py` 开引擎前建好聊天存档文件夹（`--slot-save-path` 要求已存在，以前没建导致一路设置全起不来、退到上下文写死 16K 的基本参数）；基本参数也按 `ctx_floor` 开上下文；`LAUNCH_V` 让旧记下的基本参数再试一次完整设置；`yuandai/models.py` 本机“放不下”的报错改成说清上下文开短了 | 他电脑上更新后引擎命令是不是带 `--fit-ctx 65536`（或基本参数也是 `-c 65536`），游戏任务能不能跑完；Q4_K_M 33.6 GB 在 32 GB 内存上开 64K 上下文会不会挤 |
 | #315 | ARENA | 他 12-06：Q4_K_M 和 IQ3_S 她说“能力差不多”挑了快的；量化在模型页看不到。`yuandai/local_brain.py` 量化按位数连续打折（`quant_keep`），能力优先时够快的里面不分档直接比能力，`worth_going_back` 能力优先时换回更强的，`PICK_V`=6；`quant_label` 按文件名写量化；`yuandai/webui/app.js` 模型页顶上加量化胶囊 | 他电脑上重挑后是不是 Qwen4-35B Abliterated Q4_K_M（15 tok/s）；别的电脑上会不会为了能力高一点点换到明显慢但仍 ≥10 tok/s 的模型（按他的规则这是对的，留意他的反馈） |
