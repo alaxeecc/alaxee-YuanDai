@@ -2121,7 +2121,8 @@ class AppState:
         # 她自己练了什么、改了什么：记到云端（以前只在本机 changes.jsonl，开发者看不出她到底有没有在自己进化）
         diag.event("evolve.studied", count=len(changes or []),
                    changes=[{"kind": c.get("kind", ""), "content": str(c.get("content") or "")[:300],
-                             "case": str(c.get("case_title") or "")[:100]} for c in (changes or [])[:10]])
+                             "case": str(c.get("case_title") or "")[:100]} for c in (changes or [])[:10]],
+                   results=list(getattr(ev, "last_outcomes", []))[:10], error=getattr(ev, "last_error", ""))
         return changes
 
     # 技能（skills.py）：练习时带上她现在能用的；她可以把一类事的做法写成技能，写错了的也会自己停用

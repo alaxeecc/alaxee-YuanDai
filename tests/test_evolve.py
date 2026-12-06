@@ -310,11 +310,13 @@ def test_study_already_knows_stops_on_model_error_or_when_user_talks(tmp_path):
 
     assert ev.study(down, teacher, lessons, adopt) == []
     assert ev.status()["study_error"].startswith("模型没接上") and ev.studied_today() == 0
+    assert ev.last_outcomes[0]["result"] == "stopped" and ev.last_error.startswith("模型没接上")   # 云端看得出为什么 0 条
     assert ev.study(_weak(tmp_path, []), teacher, lessons, adopt, should_stop=lambda: True) == []
     assert ev.studied_today() == 0 and ev.to_study()                  # 你在说话：没练，下次再练
     adopt(PEANUT_LESSON, "以前学的")
     assert ev.study(_weak(tmp_path, []), teacher, lessons, adopt) == []
     assert ev.cases()[0]["study"]["result"] == "already" and ev.to_study() == []
+    assert [o["result"] for o in ev.last_outcomes] == ["already"] and ev.last_error == ""
 
 
 def test_study_daily_cap_and_undo(tmp_path):

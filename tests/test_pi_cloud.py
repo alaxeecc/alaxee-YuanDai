@@ -480,3 +480,21 @@ def test_login_book_round_trip_through_the_real_migration(shim, tmp_path):
     t["save_login"].fn(site="node.example/admin", password="dawn2867.new")
     out = t["find_login"].fn(site="https://node.example/admin")
     assert "dawn2867.new" in out and out.count("\n") == 0     # 新密码为准，只剩一条
+
+
+def test_her_own_lessons_keep_who_wrote_them_through_the_cloud():
+    """云端只认 manual/agent/auto：她自己练出来的、出门学的以前被说成“他亲手写的”（manual），清垃圾时也就不敢动。"""
+    for via in ("evolve", "outing"):
+        op = pc.add_op(Memory(content="做事方法", id="k" + via, kind="lesson", via=via, tags=["tool:search"]))
+        assert op["via"] == "agent" and op["tags"] == [f"via:{via}", "tool:search"]
+        back = pc.memory_from_op(op)
+        assert back.via == via and back.tags == ["tool:search"]
+        row = {**op, "status": "active"}
+        assert pc.memory_from_cloud(row).via == via and pc.memory_from_cloud(row).tags == ["tool:search"]
+    for via in ("manual", "agent", "auto"):
+        op = pc.add_op(Memory(content="x", id="k", via=via))
+        assert op["via"] == via and not any(t.startswith("via:") for t in op["tags"])
+    # 改之前传上去的：manual + 她推断的做事方法 = 她自己学的；他手写的照旧是 manual
+    old = {"key": "m1", "content": "先看清条件", "kind": "lesson", "via": "manual", "source": "agent_inferred", "tags": []}
+    assert pc.memory_from_cloud(old).via == "evolve"
+    assert pc.memory_from_cloud({**old, "source": "user_stated"}).via == "manual"
