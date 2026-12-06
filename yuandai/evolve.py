@@ -656,6 +656,9 @@ class Evolver:
         stop = should_stop or (lambda: False)
         self.running = True
         changed: list[dict] = []
+        # 每道题练成什么样（云端 evolve.studied 带上：12-06 查到 14 次里 13 次“0 条”，却看不出是本来就会、没学成还是中途停了）
+        self.last_outcomes: list[dict] = []
+        self.last_error = ""
         try:
             now = now or time.time()
             room = MAX_STUDY_PER_DAY - self.studied_today(now)
@@ -669,10 +672,15 @@ class Evolver:
                                               lessons_getter, adopt, retire, stop, skills_getter, save_skill,
                                               disable_skill)
                 except _Abort as e:            # 模型连不上 / 你开始说话了：这道题不算练过，下次再来
+                    self.last_error = str(e)[:200]
+                    self.last_outcomes.append({"case": case["task"]["title"][:60], "result": "stopped", "note": self.last_error})
                     self._finish_study(error=str(e))
                     return changed
                 except Exception as e:  # noqa: BLE001 — 一道题出错不影响别的
                     outcome = {"result": "error", "note": _explain(e)}
+                self.last_outcomes.append({"case": case["task"]["title"][:60], "result": outcome.get("result", ""),
+                                           "note": str(outcome.get("note") or "")[:160],
+                                           "strong_passed": outcome.get("strong_passed")})
                 self._record_study(case, outcome, now)
                 if outcome.get("change"):
                     changed.append(outcome["change"])

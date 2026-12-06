@@ -436,3 +436,16 @@ order by ts desc limit 100;
 --     装了的工具后来用了几次（换成上面查到的服务名）：
 -- select data->>'name', count(*) from pi.task_events
 -- where type = 'tool.finished' and data->>'name' like 'weather\_\_%' and ts > now() - interval '30 days' group by 1;
+
+-- 24. 进化飞轮看得见（12-06，pi_cloud.via_to_cloud + evolve.studied 带 results）。成功标准（先写好）：
+--     ① 新记下的“她自己学的”在云端是 via='agent' + 标签 via:evolve / via:outing，不再挂在 manual（他亲手写的）名下；
+--     ② evolve.studied 每次都带 results：一道道题是 already（本来就会）/ learned / not_learned / stopped（模型没接上、你在说话）；
+--        0 条时看 results 和 error 就知道为什么，不用再猜；
+--     ③ 一周里 learned 至少有一次；全是 already 说明题太简单，该多攒难题（看 evolve.reviewed 的 cases）。
+select to_char(ts, 'MM-DD HH24:MI') t, data->>'count' n, data->>'error' error,
+       left((data->'results')::text, 400) results
+from pi.task_events where type = 'evolve.studied' and ts > now() - interval '14 days'
+order by ts desc limit 30;
+select tags[1] via_tag, via, kind, status, count(*) from pi.memories
+where 'via:evolve' = any(tags) or 'via:outing' = any(tags) or (via = 'manual' and source = 'agent_inferred')
+group by 1, 2, 3, 4 order by 5 desc;

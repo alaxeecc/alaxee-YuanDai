@@ -398,14 +398,39 @@ def kind_from_cloud(kind: str, tags: list[str]) -> tuple[str, list[str]]:
     return kind, tags
 
 
+# 云端表认的“谁记的”只有 manual / agent / auto。她自己练出来的（evolve）、出门学到的（outing）以前一律按 manual
+# 传上去——等于说成是他在记忆页亲手写的，云端也就查不出她自己学到了几条（12-06 查“进化飞轮是不是没转”时发现：
+# 其实转了，练出来的 2 条、工具弯路 17 条都在，只是全挂在 manual 名下）。现在按 agent（她记的）传，原来的写进一个标签，取回来时还原。
+CLOUD_VIAS = {"manual", "agent", "auto"}
+VIA_TAG = "via:"
+
+
+def via_to_cloud(via: str, tags: list[str]) -> tuple[str, list[str]]:
+    tags = [t for t in tags if not t.startswith(VIA_TAG)]
+    if via in CLOUD_VIAS:
+        return via, tags
+    return "agent", [VIA_TAG + str(via or "manual")[:20]] + tags
+
+
+def via_from_cloud(via: str, tags: list[str], kind: str = "", source: str = "") -> tuple[str, list[str]]:
+    marked = next((t[len(VIA_TAG):] for t in tags if t.startswith(VIA_TAG)), "")
+    tags = [t for t in tags if not t.startswith(VIA_TAG)]
+    if marked:
+        return marked, tags
+    if via == "manual" and kind == "lesson" and source == "agent_inferred":
+        return "evolve", tags          # 改之前传上去的：记忆页手写的不会是“她推断的做事方法”，只能是她自己学的
+    return via, tags
+
+
 def add_op(m: Memory, op_id: str = "") -> dict:
     content = m.content[:4000]
     kind, tags = kind_to_cloud(m.kind, [str(t)[:60] for t in (m.tags or [])])
+    via, tags = via_to_cloud(m.via, tags)
     return {"op_id": op_id or uuid.uuid4().hex, "type": "memory.add", "key": clean_key(m.id),
             "content": content, "norm": (normalize(content) or content)[:4000],
             "kind": kind,
             "source": m.source if m.source in ("user_stated", "agent_inferred", "system") else "user_stated",
-            "via": m.via if m.via in ("manual", "agent", "auto") else "manual",
+            "via": via,
             "evidence": (m.evidence or "")[:4000], "tags": tags[:20],
             "replaces": clean_key(m.replaces) if m.replaces else "",
             "said_at": float(m.created_at or time.time())}
@@ -449,17 +474,19 @@ def memory_from_cloud(x: dict) -> Memory:
             ev["reason"] = e["reason"]
         events.append(ev)
     kind, tags = kind_from_cloud(x.get("kind", ""), list(x.get("tags") or []))
+    via, tags = via_from_cloud(x.get("via", "manual"), tags, kind, x.get("source", "user_stated"))
     return Memory(content=x.get("content", ""), tags=tags, source=x.get("source", "user_stated"),
                   created_at=float(x.get("said_at") or 0), id=x.get("key", ""), status=x.get("status", ACTIVE),
-                  events=events, kind=kind, evidence=x.get("evidence", ""), via=x.get("via", "manual"),
+                  events=events, kind=kind, evidence=x.get("evidence", ""), via=via,
                   replaces=x.get("replaces", ""))
 
 
 def memory_from_op(op: dict) -> Memory:
     kind, tags = kind_from_cloud(op.get("kind", ""), list(op.get("tags") or []))
+    via, tags = via_from_cloud(op.get("via", "manual"), tags, kind, op.get("source", "user_stated"))
     return Memory(content=op["content"], tags=tags, source=op.get("source", "user_stated"),
                   created_at=float(op.get("said_at") or time.time()), id=op["key"], kind=kind,
-                  evidence=op.get("evidence", ""), via=op.get("via", "manual"), replaces=op.get("replaces", ""))
+                  evidence=op.get("evidence", ""), via=via, replaces=op.get("replaces", ""))
 
 
 def _last_change(m: Memory) -> float:
