@@ -3156,6 +3156,50 @@ def test_a_big_moe_model_too_slow_on_llama_is_measured_on_strata(env):
     assert "以后用 Strata 开" in " ".join(e["what"] for e in b._state["away"])
 
 
+def test_the_big_moe_she_is_on_gets_strata_first_not_after_every_llama_build(env):
+    """12-07 他：“Flash-Next 引擎试的都是 llama，没有试过 strata”。现在用的就是 Flash-Next（78 GB，显存 + 内存放不下）：
+    以前 Strata 排在每个 llama.cpp 版本的快筛、细测后面，太慢时又先换别的模型，一次都轮不到。现在他一离开就先用 Strata 试它。"""
+    cli = fake_strata(env)
+    flash = real_gguf(env["tmp"] / "models" / "Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf", 78.1,
+                      arch="qwen4exp", layers=48, hidden=4096, experts=512, ffn=1024, qtype=21, name="Qwen3.8 Flash Next")
+    b, h, popen = make(env, popen=StrataPopen(), speed=strata_faster(fast=(400.0, 18.0)))
+    stub_run(b)
+    b.tick()
+    b.stop()
+    b.model = {k: v for k, v in next(f for f in b.found if f["path"] == str(flash)).items() if k not in ("verdict", "why")}
+    b.start(wait=True)
+    assert b.status == lb.READY and not se.is_strata(b.engine_path())
+    assert b.strata_first() == (True, cli)
+    assert b.search_plan()["steps"][0]["what"].startswith("先用 Strata 试")
+    h["idle"] = True
+    n = len(popen.calls)
+    b.tick()                                                           # 他一离开：先 Strata，不先在 llama.cpp 上试设置
+    first = [c for c in popen.calls[n:] if not (len(c) > 2 and c[1:3] == ["launch", "--stop"])][0]
+    assert se.is_strata(first[0]) and first[first.index("--model-path") + 1] == str(flash)
+    t = b._state["engine_trials"][f"{flash}|{cli}"]
+    assert t["done"] and not t.get("failed")
+    assert b._state["engine_for"][str(flash)]["engine"] == str(cli) and se.is_strata(b.engine_path())
+    assert b.strata_first() == (False, cli)                            # 试过了不再先试
+
+
+def test_strata_first_names_why_it_could_not_open_the_model(env):
+    fake_strata(env)
+    flash = real_gguf(env["tmp"] / "models" / "Qwen3.8-Flash-Next-IQ3_S-00001-of-00002.gguf", 78.1,
+                      arch="qwen4exp", layers=48, hidden=4096, experts=512, ffn=1024, qtype=21, name="Qwen3.8 Flash Next")
+    b, h, popen = make(env, popen=StrataPopen(fail="this is not a model size Strata knows"))
+    stub_run(b)
+    b.tick()
+    b.stop()
+    b.model = {k: v for k, v in next(f for f in b.found if f["path"] == str(flash)).items() if k not in ("verdict", "why")}
+    b.start(wait=True)
+    h["idle"] = True
+    b.tick()
+    t = b._state["engine_trials"][f"{flash}|{b.strata_cli()}"]
+    assert t["failed"] and "model size" in t["why"]
+    assert "not a model size Strata knows" in b._state["away"][-1]["what"]
+    assert not se.is_strata(b.engine_path()) and b.strata_first()[0] is False
+
+
 # ---------------------------------------------------------------- 12-07：重开以后“她试过的设置”是空的
 def test_tried_settings_are_found_again_after_a_restart_even_if_the_engine_file_changed(env):
     """他截图：Qwen3.8-27B IQ3_S 开起来，“她试过的设置”空白、写“还没测过”（顶栏却有 15.1）。记录在，只是键里

@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #336 | ARENA | 他 12-07：“Flash-Next 引擎试的都是 llama，没有试过 strata”——云端：他的 Flash-Next GSQ-RCO-abliterated IQ3_S（78.1 GB）在 4 个 llama.cpp 版本上快筛 / 细测，Strata 一次没试（排在每个 llama.cpp 版本后面、太慢时又先换模型）。新 `strata_first()`：Strata 认的架构、放不下或在 llama.cpp 上太慢、还没用 Strata 实测过 → `_idle_work` 最前面先用 Strata 试（没装先装）；plan 第一步写出来；开不起来记 Strata 原话。新增 2 个测试 | 云端检查 #32：trials 里出现 Flash-Next @ Strata（done），开得起来看 speed，开不起来看 why |
 | #335 | ARENA | 他 12-07：“把模型的思考和输出的内容显示出来滚动，不是进度条”——她发给引擎的每一问（快测、实测、自检、考题）改成流式收（`stream`+`return_progress`），边收边记 `feed`（问的、读到第几个 token、想的、写的）；新 `GET /api/brain/live`；页面“她正在做”去掉进度条，下面滚动框一秒刷新，做完的几段留着，开引擎时滚运行记录。新增 2 个测试，全量 1864 passed | 他电脑上实际看：读长资料时“正在读 x / y token”在涨；字一个个出来；llama-server 老版本不给 `prompt_progress` 时显示“正在读提示…”不报错；Strata 照旧能测出速度 |
 | #334 | ARENA | 他 12-07：“启动和设置策略是不是有问题”（“最快”批 512 写 30.3，在用的批 2048 写 24.0）“工作的过程看不到，好像卡住一样”——挑的没错（按他一句先读约 1.9 万、再写约 390 token 算，批 2048 约 65 秒、批 512 约 105 秒），是页面按写多快排、标“最快”误导：改成按回一句要多久（`turn_work`）排，读写都写、说明为什么不用写最快的；新 `doing`/`done_last`：页面最上面“她正在做”（第几步、在干嘛、用了多久、还要多久，开引擎时看到哪一步），没在做时写上一件、为什么没做、接下来做什么。新增 2 个测试，全量 1862 passed | 云端检查 #31：`results[].turn_work` 有值且 best 是最小的；tuning 时 `doing` 有值、`phase_secs` 不长期超过 15 分钟 |
 | #333 | ARENA | 他 12-06：“帮我找找 qwen3.8 flash next 能用的版本……尽量无审查”“为了 Abyss 装这么多值得吗”——12G32G（L448）普通 llama.cpp 就能跑，不用 Abyss；模型旁边的 LoRA 补丁按文件头认出来、`--lora` 带上（mrfakename 的去审查补丁 2.3 MB），带不上记 `lora_bad`、不带再开、不判模型坏；能力 1.5 倍以上的模型估速给两倍余地再实测。新增 2 个测试，全量 1860 passed | 云端检查 #30：`lora` 有值、Flash-Next 被实测和考过 |

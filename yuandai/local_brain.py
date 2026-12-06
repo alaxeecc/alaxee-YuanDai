@@ -3458,8 +3458,12 @@ class LocalBrain:
             self.stop()
             self.start(wait=True)
             if self.status != READY or str(self.model.get("path")) != path:
-                t.update(done=True, failed=True)
-                self.away(f"试了用引擎 {engine_label(eng)} 跑 {name}：开不起来，还用 {engine_label(cur)}")
+                why = ""
+                if strata.is_strata(eng):
+                    why = str(((self._state.get("strata") or {}).get("last") or {}).get("why") or self.error or "")[:200]
+                t.update(done=True, failed=True, **({"why": why} if why else {}))
+                self.away(f"试了用引擎 {engine_label(eng)} 跑 {name}：开不起来" + (f"（{why[:120]}）" if why else "")
+                          + f"，还用 {engine_label(cur)}")
                 return False
             self.tune()
             rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
@@ -3538,6 +3542,36 @@ class LocalBrain:
                       "校验和和签名）。他不在时用它把 Qwen4、Flash-Next 这类大的 MoE 模型各实测一轮，和 llama.cpp 比哪个快")
         elif str(cli) != str(before):
             self.away(f"Strata 有新版，更新到了 {strata.version_of(cli)}：它认的模型会再实测一轮")
+
+    def strata_first(self) -> tuple[bool, Path | None]:
+        """现在这个模型该不该先用 Strata 试（12-07 他：“Flash-Next 引擎试的都是 llama，没有试过 strata”）。
+        以前 Strata 排在所有 llama.cpp 版本后面（每个版本快筛 + 细测，还不断有新版本），模型太慢时又先换了别的模型，
+        Strata 一次都轮不到。Strata 正是为这种显存 + 内存放不下、要从硬盘读专家的大 MoE（Flash-Next）做的：
+        它认这种模型、还没用它实测过、而且模型放不下（或在 llama.cpp 上实测不到能用的速度）就先试它。
+        返回 (该先试, Strata 的程序)：该先试但还没装时程序是 None（先装）。"""
+        c = self.conf()
+        path = str(self.model.get("path") or "")
+        if c.engine or not path or not strata.supports(self._arch_of(path)):
+            return False, None
+        if not strata.platform_key() or not strata.gpu_ok(str(self.hardware().get("gpu") or "")):
+            return False, None
+        hw = self.hardware()
+        room = float(hw.get("vram_gb") or 0) + float(hw.get("ram_gb") or 0) - 6
+        big = room > 0 and float(self.model.get("gb") or 0) > room
+        llama = self.engine_path(path)
+        got = self.measured(path, raw=True, engine=llama) if llama is not None and not strata.is_strata(llama) else None
+        slow = self.too_slow() or bool(got and float(got.get("write") or 0) < USABLE)
+        if not (big or slow):
+            return False, None
+        cli = self.strata_cli()
+        if cli is None:
+            return True, None
+        if strata.is_strata(llama):
+            return False, cli                            # 已经在用 Strata 了
+        t = (self._state.get("engine_trials") or {}).get(f"{path}|{cli}") or {}
+        if t.get("v") == BENCH_V and t.get("mtime") == _mtime(cli) and (t.get("done") or int(t.get("n") or 0) >= 3):
+            return False, cli
+        return True, cli
 
     def strata_trial_target(self) -> dict | None:
         """还没用 Strata 实测过的、它认的模型（现在用的这个走 engine_trial_target）。比现在这个弱太多的不试；
@@ -4544,6 +4578,10 @@ class LocalBrain:
             if self.model.get("path") and self.status == READY:
                 real = self.measured(str(self.model["path"])) or {}
                 real_min = max(1.0, float(real.get("turn") or 150) / 60)
+                first, cli = self.strata_first()
+                if first:
+                    steps.append({"what": "先用 Strata 试现在这个模型（它专门跑放不下的大 MoE）" if cli is not None
+                                  else "装 Strata，再用它试现在这个模型", "min": 30})
                 if not self.tuned():
                     steps.append({"what": "试现在这个模型的几种设置", "min": round(len(self.tune_candidates(self.profile or self.initial_profile())) * 1.5 + 2 * real_min)})
                 if self.exam_due():
@@ -5115,6 +5153,13 @@ class LocalBrain:
     def _idle_work(self) -> None:
         """他不在：没试过速度就试；有更合适的模型没试过就试一下；引擎一周没查就查一下新版，下好了换上（换了引擎会再试一次速度）。"""
         self.idle_why = ""
+        first, cli = self.strata_first()
+        if first and cli is not None:
+            self._bg(lambda: self.engine_trial(cli))   # 放不下 / 太慢的大 MoE：先用 Strata 试（它就是为这种模型做的）
+            return
+        if first and self.strata_due():
+            self._job("engine", self.install_strata, wait=False)
+            return
         cand = self.trial_target()
         if cand is not None and self.too_slow():       # 现在这个慢得没法用：先换模型，别在它身上细调（一轮要好几分钟）
             self._bg(lambda: self.try_model(cand))
