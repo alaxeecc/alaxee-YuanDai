@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #323 | ARENA | 修复（12-06 查进化飞轮）她自己练出来的 / 出门学的记忆上传云端时不再被改成 manual（他手写的）：`yuandai/pi_cloud.py` 按 agent 上传，加标签 `via:evolve`，取回时还原，旧数据 manual+lesson+agent_inferred 也还原成 evolve；`yuandai/evolve.py` + `server.py` 让 `evolve.studied` 带上每道题的结果和 error | 云端 `docs/cloud_checks.sql` 第 24 条：新的“她自己学的”带 `via:` 标签；`evolve.studied` 有 results，0 条时说得出为什么；一周至少一次 learned |
 | #322 | ARENA | 功能（12-06 他说“做”）她自己装开源工具：`yuandai/self_install.py` 查 npm / PyPI / GitHub（年头、下载量、星标、维护、包和仓库对不对得上），钉死版本、不跑安装脚本、只装进她自己的文件夹；`yuandai/platforms.py` 低风险的自己装、装完告诉他，要他账号的 / 敏感的 / 可疑的照旧弹卡片；`yuandai/mcp_client.py` 运行时加的环境变量配置里改不掉；接口搬到 `yuandai/api/platforms.py` | 云端 `docs/cloud_checks.sql` 第 23 条：`install.auto` 和 `install.ask` 都有、ask 说得出为什么；`install.failed` 少；装了的工具真有人用 |
 | #321 | ARENA | 插队（12-06）出了错先查原因：`yuandai/diagnose.py` 程序看得出的原因附在出错结果后（JS 哪一行语法错、自己关掉的后台服务、外部服务的文件夹、点击超时的 Call log……）；`yuandai/planning.py` 同样的错第二次先想原因、一模一样的失败第三次不再执行；`yuandai/agent.py` 本机模型卡住时自己退一步 | 云端 `docs/cloud_checks.sql` 第 22 条：一模一样的失败 3 次以上降到 0；浏览器代码语法错每个任务的次数下降；`diagnose.clue` 各种类数量和同类报错差不多（多了说明认错） |
 | #320 | ARENA | TOP_AGENT〇-3 工具瘦身：`yuandai/toolbox.py` 常驻 20 个，其余内置工具收进 13 组（每组写“什么时候用”）+“拿哪个工具”；`yuandai/tools.py` `lazy_groups` / `open_mentioned` / 直接调用顺手打开；`yuandai/agent.py` 打开的组同一段对话里一直开着、问模型前打开程序点名的组 | 云端 `docs/cloud_checks.sql` 第 21 条：“未知工具”和 `open_tools` 报错有没有变多，search_chats / start_command / list_ventures 的任务数有没有掉（掉了说明她不知道去打开） |
