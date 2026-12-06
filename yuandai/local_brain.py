@@ -1914,6 +1914,18 @@ class LocalBrain:
                "kv": self.profile.kv if self.profile else "", "mtp": bool(self.profile and self.profile.mtp)}
         self._keeper = SlotKeeper(self.url[:-3], self.slot_dir(), self._http, tag)
 
+    def _keep_chat_before_stop(self) -> None:
+        """引擎要关了（远黛更新 / 重开、试设置、上下文开大、让显存……）：引擎里记着的聊天那段先存到硬盘，
+        开回来第一句读回来（几秒），不用把三四万个词从头读一遍（他的电脑上约 5 分钟）。她正在回答时不存（引擎忙着）。"""
+        k, proc = getattr(self, "_keeper", None), self.proc
+        if k is None or self.status != READY or proc is None or proc.poll() is not None:
+            return
+        try:
+            if not self.busy():
+                k.before_stop()
+        except Exception:  # noqa: BLE001 — 存不了就照旧从头读，不能挡着关引擎
+            pass
+
     def slot_info(self) -> dict:
         k = getattr(self, "_keeper", None)
         return k.status() if k is not None else {"on": False}
@@ -2416,6 +2428,7 @@ class LocalBrain:
         self.stop()
 
     def stop(self, status: str = OFF) -> None:
+        self._keep_chat_before_stop()
         with self._lock:
             proc, self.proc = self.proc, None
             self.status, self._keeper = status, None
