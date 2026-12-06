@@ -573,6 +573,8 @@ order by e.ts desc limit 10;
 --        Flash-Next 是 ok，why 里有“不到 10”；model 换成 best，speed.turn 回到一两分钟；
 --     ② 他第一次离开：engines.trials 里出现 Flash-Next @ Strata（不排在新模型的 llama.cpp 版本后面）；
 --     ③ Strata 上 Flash-Next 写 ≥ 10 → 它重新变 best 并被换上；不到 → 留在 ok，不再被硬用。
+--     ④（0.23.12，他：“能力强弱就是模型能力强弱，跟 token 速度有什么关系”）weak 只剩不到 MIN_ABILITY 的小模型，why 是“能力太弱（约 xB 的小模型）”；
+--        没有一条 why 写“能力不够，比……弱太多”；同一个模型各版本的 ability 不随 speed 变。
 select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->'speed' speed,
        (select jsonb_agg(jsonb_build_object('n', m->>'name', 'v', m->>'verdict', 'a', m->'ability', 's', m->'speed', 'why', m->>'why'))
         from jsonb_array_elements(e.data->'models') m where m->>'verdict' in ('best', 'ok', 'weak')) ranked,

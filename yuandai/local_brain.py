@@ -48,7 +48,7 @@ PICK_V = 7                 # 挑模型的规则版本：规则改了，以前挑
                            # #83 不再因为“快”换成弱得多的模型——11/29 她把 27B 换成了 4B；
                            # 12-06 能力优先改按 tok/s：每秒写 USABLE 以上算能用，不再按“一句 150 秒”；
                            # 12-06 够快的里面按能力挑不再分档，同一个模型挑量化压得少的；
-                           # 12-07 “能力够不够”比写得到 USABLE 的里面最强的，不再被一个慢得没法用的大模型拉高）
+                           # 12-07 能力优先不再有“不到最强的六成算能力不够”：能力只看模型本身，挑写得到 USABLE 的里面最强的）
 RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15"
 HF_HOSTS = ("https://huggingface.co", "https://hf-mirror.com")   # 第二个是国内镜像
 MS_HOST = "https://modelscope.cn"      # 魔搭社区：unsloth 的模型在这里有一模一样的副本，国内最快
@@ -120,7 +120,7 @@ THINK_SHARE = 0.5          # 聊天时：他能等的时间里，拿多少当“
 # 2026-12-02 他说：“就算慢我们也得有意义啊，我还是更想要尽量能力强些”。12-06 他定了规则：“首先选择能力够强的模型，
 # 然后再考虑速度，一般每秒写 10 token 左右就算能运行了，主要看能力”；他没要过“一句 150 秒”（以前按这个卡，12-06 他问
 # “这是什么规则，不都是看 tok/s 吗”）。能力优先时挑模型、判断“太慢要换”都按每秒写多少：USABLE 以上的里面挑能力最强的；
-# 都到不了就挑能力够的里面最快的。读多少背景、想多久仍按他平常能等的（patience），不然每句更慢。
+# 都到不了就挑最快的（能力只看模型本身，不跟速度、别的模型比）。读多少背景、想多久仍按他平常能等的（patience），不然每句更慢。
 USABLE = 10.0
 TURN_BAD = 40.0            # 不知道他能等多久时（没接 patience）：一句平常的话要这么多秒以上算太慢
 DOCTOR_GAP = 12 * 3600     # 同一个问题自己想办法，隔这么久才再想一次（想过的办法和结果都记着）
@@ -1080,15 +1080,12 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
     pool = ok or [r for r in rows if r["verdict"] == "slow"]       # 都太慢：慢也比没有强
     if pool:
         strongest = max(r["ability"] for r in pool)
-        bar = strongest
-        if usable:
-            # 能力优先：“能力够不够”比的是写得到每秒 usable tok 的里面最强的那个，不是电脑上最强的。
-            # 12-07 云端：他下了 Flash-Next（能力 70.6，实测每秒 4.5 tok、一句 15 分钟），六成的线一下拉到 42，
-            # 别的模型全成了“能力不够”，剩它一个 → “哪个都写不到 10，它最快”——用上了一句 15 分钟的模型
-            fast = [r["ability"] for r in pool if r["speed"] >= usable and r["ability"] >= MIN_ABILITY]
-            if fast:
-                bar = max(fast)
-        need = max(MIN_ABILITY if strongest >= MIN_ABILITY else 0, bar * ENOUGH)
+        floor = MIN_ABILITY if strongest >= MIN_ABILITY else 0
+        # 能力优先（usable）：能力就是模型本身的能力，不拿别的模型比、不受速度影响（12-07 他：“能力强弱就是模型能力强弱，
+        # 跟 token 速度有什么关系”）。只有小于 MIN_ABILITY 的小模型算“能力太弱”；挑哪个由 key 决定：
+        # 写得到每秒 usable tok 的里面能力最强的。以前还有一条“不到最强的那个的六成算能力不够”：他下了 Flash-Next（70.6，
+        # 每秒 4.5 tok）以后别的模型全成了“能力不够”，硬用了一句 15 分钟的它。老的“按他能等多久”规则照旧留着这条线
+        need = floor if usable else max(floor, strongest * ENOUGH)
         if exam:
             _skills(rows, exam)
         best_exam = max((float(r["exam"]["score"]) for r in pool if r.get("exam")), default=None)
@@ -1096,8 +1093,8 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             if r["ability"] < need:
                 if r.get("exam") and best_exam is not None and float(r["exam"]["score"]) >= best_exam - exam_mod.MARGIN:
                     continue                        # 按参数算弱很多，实际考得不比最好的差：不当它“能力不够”
-                r.update(verdict="weak", why="能力不够，比电脑上最强的那个弱太多" if bar == strongest
-                         else "能力不够，比写得够快的里面最强的那个弱太多")
+                r.update(verdict="weak", why=f"能力太弱（约 {r.get('total') or '?'}B 的小模型）" if usable
+                         else "能力不够，比电脑上最强的那个弱太多")
         good = [r for r in pool if r["verdict"] in ("ok", "slow")]
 
         for r in good:
@@ -1133,7 +1130,7 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             if usable and g["speed"] >= usable:
                 g["why"] = f"能力优先：每秒能写 {usable:.0f} tok 以上的里面能力最强的"        # 速度那一行另外写着，这里不重复
             elif usable:
-                g["why"] = f"哪个都写不到每秒 {usable:.0f} tok：能力够的里面它最快"
+                g["why"] = f"哪个都写不到每秒 {usable:.0f} tok：它最快"
             elif wait and g["turn_est"] <= wait:
                 g["why"] = (f"你等得起的里面能力最强的（{'实测' if g.get('measured') else '估计'}一句约 {g['turn_est']:.0f} 秒，"
                             f"你大概能等 {wait:.0f} 秒）")
