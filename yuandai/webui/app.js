@@ -6644,6 +6644,9 @@ function renderBrainDash(b) {
     if (c.gguf) tags.push("你指定的");
     if (m.gb) tags.push(`${m.gb} GB`);
     if (b.vision) tags.push("能看图");
+    // 模型旁边的 LoRA 补丁（比如去审查的 abliteration-lora.gguf）：带上了写出来；带不上也说一声
+    if (b.lora) tags.push(`带补丁 ${b.lora}`);
+    else if (b.lora_bad) tags.push(`补丁 ${b.lora_bad.lora} 带不上`);
     if (b.profile) tags.push(`${b.profile.safe ? 1 : b.profile.parallel} 路同时`);
     if (b.profile) tags.push(b.profile.mtp ? "MTP 开着" : b.has_mtp ? "MTP 没开" : "");
     tags.filter(Boolean).forEach((t) => row.append(el("span", "bd-tag", t)));

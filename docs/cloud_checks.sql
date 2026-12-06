@@ -524,3 +524,15 @@ select e.ts, e.data->>'version' v, e.data->'exams' exams, e.data->'plan' plan, e
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 5;
+
+-- 30. Qwen3.8-Flash-Next 12G32G + 去审查补丁（12-06，local_brain._lora_for / trial_target）。成功标准（先写好）：
+--     ① 他下好 zephel01 的 12G32G（L448 三卷）和 mrfakename 的 abliteration-lora.gguf 放同一个文件夹以后，
+--        models[] 里有它（ability 明显高于 27B），一周内被实际试过（measured 有值）、考过（exams 里有它）；
+--     ② 开的时候带上补丁：machine.brain.lora = 'abliteration-lora.gguf'；带不上的话 lora_bad.why 写了引擎的原话；
+--     ③ 实测 write ≥ 10（能用）就留着用；不到的话看 placement（显卡 / 内存各放多少）再决定要不要上 Abyss。
+select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->>'lora' lora, e.data->'lora_bad' lora_bad,
+       e.data->'speed' speed, e.data->'placement' placement,
+       (select jsonb_agg(m) from jsonb_array_elements(e.data->'models') m where m->>'name' ilike '%flash-next%') flash_next
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 5;

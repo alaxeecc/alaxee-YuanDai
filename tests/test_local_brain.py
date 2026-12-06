@@ -24,7 +24,7 @@ from yuandai.config import Settings
 from yuandai.models import OpenAICompatibleClient, thinking
 
 HELP = ("--fit [on|off] --fit-ctx N --fit-target MiB0,MiB1 --kv-unified --flash-attn --mmproj FILE --cache-reuse N "
-        "--chat-template-kwargs STRING --spec-type [none,draft-simple,draft-mtp,ngram-mod]")
+        "--chat-template-kwargs STRING --spec-type [none,draft-simple,draft-mtp,ngram-mod] --lora FNAME")
 DEVICES = "Available devices:\n  Vulkan0: AMD Radeon RX 9060 XT (16304 MiB, 15800 MiB free)\n"
 
 
@@ -3274,3 +3274,48 @@ def test_the_page_shows_what_she_still_has_to_try_and_how_long(env):
     plan = b.info()["plan"]
     assert plan and plan["min"] > 0 and any("快筛" in s["what"] for s in plan["steps"])
     assert any("设置" in s["what"] for s in plan["steps"])
+
+
+# ---------------------------------------------------------------- LoRA 补丁（12-06 他：想要无审查的 Flash-Next）
+def write_lora(path: Path, arch="qwen35moe"):
+    """假的 LoRA 补丁：文件头 general.type=adapter、adapter.type=lora，名字故意不带 lora（认文件头，不认名字）。"""
+    kv = [("general.architecture", 8, _s(arch)), ("general.type", 8, _s("adapter")), ("adapter.type", 8, _s("lora"))]
+    out = b"GGUF" + struct.pack("<IQQ", 3, 0, len(kv))
+    for key, t, val in kv:
+        out += _s(key) + struct.pack("<I", t) + val
+    path.write_bytes(out)
+    return path
+
+
+def test_a_lora_patch_beside_the_model_is_found_by_its_header(env):
+    model = env["model"]
+    assert lb.sidecars(model)["lora"] == ""
+    write_lora(model.parent / "Qwen3.8-Flash-Next-abliterated-edit.gguf", arch="llama")      # 别的架构的：不带
+    assert lb.sidecars(model)["lora"] == ""
+    p = write_lora(model.parent / "refusal-edit.gguf")
+    assert lb.sidecars(model)["lora"] == str(p)
+    assert lb.sidecars(model)["mmproj"].endswith("mmproj-F16.gguf")                        # 看图文件照旧
+    assert all(Path(f["path"]).name != p.name for f in lb.scan_ggufs([model.parent]))       # 补丁不当成模型列出来
+
+
+def test_the_engine_starts_with_the_lora_and_drops_it_if_it_does_not_load(env):
+    p = write_lora(env["model"].parent / "abliteration-lora.gguf")
+    b, h, popen = make(env)
+    b.tick()
+    assert b.status == lb.READY and "--lora" in popen.calls[-1] and str(p) in popen.calls[-1]
+    assert b.info()["lora"] == "abliteration-lora.gguf"
+    b.stop()
+
+    def fail(cmd):                                       # 引擎带不上这个补丁：不该把模型判成坏的，不带它再开
+        return "llama_adapter_lora_init: failed to apply lora adapter\n" if "--lora" in cmd else ""
+    b2, h2, popen2 = make(env, popen=Popen(fail))
+    b2.tick()
+    assert b2.status == lb.READY and "--lora" not in popen2.calls[-1]
+    assert str(env["model"]) == b2.model["path"]
+    info = b2.info()
+    assert info["lora"] == "" and info["lora_bad"]["lora"] == "abliteration-lora.gguf"
+    assert "补丁" in b2._state["away"][-1]["what"] and "带不上" in b2._state["away"][-1]["what"]
+    b2.stop()
+    b3, _h3, popen3 = make(env)                          # 记下来了：重开不再带它试
+    b3.tick()
+    assert b3.status == lb.READY and "--lora" not in popen3.calls[-1]
