@@ -457,6 +457,65 @@ def test_tuning_picks_by_his_real_turn_and_the_page_shows_why(env):
     assert "doing" in snap and snap["done_last"]["what"]
 
 
+def test_her_questions_to_the_model_stream_into_the_page(env):
+    """12-07 他：“是把模型的思考和输出的内容显示出来滚动”。发给引擎的流式回答边收边记：读到第几个 token、想的、写的；
+    收完和不流式时一样能拿到 timings / usage；页面问 /api/brain/live 看到这一问一答，做完的留在 recent。"""
+    b, h, popen = make(env)
+    b.tick()
+    sent = []
+    inner = b.transport
+
+    def sse(req):
+        if not req.url.path.endswith("/chat/completions"):
+            return inner.handle_request(req)
+        body = json.loads(req.content)
+        sent.append(body)
+        chunks = [{"choices": [], "prompt_progress": {"total": 19000, "cache": 0, "processed": 8192, "time_ms": 20000}},
+                  {"choices": [{"delta": {"reasoning_content": "先看看资料"}}]},
+                  {"choices": [{"delta": {"content": "这些资料"}}]},
+                  {"choices": [{"delta": {"content": "在做一个助手。"}}]},
+                  {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"completion_tokens": 3, "prompt_tokens": 19000},
+                   "timings": {"prompt_n": 19000, "prompt_per_second": 390.0, "predicted_per_second": 24.0}}]
+        text = "".join(f"data: {json.dumps(c, ensure_ascii=False)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=text.encode())
+    b.transport = httpx.MockTransport(sse)
+    with b._http(30) as http:
+        data = b._ask_live(http, {"model": lb.ALIAS, "messages": [{"role": "user", "content": "总结"}]}, "按聊天的长度实测", "总结一下")
+    assert sent[0]["stream"] is True and sent[0]["return_progress"] is True
+    msg = data["choices"][0]["message"]
+    assert msg["content"] == "这些资料在做一个助手。" and msg["reasoning_content"] == "先看看资料"
+    assert data["timings"]["predicted_per_second"] == 24.0 and data["usage"]["completion_tokens"] == 3
+    live = b.live_info()
+    assert live["feed"] is None and live["recent"][-1]["out"] == "这些资料在做一个助手。"
+    assert live["recent"][-1]["think"] == "先看看资料" and live["recent"][-1]["read_total"] == 19000
+    assert live["recent"][-1]["write_tps"] == 24.0 and live["recent"][-1]["ask"] == "总结一下"
+    one = b.bench_real()                                  # 实测走的就是这条：速度从最后一段的 timings 来
+    assert one["write"] == 24.0 and one["read"] == 390.0
+    assert b.live_info()["recent"][-1]["title"].startswith("按聊天的长度实测")
+
+
+def test_the_feed_shows_what_she_is_reading_while_it_streams(env):
+    """读一大段时还没有字出来：feed 里是读到第几个 token；字出来以后是想的、写的（页面一秒问一次）。"""
+    b, h, popen = make(env)
+    b.tick()
+    snaps = []
+
+    class Lines(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b'data: {"choices": [], "prompt_progress": {"total": 20000, "processed": 4096}}\n\n'
+            snaps.append(b.live_info()["feed"])
+            yield 'data: {"choices": [{"delta": {"content": "好"}}]}\n\n'.encode()
+            snaps.append(b.live_info()["feed"])
+            yield b"data: [DONE]\n\n"
+    inner = b.transport
+    b.transport = httpx.MockTransport(lambda req: httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Lines())
+                                      if req.url.path.endswith("/chat/completions") else inner.handle_request(req))
+    with b._http(30) as http:
+        b._ask_live(http, {"model": lb.ALIAS, "messages": []}, "考题 第 1/18 题", "1+1=?")
+    assert snaps[0]["read"] == 4096 and snaps[0]["read_total"] == 20000 and snaps[0]["n_out"] == 0
+    assert snaps[1]["out"] == "好" and snaps[1]["n_out"] == 1 and not snaps[1]["done"]
+
+
 def test_the_exam_shows_which_question_she_is_on(env):
     b, h, popen = make(env, prefer="ability")
     exam_transport(b, lambda name: 12)

@@ -6732,57 +6732,106 @@ function renderBrainDash(b) {
   clearTimeout(brainHwTimer);
   brainHwTimer = setTimeout(brainHwTick, 5000);
 }
-// 她正在做（12-07 他：“工作的过程看不到，好像卡住一样”）：做哪件事、第几步、这一步在干嘛、各用了多久、估计还要多久；
-// 没在做时写上一件做完的、为什么现在没做、接下来要做什么。秒数每秒走（数据 2.5 秒取一次）
-let brainDoingTimer = 0;
+// 她正在做（12-07 他：“工作的过程看不到，好像卡住一样”“是把模型的思考和输出的内容显示出来滚动，进度条还是看不见具体的进度”）：
+// 上面一行是哪件事、第几步、用了多久；下面是她和模型的一问一答——问了什么、读到第几个 token、想的、写的，一个字一个字往下滚。
+// 一秒问一次 /api/brain/live；整页 2.5 秒刷新时这一栏不重建（滚到哪还在哪）。没在做时写上一件、为什么没做、接下来做什么，下面留着刚才的问答
+let brainLiveTimer = 0, brainLiveOn = false;
 const fmtMin = (s) => (s < 90 ? "1 分钟" : `${Math.round(s / 60)} 分钟`);
 function brainDoing(box, b) {
   if (!box) return;
-  box.innerHTML = "";
-  clearInterval(brainDoingTimer);
-  const d = b.doing, got = Date.now();
-  const tick = (span, base) => { span.dataset.base = String(base || 0); span.classList.add("bd-tick"); span.textContent = fmtSecs(base || 0); return span; };
+  if (!box.querySelector(".bd-doing-top")) {
+    box.innerHTML = "";
+    box.append(el("div", "bd-doing-top"), el("div", "bd-feed"));
+  }
+  box._b = b;
+  doingTop(box, b.doing, b);
+  if (!brainLiveOn) brainLive(box);
+}
+function doingTop(box, d, b) {
+  const top = box.querySelector(".bd-doing-top");
+  top.innerHTML = "";
   box.classList.toggle("on", !!d);
   if (d) {
     const head = el("div", "bd-doing-h");
     head.append(el("i", "bd-pulse"), el("b", "", "她正在做：" + d.what));
     if (d.n) head.append(el("span", "bd-doing-n", `第 ${Math.min(d.i || 0, d.n)} / ${d.n} 步`));
-    const all = el("span", "hint"); all.append(document.createTextNode("已经 "), tick(el("span"), d.secs));
-    if (d.eta_s != null) all.append(document.createTextNode(` · 估计还要约 ${fmtMin(d.eta_s)}`));
-    head.append(all);
-    box.append(head);
-    if (d.n) {
-      const bar = el("div", "bd-doing-bar"), fill = el("i");
-      fill.style.width = `${Math.max(3, (Math.max(0, (d.i || 1) - 1) / d.n) * 100)}%`;
-      bar.append(fill);
-      box.append(bar);
-    }
-    if (d.step || d.phase) {
-      const now = el("div", "bd-doing-now");
-      if (d.step) now.append(el("span", "", d.step));
-      if (d.phase) now.append(el("span", "hint", (d.step ? " — " : "") + d.phase + " · "), tick(el("span", "hint"), d.phase_secs));
-      else now.append(el("span", "hint", " · "), tick(el("span", "hint"), d.step_secs));
-      box.append(now);
-    }
-    brainDoingTimer = setInterval(() => {
-      if (!document.body.contains(box)) { clearInterval(brainDoingTimer); return; }
-      const add = (Date.now() - got) / 1000;
-      box.querySelectorAll(".bd-tick").forEach((s) => { s.textContent = fmtSecs(Number(s.dataset.base) + add); });
-    }, 1000);
+    head.append(el("span", "hint", `已经 ${fmtSecs(d.secs || 0)}` + (d.eta_s != null ? ` · 估计还要约 ${fmtMin(d.eta_s)}` : "")));
+    top.append(head);
+    if (d.step || d.phase) top.append(el("div", "bd-doing-now", (d.step || "") + (d.phase ? (d.step ? " — " : "") + d.phase : "")
+      + ` · ${fmtSecs((d.phase ? d.phase_secs : d.step_secs) || 0)}`));
     return;
   }
   const head = el("div", "bd-doing-h");
   head.append(el("i", "bd-pulse off"), el("b", "", b.status === "ready" ? "现在没在试东西" : "现在没在做事"));
   if (b.idle_why) head.append(el("span", "hint", b.idle_why));
-  box.append(head);
+  top.append(head);
   const last = b.done_last;
   if (last && Date.now() / 1000 - last.at < 6 * 3600) {
     const when = new Date(last.at * 1000).toLocaleString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
-    box.append(el("div", "bd-doing-now hint", `上一件：${when} ${last.what}，用了 ${fmtMin(last.secs)}` + (last.result ? `。${last.result}` : "")));
+    top.append(el("div", "bd-doing-now hint", `上一件：${when} ${last.what}，用了 ${fmtMin(last.secs)}` + (last.result ? `。${last.result}` : "")));
   }
   const steps = (b.plan || {}).steps || [];
-  if (steps.length) box.append(el("div", "bd-doing-now hint", `接下来（你离开 5 分钟后）：${steps[0].what}，约 ${steps[0].min} 分钟`
+  if (steps.length) top.append(el("div", "bd-doing-now hint", `接下来（你离开 5 分钟后）：${steps[0].what}，约 ${steps[0].min} 分钟`
     + (steps.length > 1 ? `；后面还有 ${steps.length - 1} 件，一共约 ${b.plan.min} 分钟` : "")));
+}
+async function brainLive(box) {
+  clearTimeout(brainLiveTimer);
+  const pane = $(".set-pane[data-pane=brain]");
+  if (!document.body.contains(box) || !pane || !pane.classList.contains("active") || $("#brain-dash").hidden) { brainLiveOn = false; return; }
+  brainLiveOn = true;
+  let L = null;
+  try { L = await api("/api/brain/live"); } catch (_) { /* 下一秒再问 */ }
+  if (L) {
+    const was = box.classList.contains("on");
+    doingTop(box, L.doing, box._b || {});
+    renderFeed(box.querySelector(".bd-feed"), L);
+    if (was && !L.doing) loadBrain();            // 刚做完：整页刷新一次（试过的设置、最近发生的）
+  }
+  const active = !L || L.doing || L.feed || L.log;
+  if (active) brainLiveTimer = setTimeout(() => brainLive(box), 1000);
+  else brainLiveOn = false;
+}
+const clipHead = (s, n) => (s.length > n ? s.slice(0, n) + "…" : s);
+const clipTail = (s, n) => (s.length > n ? "…" + s.slice(-n) : s);
+function renderFeed(feed, L) {
+  if (!feed) return;
+  const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40, keep = feed.scrollTop;
+  const blocks = [];
+  (L.recent || []).forEach((f) => blocks.push(feedBlock(f, false)));
+  if (L.feed) blocks.push(feedBlock(L.feed, true));
+  if (L.log) {
+    const lg = el("div", "fd-blk");
+    lg.append(el("div", "fd-h", "▶ 引擎在开：运行记录"), el("div", "fd-log", L.log));
+    blocks.push(lg);
+  }
+  feed.hidden = !blocks.length;
+  feed.replaceChildren(...blocks);
+  feed.scrollTop = atBottom ? feed.scrollHeight : keep;
+}
+function feedBlock(f, cur) {
+  const blk = el("div", "fd-blk" + (cur ? " cur" : ""));
+  const h = el("div", "fd-h", (cur ? "▶ " : f.error ? "✗ " : "✓ ") + f.title);
+  const stat = [];
+  if (!cur && f.write_tps) stat.push(`写 ${fmtTps(f.write_tps)} tok/s`);
+  if (!cur && f.read_tps && f.read_total > 1000) stat.push(`读 ${Math.round(f.read_tps)} tok/s`);
+  stat.push(fmtSecs(f.secs || 0));
+  h.append(el("span", "hint", " · " + stat.join(" · ")));
+  blk.append(h);
+  if (f.ask) blk.append(el("div", "fd-ask", "问：" + (cur ? f.ask : clipHead(f.ask, 90))));
+  if (cur && !f.n_out) {
+    const pct = f.read_total ? Math.floor((f.read / f.read_total) * 100) : 0;
+    blk.append(el("div", "fd-read", f.read_total ? `正在读：${(f.read || 0).toLocaleString()} / ${f.read_total.toLocaleString()} token（${pct}%）`
+      : "正在读提示…"));
+  }
+  if (f.think) blk.append(el("div", "fd-think", "想：" + (cur ? f.think : clipTail(f.think, 160))));
+  if (f.out || cur) {
+    const out = el("div", "fd-out", cur ? f.out || "" : clipTail(f.out, 220));
+    if (cur && f.n_out) out.append(el("i", "fd-caret"));
+    blk.append(out);
+  }
+  if (cur && f.n_out) blk.append(el("div", "fd-stat hint", `已写 ${f.n_out} token` + (f.write_tps ? ` · ${fmtTps(f.write_tps)} tok/s` : "")));
+  if (f.error) blk.append(el("div", "fd-err", f.error));
+  return blk;
 }
 // 最近 7 天（PLAN_BRAIN_PAGE 第六节第 4 条）：每天聊天的写 tok/s 连成线，按四档上色；虚线是 10 tok/s（低于它算慢）；
 // 换了模型的那天竖一条细线。上面一行是 7 天合起来：几句、平均写多快、一句平均多久。没聊的日子不画点、线断开
