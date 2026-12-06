@@ -46,7 +46,7 @@ from . import life
 from . import local_brain as lb
 from . import net as netmod
 from .net import NET
-from . import memory_exam
+from . import exam_auto, memory_exam
 from . import pi_cloud as pc
 from . import checkup
 from . import diagnostics as diag
@@ -984,7 +984,7 @@ class AppState:
                 "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once(),
                 "later": self.later_once(), "ventures": self.ventures_once(), "flipwatch": self.flipwatch_once(),
                 "repair": self.repair_once(), "browser": self.browser_once(), "outing": self.browse_once(),
-                "updates": self.updates_once(), "pool": self.pool_once()}
+                "updates": self.updates_once(), "pool": self.pool_once(), "exam": exam_auto.tick(self)}
 
     # ---------- 她自己上网（outing.py） ----------
 

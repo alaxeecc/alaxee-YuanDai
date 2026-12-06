@@ -112,3 +112,8 @@ def pytest_runtest_makereport(item, call):
     if name in OPTIONAL_MODULES:
         rep.outcome = "skipped"
         rep.longrepr = (str(item.path), item.location[1] or 0, f"Skipped: 没装可选组件 {name}")
+
+# 记忆考试自己考（exam_auto.py）：测试里不在后台开考
+from yuandai import exam_auto as _exam_auto  # noqa: E402
+
+_exam_auto.AUTO = False
