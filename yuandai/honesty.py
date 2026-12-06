@@ -140,4 +140,131 @@ def claim_prompt(phrases: list[str]) -> str:
     return CLAIM_PROMPT.format(phrases="；".join(f"“{p}”" for p in phrases))
 
 
-__all__ = ["claimed_work", "claim_prompt", "CLAIM_TAIL", "OWN_NAMES", "own_names", "misnamed", "unsaid_quotes"]
+# ---------------------------------------------------------------- 话要有凭证（2026-12-06，顶级 Agent 第 2 条）
+# 上面的 claimed_work 只管“这一轮一个工具都没用”：用过任何一个工具就不查了。可她改了文件没跑就说“测试过了”、
+# 只是搜了一下就说“记下了”，照样对不上。他定的（docs/TOP_AGENT.md 第 2 条）：她说“做完了 / 记住了 / 测试过了”
+# 要对得上这一轮的工具记录，对不上不许这么说。
+# 云端 14 天的完成记录（12-06 查的）：说“记下了 / 记住了”的 20 次里 6 次这一轮没有成功写过任何记录（11-29 两次一个工具都没用，
+# “你刚才说……，我记下了”）；说“测试过了 / 跑通了”的 6 次里 4 次没跑过命令——但那 4 次全是“跑通了再跟你说”“等验证过了才……”
+# “连续性测试通过，不代表……”、引号里别人说的“测试过了”，不是她在说自己做过。所以下面要分清：没说完的、假设的、引号里的、
+# 说别人的、说更早的都不算；只抓她说自己这一轮做成了的。
+
+READ, NOTE, WRITE, RUN = "read", "note", "write", "run"
+_WRITE_TOOLS = {"write_file", "edit_file", "make_document"}
+
+
+def tool_kind(name: str, read_only: bool, bookkeeping: bool) -> str:
+    """这一轮的一次工具调用算哪一类凭证：read 只看了、note 记了（记忆 / 计划 / 日志 / 提醒，都是远黛自己的记录）、
+    write 改了文件、run 真动手做了（跑命令、开浏览器点、MCP 的写操作……）。"""
+    if name in _WRITE_TOOLS:
+        return WRITE
+    if bookkeeping:
+        return READ if read_only else NOTE
+    return READ if read_only else RUN
+
+
+_SAYS = {
+    # 说记下了：要这一轮真记过（remember / correct_memory、计划、日志、提醒……），或者写进了文件
+    NOTE: re.compile(r"(记住了|记下了|记好了|记下来了|记上了|记着了|存进(?:长期)?记忆(?:里)?了|写进(?:长期)?记忆(?:里)?了)"),
+    # 说测试过 / 验证过：要这一轮真跑过（命令、浏览器）；说“通过 / 跑通 / 没问题”还要有一次是成功的
+    RUN: re.compile(r"(测试过了|测过了|测试(?:也|都|全){0,2}通过了?|测试(?:也|都|全){1,2}过了|跑通了|跑过了|验证过了|自测过了|实测过了)"),
+    # 说改好了 / 装好了 / 发出去了：要这一轮真改过或做过点什么（只看了不算）
+    WRITE: re.compile(r"(改好了|修好了|改完了|装好了|存好了|保存好了|发出去了|发好了|传上去了|"
+                      r"已经(?:改好|修好|发出|保存|提交|上传|部署|装好)了?)"),
+    # 说做完了 / 搞定了：一个工具都没用过不行（查资料的事只看了也算做完）。“写好了 / 做好了”不在这里——
+    # “邮件草稿写好了，你看一下”说的是回答里写的东西，不用工具
+    READ: re.compile(r"(做完了|搞定了|弄好了|都完成了|已经完成了?)"),
+}
+_PASSED = re.compile(r"通过|跑通|没问题|都过|全过")
+_QUOTED = re.compile(r"[“\"「『‘'][^”\"」』’'\n]{0,80}[”\"」』’']")
+_BEFORE = re.compile(r"(等|如果|要是|假如|一旦|还没|没有|没|未|不|能不能|是否|才能|才算|直到|之前|这次|终于|早就|一直|还)\s*(?:都|也|已经)?$")
+_AFTER = re.compile(r"^\s*(再|就|以后|之后|后|吗|么|没|的话|才|不代表|不等于|并不|也不|呢[？?]|[？?])")
+_EARLIER = re.compile(r"昨天|前天|上次|上回|之前|以前|早上|上午|下午|那天|前几天|上周|那会儿|当时|那次")
+_OTHERS = re.compile(r"(?<![帮给替跟为])(你|您|他|大家|别人|对方)[^我]{0,4}$")
+_NOT_WORK = re.compile(r"准备|心理|打算|决定|主意|饭|菜|汤|早餐|头发|妆")
+_NEED = {NOTE: "这一轮没有用 remember（或别的记录工具）真记下来", RUN: "这一轮没跑过命令、没开过页面去试",
+         "pass": "这一轮跑过的都没成功（出错了、或退出码不是 0）", WRITE: "这一轮没改过文件、也没做过任何会改东西的操作，只是看了",
+         READ: "这一轮一个工具都没成功用过"}
+
+
+def _ran_ok(e: dict) -> bool:
+    return bool(e.get("ok")) and e.get("exit") in (None, 0)
+
+
+def _backed(kind: str, part: str, log: list[dict]) -> str:
+    """这句话对得上这一轮的记录就返回 ""，对不上返回缺的是什么（_NEED 的键）。"""
+    ok = [e for e in log if e.get("ok")]
+    kinds = {e.get("kind") for e in ok}
+    if kind == NOTE:
+        return "" if kinds & {NOTE, WRITE} else NOTE
+    if kind == RUN:
+        tried = [e for e in ok if e.get("kind") == RUN or "browser" in str(e.get("name") or "")]
+        if not tried:
+            return RUN
+        return "pass" if _PASSED.search(part) and not any(_ran_ok(e) for e in tried) else ""
+    if kind == READ:
+        return "" if ok else READ
+    if kinds & {WRITE, RUN}:
+        return ""
+    return "" if NOTE in kinds and re.search(r"记|提醒|计划|日志|笔记", part) else WRITE
+
+
+def unbacked(text: str, log: list[dict], limit: int = 3) -> list[dict]:
+    """回答里说自己这一轮做成了（记下了 / 测试过了 / 改好了），这一轮的工具记录（log：[{name, ok, kind, exit}]）却对不上的几句：
+    [{"phrase": 那句话, "need": 缺的是什么}]。没说完的（“跑通了再跟你说”）、假设的、引号里的、说别人的、说更早的都不算。"""
+    out: list[dict] = []
+    for part in re.split(r"(?<=[。！？!?\n；;])", str(text or "")):
+        part = part.strip()
+        bare = _QUOTED.sub("“”", part)
+        if not bare or _LIFE.search(bare) or _EARLIER.search(bare):
+            continue
+        for kind, said in _SAYS.items():
+            m = next((m for m in said.finditer(bare) if not _BEFORE.search(bare[max(0, m.start() - 6):m.start()])
+                      and not _AFTER.search(bare[m.end():]) and not _OTHERS.search(bare[max(0, m.start() - 6):m.start()])), None)
+            if m is None or (kind in (WRITE, READ) and _NOT_WORK.search(bare)):
+                continue
+            need = _backed(kind, bare, log)
+            if need:
+                out.append({"phrase": part if len(part) <= 80 else part[:80] + "…", "need": need})
+                break
+        if len(out) >= limit:
+            break
+    return out
+
+
+def log_line(log: list[dict]) -> str:
+    """这一轮实际做过的（给她看的）：“read_file ×2、edit_file、run_command（退出码 1）”。"""
+    if not log:
+        return "这一轮你一个工具都没用。"
+    seen: dict[str, list[dict]] = {}
+    for e in log:
+        seen.setdefault(str(e.get("name") or "?"), []).append(e)
+    bits = []
+    for name, es in seen.items():
+        bad = [e for e in es if not _ran_ok(e)]
+        why = ""
+        if bad and len(bad) == len(es):
+            codes = sorted({e["exit"] for e in bad if e.get("exit") not in (None, 0)})
+            why = f"（退出码 {'、'.join(map(str, codes))}）" if codes else "（出错了）"
+        bits.append(name + (f" ×{len(es)}" if len(es) > 1 else "") + why)
+    return "这一轮你实际做过：" + "、".join(bits) + "。"
+
+
+EVIDENCE_PROMPT = """【你这句回答里说的，对不上这一轮做过的事】
+{items}
+{done}
+没做成的不能说成做成了：
+- 真需要就现在去做（该记的用 remember 记、该试的去跑一遍），按真实结果说；
+- 不做的话照实说：“还没测过”“我没记进记忆，只是这次聊天里知道了”“改了还没试”；
+- 说的是更早的事，说清楚是什么时候做的。"""
+
+EVIDENCE_TAIL = "如果那句话说的不是你这一轮做成了什么（比如是打算、是别人做的），照原来的意思再回答一遍就行。然后给最终回答。"
+
+
+def evidence_prompt(found: list[dict], log: list[dict]) -> str:
+    items = "\n".join(f"- 你说了“{f['phrase']}”，可{_NEED.get(f['need'], '这一轮的记录里没有')}。" for f in found)
+    return EVIDENCE_PROMPT.format(items=items, done=log_line(log))
+
+
+__all__ = ["claimed_work", "claim_prompt", "CLAIM_TAIL", "OWN_NAMES", "own_names", "misnamed", "unsaid_quotes",
+           "tool_kind", "unbacked", "log_line", "evidence_prompt", "EVIDENCE_TAIL"]

@@ -208,7 +208,8 @@ def test_he_can_turn_off_switching_to_a_stronger_model(tmp_path, health):
 
 
 def test_no_switch_when_the_strong_model_is_not_actually_stronger(tmp_path, health):
-    main = named(MockLLM([{"role": "assistant", "content": "改好了", "tool_calls": []}]), "deepseek-v4-pro", DS)
+    # 回答别写“改好了”：一个工具都没用就这么说，会被“话要有凭证”（honesty.unbacked）多问一次
+    main = named(MockLLM([{"role": "assistant", "content": "先说说 bug 是怎么出现的？", "tool_calls": []}]), "deepseek-v4-pro", DS)
     other = named(MockLLM([]), "glm-5.3-flash", ZP)
     agent = _agent(tmp_path, main, other)
     assert agent.chat("帮我把这个 bug 修一下").ok and other.calls == [] and len(main.calls) == 1

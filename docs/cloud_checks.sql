@@ -367,3 +367,19 @@ select a.task_id, to_char(a.ts, 'MM-DD HH24:MI') t, a.data->>'name' tool,
 from pi.task_events a
 where a.type = 'tool.abandoned' and a.data->>'why' = 'skipped' and a.ts > now() - interval '7 days'
 order by a.ts desc;
+
+-- 20. 话要有凭证（12-06，honesty.unbacked，顶级 Agent 第 2 条）。成功标准（先写好）：
+--     ① answer.evidence_check 每天有、但不多（每天几次以内；多了说明抓错的多，翻 found 看是不是“没说完 / 假设”的话）；
+--     ② 问过以后还对不上的（answer.evidence_left）占问过的一成以下；
+--     ③ 完成的回答里“记下了 / 记住了”这一轮没成功写过记录的，从 12-06 前 14 天的 6/20 降下来。
+select to_char(ts, 'MM-DD') d,
+       count(*) filter (where type = 'answer.evidence_check') asked,
+       count(*) filter (where type = 'answer.evidence_left') still_unbacked
+from pi.task_events
+where ts > now() - interval '14 days' and type in ('answer.evidence_check', 'answer.evidence_left')
+group by 1 order by 1;
+--     抓到的原话和缺的是什么（need：note 没记 / run 没跑 / pass 跑了没过 / write 只看了没改）：
+select to_char(ts, 'MM-DD HH24:MI') t, type, f->>'need' need, left(f->>'phrase', 80) phrase
+from pi.task_events, jsonb_array_elements(data->'found') f
+where type in ('answer.evidence_check', 'answer.evidence_left') and ts > now() - interval '7 days'
+order by ts desc limit 50;
