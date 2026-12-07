@@ -85,6 +85,7 @@ from .api import memory as memory_api
 from .api import platforms as platforms_api
 from .api import workspace as workspace_api
 from .api import files as files_api
+from .api import model_groups as model_groups_api
 from .api.common import LOCAL_HOSTS, check_base_url as _check_base_url, host_name as _host_name, mask as _mask
 
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
@@ -494,8 +495,9 @@ class AppState:
         if self.pool is None or self.pool.path != settings.data_dir / "free_pool.json":
             self.pool = free_pool.FreePool(settings.data_dir / "free_pool.json")
         # 按任务选模型（routing.py）：日常（带后备）、复杂任务、后台的事、备用、检查员；后面接上免费模型池
+        twins = model_groups_api.wire(self, settings)   # 路由记录、各家模型清单、自动成组、用模板建的组（router/）
         llms = routing.build(settings, self.client_factory(settings), self.client_factory, gate=gate,
-                             pool=self.pool_clients if self.pool_on(local) else None)
+                             pool=self.pool_clients if self.pool_on(local) else None, twins=twins)
         self.agent = Agent(settings, llms["main"], memory=self.memory,
                            extensions=self.extensions, tasks=self.tasks)
         self.agent.strong_llm, self.agent.verify_llm = llms["strong"], llms["verify"]
@@ -1162,8 +1164,12 @@ class AppState:
             ps = dc_replace(s, base_url=base, model=model, api_key=key, timeout=40)
             with contextlib.suppress(Exception):
                 OpenAICompatibleClient(ps, transport=transport, retry_waits=()).chat(probe_msgs, probe_tools)
-        return pool.refresh(self.pool_sources(), lambda base, key: _list_models(base, key, transport, timeout=15),
-                            api_health.free_of, probe)
+        def listed(base: str, key: str) -> list:
+            models = _list_models(base, key, transport, timeout=15)
+            if getattr(self, "catalog", None) is not None:
+                self.catalog.put(base, models)        # 各家有哪些模型：自动成组用（router/groups.Twins）
+            return models
+        return pool.refresh(self.pool_sources(), listed, api_health.free_of, probe)
 
     POOL_AUTO = True        # 测试里关掉（不连网），要测的地方直接调 pool_refresh
 
@@ -2160,7 +2166,8 @@ class AppState:
         llm = self.agent.llm
         # 没单独设置：用日常模型（连同它后面接的免费模型池），但按“后台的事”守规矩（预算快用完时不用付费模型）
         if isinstance(llm, routing.RoutedLLM):
-            return routing.RoutedLLM(list(llm.chain), gate=self.gate or llm.gate, kind="background", extra=llm.extra)
+            return routing.RoutedLLM(list(llm.chain), gate=self.gate or llm.gate, kind="background", extra=llm.extra,
+                                     twins=llm.twins)
         return routing.RoutedLLM([(routing.label_of(llm), llm)], gate=self.gate, kind="background") if self.gate else llm
 
     # ---------- 语音条、表情包（expressive.py） ----------
@@ -2970,6 +2977,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             "notice": keep_notice(s.data_dir),          # 刚从备份找回了设置 / 聊天：提示一次
             "busy": st.busy,
             "brain": st.brain.now() if st.brain is not None else None,   # 顶栏模型按钮：本地模型现在实际开着哪个
+            "group": model_groups_api.current(st),       # 日常对话用的是一个模型组（顶栏按钮写组名）
             "interrupted": [t for t in st.interrupted
                             if (st.tasks.meta(t) or {}).get("status") == INTERRUPTED],
             "settings": {
@@ -3051,6 +3059,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             local["working_dir"] = working_dir
         local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": model,
                           "api_key_env": key_env, "temperature": body.temperature}
+        if (base_url.rstrip("/"), model) != (st.settings.base_url.rstrip("/"), st.settings.model):
+            local.pop("main_group", None)              # 在设置页换了单个模型：不再用组（只改权限、温度时不动）
         old = st.settings      # 现在实际生效的权限
         looser = [label for key, label in (("allow_shell", "允许运行命令"),
                                            ("allow_read_outside_root", "允许读工作目录以外的文件"),
@@ -3330,6 +3340,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             except Exception as e:  # noqa: BLE001
                 return p_, base, key, (hit[1] if hit else []), _friendly_error(e)
             lib_cache[ck] = (now, models)
+            if getattr(st, "catalog", None) is not None:
+                st.catalog.put(base, models)
             return p_, base, key, models, ""
         with ThreadPoolExecutor(max_workers=6) as pool:
             got = list(pool.map(fetch, sources))
@@ -3430,6 +3442,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             base_url = str(p_["base_url"]).rstrip("/")
         key_env = _key_env_for(provider, customs) if body.provider else current.api_key_env
         local["provider"] = provider
+        local.pop("main_group", None)                  # 换成单个模型：不再用组
         local["model"] = {**(local.get("model") or {}), "base_url": base_url, "model": body.model.strip(),
                           "api_key_env": key_env, "temperature": current.temperature}
         _remember_recent(local, provider, base_url, body.model.strip())
@@ -5701,6 +5714,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     app.include_router(platforms_api.build(st))
     app.include_router(workspace_api.build(st))
     app.include_router(files_api.build(st))
+    app.include_router(model_groups_api.build(st))
 
     return app
 

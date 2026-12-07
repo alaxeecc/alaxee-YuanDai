@@ -38,6 +38,7 @@ from .obstacles import ObstacleLog
 from .pulse import Pulse, bind as bind_pulse
 from .progress import collect as collect_progress, has_progress, partial_note, report as progress_report, resume_note
 from .routing import label_of
+from .router.order import with_scope
 from .skills import SKILL_TAG, loaded_skill_names
 from . import diagnose
 from . import stepback as sb
@@ -1903,21 +1904,27 @@ class Agent:
         emit(StepRecord("model", {"text": f"{reason}，换成 {label} 来做", "model": label, "kind": "escalated"}))
 
     def _model_notice(self, llm, run: TaskRun, emit) -> str:
-        """模型出错自动换了下一个：告诉界面，记进任务记录。"""
+        """模型出错自动换了下一个：记进任务记录（云端看得到为什么换）。12-07 起换模型不打扰（路由第 2 次）：
+        对话里不再冒“××暂时用不了，这次换成××”，回答下面那行本来就写着谁答的；只有要他动手的（Key 不对、没权限、
+        没余额、模型下架了）才在对话里说一句，返回的也只是这种。"""
         take = getattr(llm, "take_notice", None)
         note = take() if callable(take) else ""
-        # 同一个任务里，每一步都换成同一个后备模型：只说第一次（12-01 微店那次，复杂任务的模型超时后一分钟里
+        take_sw = getattr(llm, "take_switched", None)
+        switched = take_sw() if callable(take_sw) else ""
+        # 同一个任务里，每一步都换成同一个后备模型：只记第一次（12-01 微店那次，复杂任务的模型超时后一分钟里
         # 每走一步记一条“暂时用不了，换成 flash”，共 10 条，说的是同一件事）
         used = getattr(llm, "used", "")
         said = run.__dict__.setdefault("fallback_said", [])      # 只在这次运行的内存里，不写进任务记录
-        if note and used in said and not note.startswith("别的都用不了"):
-            return
-        if note and used and used not in said:
-            said.append(used)
-        if note:
-            run.event("model.fallback", reason=note, model=used)
-            emit(StepRecord("model", {"text": note, "model": getattr(llm, "used", ""), "kind": "fallback"}))
-        return note
+        if switched and used not in said:
+            if used:
+                said.append(used)
+            run.event("model.fallback", reason=switched, model=used, silent=not note)
+        told = run.__dict__.setdefault("fallback_told", [])
+        if note and note not in told:
+            told.append(note)
+            emit(StepRecord("model", {"text": note, "model": used, "kind": "fallback"}))
+            return note
+        return ""
 
     def _honesty_check(self, answer: str, messages: list[dict]) -> dict[str, list[str]]:
         """最终回答交出去之前（每轮只问一次；电话里边写边说出去了的不管）：答应以后再做 / 再找他、这一轮又没用工具安排好的那几句
@@ -2053,9 +2060,11 @@ class Agent:
                                         "left": round(left) if left is not None else None}))
 
         def ask():
-            call = lambda: thinking(flag, lambda: as_purpose(purpose, lambda: chat_with(   # noqa: E731
-                llm, messages, tools, on_text if (spoken is not None or draft is not None) else None,
-                on_reasoning=on_reasoning if think is not None else None, on_alive=alive)))
+            # with_scope：这段对话 5 分钟内刚用过的那个模型先上（routing 粘住同一个：缓存热，口气也不会一句一变）
+            call = lambda: with_scope(self.session_id, lambda: thinking(flag, lambda: as_purpose(  # noqa: E731
+                purpose, lambda: chat_with(llm, messages, tools,
+                                           on_text if (spoken is not None or draft is not None) else None,
+                                           on_reasoning=on_reasoning if think is not None else None, on_alive=alive))))
             go = (lambda: fresh(call)) if retry_fresh else call
             acc = getattr(self, "_stats", None)
             return with_stats(acc, lambda: with_progress(on_progress, go)) if acc is not None else with_progress(on_progress, go)
@@ -2183,7 +2192,8 @@ class Agent:
             run.event("model.responded", content=(content or "")[:1000],
                       tool_calls=[tc.get("name", "") for tc in tool_calls], ms=int((time.time() - t0) * 1000),
                       model=str(route.get("used") or getattr(llm, "used", "") or label_of(llm) or ""), ok=True,
-                      **{k: route[k] for k in ("served", "provider", "ttft_ms", "weak") if route.get(k)},
+                      **{k: route[k] for k in ("served", "provider", "ttft_ms", "weak", "tps", "group", "tries", "late",
+                                               "continued") if route.get(k)},
                       **({"grade": self._grade} if getattr(self, "_grade", "") else {}))
 
             if tool_calls:

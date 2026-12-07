@@ -156,7 +156,7 @@ def test_routed_llm_skips_blocked_and_explains(tmp_path):
     gate = make_gate(tmp_path, running="UnrealEditor.exe")
     r = routing.RoutedLLM([("qwen3:14b", local), ("glm-4.7-flash", spare)], gate=gate)
     assert r.chat([{"role": "user", "content": "hi"}])["content"] == "备用"
-    assert local.calls == 0 and "让给它" in r.take_notice()
+    assert local.calls == 0 and "让给它" in r.take_switched() and r.take_notice() == ""   # 12-07 起悄悄换，经过记进任务记录
     only = routing.RoutedLLM([("qwen3:14b", local)], gate=gate)
     with pytest.raises(usage.Blocked) as e:
         only.chat([{"role": "user", "content": "hi"}])

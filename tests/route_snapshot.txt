@@ -29,6 +29,8 @@ GET /api/memories
 GET /api/memories/recently-deleted
 GET /api/memory/meaning
 GET /api/model/auto-stronger
+GET /api/model_groups
+GET /api/model_groups/log
 GET /api/models/all
 GET /api/models/current
 GET /api/mood
@@ -117,6 +119,9 @@ POST /api/memory/auto
 POST /api/memory/meaning
 POST /api/memory/meaning/test
 POST /api/model/auto-stronger
+POST /api/model_groups
+POST /api/model_groups/template
+POST /api/model_groups/use
 POST /api/models
 POST /api/models/check
 POST /api/models/favorite

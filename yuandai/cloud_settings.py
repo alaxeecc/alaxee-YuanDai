@@ -72,6 +72,8 @@ NOT_SYNCED: dict[str, str] = {
     "session.json": "这台电脑的登录状态",
     "api_health.json": "这台电脑连各家接口的好坏，换台电脑要重新测",
     "free_pool.json": "免费模型的探测结果，会自己重新测",
+    "routing_log.json": "最近 50 次问模型是怎么选的（设置 → 模型组）：这台电脑上的经过，组本身在设置里同步",
+    "model_catalog.json": "各家接口列出来的模型清单（自动成组用），会自己重新取",
     "brain": "本机模型文件（几个 GB）", "voice": "语音模型文件（朗读服务器的设置另外同步）",
     "singer": "唱歌的模型和缓存", "tools": "下载的小工具（git 等）",
     "jobs": "后台命令的输出", "workbench": "改文件前的副本，只对这台电脑上的文件有用",

@@ -120,7 +120,7 @@ function fileCards(files) {
 // 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
 // 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
-const TAB_LOADERS = { perm: () => { loadWorkspace(); loadPaint(); }, ext: () => { loadCatalog(); loadPlatforms(); }, skills: () => loadExtensions(true), evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork() };
+const TAB_LOADERS = { perm: () => { loadWorkspace(); loadPaint(); }, ext: () => { loadCatalog(); loadPlatforms(); }, skills: () => loadExtensions(true), evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork(), groups: () => loadGroups() };
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
@@ -601,8 +601,9 @@ function updateSwitcher() {
   const s = state.settings;
   // 远黛自己运行的本地模型：显示实际在用的那个（以前写的是 yuandai-brain，看不出是哪个）
   const own = s.model === "yuandai-brain" && brainShort;
-  $("#switch-label").textContent = !state.configured ? "还没选模型" : own ? brainShort : `${s.model} · ${providerName(s.provider)}`;
-  $("#switch-btn").title = own ? `本地模型 ${brainShort}，点这里切换模型` : "切换模型";
+  const g = state.configured && state.group;     // 日常对话用的是模型组：写组名（悄悄换了哪个，在 设置 → 模型组 里看）
+  $("#switch-label").textContent = !state.configured ? "还没选模型" : g ? `${g.name} 组` : own ? brainShort : `${s.model} · ${providerName(s.provider)}`;
+  $("#switch-btn").title = g ? `模型组“${g.name}”（${g.mode_text}，${g.size} 个能用），点这里切换` : own ? `本地模型 ${brainShort}，点这里切换模型` : "切换模型";
   $("#switch-dot").classList.toggle("ok", state.configured);
 }
 
@@ -760,7 +761,7 @@ function openSwitcher() {
   if (!state.configured) { showView("settings"); return; }
   $("#switch-panel").hidden = false;
   fitSwitcher();
-  renderRunCard(); runCardTick(); loadStronger();
+  renderRunCard(); runCardTick(); loadStronger(); loadSwitchGroups();
   $("#switch-search").value = "";
   renderSwitchPanel();
   if (!lib || libError || Date.now() - libAt > 60000) loadLibrary(false);
@@ -7087,6 +7088,212 @@ function renderNetwork(n) {
     dot.dataset.state = "yielded";
   }
 }
+// ================================================================ 模型组（设置 → 模型组；顶栏模型面板上面一排）
+// 几个模型编成一组：日常对话用组时，同一段对话粘住同一个模型（对方的缓存还热），首字前出了问题悄悄换下一个；
+// 换了不打扰他，这里看得到经过（最近 50 次）和各模型实测的情况。组跟着设置同步，测速和记录只在这台电脑上。
+let mg = null;
+const KIND_WORD = { main: "对话", background: "后台", coding: "做事", vision: "看图" };
+async function loadGroups() {
+  try { mg = await api("/api/model_groups"); } catch (e) { $("#mg-result").textContent = e.message; return; }
+  renderGroups();
+  loadRouteLog();
+}
+function mgSpeed(m) {
+  const bits = [];
+  if (m.ttft != null) bits.push(`首字 ${m.ttft} 秒`);
+  if (m.tps) bits.push(`${Math.round(m.tps)} tok/秒`);
+  return bits.join(" · ");
+}
+function mgMember(g, m, i) {
+  const row = el("div", "mg-member" + (m.enabled ? "" : " off"));
+  const name = el("div", "mg-m-name");
+  name.append(el("b", "", m.model), el("span", "hint", ` ${m.name || providerName(m.provider)}`));
+  row.append(name);
+  const facts = el("div", "mg-m-facts");
+  if (!m.enabled) facts.append(el("span", "mi-state bad", m.problem || "用不了"));
+  else if (m.skip) facts.append(el("span", "mi-state warn", m.skip));
+  if (m.tier) facts.append(el("span", "mi-state none", m.tier));
+  if (m.free) facts.append(el("span", "mi-free", "免费"));
+  const sp = mgSpeed(m);
+  if (sp) facts.append(el("span", "hint", sp));
+  if (m.ok_rate != null) facts.append(el("span", "hint", `成功 ${Math.round(m.ok_rate * 100)}%`));
+  row.append(facts);
+  const tools = el("div", "mg-m-tools");
+  if (g.mode === "weight") {
+    const w = el("input", "mg-weight");
+    w.type = "number"; w.min = 1; w.max = 1000; w.value = m.weight || 1; w.title = "比例：数越大，用得越多";
+    w.addEventListener("change", () => { g.members[i].weight = Math.max(1, parseInt(w.value, 10) || 1); mgSave(g); });
+    tools.append(w);
+  }
+  if (g.mode === "order" && i > 0) {
+    const up = el("button", "ghost small", "↑"); up.type = "button"; up.title = "往前挪";
+    up.addEventListener("click", () => { const [x] = g.members.splice(i, 1); g.members.splice(i - 1, 0, x); mgSave(g); });
+    tools.append(up);
+  }
+  const rm = el("button", "ghost small", "×"); rm.type = "button"; rm.title = "从组里拿掉";
+  rm.addEventListener("click", () => { g.members.splice(i, 1); mgSave(g); });
+  tools.append(rm);
+  row.append(tools);
+  return row;
+}
+function renderGroups() {
+  const now = $("#mg-now");
+  now.innerHTML = "";
+  if (mg.current) {
+    now.append(el("span", "", "日常对话现在用组 "), el("b", "", mg.current.name), el("span", "hint", `（${mg.current.mode_text}，${mg.current.size} 个能用）`));
+    const off = el("button", "link", "改回单个模型"); off.type = "button";
+    off.addEventListener("click", () => mgUse(""));
+    now.append(" ", off);
+  } else {
+    now.append(el("span", "hint", mg.groups.length ? "日常对话现在用单个模型。点一个组的“日常用这个组”换成组。" : "还没有组。用模板建一个最省事：她按实测挑成员，之后也按实测自己更新（你改过就不动）。"));
+  }
+  const tpl = $("#mg-tpl");
+  tpl.innerHTML = "";
+  for (const t of mg.templates) {
+    const b = el("button", "ghost small", t.name); b.type = "button"; b.title = t.note;
+    b.addEventListener("click", async () => {
+      try { mg = await api("/api/model_groups/template", { template: t.id }); renderGroups(); toast(`建好了“${t.name}”组`); } catch (e) { toast(e.message, true); }
+    });
+    tpl.append(b);
+  }
+  const list = $("#mg-list");
+  list.innerHTML = "";
+  for (const g of mg.groups) {
+    const box = el("div", "mg-group" + (mg.main_group === g.id ? " active" : ""));
+    const head = el("div", "mg-head");
+    const name = el("input", "mg-name"); name.value = g.name; name.maxLength = 30; name.title = "组名";
+    name.addEventListener("change", () => { g.name = name.value.trim() || g.name; mgSave(g); });
+    const mode = el("select", "mg-mode");
+    for (const m of mg.modes) { const o = el("option", "", m.name); o.value = m.id; o.title = m.note; mode.append(o); }
+    mode.value = g.mode;
+    mode.addEventListener("change", () => { g.mode = mode.value; mgSave(g); });
+    head.append(name, mode);
+    if (g.template) head.append(el("span", "mi-state none", "按实测自动更新"));
+    const use = el("button", mg.main_group === g.id ? "ghost small" : "primary small", mg.main_group === g.id ? "日常在用" : "日常用这个组");
+    use.type = "button"; use.disabled = mg.main_group === g.id;
+    use.addEventListener("click", () => mgUse(g.id));
+    const del = el("button", "ghost small danger", "删除"); del.type = "button";
+    del.addEventListener("click", () => { if (confirm(`删除“${g.name}”组？`)) mgSave(g, true); });
+    head.append(use, del);
+    box.append(head);
+    const note = (mg.modes.find((m) => m.id === g.mode) || {}).note;
+    if (note) box.append(el("div", "hint mg-note", note));
+    g.members.forEach((m, i) => box.append(mgMember(g, m, i)));
+    const have = new Set(g.members.map((m) => `${m.provider}\n${m.model}`));
+    const cands = mg.candidates.filter((c) => !have.has(`${c.provider}\n${c.model}`));
+    if (cands.length && g.members.length < 12) {
+      const add = el("select", "mg-add");
+      const first = el("option", "", "＋ 加一个模型…"); first.value = ""; add.append(first);
+      cands.forEach((c, i) => { const o = el("option", "", `${c.model} · ${c.name}`); o.value = i; add.append(o); });
+      add.addEventListener("change", () => {
+        if (add.value === "") return;
+        const c = cands[+add.value];
+        g.members.push({ provider: c.provider, model: c.model, weight: 1 });
+        mgSave(g);
+      });
+      box.append(add);
+    } else if (!g.members.length) box.append(el("div", "hint", "组里还没有模型：先在顶栏收藏几个，或用一阵，这里就能加了。"));
+    list.append(box);
+  }
+  $("#mg-auto-box").hidden = !mg.auto.length;
+  const auto = $("#mg-auto");
+  auto.innerHTML = "";
+  for (const a of mg.auto) auto.append(el("div", "", `${a.model}：${a.members.join(" → ")}`));
+  const table = $("#mg-models");
+  table.innerHTML = "";
+  $("#mg-models-empty").hidden = !!mg.models.length;
+  table.hidden = !mg.models.length;
+  if (mg.models.length) {
+    const head = el("tr");
+    ["模型", "首字", "每秒写", "成功", "次数", "档次", "现在"].forEach((t) => head.append(el("th", "", t)));
+    table.append(head);
+    for (const m of mg.models) {
+      const tr = el("tr");
+      const n = el("td"); n.append(el("b", "", m.model), el("span", "hint", ` ${m.provider || ""}${m.free ? " · 免费" : ""}`));
+      tr.append(n, el("td", "", m.ttft != null ? `${m.ttft} 秒` : "—"), el("td", "", m.tps ? `${Math.round(m.tps)} tok` : "—"),
+        el("td", "", m.ok_rate != null ? `${Math.round(m.ok_rate * 100)}%` : "—"), el("td", "", String(m.calls)),
+        el("td", "", m.tier || "—"), el("td", m.skip ? "mg-skip" : "mg-ok", m.skip || "能用"));
+      table.append(tr);
+    }
+  }
+}
+// 改了哪个组：整份存回去（他动过的组不再按模板自动更新）
+async function mgSave(g, remove) {
+  const groups = mg.groups.filter((x) => !(remove && x.id === g.id)).map((x) => ({
+    id: x.id, name: x.name, mode: x.mode, ...(x === g ? {} : x.template ? { template: x.template } : {}),
+    members: x.members.map((m) => ({ provider: m.provider, model: m.model, weight: m.weight || 1 })),
+  }));
+  try { mg = await api("/api/model_groups", { groups }); renderGroups(); $("#mg-result").textContent = ""; }
+  catch (e) { $("#mg-result").textContent = e.message; $("#mg-result").className = "test-result err"; }
+}
+async function mgUse(id) {
+  try {
+    const r = await api("/api/model_groups/use", { id });
+    mg = r; if ($("#mg-list")) renderGroups();
+    state = await api("/api/state");
+    updateSidebar(); updateSwitcher(); fillSettings();
+    const g = id && mg.groups.find((x) => x.id === id);
+    toast(r.applied === false ? `${AFTER_TURN}` : g ? `日常对话改用“${g.name}”组` : "改回单个模型");
+  } catch (e) { toast(e.message, true); }
+}
+$("#mg-new").addEventListener("click", () => {
+  if (!mg) return;
+  mg.groups.push({ id: "", name: "我的组", mode: "order", members: [] });
+  mgSave(mg.groups[mg.groups.length - 1]);
+});
+async function loadRouteLog() {
+  const box = $("#mg-log");
+  let r;
+  try { r = await api("/api/model_groups/log"); } catch (e) { box.textContent = e.message; return; }
+  box.innerHTML = "";
+  if (!r.rows.length) { box.append(el("p", "hint", "还没有记录。")); return; }
+  for (const row of r.rows) {
+    const line = el("div", "mg-row" + (row.error ? " bad" : row.tried.length > 1 ? " swap" : ""));
+    const top = el("div", "mg-row-top");
+    top.append(el("span", "hint", agoText(row.t)), el("span", "mi-state none", KIND_WORD[row.kind] || row.kind));
+    if (row.group) top.append(el("span", "mi-state none", `组 ${row.group}`));
+    top.append(el("b", "", row.error ? "没答上" : row.used || ""));
+    const bits = [];
+    if (row.served) bits.push(`实际是 ${row.served}`);
+    if (row.ttft != null) bits.push(`首字 ${row.ttft} 秒`);
+    if (row.s != null) bits.push(`共 ${row.s} 秒`);
+    if (row.continued) bits.push("中途断了，换一个接着写完");
+    if (bits.length) top.append(el("span", "hint", bits.join(" · ")));
+    line.append(top);
+    if (row.why) line.append(el("div", "hint mg-why", row.why));
+    if (row.tried.length > 1 || row.error) {
+      const steps = el("div", "mg-steps");
+      for (const t of row.tried) steps.append(el("span", t.ok ? "mg-step ok" : "mg-step", `${t.m}：${t.r}`));
+      const last = row.tried[row.tried.length - 1];
+      if (row.error && !(last && last.r === row.error)) steps.append(el("span", "mg-step", row.error));
+      line.append(steps);
+    }
+    box.append(line);
+  }
+}
+// 顶栏模型面板：组放在最上面一排，一点就换成组
+async function loadSwitchGroups() {
+  const box = $("#switch-groups");
+  let r;
+  try { r = await api("/api/model_groups"); } catch (_) { box.hidden = true; return; }
+  mg = r;
+  box.innerHTML = "";
+  box.hidden = !r.groups.length;
+  if (!r.groups.length) return;
+  box.append(el("span", "muted-note", "模型组"));
+  for (const g of r.groups) {
+    const b = el("button", "mchip" + (r.main_group === g.id ? " active" : ""), g.name);
+    b.type = "button";
+    const n = g.members.filter((m) => m.enabled).length;
+    b.title = `${(r.modes.find((m) => m.id === g.mode) || {}).name || ""}：${g.members.map((m) => m.model).join("、") || "还没有模型"}（${n} 个能用）`;
+    b.addEventListener("click", (e) => { e.stopPropagation(); if (r.main_group === g.id) return; closeSwitcher(); mgUse(g.id); });
+    box.append(b);
+  }
+  const more = el("button", "link", "管理…"); more.type = "button";
+  more.addEventListener("click", () => { closeSwitcher(); showView("settings", "groups"); });
+  box.append(more);
+}
+
 async function loadNetwork() {
   try { renderNetwork(await api("/api/network")); } catch (e) { $("#net-result").textContent = e.message; }
 }

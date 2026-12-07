@@ -17,6 +17,7 @@ Ollama、LM Studio、llama.cpp server、vLLM。换模型只改 config.yaml。
 """
 from __future__ import annotations
 
+import contextvars
 import inspect
 import json
 import os
@@ -515,6 +516,48 @@ def with_progress(fn: Callable[..., None] | None, call: Callable[[], Any]) -> An
 
 def current_progress() -> Callable[..., None] | None:
     return getattr(_think, "progress", None)
+
+
+def with_first(fn: Callable[[], None] | None, call: Callable[[], Any]) -> Any:
+    """call 里问模型时，模型第一次有输出（第一个字 / 第一段思考 / 第一段工具参数）就调一次 fn。
+    routing 的首字守护靠它：还没出字就超过平时好几倍，悄悄换下一个。fn 抛出的异常会中止这次读取。"""
+    prev = getattr(_think, "first", None)
+    _think.first = fn
+    try:
+        return call()
+    finally:
+        _think.first = prev
+
+
+def _first_out() -> None:
+    fn = getattr(_think, "first", None)
+    if fn is not None:
+        fn()
+
+
+def carry(fn: Callable[[], Any]) -> Callable[[], Any]:
+    """把 fn 交给另一个线程做时，带上这个线程的设置：想不想、前台、读提示进度、这一句的运行数据、记账用途、contextvars。"""
+    mine = dict(_think.__dict__)
+    purpose = dict(usage_mod._tls.__dict__)
+    ctx = contextvars.copy_context()
+
+    def run() -> Any:
+        _think.__dict__.update(mine)
+        usage_mod._tls.__dict__.update(purpose)
+        return ctx.run(fn)
+    return run
+
+
+def partial_of(e: BaseException) -> dict | None:
+    """写到一半断了的那次：已经写出来的字（{"text", "calls"}；calls = 已经开始写工具调用了）。没有就是 None。"""
+    got = getattr(e, "partial", None)
+    return got if isinstance(got, dict) else None
+
+
+def _partial(content: list[str], calls: dict) -> dict:
+    text = "".join(content)
+    has_calls = bool(calls) or bool(split_text_tool_calls(text)[1]) or "<tool_call" in text or "<function" in text
+    return {"text": strip_thinking(text) or "", "calls": has_calls}
 
 
 # ---------- 这一句的运行数据（12-06 他：每秒写多少 token 这类数据要直接看得到）
@@ -1041,7 +1084,8 @@ class OpenAICompatibleClient:
             raise
         route = resp.get("_route") or {} if isinstance(resp, dict) else {}
         health.record(s.base_url, s.model, True, "", (time.time() - t0) * 1000, chars, bool(tools), api_key=s.api_key,
-                      served=str(route.get("served") or ""), ttft=float(route.get("ttft_ms") or 0))
+                      served=str(route.get("served") or ""), ttft=float(route.get("ttft_ms") or 0),
+                      tps=float(route.get("tps") or 0))
         return resp
 
     def _echo_reasoning(self) -> bool:
@@ -1259,9 +1303,13 @@ class OpenAICompatibleClient:
                             first = resp.pop("_first", 0.0)
                             route = served_by(r.headers, resp.pop("_model", None), self.settings.model,
                                               sent.get("t0", 0.0), first)
+                            usage = resp.pop("_usage", None)
+                            end = time.time()
+                            out_n = _num(usage, "completion_tokens") if isinstance(usage, dict) else 0
+                            if out_n >= 20 and first and end - first > 0.2:
+                                route["tps"] = round(out_n / (end - first), 1)   # 每秒写多少（routing 测速用）
                             if route:
                                 resp["_route"] = route
-                            usage = resp.pop("_usage", None)
                             self._count_usage(usage)
                             t = resp.pop("_timings", None)
                             note_call_stats(self.settings.model, self.local, route, sent.get("t0", 0.0), first,
@@ -1274,8 +1322,11 @@ class OpenAICompatibleClient:
                             raise _NoStream()      # 可能是不支持边写边传：改回一次性返回再试（真有错时那次会报出来）
             except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
                 if sent["any"]:
-                    # 模型已经开始写了（哪怕只是在思考）：不能从头再来（会重复，本机模型还会从头再算一遍），报错
-                    raise RuntimeError(f"模型写到一半连接断了：{type(e).__name__}: {e}") from e
+                    # 模型已经开始写了（哪怕只是在思考）：不能从头再来（会重复，本机模型还会从头再算一遍），报错。
+                    # 带上已经写出来的字：routing 可以交给下一个模型接着写（router/resume.py）
+                    err = RuntimeError(f"模型写到一半连接断了：{type(e).__name__}: {e}")
+                    err.partial = _partial(sent.get("parts") or [], sent.get("calls") or {})  # type: ignore[attr-defined]
+                    raise err from e
                 if self.local and isinstance(e, httpx.ReadTimeout):
                     # 本机模型收到了请求但很久没出字：多半还在加载 / 算。再发一遍只会让它多排一份活
                     raise RuntimeError(f"本机模型 {read_timeout(self.settings):.0f} 秒没有任何输出："
@@ -1363,12 +1414,14 @@ class OpenAICompatibleClient:
             choices = whole.get("choices") or []
             if not choices:
                 raise RuntimeError(f"模型接口没有返回 choices：{r.text[:500]}")
+            _first_out()
             return dict(_deliver(choices[0].get("message") or {}, hooks, sent), _usage=whole.get("usage"),
                         _timings=whole.get("timings"), _model=whole.get("model"), _first=time.time(),
                         _finish=str(choices[0].get("finish_reason") or ""))
         content: list[str] = []
         thoughts: list[str] = []
         calls: dict[int, dict] = {}
+        sent["parts"], sent["calls"] = content, calls          # 断在半路时知道已经写了什么
         usage = None
         timings = None
         model, first, finish = None, 0.0, ""
@@ -1390,12 +1443,16 @@ class OpenAICompatibleClient:
             except ValueError:
                 continue
             if chunk.get("error"):
-                raise RuntimeError(f"模型接口返回错误：{str(chunk['error'])[:500]}")
+                err = RuntimeError(f"模型接口返回错误：{str(chunk['error'])[:500]}")
+                if content or calls or thoughts:
+                    err.partial = _partial(content, calls)  # type: ignore[attr-defined]
+                raise err
             if isinstance(chunk.get("model"), str) and chunk["model"]:
                 model = chunk["model"]
             if not first and any((c.get("delta") or {}).get(k) for c in chunk.get("choices") or []
                                  for k in ("content", "reasoning_content", "reasoning", "tool_calls")):
                 first = time.time()          # 第一个字 / 第一段思考 / 第一段工具参数
+                _first_out()
             if isinstance(chunk.get("usage"), dict):
                 usage = chunk["usage"]       # 要了 include_usage 的话，最后一段会带上这次的用量
             if isinstance(chunk.get("timings"), dict):
