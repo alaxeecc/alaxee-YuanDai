@@ -18,6 +18,7 @@ from .tools import Tool, ToolRegistry
 # 不该进长期记忆的东西：密码、各种 Key / Token（PI 契约 §2.1）
 _SECRET = re.compile(
     r"(sk-[A-Za-z0-9_\-]{12,}|AKIA[0-9A-Z]{12,}|ghp_[A-Za-z0-9]{20,}|xox[abp]-[A-Za-z0-9\-]{10,}"
+    r"|ibk_[A-Za-z0-9]{16,}|ibssh_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{20,}|hf_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_\-]{16,}"
     r"|eyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY"
     r"|(密码|口令|password|passwd|api[ _-]?key|token|secret)\s*(是|为|[:：=])\s*\S{4,})",
     re.I,

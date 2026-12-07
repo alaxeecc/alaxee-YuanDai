@@ -42,7 +42,16 @@ STATUS_TEXT = {
 }
 
 _SECRET_KEY = re.compile(r"(api[_-]?key|token|secret|password|passwd|authorization|cookie)", re.I)
-_SECRET_VALUE = re.compile(r"\b(sk-[A-Za-z0-9_\-]{12,}|Bearer\s+[A-Za-z0-9._\-]{12,})")
+# 各家密钥的样子（12-07：他把 InstaBox 的 API Key（ibk_…）和 SSH 登录用的 ibssh_…（用户名本身就是凭证）贴给她，
+# 原样进了任务记录和云端——以前只认 sk- 和 Bearer）
+SECRET_TOKEN = (r"sk-[A-Za-z0-9_\-]{12,}|sk_(?:live|test)_[A-Za-z0-9]{12,}|rk_(?:live|test)_[A-Za-z0-9]{12,}"
+                r"|ibk_[A-Za-z0-9]{16,}|ibssh_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+                r"|glpat-[A-Za-z0-9_\-]{16,}|hf_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{12,}|AIza[0-9A-Za-z_\-]{20,}"
+                r"|xox[abprs]-[A-Za-z0-9\-]{10,}|eyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}")
+_SECRET_VALUE = re.compile(rf"\b({SECRET_TOKEN}|Bearer\s+[A-Za-z0-9._\-]{{12,}})")
+# “token 是 xxxx”“API Key: xxxx”这种他直接说的：值要够长、字母数字混着（免得“token 是 4096”这种被打码）
+_SAID_KEY = re.compile(r"(token|api[ _-]?key|access[ _-]?key|secret|密钥|令牌|秘钥)\s*(?:是|为|:|：|=)\s*[\"'“‘`]?"
+                       r"((?=[A-Za-z0-9_\-.]*[A-Za-z])(?=[A-Za-z0-9_\-.]*\d)[A-Za-z0-9_\-.]{16,200})", re.I)
 
 
 # 他在聊天里直接说的密码（12-03：“https://…/admin,密码是xxxx.” 原样进了任务记录和云端）。只认英文数字符号的值，
@@ -52,12 +61,15 @@ _SECRET_TRAIL = ".,;:!?)]}>\"'"
 
 
 def find_secrets(text: str) -> list[str]:
-    """一段话里他说出来的密码（值本身）。"""
+    """一段话里他说出来的密码、密钥（值本身）：之后她拿去用（命令行、填表）时也打码。"""
     out = []
     for m in _SAID_SECRET.finditer(text or ""):
         v = m.group(2).rstrip(_SECRET_TRAIL)
         if len(v) >= 4:
             out.append(v)
+    for m in _SAID_KEY.finditer(text or ""):
+        out.append(m.group(2).rstrip(_SECRET_TRAIL))
+    out += [m.group(0) for m in _SECRET_VALUE.finditer(text or "") if not m.group(0).lower().startswith("bearer")]
     return out
 
 
@@ -84,6 +96,7 @@ def redact(value: Any, secrets: Any = ()) -> Any:
             if len(s) >= 6:
                 value = value.replace(s, "***")
         value = _SAID_SECRET.sub(lambda m: m.group(0)[:m.start(2) - m.start(0)] + "***", value)
+        value = _SAID_KEY.sub(lambda m: m.group(0)[:m.start(2) - m.start(0)] + "***", value)
         return _SECRET_VALUE.sub("***", value)
     return value
 

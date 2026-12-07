@@ -92,6 +92,23 @@ def test_password_he_says_in_chat_is_masked_in_the_record(settings):
     assert "Dawn2867549" not in raw and "***" in raw
 
 
+def test_cloud_machine_keys_he_pastes_are_masked_everywhere(settings):
+    """12-07：他把 InstaBox 的 API Key（ibk_…）和 SSH 连接（用户名 ibssh_… 本身就是凭证）贴给她，原样进了任务记录、
+    她的回答和云端（以前只认 sk- 和 Bearer）。她拿去 ssh 的命令里也要打码。"""
+    key, user = "ibk_" + "q7" * 24, "ibssh_" + "5td6qz" * 4
+    goal = f"给你准备了个云电脑 https://dashboard.instabox.sh/\n{key}\nssh -p 2222 {user}@ssh.instabox.sh"
+    assert key not in redact(goal) and user not in redact(goal) and "ssh.instabox.sh" in redact(goal)
+    assert redact("Dashboard token 是 Abc123def456ghi789jkl") == "Dashboard token 是 ***"
+    assert redact("最大 token: 4096，prompt token 是 19270") == "最大 token: 4096，prompt token 是 19270"   # 不是密钥不动
+    for k in ("ghp_" + "a1" * 12, "github_pat_" + "B2" * 12, "hf_" + "c3" * 12, "AIza" + "d4" * 12):
+        assert redact(f"x {k} y") == "x *** y"
+    agent, _ = make_agent(settings, [call("write_file", {"path": "c.txt", "content": f"ssh {user}@ssh.instabox.sh"}),
+                                     answer(f"连上了，token 是 {key}"), PASS])
+    r = agent.chat(goal)
+    raw = (settings.data_dir / "tasks" / r.task_id / "events.jsonl").read_text(encoding="utf-8")
+    assert key not in raw and user not in raw and "***" in raw
+
+
 def test_sequence_check_finds_gaps():
     evs = [{"seq": 1}, {"seq": 2}, {"seq": 4}, {"seq": 4}]
     problems = check_sequence(evs)
