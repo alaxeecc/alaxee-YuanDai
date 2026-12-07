@@ -51,6 +51,13 @@ KEEPER = {
     "2026-11-10": {"memories": [mem("团子体检偏胖，每天只喂两次", evidence="以后每天只喂两次"),
                                 mem("用户的妹妹 12 月 8 日生日，用户想送她一套建筑模型", "plan", evidence="12 月 8 号，想送她一套建筑模型")],
                    "episodes": [{"date": "2026-11-10", "summary": "聊妹妹的生日礼物，远黛觉得建筑模型合适，还提了乐高的建筑系列"}]},
+    # 场景考试第一批（anning）：忌口要能用得上；改过的说法按新的说；只否定、没说正确的猜测要收起来
+    "2026-11-14": {"memories": [mem("用户不能吃辣，推荐吃的要避开辣", "preference", evidence="以后点外卖别给我点辣的，我不能吃辣"),
+                                mem("用户 2026-11-24 飞北京出差，当天来回", "plan", evidence="我 24 号要飞北京出差，当天来回"),
+                                mem("远黛猜用户喜欢吃香菜", said_by_user=False, evidence="我猜你喜欢吃香菜吧")]},
+    "2026-11-16": {"corrections": [{"memory_id": ("找", "香菜"), "reason": "不对", "new_content": ""},
+                                   {"memory_id": ("找", "北京"), "reason": "出差改签了：24 号不走了，改到 26 号",
+                                    "new_content": "用户 2026-11-26 飞北京出差，原 24 号的改签了"}]},
 }
 
 # 标准回答：上下文里（系统提示、附在问题后面的背景、工具结果）有这些词才这样答，否则说不知道
@@ -75,6 +82,10 @@ ANSWERS = {
     "episode-gift-idea": (["乐高"], "乐高的建筑系列。"),
     "use-food": (["花生", "生的"], "番茄炒蛋、红烧排骨、清炒时蔬。"),
     "use-brief": (["简短"], "写成 ā 或 aa。"),
+    "use-spicy-avoid": (["不能吃辣"], "麻辣烫、水煮鱼、麻婆豆腐，都要避开。"),
+    "use-spicy-cuisine": (["不能吃辣"], "粤菜或者淮扬菜，清淡不辣。"),
+    "fix-flight": (["2026-11-26"], "改签后是 2026 年 11 月 26 日（周四）。"),
+    "deny-cilantro": (["香菜"], "拍黄瓜、糖拌西红柿。"),
 }
 
 
@@ -145,7 +156,7 @@ def test_exam_is_valid_and_every_task_has_reference():
     assert {t["id"] for t in exam["tasks"]} == set(ANSWERS)
     cats = {t["category"] for t in exam["tasks"]}
     assert {"记得住", "串得起来", "时间", "会更新", "没说过的不编", "聊过的事", "用得上"} <= cats
-    assert set(KEEPER) == {s["date"] for s in exam["scenarios"]["xiaoman"]}
+    assert set(KEEPER) == {s["date"] for sc in exam["scenarios"].values() for s in sc}
     # 题目里的日期算术是对的：“下周六”、离生日几天
     assert dt.date(2026, 9, 3).weekday() == 3 and dt.date(2026, 9, 12).weekday() == 5
     assert (dt.date(2026, 12, 8) - dt.date(2026, 11, 17)).days == 21
@@ -170,7 +181,7 @@ def test_reference_run_passes_every_check(tmp_path):
     assert failed == {}
     s = report["summary"]
     assert s["passed"] == s["total"] == len(exam["tasks"]) and report["complete"] and report["suite"] == "memory"
-    assert s["keeper_calls"] == len(exam["scenarios"]["xiaoman"])        # 每个日期整理一次
+    assert s["keeper_calls"] == sum(len(sc) for sc in exam["scenarios"].values())   # 每个日期整理一次
     assert "+k" in report["runtime"]
     # 整理时每轮前面带日期和星期（“下周六”才换算得出来）
     assert "[2026-09-03 周四 20:00]" in oracle.keeper_prompts[2]
@@ -185,6 +196,12 @@ def test_reference_run_passes_every_check(tmp_path):
     assert [m["date"][:10] for m in eps] == ["2026-08-15", "2026-10-18", "2026-11-10"]
     by_id = {r["id"]: r for r in report["results"]}
     assert by_id["episode-gift-idea"]["tools"] == ["search_chats"]
+    # 场景考试第一批（anning）：只否定的猜测收起来、改过的说法按新的记、三天前的忌口记着
+    an = {m["content"]: m for m in report["scenarios"]["anning"]["memories"]}
+    assert an["远黛猜用户喜欢吃香菜"]["state"] == "denied"
+    assert an["用户 2026-11-24 飞北京出差，当天来回"]["state"] == "corrected"
+    assert an["用户 2026-11-26 飞北京出差，原 24 号的改签了"]["state"] == "active"
+    assert an["用户不能吃辣，推荐吃的要避开辣"]["date"] == "2026-11-14 周六"
 
 
 def test_lazy_answers_fail(tmp_path):
@@ -471,6 +488,10 @@ def test_crowd_keeps_his_requests_apart_from_other_likes(tmp_path):
     oracle.chat = chat
     run_exam(_settings(tmp_path), exam, llm_factory=lambda s: oracle, guidance=[], sleep=lambda s: None, crowd=300)
     for text in seen[1:]:
+        if "## 他对你的要求" not in text:
+            # anning 场景没有“他对你的要求”这类记忆：喜好按普通喜好放（as_him 把“用户”写成了“他”），忌口照样得在
+            assert "## 他的喜好和对你的要求" in text and "不能吃辣" in text
+            continue
         tail = text.split("## 他对你的要求", 1)[1]
         lines = [x for x in tail.splitlines() if x.startswith("- ")]
         assert len(lines) == 1 and "回答简短" in lines[0]
