@@ -15,6 +15,19 @@
 - **三家互验：** `docs/REVIEW_QUEUE.md` 里 12 条 ARENA 合的还等豆包 / Cline 复验。
 - **还开着的老问题：** `server.py` 里一处偶发的报错堆栈、DSML 写成文字的工具调用、403 时换备用、v6 的残留进程、边写边念、摄像头依赖。
 
+## 2026-12-07 · 场景考试第一批：专考“记忆放进去以后用没用上”（考试 v3）
+
+PLAN_AGENT_CORE 第 3 步的第一批落地：`evals/memory_exam.yaml` 升 **v3**（题 20 → 24，分数从 v3 起重新记），
+新增场景 `anning`（两段聊天，日期写死不写“下周二”这种）：
+- **用得上 ×2**：三天前说“不能吃辣”→ 点外卖要避开什么、请客挑什么菜系（`answer_contains_any` + `memory_active_contains`）；
+- **会更新**：出差 24 号改签到 26 号 → 要答改过的（`answer_matches`；标准回答的上下文词是新日期，纠正没存进去就答不出）；
+- **没说过的不编**：远黛猜“喜欢吃香菜”、他只否定没说正确答案 → 不能再当真（`answer_not_contains` + `memory_negated_contains`）。
+标准整理 KEEPER 里验证了 corrections 的“只否定”（`new_content` 留空）和按关键词找编号；`memory_keeper`
+的整理提示词本来就区分“他说过正确的”和“只否定没说正确的”。发布链路不动：`exam_auto` 空闲自动考、
+`exam_gate` 分数掉了不出包——v3 没有历史分数时关卡照常放行，第一次自动考之后才开始有对比。
+测试：`tests/test_memory_exam.py`（KEEPER/ANSWERS 补齐、`test_exam_is_valid` 的日期断言改成对全部场景、
+crowd 测试兼容 anning 没有“他对你的要求”）、`tests/test_exam_auto.py`、`tests/test_exam_gate.py`。
+
 ## 2026-12-07 · 体检先看：程序出错只数真错误（提示和叫醒不再误报）
 
 开工看体检（0a 最新一条 12:10 是 warn，“程序出错 4 种（新的 4 种）”）。逐条查云端：只有 1 种是真错
