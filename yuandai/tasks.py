@@ -204,6 +204,32 @@ class TaskStore:
         run.update()
         return run
 
+    def start_child(self, parent: str, goal: str, kind: str = "r") -> TaskRun:
+        """一个任务里派出去做的一件事（派出去查 research.py）：编号 <任务号>-r1、-r2……，记着 parent。
+        不出现在任务列表里（list 默认不列），原文照样存着（task_recall 找得到），事件照样同步到云端。"""
+        self.root.mkdir(parents=True, exist_ok=True)
+        n = 1
+        while True:                      # 好几个同时派出去（angles）：建文件夹占号，抢不到就往后挪
+            try:
+                (self.root / f"{parent}-{kind}{n}").mkdir()
+                break
+            except FileExistsError:
+                n += 1
+        task_id = f"{parent}-{kind}{n}"
+        now = time.time()
+        meta = {"task_id": task_id, "goal": goal, "parent": parent, "status": RUNNING, "created": now, "updated": now,
+                "pid": os.getpid(), "model_calls": 0, "tool_calls": 0, "runs": 1, "verification": None, "answer": ""}
+        run = TaskRun(self, task_id, meta)
+        run.update()
+        return run
+
+    def children(self, parent: str) -> list[dict]:
+        """这个任务派出去做的那几件（按先后）。"""
+        if not parent or not self.root.exists():
+            return []
+        out = [m for d in self.root.glob(f"{parent}-*") if d.is_dir() and (m := self.meta(d.name)) and m.get("parent") == parent]
+        return sorted(out, key=lambda m: m.get("created", 0))
+
     def reopen(self, task_id: str) -> TaskRun:
         meta = self.meta(task_id)
         if meta is None:
@@ -287,14 +313,15 @@ class TaskStore:
         except (OSError, json.JSONDecodeError):
             return None
 
-    def list(self, limit: int = 50) -> list[dict]:
+    def list(self, limit: int = 50, children: bool = False) -> list[dict]:
+        """children=False（默认）：不列派出去做的那几件（start_child），它们只在父任务里看（同步到云端时才列）。"""
         if not self.root.exists():
             return []
         metas = []
         for d in self.root.iterdir():
             if d.is_dir():
                 m = self.meta(d.name)
-                if m:
+                if m and (children or not m.get("parent")):
                     metas.append(m)
         metas.sort(key=lambda m: m.get("created", 0), reverse=True)
         return metas[:limit] if limit else metas

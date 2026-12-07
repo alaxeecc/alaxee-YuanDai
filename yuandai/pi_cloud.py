@@ -80,6 +80,14 @@ DATA_API_OFF = ("云端的 Data API 没有打开（或者没有开放 public）�
                 "等一两分钟后回到这里点“登录”或“立即同步”。改动先存在本机，不会丢")
 
 
+
+def _list_all(store) -> list[dict]:
+    """连派出去做的那几件（research.py 的子任务）一起：开发者在云端看得到她派出去查了什么。"""
+    try:
+        return store.list(limit=0, children=True)
+    except TypeError:                       # 别的任务库（测试里的假库）不认 children
+        return store.list(limit=0)
+
 class PIError(Exception):
     def __init__(self, code: str, text: str = ""):
         super().__init__(text or ERRORS.get(code, code))
@@ -726,7 +734,7 @@ class TaskShipper:
 
     def _all(self) -> list[tuple]:
         """[(任务库, 来源, meta)]，按开始时间排。"""
-        rows = [(store, tag, meta) for store, tag in self._stores() for meta in store.list(limit=0)]
+        rows = [(store, tag, meta) for store, tag in self._stores() for meta in _list_all(store)]
         return sorted(rows, key=lambda r: r[2].get("created", 0))
 
     def unsent(self) -> int:

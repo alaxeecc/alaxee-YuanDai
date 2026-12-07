@@ -1039,7 +1039,7 @@ $("#p-shell").addEventListener("change", (e) => {
 // ================================================================ 对话
 const TOOL_LABELS = {
   read_file: "读取文件", write_file: "写入文件", make_document: "生成文档", list_files: "查看目录", search_files: "搜索文件",
-  run_command: "执行命令", start_command: "后台运行命令", check_command: "看后台命令", stop_command: "结束后台命令", web_search: "联网搜索", web_fetch: "打开网页",
+  run_command: "执行命令", start_command: "后台运行命令", check_command: "看后台命令", stop_command: "结束后台命令", web_search: "联网搜索", web_fetch: "打开网页", research: "派出去查",
   load_skill: "使用 Skill", read_skill_file: "读取 Skill 资料", save_skill: "保存新 Skill",
   look_at_image: "看图",
   list_ventures: "看自己的项目", start_venture: "开始自己的项目", venture_control: "处理项目",
@@ -1766,8 +1766,20 @@ function showPulse(turn, ev) {
   if (ev.watched && !ev.stuck && ev.line && ev.quiet >= 20 && ev.cpu) text += "（CPU 在忙）";
   t.liveText.textContent = text;
   t.liveText.title = ev.line || "";
+  if (ev.steps) showSubSteps(t, ev.steps);
   t.d.classList.toggle("stuck", !!ev.stuck);
   t.d.classList.toggle("slow", !ev.stuck && ev.secs >= 20);
+}
+// 一步里面还分好几步的（派出去查）：每一步一行，实时列在这一步下面；第一次有内容时自动展开（12-07 他：过程要看得到）
+function showSubSteps(t, steps) {
+  if (!t.sub) {
+    t.sub = el("ol", "t-steps");
+    t.d.querySelector("summary").after(t.sub);
+    t.d.open = true;
+  }
+  if (t.subShown === steps.length && t.sub.lastChild && t.sub.lastChild.textContent === steps[steps.length - 1]) return;
+  t.sub.replaceChildren(...steps.map((s) => el("li", /^(\[[^\]]*\] )?↳/.test(s) ? "sub" : "", s)));
+  t.subShown = steps.length;
 }
 // 模型半天没回话：在“远黛正在想…”后面写上等了多久；很久没动静时说清楚多久没动静、多久会停下
 function showModelPulse(turn, ev) {
