@@ -56,7 +56,7 @@ def test_task_has_id_ordered_events_and_meta(settings):
     events = agent.tasks.events(r.task_id)
     types = [e["type"] for e in events]
     assert types == ["task.started", "cap.memory", "model.responded", "tool.called", "tool.finished",   # cap.memory：运行账本（checkup.py）
-                     "model.responded", "verification.finished", "task.completed"]
+                     "model.responded", "verification.finished", "core.stages", "task.completed"]   # core.stages：分段账
     assert check_sequence(events) == []
     e0 = events[0]
     assert e0["schema"] == "yuandai.task_event/0.1" and e0["event_id"] == f"{r.task_id}:1"

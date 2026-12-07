@@ -96,7 +96,45 @@ def test_run_records_the_score_and_sends_it_to_the_cloud(tmp_path, monkeypatch):
     rep.update(complete=False, summary={"total": 2, "valid": 0, "model_errors": 2})     # 额度用完了：明天再考
     sent.clear()
     ea.run(st, {"tasks": [{}, {}]}, llm, "0.17.1", "2")
-    assert not sent and ea.load_state(tmp_path)["next_at"] > ea.time.time() + 20 * 3600
+    assert ea.load_state(tmp_path)["next_at"] > ea.time.time() + 20 * 3600
+    (typ, data), = sent                                   # 没考成也说为什么（12-07：云端一条 exam.* 都没有）
+    assert typ == "exam.skipped" and data["reason"] == "model_errors" and data["model_errors"] == 2
+    assert data["release"] == "0.17.1" and data["total"] == 2
+    sent.clear()
+    ea.run(st, {"tasks": [{}, {}]}, llm, "0.17.1", "2")
+    assert not sent                                       # 同一种原因一天只说一次
+
+
+def test_why_the_exam_does_not_run_is_reported_once_a_day(tmp_path, monkeypatch):
+    from yuandai import diagnostics, updates
+    st = fake_state(tmp_path)
+    sent = []
+    monkeypatch.setattr(diagnostics, "event", lambda t, **d: sent.append((t, d)) or True)
+    monkeypatch.setattr(ea, "AUTO", True)
+    monkeypatch.setattr(updates, "running", lambda: "0.17.0")
+    monkeypatch.setattr(ea, "_wait", {"since": 0.0, "max_idle": 0.0, "blocked": ea.Counter()})
+    now = [1_000_000.0]
+    monkeypatch.setattr(ea.time, "time", lambda: now[0])
+    st.idle_for = lambda: 300.0
+    assert ea.tick(st) == {"outcome": "idle"}
+    st.busy = True
+    assert ea.tick(st) == {"outcome": "idle", "blocked": "busy"}
+    assert not sent                                       # 等了不到一天：不说
+    now[0] += ea.SKIP_GAP + 1
+    st.busy = False
+    ea.tick(st)
+    (typ, data), = sent
+    assert typ == "exam.skipped" and data["reason"] == "not_idle" and data["max_idle_min"] == 5.0
+    assert data["need_min"] == 20 and data["blocked"] == {"short_idle": 2, "busy": 1} and data["waited_h"] >= 24
+    sent.clear()
+    now[0] += 3600
+    ea.tick(st)
+    assert not sent                                       # 重新数起，一天后才再说
+    st.idle_for = lambda: 3600.0
+    st.background_llm = Client("deepseek-chat")
+    assert ea.tick(st)["outcome"] == "no_free_model"
+    assert [d["reason"] for _, d in sent] == ["no_free_model"]
+    assert ea._wait["since"] == 0.0                       # 空闲到了：没空闲那一段清零
 
 
 def test_the_real_exam_runs_through_the_free_route(tmp_path, monkeypatch):

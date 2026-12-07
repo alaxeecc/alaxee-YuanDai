@@ -6,6 +6,8 @@
 - 他一开口就停，三小时后空闲再从头考（模型出错太多没考完的，明天再考）；同一个版本考完一次就不再考。分数比上一版掉了很多，再考一次确认（免费模型时好时坏）。
 - 结果作为 exam.memory 事件跟着运行记录传到云端；出安装包前 packaging/exam_gate.py 看最新分数，掉了不出包。
 - 报告和手点的一样存在 data/evals/（评估页历史里看得到，标着“自动”）。
+- 没考成也要说为什么（12-07：云端 30 天一条 exam.* 都没有，发布关卡一直空放，却看不出是没空闲、没免费模型还是没考完）：
+  每种原因一天最多一条 exam.skipped（reason：not_idle / no_free_model / no_exam / stopped / model_errors / incomplete / error）。
 
 测试里不自己跑（conftest 把 AUTO 关掉）；从源码跑的开发版（版本号不是 0.16.4 这种）也不考：分数只对发出去的版本有意义。
 """
@@ -25,7 +27,11 @@ RETRY_GAP = 3 * 3600        # 没考完（他回来了）、没有免费模型�
 ERROR_GAP = 24 * 3600       # 模型出错太多没考完（多半是免费额度用完了）：明天再试，别把她白天要用的额度耗光
 CONFIRM_DROP = 0.15         # 比上一版低这么多（20 题里 3 题）：再考一次确认
 MIN_VALID = 0.8             # 有效的题（不是模型出错）至少占这么多才算考完
+SKIP_GAP = 24 * 3600        # 同一种“没考成”多久说一次
 RELEASE = re.compile(r"\d+\.\d+\.\d+")
+
+# 没空闲的这一段（只在内存里数，不每圈读文件）：从什么时候开始等、最长空闲过多久、被什么占着
+_wait: dict = {"since": 0.0, "max_idle": 0.0, "blocked": Counter()}
 
 
 class FreeOnly:
@@ -143,6 +149,44 @@ def score(report: dict) -> dict:
             "failed": [r.get("id") for r in report.get("results") or [] if not r.get("passed") and not r.get("model_error")]}
 
 
+def skipped(data_dir: Path, version: str, reason: str, **data) -> bool:
+    """没考成：发一条 exam.skipped（同一种原因一天最多一条，记在 auto_exam.json 里，重开也不重发）。"""
+    from . import diagnostics as diag
+    state = load_state(data_dir)
+    said = state.setdefault("said", {})
+    if time.time() - float(said.get(reason) or 0) < SKIP_GAP:
+        return False
+    said[reason] = time.time()
+    save_state(data_dir, state)
+    return diag.event("exam.skipped", reason=reason, release=version, **data)
+
+
+def _blocker(st) -> str:
+    for name, on in (("busy", st.busy), ("exam_running", st.eval_status.get("running")),
+                     ("improving", st.improve_status.get("running")), ("reviewing", st.reviewing),
+                     ("sorting_core", st.sorting_core)):
+        if on:
+            return name
+    return ""
+
+
+def _waited(st, version: str, idle: float, blocker: str) -> None:
+    """没空闲的这一圈记一笔；等满一天还没考成：说一次为什么（最长空闲过几分钟、多半被什么占着）。"""
+    now = time.time()
+    w = _wait
+    if not w["since"]:
+        w["since"] = now
+    w["max_idle"] = max(w["max_idle"], idle)
+    w["blocked"][blocker or "short_idle"] += 1
+    if now - w["since"] < SKIP_GAP:
+        return
+    top = w["blocked"].most_common(3)
+    skipped(st.settings.data_dir, version, "not_idle", waited_h=round((now - w["since"]) / 3600, 1),
+            max_idle_min=round(w["max_idle"] / 60, 1), need_min=IDLE_NEED // 60,
+            blocked={k: n for k, n in top})
+    w.update(since=now, max_idle=0.0, blocked=Counter())
+
+
 def tick(st) -> dict:
     """mind_once 里每圈问一次：到时候了就在后台开考。"""
     if not AUTO:
@@ -151,17 +195,21 @@ def tick(st) -> dict:
     version = running()
     if not RELEASE.fullmatch(version or ""):
         return {"outcome": "dev"}
-    if st.busy or st.eval_status.get("running") or st.improve_status.get("running") or st.reviewing \
-            or st.sorting_core or st.idle_for() < IDLE_NEED:
-        return {"outcome": "idle"}
+    blocker = _blocker(st)
+    idle = 0.0 if blocker else float(st.idle_for())
+    if blocker or idle < IDLE_NEED:
+        _waited(st, version, idle, blocker)
+        return {"outcome": "idle", **({"blocked": blocker} if blocker else {})}
     from . import memory_exam
     data_dir = st.settings.data_dir
     state = load_state(data_dir)
     if time.time() < float(state.get("next_at") or 0):
         return {"outcome": "idle"}
+    _wait.update(since=0.0, max_idle=0.0, blocked=Counter())     # 等到空闲了：这一段不算“没空闲”
     try:
         exam = memory_exam.load_exam(st.memory_exam)
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        skipped(data_dir, version, "no_exam", error=f"{type(e).__name__}: {str(e)[:200]}")
         return {"outcome": "no_exam"}
     exam_v = str(exam.get("version") or 0)
     if not wants_run(state, version, exam_v):
@@ -171,6 +219,7 @@ def tick(st) -> dict:
     if llm is None:
         state["skipped"] = "没有免费的云端模型"
         save_state(data_dir, state)
+        skipped(data_dir, version, "no_free_model")
         return {"outcome": "no_free_model"}
     save_state(data_dir, state)
     with st.lock:
@@ -217,9 +266,20 @@ def run(st, exam: dict, llm, version: str, exam_v: str) -> dict:
             state = load_state(data_dir)
             state["next_at"] = time.time() + ERROR_GAP
             save_state(data_dir, state)
+        if not result["complete"]:
+            summ = report.get("summary") or {}
+            why = ("stopped" if report.get("stopped") else "model_errors" if summ.get("model_errors") else "incomplete")
+            skipped(data_dir, version, why, exam_v=exam_v, model=report.get("model", ""),
+                    done=len(report.get("results") or []), total=result["total"], valid=result["valid"],
+                    model_errors=int(summ.get("model_errors") or 0), aborted=str(report.get("aborted") or "")[:200],
+                    seconds=round(time.time() - float(report.get("started") or time.time())))
     except Exception as e:  # noqa: BLE001 — 考试出错不能拖垮别的
         st.eval_status["error"] = f"{type(e).__name__}: {e}"
         diag.report_exc("记忆考试（自动）")
+        try:
+            skipped(data_dir, version, "error", error=f"{type(e).__name__}: {str(e)[:200]}")
+        except Exception:  # noqa: BLE001
+            pass
     finally:
         st.eval_status["running"] = False
     return result

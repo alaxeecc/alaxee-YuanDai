@@ -275,10 +275,57 @@ def check_sync(sync: dict | None, now: float) -> dict:
     return item("cloud_sync", "云端同步", status, value, "；".join(b for b in bits if b), why)
 
 
+def check_stages(day: Window) -> dict:
+    why = ("内核六段（理解 → 取记忆 → 计划 → 执行 → 自检 → 汇报）每个任务一本账（core.stages）。"
+           "哪一段常常出错 / 一直没走到，这里先变色")
+    rows = [(_data(e).get("stages") or {}) for e in day.events("core.stages")]
+    if not rows:
+        return item("core_stages", "内核六段", IDLE, "还没有记录", "这一版以前没有分段账", why)
+    from .core.stages import ACT, RECALL, REPORT, STAGES, UNDERSTAND, WORD
+    failed = Counter(s for r in rows for s in STAGES if (r.get(s) or {}).get("outcome") == "failed")
+    missing = Counter(s for r in rows for s in (UNDERSTAND, RECALL, ACT, REPORT) if (r.get(s) or {}).get("outcome") == "none")
+    worst = max(failed.values(), default=0)
+    if len(rows) >= 10 and (worst >= 0.2 * len(rows) or missing):
+        status = BAD
+    elif failed or missing:
+        status = WARN
+    else:
+        status = OK
+    bits = [f"{WORD[k]}出错 {n}" for k, n in failed.most_common()] + [f"{WORD[k]}没走到 {n}" for k, n in missing.most_common()]
+    ms = {s: sorted(int((r.get(s) or {}).get("ms") or 0) for r in rows) for s in STAGES}
+    slow = max(STAGES, key=lambda s: ms[s][len(ms[s]) // 2])
+    bits.append(f"最花时间：{WORD[slow]}（中位 {ms[slow][len(ms[slow]) // 2] / 1000:.1f} 秒）")
+    return item("core_stages", "内核六段", status, f"{len(rows)} 件", "；".join(bits), why)
+
+
+def check_exam(span: Window) -> dict:
+    why = ("记忆考试自己考（exam_auto）：考成了发 exam.memory，没考成发 exam.skipped 说原因。"
+           "12-07 查出 30 天一次都没考成、发版关卡一直空放")
+    done = span.events("exam.memory")
+    skipped = span.events("exam.skipped")
+    if done:
+        d = _data(done[-1])
+        return item("exam", "自己考试", OK, f"{d.get('passed')}/{d.get('valid')}", f"{d.get('release') or d.get('version') or ''}", why)
+    if skipped:
+        reasons = Counter(str(_data(e).get("reason") or "") for e in skipped).most_common(3)
+        return item("exam", "自己考试", WARN, "3 天没考成", "；".join(f"{r}（{n}）" for r, n in reasons), why)
+    return item("exam", "自己考试", IDLE, "没有记录", "", why)
+
+
+def check_core_exam(result: dict | None) -> dict | None:
+    why = "内核每段自己的小考（core/exams.py，走真实的循环、模型换成剧本），在他电脑上一天考一次"
+    if not result:
+        return None
+    bad = [f"{v['name']} {v['passed']}/{v['total']}" for v in (result.get("stages") or {}).values() if v["passed"] < v["total"]]
+    detail = "；".join(f"{f['title']}：{f['why'][:80]}" for v in (result.get("stages") or {}).values() for f in v["failed"])[:400]
+    return item("core_exam", "内核小考", BAD if bad else OK, f"{result.get('passed')}/{result.get('total')}",
+                detail or f"{result.get('seconds')} 秒", why)
+
+
 # ---------------------------------------------------------------- 4. 体检
 
 def run_checks(stores: list[tuple[Any, str]], now: float, active_memories: int = 0,
-               sync: dict | None = None) -> dict:
+               sync: dict | None = None, core_exam: dict | None = None) -> dict:
     day = Window(stores, now - DAY, now + 60)
     span = Window(stores, now - 3 * DAY, now + 60)
     before = {str(_data(e).get("sig") or "") for e in Window(stores, now - 8 * DAY, now - DAY).events("program.error")}
@@ -295,7 +342,12 @@ def run_checks(stores: list[tuple[Any, str]], now: float, active_memories: int =
         check_errors(day, before),
         check_evolve(span),
         check_sync(sync, now),
+        check_stages(day),
+        check_exam(span),
     ]
+    extra = check_core_exam(core_exam)
+    if extra:
+        items.append(extra)
     counts = Counter(i["status"] for i in items)
     overall = BAD if counts[BAD] else WARN if counts[WARN] else OK if counts[OK] else IDLE
     return {"at": now, "overall": overall, "label": LABEL[overall], "counts": dict(counts),
@@ -316,9 +368,11 @@ class HealthWatch:
     KEEP = 30
 
     def __init__(self, root: Path, stores: Callable[[], list[tuple[Any, str]]],
-                 memories: Callable[[], int], sync: Callable[[], dict | None], clock: Callable[[], float] = time.time):
+                 memories: Callable[[], int], sync: Callable[[], dict | None], clock: Callable[[], float] = time.time,
+                 exam: Callable[[], dict] | None = None):
         self.root = Path(root)
         self.stores, self.memories, self.sync, self.clock = stores, memories, sync, clock
+        self.exam = exam
         self.started = clock()
         self._lock = threading.Lock()
 
@@ -349,7 +403,15 @@ class HealthWatch:
                 sync = self.sync()
             except Exception:  # noqa: BLE001
                 sync = None
-            report = run_checks(self.stores(), now, mems, sync)
+            core_exam = None
+            if self.exam is not None:
+                try:
+                    core_exam = self.exam()
+                except Exception as e:  # noqa: BLE001 — 考试本身坏了：记成一道没过，不拖垮体检
+                    core_exam = {"passed": 0, "total": 1, "seconds": 0, "stages": {"_": {
+                        "name": "小考", "passed": 0, "total": 1,
+                        "failed": [{"id": "_", "title": "考不起来", "why": f"{type(e).__name__}: {e}"}]}}}
+            report = run_checks(self.stores(), now, mems, sync, core_exam)
             self.root.mkdir(parents=True, exist_ok=True)
             text = json.dumps(report, ensure_ascii=False, indent=1)
             day = time.strftime("%Y-%m-%d", time.localtime(now))
@@ -387,7 +449,13 @@ def for_state(st, root: Path) -> "HealthWatch":
 
     def sync():
         return st.pi.status(lambda x: "") if st.pi is not None else None
-    return HealthWatch(root, stores, memories, sync)
+
+    def exam():
+        from .core import exams
+        out = exams.run()
+        out.pop("results", None)
+        return out
+    return HealthWatch(root, stores, memories, sync, exam=exam)
 
 
 __all__ = ["mark", "fell_back", "run_checks", "summary", "HealthWatch", "for_state", "Window", "OK", "WARN", "BAD", "IDLE", "EVENT"]

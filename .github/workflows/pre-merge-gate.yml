@@ -82,6 +82,7 @@ jobs:
             tests/test_version_scheme.py \
             tests/test_guards.py \
             tests/test_tasks.py \
+            tests/test_core_stages.py \
             tests/test_cloud_settings.py \
             tests/test_starmap_webgl.py > pytest-out.txt 2>&1
           code=$?

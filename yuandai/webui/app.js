@@ -1539,10 +1539,16 @@ function runStats(st, seconds) {
   if (st.used) row("上下文", st.ctx ? `${fmtK(st.used)} / ${fmtK(st.ctx)}` : `用了 ${fmtK(st.used)}`);
   if (st.tools) row("工具", `${st.tools} 次`);
   if (st.calls > 1) row("问模型", `${st.calls} 次`);
+  // 这件事内核六段各做了什么（core/stages.py 的分段账）：跳过的灰、出错的标红，没走到的不写
+  const stages = (st.stages || []).filter(s => s && s.outcome !== "none");
+  if (stages.length) {
+    det.append(el("span", "rs-sec", "这件事怎么做的"));
+    for (const s of stages) det.append(el("span", "k", s.name), el("span", `v rs-stage rs-${s.outcome}`, s.text));
+  }
   if (det.childElementCount) {
     const more = el("button", "rs-more", "i");
     more.type = "button";
-    more.title = "读了多少、写了多少";
+    more.title = stages.length ? "读写多少、这件事每一段怎么做的" : "读了多少、写了多少";
     line.append(more);
     more.addEventListener("click", () => { det.hidden = !det.hidden; more.classList.toggle("on", !det.hidden); });
     box.append(det);
