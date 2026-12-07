@@ -97,6 +97,7 @@
         <div id="switch-panel" class="switch-panel" hidden>
           <div id="run-card" class="run-card" hidden></div>
           <input id="switch-search" placeholder="搜索所有服务的模型…" spellcheck="false" autocomplete="off">
+          <div id="switch-groups" class="switch-groups" hidden></div>
           <div id="switch-chips" class="mchips"></div>
           <div id="switch-body" class="switch-body"></div>
           <div class="switch-check">
@@ -401,6 +402,7 @@
         </div>
         <nav class="set-tabs" id="set-tabs" role="tablist">
           <button type="button" class="set-tab" role="tab" data-group="models" data-tab="model">选模型</button>
+          <button type="button" class="set-tab" role="tab" data-group="models" data-tab="groups">模型组</button>
           <!-- 本地模型放回“模型”下面（12-06 他：本地模型设置放在模型里面比较合适；12-02 收进“高级”时他还没用本地模型） -->
           <button type="button" class="set-tab" role="tab" data-group="models" data-tab="brain">本地模型</button>
           <button type="button" class="set-tab" role="tab" data-group="voice" data-tab="voice">语音</button>
@@ -482,6 +484,28 @@
           </details>
         </div>
 
+        </div>
+        <div class="set-pane" data-pane="groups">
+        <div class="card" id="mg-card">
+          <h3>模型组 <span class="hint">几个模型编成一组：日常对话用组时，一个慢了、出错、额度没了，她悄悄换下一个接着答</span></h3>
+          <div class="mg-now" id="mg-now"></div>
+          <div class="mg-tpl-row"><span class="hint">用模板建一个：</span><span id="mg-tpl"></span><button type="button" id="mg-new" class="ghost small">自己建一个</button></div>
+          <div id="mg-list" class="mg-list"></div>
+          <span id="mg-result" class="test-result"></span>
+          <details class="pi-how" id="mg-auto-box" hidden>
+            <summary>自动成组 <small class="hint">同一个模型别家也有：这家用不了时，先换别家的同一个</small></summary>
+            <div id="mg-auto" class="mg-auto"></div>
+          </details>
+        </div>
+        <div class="card">
+          <h3>各模型情况 <span class="hint">她这里实测的，最近 7 天</span></h3>
+          <table class="skill-table mg-table" id="mg-models"></table>
+          <p class="hint" id="mg-models-empty" hidden>还没有记录：用几次就有了。</p>
+        </div>
+        <div class="card">
+          <h3>最近 50 次 <span class="hint">每次问模型：用了哪个、换没换、为什么</span></h3>
+          <div id="mg-log" class="mg-log"></div>
+        </div>
         </div>
         <div class="set-pane" data-pane="brain">
         <div class="card" id="brain-card">

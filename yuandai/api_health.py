@@ -258,8 +258,8 @@ class Health:
 
     def record(self, base_url: str, model: str, ok: bool, error: str = "", ms: float = 0, chars: int = 0,
                tools: bool = False, retry_after: float | None = None, api_key: str = "", now: float | None = None,
-               probe: bool = False, served: str = "", ttft: float = 0) -> dict:
-        """served：这次实际答话的模型（magpie 的 X-Magpie-Model）；ttft：发出去到第一个字多少毫秒。"""
+               probe: bool = False, served: str = "", ttft: float = 0, tps: float = 0) -> dict:
+        """served：这次实际答话的模型（magpie 的 X-Magpie-Model）；ttft：发出去到第一个字多少毫秒；tps：每秒写多少 token。"""
         now = time.time() if now is None else now
         k = key_of(base_url, model)
         with self._lock:
@@ -277,6 +277,8 @@ class Health:
                 row["probe"] = True
             if ttft:
                 row["ttft"] = int(ttft)
+            if tps:
+                row["tps"] = round(float(tps), 1)
             if served and served != model:
                 row["by"] = served[:120]
                 # 一组模型（group/…）里最近都是谁在答：能力分按它们算（router/rank.py）。只留答得最多的 12 个

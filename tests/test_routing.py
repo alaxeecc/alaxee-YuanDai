@@ -82,8 +82,10 @@ def test_routed_llm_falls_back_and_says_so():
     broken = Broken()
     llm = routing.RoutedLLM([("glm-flash", broken), ("flash", good)])
     assert llm.chat([{"role": "user", "content": "hi"}])["content"] == "好"
-    note = llm.take_notice()
-    assert "glm-flash（限流）" in note and "换成 flash" in note and llm.take_notice() == ""
+    # 12-07 起换模型不打扰：限流这种不用他管的不在对话里说，只记下经过（任务记录里的 model.fallback）
+    assert llm.take_notice() == ""
+    switched = llm.take_switched()
+    assert "glm-flash（限流）" in switched and "这次用 flash 答的" in switched and llm.take_switched() == ""
     both = routing.RoutedLLM([("a", Broken("ConnectError")), ("b", Broken("Timeout"))])
     with pytest.raises(RuntimeError, match="ConnectError"):        # 都不行：报第一个错
         both.chat([])
@@ -218,20 +220,33 @@ def test_no_strong_model_is_the_old_behaviour(settings):
     assert not [s for s in steps if s.kind == "model"]
 
 
-def test_fallback_is_shown_in_chat(settings):
+def test_fallback_is_silent_in_chat(settings):
+    """12-07 路由第 2 次：换模型不打扰。限流换了一个：对话里不冒提示（回答下面那行本来就写着谁答的），任务记录里照记。"""
     llm = routing.RoutedLLM([("flash", Broken()), ("glm", MockLLM([answer("我在")]))])
     agent = make_agent(settings, llm)
     steps = []
     r = agent.chat("在吗", on_step=steps.append)
     assert r.ok and r.answer == "我在"
+    assert not [s for s in steps if s.kind == "model"]
+    ev = [e for e in agent.tasks.events(r.task_id) if e["type"] == "model.fallback"]
+    assert ev and ev[0]["data"]["silent"] is True and "flash（限流）" in ev[0]["data"]["reason"]
+    assert not (r.stats or {}).get("swap")
+
+
+def test_fallback_that_needs_him_is_said(settings):
+    """Key 不对这种要他动手的：说一句（怎么办），回答下面也标出来。"""
+    llm = routing.RoutedLLM([("flash", Broken("模型接口返回 401: invalid api key")), ("glm", MockLLM([answer("我在")]))])
+    agent = make_agent(settings, llm)
+    steps = []
+    r = agent.chat("在吗", on_step=steps.append)
+    assert r.ok and r.answer == "我在"
     note = [s.data for s in steps if s.kind == "model"][0]
-    assert note["kind"] == "fallback" and "换成 glm" in note["text"]
-    assert any(e["type"] == "model.fallback" for e in agent.tasks.events(r.task_id))
-    # 回答下面出事才有的提示：这句是换的模型答的（跟着这句话存，刷新后还在）
-    assert not r.stats or "换成 glm" in r.stats.get("swap", "")
+    assert note["kind"] == "fallback" and "flash：Key 不对" in note["text"] and "换成 glm" in note["text"]
+    ev = [e for e in agent.tasks.events(r.task_id) if e["type"] == "model.fallback"]
+    assert ev and ev[0]["data"]["silent"] is False
     agent._stats = {"calls": 1, "model": "glm"}
     agent._swap = note["text"]
-    assert "换成 glm" in agent._stats_brief(r)["swap"]
+    assert "Key 不对" in agent._stats_brief(r)["swap"]
 
 
 def test_same_fallback_is_said_once_per_task(settings):
@@ -243,7 +258,7 @@ def test_same_fallback_is_said_once_per_task(settings):
     steps = []
     r = agent.chat("读两个文件", on_step=steps.append)
     assert r.ok
-    assert len([s for s in steps if s.kind == "model" and s.data["kind"] == "fallback"]) == 1
+    assert len([s for s in steps if s.kind == "model" and s.data["kind"] == "fallback"]) == 0   # 限流：不说
     assert len([e for e in agent.tasks.events(r.task_id) if e["type"] == "model.fallback"]) == 1
 
 

@@ -2680,3 +2680,42 @@ body.mode-her .to-latest-wrap { display: none; }
 .tool .t-steps li:not(.sub) { counter-increment: rstep; }
 .tool .t-steps li:not(.sub)::before { content: counter(rstep) "."; position: absolute; left: -24px; width: 20px; text-align: right; }
 .tool .t-steps li.sub { padding-left: 8px; color: var(--faint); }
+
+/* 模型组（设置 → 模型组；顶栏模型面板最上面一排） */
+.mg-now { margin: 4px 0 10px; }
+.mg-tpl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.mg-tpl-row #mg-tpl { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.mg-list { display: flex; flex-direction: column; gap: 10px; }
+.mg-group { border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 10px; padding: 10px 12px; }
+.mg-group.active { border-color: var(--accent, #6b8cff); }
+.mg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mg-name { flex: 1 1 140px; min-width: 120px; font-weight: 600; }
+.mg-note { margin: 4px 0 6px; }
+.mg-member { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 5px 0; border-top: 1px dashed var(--line, rgba(127,127,127,.2)); }
+.mg-member.off { opacity: .6; }
+.mg-m-name { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mg-m-facts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+.mg-m-tools { display: flex; gap: 4px; align-items: center; }
+.mg-weight { width: 64px; }
+.mg-add { margin-top: 6px; max-width: 100%; }
+.mg-auto { font-size: 12.5px; line-height: 1.8; }
+.mg-table td { font-size: 12.5px; }
+.mg-skip { color: var(--warn); }
+.mg-ok { color: var(--ok); }
+.mg-log { display: flex; flex-direction: column; gap: 6px; max-height: 520px; overflow: auto; }
+.mg-row { padding: 6px 8px; border-radius: 8px; background: var(--panel-2, rgba(127,127,127,.06)); font-size: 12.5px; }
+.mg-row.swap { border-left: 3px solid var(--warn); }
+.mg-row.bad { border-left: 3px solid var(--danger); }
+.mg-row-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mg-why { margin-top: 2px; }
+.mg-steps { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; }
+.mg-step { color: var(--muted); }
+.mg-step::after { content: " →"; opacity: .5; }
+.mg-step:last-child::after { content: ""; }
+.mg-step.ok { color: var(--ok); }
+.switch-groups { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 6px; }
+.mg-head .mg-name { width: auto; flex: 1 1 160px; }
+.mg-head .mg-mode { width: auto; flex: 0 0 auto; min-width: 110px; }
+.mg-head button { flex: 0 0 auto; }
+.mg-member .mg-weight { width: 64px; padding: 2px 6px; }
+.mg-add { width: auto; }

@@ -167,7 +167,7 @@ def test_routed_skips_what_just_failed_and_falls_back_to_it_last(tmp_path):
     r = RoutedLLM([("gemini-3-flash", gem), ("glm-4.7-flash", zp)], kind="background")
     r.chat([{"role": "user", "content": "hi"}])
     assert gem.calls == 0 and zp.calls == 1                                # 今天用完了的直接跳过，不白等
-    assert "今天的次数用完了" in r.take_notice()
+    assert "今天的次数用完了" in r.take_switched() and r.take_notice() == ""   # 不用他管：悄悄换，只记经过
     zp.fail = "模型接口返回 503: down"
     r.chat([{"role": "user", "content": "hi"}])
     assert gem.calls == 1                                                  # 别的都不行：跳过的也试一下

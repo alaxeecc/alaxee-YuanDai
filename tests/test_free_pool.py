@@ -181,4 +181,4 @@ def test_when_her_own_models_run_out_the_pool_takes_over():
             return {"role": "assistant", "content": f"{self.settings.model} 答的"}
     llm = RoutedLLM([("mine", Fails("mine")), ("spare", Fails("spare"))], extra=lambda: [("glm", Works("glm"))])
     r = llm.chat([{"role": "user", "content": "在吗"}])
-    assert r["content"] == "glm 答的" and "换成 glm" in llm.take_notice()
+    assert r["content"] == "glm 答的" and "这次用 glm 答的" in llm.take_switched() and llm.take_notice() == ""
