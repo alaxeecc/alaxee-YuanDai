@@ -643,3 +643,19 @@ select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->'spee
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 10;
+
+-- 38. 第三种引擎 Magnitude（12-07 他同意；magnitude_engine.py / local_brain.install_magnitude / mag_first / mag_trial）。
+--     基线 12-07（0.23.19）：Flash-Next GSQ IQ3_S（78 GB）在 llama.cpp 上每秒约 5、Strata 开不了；Magnitude 最新 0.3.19 在 Windows AMD 上
+--     开 Flash-Next / Qwen4 报 routed_round（#355），修好的在下一版。成功标准（先写好）：
+--     ① 0.3.20 发布前：engines.magnitude.waiting 写“等 0.3.20 以后再装”，没装（version 为空）；away 里只说一次；
+--     ② 发布后一天内：engines.magnitude.version = 0.3.20+（装在 ~/.magnitude/cli，没开自动更新），away 有“自己装了 Magnitude”；
+--     ③ engines.trials 里出现 “<Flash-Next> @ Magnitude …”：开得起来看 write / turn（≥ 10 才可能换），开不起来 why 写它的原话
+--        （Blocked 内存不够 / 评估说放不下 / 不认这种量化），model 仍是原来的；
+--     ④ 换成 Magnitude 的：engines.for 里 engine = Magnitude …，top bar 的 model / speed 是它的实测；exams 里有 Flash-Next 在它上面的成绩。
+select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->'speed' speed,
+       e.data->'engines'->'magnitude' magnitude,
+       (select jsonb_object_agg(k, val) from jsonb_each(e.data->'engines'->'trials') x(k, val) where k ilike '%@ Magnitude%') mag_trials,
+       (select jsonb_object_agg(k, val) from jsonb_each(e.data->'engines'->'for') x(k, val) where val->>'engine' ilike 'Magnitude%') mag_for
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 10;

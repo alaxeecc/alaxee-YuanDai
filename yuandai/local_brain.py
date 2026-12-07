@@ -41,6 +41,7 @@ import httpx
 from . import brain_exam as exam_mod
 from . import net as netmod
 from . import strata_engine as strata
+from . import magnitude_engine as mag
 
 PORT = 8091
 ALIAS = "yuandai-brain"
@@ -1323,12 +1324,19 @@ def _engine_blob(server: Path) -> bytes | None:
     return _engine_cache[key]
 
 
+def is_alt(engine) -> bool:
+    """不是 llama-server 的引擎（Strata、Magnitude）：参数、测速、查显卡的办法都不一样。"""
+    return strata.is_strata(engine) or mag.is_magnitude(engine)
+
+
 def engine_knows(server: Path | None, arch: str) -> bool | None:
     """这个引擎认不认识这种模型架构（llama.cpp 把认识的架构名写在程序里）。None = 看不出来（照常试）。"""
     if not server or not arch:
         return None
     if strata.is_strata(server):
         return strata.supports(arch)
+    if mag.is_magnitude(server):
+        return mag.supports(arch)
     blob = _engine_blob(Path(server))
     if blob is None:
         return None
@@ -1495,6 +1503,8 @@ def engine_kind(server: Path | str | None) -> str:
         return ""
     if strata.is_strata(server):
         return "strata"                        # 另一种引擎（strata_engine.py）
+    if mag.is_magnitude(server):
+        return "magnitude"                     # 第三种（magnitude_engine.py）
     for part in Path(server).parts:
         m = re.fullmatch(r"b\d{3,6}-([a-z0-9]+)", part)
         if m:
@@ -1508,6 +1518,8 @@ def engine_label(server: Path | str | None) -> str:
         return "?"
     if strata.is_strata(server):
         return strata.label(server)
+    if mag.is_magnitude(server):
+        return mag.label(server)
     b = _build_no(Path(server))
     kind = engine_kind(server)
     name = f"b{b}" if b else Path(server).parent.name
@@ -1581,12 +1593,12 @@ def _run(cmd: list[str], timeout: float = 20) -> str:
     return (r.stdout or "") + (r.stderr or "")
 
 
-def _run_rc(cmd: list[str], timeout: float = 300, env: dict | None = None) -> tuple[int, str]:
-    """跑一个命令，要退出码（Strata 的安装核对签名、关服务）。"""
+def _run_rc(cmd: list[str], timeout: float = 300, env: dict | None = None, encoding: str | None = None) -> tuple[int, str]:
+    """跑一个命令，要退出码（Strata 的安装核对签名、关服务）。encoding：输出是 UTF-8 的（Magnitude 的 --json）。"""
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, errors="replace", creationflags=flags,
-                           env=env, stdin=subprocess.DEVNULL)
+                           env=env, stdin=subprocess.DEVNULL, encoding=encoding)
         return r.returncode, (r.stdout or "") + (r.stderr or "")
     except subprocess.TimeoutExpired as e:
         return 124, f"{e}"
@@ -1767,6 +1779,9 @@ class LocalBrain:
         self._strata_notune = ""                 # 这个模型带 --tune 开不起来：这次先不让 Strata 调参数（模型路径）
         self._strata_live_at = 0.0
         self._strata_seen = 0.0
+        self.mag_run: Callable[..., tuple[int, str]] = lambda cmd, timeout=300: _run_rc(
+            cmd, timeout, self._mag_env(), encoding=None if str(cmd[0]).lower() == "powershell" else "utf-8")
+        self._mag_spec: dict = {}                # 用 Magnitude 开的这次：模型、上下文、草稿层（mag_command 定，_launch 用）
         self._state = self._load_state()
         if self._state.pop("engine_try", None) is not None:   # 上次试引擎试到一半远黛就关了（更新）：别一直用试的那个
             self._save_state()
@@ -1827,6 +1842,24 @@ class LocalBrain:
             st["hf_at"] = time.time()
         return strata.child_env(self.net, st.get("hf_ok"))
 
+    def mag_cli(self) -> Path | None:
+        """装好的 Magnitude（magnitude_engine.py；她自己装在 ~/.magnitude/cli/<版本>，或者他装的桌面版带的）。
+        Windows + AMD 上 0.3.19 及以前的开不了 Flash-Next / Qwen4（#355 #371）：当没有。"""
+        cli = mag.find_cli()
+        if cli is not None and mag.version_of(cli) and mag.amd_windows(str(self.hardware().get("gpu") or "")) \
+                and mag.vtuple(mag.version_of(cli)) < mag.MIN_AMD_WINDOWS:
+            return None
+        return cli
+
+    def _mag_env(self) -> dict:
+        """给 magnitude 的环境：有代理告诉它（草稿层从 Hugging Face 下）；本机 127.0.0.1 不走代理（net 已经写进 NO_PROXY）。"""
+        env = dict(os.environ)
+        try:
+            env.update(self.net.subprocess_env())
+        except Exception:  # noqa: BLE001
+            pass
+        return env
+
     def own_engines(self) -> list[Path]:
         found = []
         base = self.root / "engine"
@@ -1878,6 +1911,9 @@ class LocalBrain:
         cli = self.strata_cli()
         if cli is not None and path and self.strata_can(path, arch):
             out.append(cli)                              # 另一种引擎：大的 MoE 模型（Qwen4、Flash-Next……）它也许快得多
+        mc = self.mag_cli()
+        if mc is not None and path and self.mag_can(path, arch):
+            out.append(mc)                               # 第三种：专家放硬盘也快的 Magnitude（Flash-Next 这种放不下的）
         return out
 
     def engine_path(self, path: str | None = None) -> Path | None:
@@ -1954,8 +1990,8 @@ class LocalBrain:
         engine = engine or self.engine_path()
         if engine is None:
             return parse_caps("")
-        if strata.is_strata(engine):
-            # Strata 不是 llama-server：参数是 strata launch 的那几个（strata_engine.launch_cmd）。MTP 草稿层它自己下
+        if is_alt(engine):
+            # Strata / Magnitude 不是 llama-server：参数是它们自己的（strata_engine / magnitude_engine）。草稿层它们自己下
             return {**parse_caps(""), "mtp": True, "known": True}
         key = f"{engine}|{_mtime(engine)}"
         if key not in self._caps:
@@ -2141,6 +2177,9 @@ class LocalBrain:
                 if "strata" in (str(p.get("exe") or "") + " " + str(p.get("cmd") or "")[:300]).lower() \
                         and (self._state.get("strata") or {}).get("up"):
                     continue                             # 她用 Strata 开的模型（引擎是它在后台开的）
+                if "magnitude" in (str(p.get("exe") or "") + " " + str(p.get("cmd") or "")[:300]).lower() \
+                        and isinstance(self.proc, mag.MagProc):
+                    continue                             # 她用 Magnitude 开的模型
                 info = parse_cmdline(str(p.get("cmd", "")))
                 if info["model"]:
                     info["exe"] = p.get("exe") or info["exe"]
@@ -2510,8 +2549,8 @@ class LocalBrain:
         return bool(self.model.get("mtp") or self.extras.get("mtp"))
 
     def can_mtp(self) -> bool:
-        if strata.is_strata(self.engine_path()):
-            return bool(self.conf().mtp and not self._rec().get("mtp_unstable"))   # 草稿层 Strata 自己下
+        if is_alt(self.engine_path()):
+            return bool(self.conf().mtp and not self._rec().get("mtp_unstable"))   # 草稿层 Strata / Magnitude 自己下
         return bool(self.has_mtp() and self.caps().get("mtp") and not self._rec().get("mtp_unstable"))
 
     def mtp_reason(self) -> str:
@@ -2626,6 +2665,8 @@ class LocalBrain:
         server = self.engine_path()
         if strata.is_strata(server):
             return self.strata_command(prof, server)
+        if mag.is_magnitude(server):
+            return self.mag_command(prof, server)
         caps = self.caps()
         cmd = [str(server), "-m", self.model.get("path", c.gguf), "--host", "127.0.0.1", "--port", str(c.port),
                "--alias", ALIAS, "--jinja"]
@@ -2734,6 +2775,16 @@ class LocalBrain:
         return strata.launch_cmd(cli, path, c.port, c.ctx or max(prof.ctx or FIT_CTX, self.ctx_floor()), mtp=prof.mtp,
                                  kv=prof.kv if not prof.safe else "f16", parallel=np_, vision=False, tune=tune)
 
+    def mag_command(self, prof: Profile, cli: Path) -> list[str]:
+        """用 Magnitude 开（magnitude_engine.py）：命令只是 `magnitude serve`；模型、上下文（和 llama.cpp 一样按她要带的量）、
+        草稿层开不开记在 _mag_spec，MagProc 等服务开好了再告诉它。放显卡 / 内存 / 硬盘它自己按这台电脑定。"""
+        c = self.conf()
+        path = str(self.model.get("path", c.gguf))
+        self._launched_np = 1
+        self._mag_spec = {"path": path, "ctx": c.ctx or max(prof.ctx or FIT_CTX, self.ctx_floor()), "mtp": bool(prof.mtp),
+                          "shards": [str(x) for x in split_parts(Path(path))], "size": int(self.model.get("size") or 0)}
+        return [str(cli), "serve"]
+
     # ---------- 准备（引擎、模型）----------
     def problem(self) -> str:
         """现在为什么开不了（空 = 可以开）。"""
@@ -2826,6 +2877,19 @@ class LocalBrain:
                 kill_with_us(self.proc.launcher)
                 self.status, self.error, self.started_at = STARTING, "", time.time()
                 return
+            if mag.is_magnitude(cmd[0]):
+                # Magnitude：开它的服务、让它加载模型；这个端口上开一个小转发，用起来和 llama-server 一样（magnitude_engine.MagProc）
+                self._state.setdefault("magnitude", {})["up"] = time.time()
+                self._save_state()
+                sp = self._mag_spec or {}
+                self.proc = mag.MagProc(cmd[0], sp.get("path") or str(self.model.get("path") or ""), self.conf().port,
+                                        int(sp.get("ctx") or FIT_CTX), bool(sp.get("mtp")), log, self.popen, self.mag_run,
+                                        env=self._mag_env(), creationflags=flags, shards=sp.get("shards"),
+                                        size=int(sp.get("size") or 0), killer=self.killer)
+                if self.proc.launcher is not None:
+                    kill_with_us(self.proc.launcher)
+                self.status, self.error, self.started_at = STARTING, "", time.time()
+                return
             # 引擎放在自己的文件夹里运行（Windows 上它旁边的 dll 才找得到）
             self.proc = self.popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                    creationflags=flags, cwd=str(Path(cmd[0]).parent))
@@ -2856,6 +2920,15 @@ class LocalBrain:
                     deadline = time.time() + float(getattr(proc, "start_timeout", START_TIMEOUT) or START_TIMEOUT)
                     continue
                 return
+            if isinstance(proc, mag.MagProc):
+                if proc.poll() is not None:
+                    if self._mag_failed(proc):
+                        proc = self.proc
+                        deadline = time.time() + float(getattr(proc, "start_timeout", START_TIMEOUT) or START_TIMEOUT)
+                        continue
+                    return
+                if proc.stage and not self.tuning:
+                    self.note = proc.stage                # 它在做什么（评估、调算法、加载 37%……），设置页看得到
             if proc.poll() is not None:
                 tail = self.log_tail(60)
                 kind, why = load_error(tail)
@@ -2897,6 +2970,8 @@ class LocalBrain:
                     self._cold = True              # 刚开：引擎里什么都没读过，下一句聊天要整段读（不拿它学一句的量）
                     self._switches = 0
                     self._read_placement()
+                    if isinstance(proc, mag.MagProc) and proc.ctx_used:
+                        self.placement["ctx"] = proc.ctx_used     # 它真开的上下文（运行记录里没有 llama-server 那几行）
                     self._new_keeper()
                     self._state.setdefault("good", {})[self.model.get("path", "")] = time.time()
                     self._remember_works()
@@ -2957,6 +3032,38 @@ class LocalBrain:
                 self._save_state()
             if strata.is_strata(self.engine_path()):
                 self.status, self.error = FAILED, f"Strata 没开起来：{why}"
+                return False
+            self.profile = self.initial_profile()
+            self._launch()
+            return self.proc is not None
+
+    def _mag_failed(self, proc) -> bool:
+        """Magnitude 没开起来 / 服务没了。返回 True = 换了个开法正在重开。开着草稿层没起来先关掉再开；正在试 Magnitude 就记失败
+        （engine_trial / mag_trial 换回去）；平常用的就是它：这个模型先回到 llama.cpp，不能让她没得用。不当成模型坏了。"""
+        why = proc.why or "没开起来"
+        path = str(self.model.get("path", ""))
+        name = self.model.get("name") or Path(path).name
+        st = self._state.setdefault("magnitude", {})
+        st["last"] = {"at": time.time(), "why": why[:300], "model": Path(path).name, "served": bool(proc.served)}
+        st.pop("up", None)
+        self._save_state()
+        with self._lock:
+            if self.profile and self.profile.mtp and not proc.served and proc.mid:
+                self.note = f"Magnitude 开着草稿层没起来（{why[:80]}），关掉草稿层再开"
+                self.profile = replace(self.profile, mtp=False, parallel=1)
+                self._launch()
+                return self.proc is not None
+            t = self._state.get("engine_try") or {}
+            if t.get("path") == path and _same_path(str(t.get("engine") or ""), proc.cli):
+                self.status, self.error = FAILED, f"Magnitude 没开起来：{why}"
+                return False
+            chosen = (self._state.get("engine_for") or {}).get(path) or {}
+            if _same_path(str(chosen.get("engine") or ""), proc.cli):
+                self._state["engine_for"].pop(path, None)
+                self.away(f"Magnitude 开 {name} 没起来（{why[:120]}），这个模型先换回 llama.cpp；下次他不在时再试 Magnitude")
+                self._save_state()
+            if mag.is_magnitude(self.engine_path()):
+                self.status, self.error = FAILED, f"Magnitude 没开起来：{why}"
                 return False
             self.profile = self.initial_profile()
             self._launch()
@@ -3044,8 +3151,8 @@ class LocalBrain:
         except Exception:  # noqa: BLE001
             self.ram_free_at = 0.0
         engine = self.engine_path()
-        if strata.is_strata(engine):
-            engine = next(iter(self.own_engines()), None)   # 看显卡空着多少：借 llama-server 问（Strata 没有这个命令）
+        if is_alt(engine):
+            engine = next(iter(self.own_engines()), None)   # 看显卡空着多少：借 llama-server 问（Strata / Magnitude 没有这个命令）
         if engine is None:
             return
         try:
@@ -3245,6 +3352,10 @@ class LocalBrain:
                 pass
             st.pop("up", None)
             self._save_state()
+        mst = self._state.get("magnitude") or {}
+        if mst.get("up") and not isinstance(self.proc, mag.MagProc):
+            mst.pop("up", None)                          # 上次用 Magnitude 开的：它的服务跟着远黛一起结束了（kill_with_us）
+            self._save_state()
         if killed:
             self.leftover = f"上次没关掉的模型还开着（{'、'.join(killed)}），已经结束它，显存放出来了"
             self._foreign_at = 0.0
@@ -3262,6 +3373,10 @@ class LocalBrain:
             self.status, self._keeper = status, None
         if isinstance(proc, strata.StrataProc):
             (self._state.get("strata") or {}).pop("up", None)
+        if isinstance(proc, mag.MagProc):
+            (self._state.get("magnitude") or {}).pop("up", None)
+            if proc.poll() is None:
+                proc.terminate()                         # 卸载模型、关掉转发和她开的服务
         if proc is None or proc.poll() is not None:
             self._close_log()
             return
@@ -3420,6 +3535,10 @@ class LocalBrain:
         return sorted({n, min(blocks, n + max(2, blocks // 12))})
 
     def tune_candidates(self, base: Profile) -> list[Profile]:
+        if mag.is_magnitude(self.engine_path()):
+            # Magnitude：放显卡 / 内存 / 硬盘、算法它自己按这台电脑定；这边只比草稿层开 / 关（最后都按聊天的长度实测）
+            out = [replace(base, mtp=False, parallel=1)]
+            return ([replace(base, mtp=True, parallel=1)] if self.can_mtp() else []) + out
         if strata.is_strata(self.engine_path()):
             # Strata：它的引擎参数它自己调（--tune quick）；这边只比 MTP 开 / 关、缓存 8 位 / 4 位（省显存，多放专家）
             out = [replace(base, mtp=False, parallel=1, kv="q8_0")]
@@ -3819,6 +3938,8 @@ class LocalBrain:
                 why = ""
                 if strata.is_strata(eng):
                     why = str(((self._state.get("strata") or {}).get("last") or {}).get("why") or self.error or "")[:200]
+                elif mag.is_magnitude(eng):
+                    why = str(((self._state.get("magnitude") or {}).get("last") or {}).get("why") or self.error or "")[:200]
                 t.update(done=True, failed=True, **({"why": why} if why else {}))
                 self.away(f"试了用引擎 {engine_label(eng)} 跑 {name}：开不起来" + (f"（{why[:120]}）" if why else "")
                           + f"，还用 {engine_label(cur)}")
@@ -3841,7 +3962,7 @@ class LocalBrain:
                                                   or float(theirs["turn"]) < float(mine["turn"]) * 0.9):
                 self._state.setdefault("engine_for", {})[path] = {"engine": str(eng), "at": time.time(),
                                                                   "write": theirs.get("write"), "turn": theirs.get("turn")}
-                if engine_kind(eng) != engine_kind(cur) and engine_kind(eng) not in ("borrowed", "strata"):
+                if engine_kind(eng) != engine_kind(cur) and engine_kind(eng) not in ("borrowed", "strata", "magnitude"):
                     self._state["engine_kind"] = engine_kind(eng)   # 别的模型没试过时也先用这一种
                 switched = True
                 self.away(f"{name} 以后用引擎 {engine_label(eng)}：按聊天的长度实测每秒写 {tok_s(float(theirs['write']))} tok、"
@@ -4023,41 +4144,111 @@ class LocalBrain:
         self.away(f"下好了 {pack['label']}。他不在时用 Strata 开起来实测速度、考一下那 18 道题，比现在用的强才换；"
                   "开不起来会记下原因，照旧用现在的")
 
-    def strata_first(self) -> tuple[bool, Path | None]:
+    def _alt_of(self, which: str):
+        """另外两种引擎的几样东西：(程序, 认不认这个模型, 模块, 名字)。"""
+        if which == "magnitude":
+            return self.mag_cli(), self.mag_can, mag, "Magnitude"
+        return self.strata_cli(), self.strata_can, strata, "Strata"
+
+    def mag_can(self, path: str, arch: str = "") -> bool:
+        """Magnitude 能不能开这个模型：普通的 GGUF（不是 .strata 包）、架构它认、这台电脑的系统和显卡它有引擎。"""
+        if not path or is_strata_file(path) or not mag.platform_key():
+            return False
+        if not mag.gpu_ok(str(self.hardware().get("gpu") or "")):
+            return False
+        return mag.supports(arch or self._arch_of(path))
+
+    def mag_due(self) -> bool:
+        """该不该装 / 更新 Magnitude：这台电脑它有引擎、电脑上有它认的模型（Flash-Next、Qwen4……），一周没查过
+        （Windows + AMD 还在等修好的版本时一天查一次）。开源（Apache-2.0，1 万多星），发布包有校验和、Windows 上有签名：
+        低风险，她自己装、装完告诉他（12-06 他定的规则；12-07 他同意试）。"""
+        if self.conf().engine or self.job.get("running") or not mag.platform_key():
+            return False
+        if not mag.gpu_ok(str(self.hardware().get("gpu") or "")):
+            return False
+        if not any(self.mag_can(str(f.get("path") or "")) for f in self.found):
+            return False
+        st = self._state.get("magnitude") or {}
+        wait = 86400 if st.get("waiting") else ENGINE_CHECK
+        return time.time() - float(st.get("checked") or 0) > wait
+
+    def install_magnitude(self, job: dict) -> None:
+        st = self._state.setdefault("magnitude", {})
+        st["checked"] = time.time()
+        self._save_state()
+        before = mag.find_cli()
+
+        def dl(sources, target, size, sha):
+            return netmod.download(sources, target, size=size, sha256=sha, transport=self.transport, name=Path(target).name,
+                                   progress=lambda t: job.__setitem__("progress", t.replace("正在下载", "正在下载 Magnitude")))
+        try:
+            releases = self._github_json(mag.RELEASES)
+            cli = mag.install(releases, dl, self.mag_run, str(self.hardware().get("gpu") or ""),
+                              say=lambda t: job.__setitem__("progress", t),
+                              sources=lambda url: netmod.github_sources(url, self.net))
+        except mag.NotYet as e:
+            first = not st.get("waiting")
+            st.update(waiting=str(e)[:300], error="")
+            self._save_state()
+            job["done"] = ""
+            job["progress"] = str(e)
+            if first:
+                self.away(f"想装 Magnitude 试 Flash-Next：{e}。每天看一次，出了就自己装上试")
+            return
+        except Exception as e:  # noqa: BLE001
+            st["error"] = str(e)[:300]
+            self._save_state()
+            raise
+        ver = mag.version_of(cli)
+        st.update(version=ver or "桌面版", error="", waiting="", desktop=mag.desktop_cli() is not None)
+        self._save_state()
+        job["done"] = str(cli)
+        job["progress"] = f"Magnitude 装好了：{ver or '用他装的桌面版'}"
+        if before is None and ver:
+            self.away(f"自己装了 Magnitude {ver}（开源的本机引擎，Apache-2.0，GitHub 上 1 万多星；发布包核对了校验和"
+                      + ("和签名" if sys.platform.startswith("win") else "") + "，装在它自己的文件夹，没改系统设置、没开自动更新）。"
+                      "它能把放不下的大 MoE（Flash-Next）的专家放在硬盘上读。他不在时先停掉 llama.cpp / Strata，用它实测一轮，"
+                      "按聊天的长度比速度、考 18 道题，比现在的强才换；开不起来照旧用现在的")
+        elif before is not None and str(cli) != str(before):
+            self.away(f"Magnitude 有新版，更新到了 {ver}：它认的模型会再实测一轮")
+
+    def strata_first(self, which: str = "strata") -> tuple[bool, Path | None]:
         """现在这个模型该不该先用 Strata 试（12-07 他：“Flash-Next 引擎试的都是 llama，没有试过 strata”）。
         以前 Strata 排在所有 llama.cpp 版本后面（每个版本快筛 + 细测，还不断有新版本），模型太慢时又先换了别的模型，
         Strata 一次都轮不到。Strata 正是为这种显存 + 内存放不下、要从硬盘读专家的大 MoE（Flash-Next）做的：
         它认这种模型、还没用它实测过、而且模型放不下（或在 llama.cpp 上实测不到能用的速度）就先试它。
         返回 (该先试, Strata 的程序)：该先试但还没装时程序是 None（先装）。"""
+        cli, can, mod, _n = self._alt_of(which)
         c = self.conf()
         path = str(self.model.get("path") or "")
-        if c.engine or not path or not self.strata_can(path):
+        if c.engine or not path or not can(path):
             return False, None
-        if not strata.platform_key() or not strata.gpu_ok(str(self.hardware().get("gpu") or "")):
+        if not mod.platform_key() or not mod.gpu_ok(str(self.hardware().get("gpu") or "")):
             return False, None
         hw = self.hardware()
         room = float(hw.get("vram_gb") or 0) + float(hw.get("ram_gb") or 0) - 6
         big = room > 0 and float(self.model.get("gb") or 0) > room
         llama = self.engine_path(path)
-        got = self.measured(path, raw=True, engine=llama) if llama is not None and not strata.is_strata(llama) else None
+        got = self.measured(path, raw=True, engine=llama) if llama is not None and not is_alt(llama) else None
+        if got is None and llama is not None and is_alt(llama) and not _same_path(str(llama), str(cli or "")):
+            got = self.measured(path, raw=True, engine=llama)   # 现在用的是另一种（Strata）：它实测能用就不急着试这个
         slow = self.too_slow() or bool(got and float(got.get("write") or 0) < USABLE)
-        if not (big or slow):
+        if not (big or slow) or (got and float(got.get("write") or 0) >= USABLE and not self.too_slow()):
             return False, None
-        cli = self.strata_cli()
         if cli is None:
             return True, None
-        if strata.is_strata(llama):
-            return False, cli                            # 已经在用 Strata 了
+        if engine_kind(llama) == engine_kind(cli):
+            return False, cli                            # 已经在用它了
         t = (self._state.get("engine_trials") or {}).get(f"{path}|{cli}") or {}
         if t.get("v") == BENCH_V and t.get("mtime") == _mtime(cli) and (t.get("done") or int(t.get("n") or 0) >= 3):
             return False, cli
         return True, cli
 
-    def strata_trial_target(self, stronger: bool = False) -> dict | None:
-        """还没用 Strata 实测过的、它认的模型（现在用的这个走 engine_trial_target）。比现在这个弱太多的不试；
+    def strata_trial_target(self, stronger: bool = False, which: str = "strata") -> dict | None:
+        """还没用 Strata（which：或 Magnitude）实测过的、它认的模型（现在用的这个走 engine_trial_target）。比现在这个弱太多的不试；
         在 llama.cpp 上放不下 / 写不到每秒 USABLE tok 的先试（Strata 就是为这种做的），同样的里面能力强的先试。
         stronger：只要比现在这个强、而且放不下或太慢的（_idle_work 把它排在别的事前面）。"""
-        cli = self.strata_cli()
+        cli, can, _m, _n = self._alt_of(which)
         c = self.conf()
         if cli is None or c.engine or c.gguf or not self.found or not self.model.get("path"):
             return None
@@ -4073,8 +4264,10 @@ class LocalBrain:
             p = str(r["path"])
             if r.get("verdict") in ("excluded", "bad") or r.get("not_chat") or str(Path(p)).lower() == here:
                 continue
-            if not self.strata_can(p, str(r.get("arch") or "")) or float(r.get("ability") or 0) < floor:
+            if not can(p, str(r.get("arch") or "")) or float(r.get("ability") or 0) < floor:
                 continue
+            if which == "magnitude" and r.get("verdict") == "broken":
+                continue                                 # llama.cpp 开过没起来的坏文件
             if is_strata_file(p) and r.get("verdict") == "broken":
                 continue                                 # Strata 的包缺旁边的文件 / Strata 开过没起来（换了版本才再试）
             t = trials.get(f"{p}|{cli}") or {}
@@ -4092,17 +4285,26 @@ class LocalBrain:
         out.sort(key=lambda r: (not needs(r), -float(r.get("ability") or 0)))
         return out[0] if out else None
 
-    def strata_trial(self, cand: dict) -> bool:
+    def mag_first(self) -> tuple[bool, Path | None]:
+        return self.strata_first("magnitude")
+
+    def mag_trial_target(self, stronger: bool = False) -> dict | None:
+        return self.strata_trial_target(stronger, "magnitude")
+
+    def mag_trial(self, cand: dict) -> bool:
+        return self.strata_trial(cand, "magnitude")
+
+    def strata_trial(self, cand: dict, which: str = "strata") -> bool:
         """他不在：别的模型（cand）用 Strata 开起来，设置试一轮（tune：它自己调参数 + MTP 开 / 关 + 缓存 8 / 4 位，最后按聊天的
         长度实测），比这个模型在 llama.cpp 上最好的快一成以上（或者 llama.cpp 根本跑不动）就以后用 Strata 开它（engine_for）。
         然后换回现在这个。模型排名次用的是它最快的引擎上的实测，Strata 让它够快了，trial_target 会换过去。"""
-        cli = self.strata_cli()
+        cli, _can, _m, ename = self._alt_of(which)
         if cli is None:
             return False
         path, prev = str(cand["path"]), dict(self.model)
         name = cand.get("name") or Path(path).name
         llama = self.engine_path(path)
-        mine = self.measured(path, raw=True, engine=llama) if llama is not None and not strata.is_strata(llama) else None
+        mine = self.measured(path, raw=True, engine=llama) if llama is not None and not _same_path(str(llama), str(cli)) else None
         trials = self._state.setdefault("engine_trials", {})
         key = f"{path}|{cli}"
         old = trials.get(key) or {}
@@ -4110,21 +4312,24 @@ class LocalBrain:
         t = trials[key] = {"v": BENCH_V, "mtime": _mtime(cli), "at": time.time(), "n": n + 1}
         switched = False
         self.tuning = True
-        began = self._begin(f"用 Strata 试 {short_model_name(str(cand.get('name') or ''))}", eta_s=1200)
+        began = self._begin(f"用 {ename} 试 {short_model_name(str(cand.get('name') or ''))}", eta_s=1200)
         try:
             if not self.idle():
                 return False
-            self.note = f"试试 {name} 用 Strata 能多快（第一次要下它的显卡引擎、让它自己调参数，可能要半小时以上）"
+            self.note = (f"试试 {name} 用 {ename} 能多快（第一次要下它的显卡引擎、让它自己调参数，可能要半小时以上）"
+                         if which == "strata" else
+                         f"试试 {name} 用 Magnitude 能多快（第一次它要量这台电脑、评估模型、调显卡算法，可能要一小时以上）")
             self._state["engine_try"] = {"path": path, "engine": str(cli)}
             self._save_state()
             self.stop()
             self.model = {k: v for k, v in cand.items() if k not in ("verdict", "why")}
             self.start(wait=True)
             if self.status != READY or str(self.model.get("path")) != path:
-                why = ((self._state.get("strata") or {}).get("last") or {}).get("why") or self.error
-                self._strata_learn(str(why))
+                why = ((self._state.get(which) or {}).get("last") or {}).get("why") or self.error
+                if which == "strata":
+                    self._strata_learn(str(why))
                 t.update(done=True, failed=True, why=str(why)[:200])
-                self.away(f"试了用 Strata 跑 {name}：开不起来（{str(why)[:120]}）")
+                self.away(f"试了用 {ename} 跑 {name}：开不起来（{str(why)[:120]}）")
                 return False
             self.tune()
             rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
@@ -4134,18 +4339,18 @@ class LocalBrain:
             t["done"] = True
             if theirs:
                 t.update(write=theirs.get("write"), turn=theirs.get("turn"))
-            was = (f"llama.cpp 上每秒写 {tok_s(float(mine['write']))} tok、一句约 {float(mine['turn']):.0f} 秒"
-                   if mine and mine.get("write") and mine.get("turn") else "llama.cpp 上没实测过")
+            was = (f"{engine_label(llama)} 上每秒写 {tok_s(float(mine['write']))} tok、一句约 {float(mine['turn']):.0f} 秒"
+                   if mine and mine.get("write") and mine.get("turn") else "别的引擎上没实测过")
             if theirs and theirs.get("turn") and (not mine or not mine.get("turn")
                                                   or float(theirs["turn"]) < float(mine["turn"]) * 0.9):
                 self._state.setdefault("engine_for", {})[path] = {"engine": str(cli), "at": time.time(),
                                                                   "write": theirs.get("write"), "turn": theirs.get("turn")}
                 switched = True
-                self.away(f"{name} 以后用 Strata 开：按聊天的长度实测每秒写 {tok_s(float(theirs['write']))} tok、"
+                self.away(f"{name} 以后用 {ename} 开：按聊天的长度实测每秒写 {tok_s(float(theirs['write']))} tok、"
                           f"一句约 {float(theirs['turn']):.0f} 秒（{was}）")
             else:
-                self.away(f"试了用 Strata 跑 {name}：" + (
-                    f"每秒写 {tok_s(float(theirs['write']))} tok、一句约 {float(theirs['turn']):.0f} 秒，不比 llama.cpp 快（{was}）"
+                self.away(f"试了用 {ename} 跑 {name}：" + (
+                    f"每秒写 {tok_s(float(theirs['write']))} tok、一句约 {float(theirs['turn']):.0f} 秒，不比原来的快（{was}）"
                     if theirs and theirs.get("write") else "没测出速度"))
             return switched
         finally:
@@ -4961,7 +5166,7 @@ class LocalBrain:
         if self.conf().engine or not self.model.get("path"):
             return []
         path = str(self.model["path"])
-        cands = [e for e in self.engine_candidates(path) if not strata.is_strata(e)]
+        cands = [e for e in self.engine_candidates(path) if not is_alt(e)]
         if len(cands) < 3:
             return []
         screens = self._state.get("engine_screen") or {}
@@ -5014,7 +5219,7 @@ class LocalBrain:
 
     def _screen_verdict(self, path: str, name: str) -> None:
         """都快筛完了：慢 15% 以上的、开不起来的记成“试过了”（engine_trial_target 跳过），告诉他筛掉了哪些。"""
-        cands = [e for e in self.engine_candidates(path) if not strata.is_strata(e)]
+        cands = [e for e in self.engine_candidates(path) if not is_alt(e)]
         screens = self._state.get("engine_screen") or {}
         recs = {e: screens.get(f"{path}|{e}") for e in cands}
         if not all(self._screened(r, e) for e, r in recs.items()):
@@ -5076,6 +5281,14 @@ class LocalBrain:
                     big = self.strata_trial_target(stronger=True)
                     if big is not None:
                         steps.append({"what": f"先用 Strata 试更强的 {big.get('name')}（llama.cpp 上放不下或太慢）", "min": 30})
+                mfirst, mcli = self.mag_first()
+                if mfirst and (mcli is not None or self.mag_due()):
+                    steps.append({"what": "用 Magnitude 试现在这个模型（专家放硬盘也快）" if mcli is not None
+                                  else "装 Magnitude，再用它试现在这个模型", "min": 60})
+                elif not first:
+                    mbig = self.mag_trial_target(stronger=True)
+                    if mbig is not None:
+                        steps.append({"what": f"用 Magnitude 试更强的 {mbig.get('name')}（放不下或太慢）", "min": 60})
                 if not self.tuned():
                     steps.append({"what": "试现在这个模型的几种设置", "min": round(len(self.tune_candidates(self.profile or self.initial_profile())) * 1.5 + 2 * real_min)})
                 if self.exam_due():
@@ -5544,6 +5757,8 @@ class LocalBrain:
             fresh_log = self._new_log() if self.status == READY else ""
             if self.status == READY and isinstance(self.proc, strata.StrataProc):
                 fresh_log += self._strata_live()
+            if isinstance(self.proc, mag.MagProc) and self.status == STARTING and self.proc.stage and not self.tuning:
+                self.note = self.proc.stage
             self._note_live(fresh_log)
             if self.status == READY and MEMORY_ERROR.search(fresh_log):
                 self.out_of_memory("运行记录里有 ErrorOutOfDeviceMemory")
@@ -5666,6 +5881,24 @@ class LocalBrain:
         if big is not None:
             self._bg(lambda: self.strata_trial(big))
             return
+        # 第三种引擎 Magnitude（12-07 他同意）：Flash-Next 这种显存 + 内存放不下的，专家放硬盘也快。Strata 试过了还不行的接着试它
+        mfirst, mcli = self.mag_first()
+        if mfirst and mcli is not None:
+            self._bg(lambda: self.engine_trial(mcli))
+            return
+        if mfirst and self.mag_due():
+            self._job("engine", self.install_magnitude, wait=False)
+            return
+        mbig = self.mag_trial_target(stronger=True)
+        if mbig is not None:
+            self._bg(lambda: self.mag_trial(mbig))
+            return
+        if mbig is None and self.mag_due() and self.mag_cli() is None:
+            hw = self.hardware()
+            room = float(hw.get("vram_gb") or 0) + float(hw.get("ram_gb") or 0) - 6
+            if any(self.mag_can(str(f.get("path") or "")) and room > 0 and float(f.get("gb") or 0) > room for f in self.found):
+                self._job("engine", self.install_magnitude, wait=False)   # 有放不下的大模型：先装上它（装好下一轮就试）
+                return
         cand = self.trial_target()
         if cand is not None and self.too_slow():       # 现在这个慢得没法用：先换模型，别在它身上细调（一轮要好几分钟）
             self._bg(lambda: self.try_model(cand))
@@ -5705,6 +5938,13 @@ class LocalBrain:
         other = self.strata_trial_target()
         if other is not None:
             self._bg(lambda: self.strata_trial(other))   # 别的模型用 Strata 会不会快得能用（Flash-Next、Qwen4……）
+            return
+        if self.mag_due():
+            self._job("engine", self.install_magnitude, wait=False)   # 第三种引擎（也比一比放得下的 Qwen4 这类）
+            return
+        mother = self.mag_trial_target()
+        if mother is not None:
+            self._bg(lambda: self.mag_trial(mother))
             return
         if self.alt_engine_due():
             self._state["alt_checked"] = time.time()
@@ -5833,6 +6073,12 @@ class LocalBrain:
             "tune_now": self._tune_now(),
             "strata": {k: (_no_paths(v) if k in ("error", "last") else v) for k, v in (self._state.get("strata") or {}).items()
                        if k in ("version", "error", "last", "checked", "hf_ok", "packs")},
+            "magnitude": {**{k: (_no_paths(v) if k in ("error", "last", "waiting") else v)
+                             for k, v in (self._state.get("magnitude") or {}).items()
+                             if k in ("version", "error", "last", "checked", "waiting", "desktop")},
+                          **({"stage": self.proc.stage, "ready": self.proc.ready, "ctx": self.proc.ctx_used,
+                              "mtp": self.proc.mtp_used, "reused": self.proc.launcher is None}
+                             if isinstance(self.proc, mag.MagProc) else {})},
             "calib": self.calib() if self.model else None,
             "screen": {f"{name(k.split('|')[0])} @ {engine_label(k.split('|', 1)[1])}":
                        {x: t.get(x) for x in ("write", "turn", "failed") if t.get(x) is not None}
@@ -5944,7 +6190,8 @@ def _no_paths(v):
 def _app_name(exe: str) -> str:
     low = exe.lower().replace("\\", "/")
     for key, name in (("locmodel", "LocModel"), ("lm studio", "LM Studio"), ("lmstudio", "LM Studio"),
-                      ("ollama", "Ollama"), ("jan", "Jan"), ("koboldcpp", "KoboldCpp"), ("lemonade", "Lemonade"), ("strata", "Strata")):
+                      ("ollama", "Ollama"), ("jan", "Jan"), ("koboldcpp", "KoboldCpp"), ("lemonade", "Lemonade"), ("strata", "Strata"),
+                      ("magnitude", "Magnitude")):
         if key in low:
             return name
     return Path(exe.replace("\\", "/")).name or "别的模型程序"

@@ -139,7 +139,8 @@ def server_transport(speed=None, broken=None):
 
 
 @pytest.fixture
-def env(tmp_path):
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("YUANDAI_MAGNITUDE_HOME", str(tmp_path / "maghome"))   # 别找到这台电脑上真装的 Magnitude
     engine = tmp_path / "data" / "brain" / "engine" / "b12833"
     engine.mkdir(parents=True)
     (engine / lb.exe_name()).write_text("x", encoding="utf-8")
@@ -148,7 +149,8 @@ def env(tmp_path):
     return {"tmp": tmp_path, "engine": engine, "model": model}
 
 
-def make(env, popen=None, heavy=None, procs=None, idle=False, speed=None, hw=None, broken=None, busy=None, strata=False, **conf):
+def make(env, popen=None, heavy=None, procs=None, idle=False, speed=None, hw=None, broken=None, busy=None, strata=False,
+         magnitude=False, **conf):
     conf.setdefault("prefer", "speed")        # 老测试都按“他能等多久”挑；能力优先单独测
     c = lb.BrainConf(enabled=True, **conf)
     holder = {"c": c, "idle": idle, "busy": busy or False}
@@ -165,6 +167,8 @@ def make(env, popen=None, heavy=None, procs=None, idle=False, speed=None, hw=Non
     b._fake = state
     if not strata:
         b.strata_due = lambda: False          # 老测试不装 Strata（装它的测试单独测）
+    if not magnitude:
+        b.mag_due = lambda: False             # 也不装 Magnitude
     return b, holder, popen
 
 
@@ -3946,3 +3950,270 @@ def test_the_strata_pack_is_not_downloaded_without_strata_room_or_disk(env, monk
     assert b.strata_pack_target() is None                            # 一周后再看
     rec["at"] = time.time() - 8 * 86400
     assert b.strata_pack_target() is not None
+
+
+
+# ---------------------------------------------------------------- 12-07：第三种引擎 Magnitude（magnitude_engine.py）
+from yuandai import magnitude_engine as me  # noqa: E402
+
+
+class FakeMag:
+    """假的 MagProc：开它的服务（popen 记下 [cli, "serve"]），马上“加载好”；FAIL 不空 = 开不起来。"""
+    FAIL = ""
+    made: list = []
+
+    def __init__(self, cli, model, port, ctx, mtp, log, popen, runner, env=None, creationflags=0, shards=None, size=0,
+                 killer=None, **_kw):
+        self.cli, self.model, self.ctx, self.mtp = str(cli), str(model), ctx, mtp
+        self.launcher = popen([str(cli), "serve"], stdout=log)
+        self.pid = getattr(self.launcher, "pid", None)
+        self.start_timeout = 30
+        self.why, self.stage = FakeMag.FAIL, ""
+        self.returncode = 2 if FakeMag.FAIL else None
+        self.ready = self.served = not FakeMag.FAIL
+        self.mid = "" if FakeMag.FAIL else "local:flash-iq3_s:0123456789ab"
+        self.ctx_used = max(int(ctx or 0), 32768)
+        self.mtp_used = bool(mtp)
+        self.terminated = False
+        FakeMag.made.append(self)
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated, self.ready = True, False
+        if self.returncode is None:
+            self.returncode = -15
+
+    kill = terminate
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+@pytest.fixture
+def fake_mag(monkeypatch):
+    FakeMag.FAIL, FakeMag.made = "", []
+    monkeypatch.setattr(me, "MagProc", FakeMag)
+    return FakeMag
+
+
+def mag_cli(env, version="0.3.20") -> Path:
+    root = env["tmp"] / "maghome" / "cli"
+    cli = root / version / ("magnitude.exe" if lb.sys.platform.startswith("win") else "magnitude")
+    cli.parent.mkdir(parents=True)
+    cli.write_text("x", encoding="utf-8")
+    (root / "current").write_text(version + "\n", encoding="utf-8")
+    return cli
+
+
+def mag_faster(fast=(400.0, 18.0), slow=(250.0, 4.0)):
+    return lambda args, body: fast if me.is_magnitude(args[0]) else slow
+
+
+def flash_model(env, name="Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-00001-of-00002.gguf"):
+    return real_gguf(env["tmp"] / "models" / name, 78.1, arch="qwen4exp", layers=48, hidden=4096, experts=512, ffn=1024,
+                     qtype=21, name="Qwen3.8 Flash Next")
+
+
+def test_magnitude_pieces():
+    assert lb.engine_kind("C:/Users/a/.magnitude/cli/0.3.20/magnitude.exe") == "magnitude"
+    assert lb.engine_label("C:/Users/a/.magnitude/cli/0.3.20/magnitude.exe") == "Magnitude 0.3.20"
+    assert lb.engine_knows(Path("x/0.3.20/magnitude"), "qwen4exp") is True
+    assert lb.engine_knows(Path("x/0.3.20/magnitude"), "llama") is False
+    assert lb.is_alt("x/magnitude") and lb.is_alt("x/strata.cmd") and not lb.is_alt("x/llama-server")
+    assert lb._app_name("C:/x/magnitude.exe") == "Magnitude"
+
+
+def _mag_feed(data: bytes, ver="0.3.20", sha=None):
+    import hashlib
+    name = f"magnitude-cli-only-{me.platform_key()}.tar.gz"
+    url = f"https://github.com/magnitudedev/magnitude/releases/download/%40magnitudedev/cli%40{ver}/{name}"
+    rel = [{"tag_name": f"@magnitudedev/cli@{ver}", "assets": [
+        {"name": name, "size": len(data), "browser_download_url": url,
+         "digest": "sha256:" + (sha or hashlib.sha256(data).hexdigest())}]}]
+    _, server = server_transport()
+
+    def handler(req):
+        if req.url.host == "api.github.com" and "/repos/magnitudedev/magnitude/releases" in req.url.path:
+            return httpx.Response(200, json=rel)
+        if req.url.host == "github.com" and req.url.path.endswith("/" + name):
+            return httpx.Response(200, content=data, headers={"content-length": str(len(data))})
+        if req.url.host in ("github.com", "gh-proxy.com", "ghfast.top", "ghproxy.net", "api.github.com"):
+            return httpx.Response(404)
+        return server.handle_request(req)
+    return httpx.MockTransport(handler)
+
+
+def _mag_tar() -> bytes:
+    import tarfile
+    buf = io.BytesIO()
+    win = lb.sys.platform.startswith("win")
+    names = (["magnitude.exe", "magnitude-service.exe", "magnitude-launcher.exe"] if win else ["magnitude", "magnitude-service"])
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for n in names + ["desktop-host.node", "update-configuration.json", "update-trust.json"]:
+            info = tarfile.TarInfo(n)
+            info.size = 1
+            t.addfile(info, io.BytesIO(b"x"))
+    return buf.getvalue()
+
+
+def _mag_run(b, version="0.3.20"):
+    calls = []
+
+    def run(cmd, timeout=300):
+        calls.append(cmd)
+        if cmd[0] == "powershell":
+            return 0, "Valid|CN=Magnitude Inc.\n"
+        return 0, version + "\n"
+    b.mag_run = run
+    return calls
+
+
+def test_magnitude_installs_itself_from_the_github_release_and_tells_him(env):
+    """12-07 他同意：她自己从 GitHub 发布装（核对校验和，不用 irm | iex），装在它自己的文件夹，不改 PATH、不开自动更新。"""
+    if not me.platform_key():
+        pytest.skip("Magnitude 没有这种电脑的版本")
+    flash_model(env)
+    b, h, _ = make(env, magnitude=True)
+    calls = _mag_run(b)
+    b.transport = _mag_feed(_mag_tar())
+    b.tick()
+    assert b.mag_due() and b.mag_cli() is None
+    b.install_magnitude(b.job)
+    cli = b.mag_cli()
+    assert cli is not None and me.version_of(cli) == "0.3.20" and cli.parent.parent == env["tmp"] / "maghome" / "cli"
+    assert [c for c in calls if c[0] != "powershell"] == [[str(cli.parent.parent / ".staging-0.3.20" / cli.name), "--version"]]
+    assert json.loads((env["tmp"] / "maghome" / "config.json").read_text())["autoDownloadUpdates"] is False
+    assert b._state["magnitude"]["version"] == "0.3.20" and not b.mag_due()
+    assert "自己装了 Magnitude 0.3.20" in b._state["away"][-1]["what"]
+    assert "magnitude" in [lb.engine_kind(e) for e in b.engine_candidates(b.model["path"])]
+    flash = next(f["path"] for f in b.found if "Flash" in f["path"])
+    assert "magnitude" in [lb.engine_kind(e) for e in b.engine_candidates(flash)]
+
+
+def test_magnitude_is_not_installed_with_a_wrong_checksum(env):
+    if not me.platform_key():
+        pytest.skip("Magnitude 没有这种电脑的版本")
+    b, h, _ = make(env, magnitude=True)
+    _mag_run(b)
+    b.transport = _mag_feed(_mag_tar(), sha="0" * 64)
+    with pytest.raises(Exception):
+        b.install_magnitude(b.job)
+    assert b.mag_cli() is None and b._state["magnitude"]["error"]
+
+
+def test_on_windows_amd_she_waits_for_the_fixed_magnitude_and_checks_daily(env, monkeypatch):
+    """0.3.19 在 Windows + AMD 上开不了 Flash-Next / Qwen4（#355 #371，修好的在下一版）：不装，告诉他一次，每天看一次。"""
+    if not me.platform_key():
+        pytest.skip("Magnitude 没有这种电脑的版本")
+    monkeypatch.setattr(me, "amd_windows", lambda gpu: True)
+    b, h, _ = make(env, magnitude=True)
+    _mag_run(b, "0.3.19")
+    b.transport = _mag_feed(_mag_tar(), ver="0.3.19")
+    b.tick()
+    b.install_magnitude(b.job)
+    assert b.mag_cli() is None and b._state["magnitude"]["waiting"]
+    assert "等 0.3.20 以后再装" in b._state["away"][-1]["what"]
+    n = len(b._state["away"])
+    assert not b.mag_due()
+    b._state["magnitude"]["checked"] = time.time() - 2 * 86400                # 一天以后再看（不是一周）
+    assert b.mag_due()
+    b.install_magnitude(b.job)
+    assert len(b._state["away"]) == n                                          # 只说一次
+    old = mag_cli(env, "0.3.19")                                               # 他自己装了旧的：也不用它
+    assert old.is_file() and b.mag_cli() is None
+
+
+def test_the_big_moe_she_is_on_is_tried_on_magnitude_and_switches_when_faster(env, fake_mag):
+    """Flash-Next（78 GB）在 llama.cpp 上每秒 4、Strata 开不了：他一离开就停掉 llama.cpp，用 Magnitude 试，实测快就以后用它。"""
+    cli = mag_cli(env)
+    flash = flash_model(env)
+    b, h, popen = make(env, speed=mag_faster())
+    b.tick()
+    b.stop()
+    b.model = {k: v for k, v in next(f for f in b.found if f["path"] == str(flash)).items() if k not in ("verdict", "why")}
+    b.start(wait=True)
+    assert b.status == lb.READY and lb.engine_kind(b.engine_path()) == ""
+    assert b.mag_first() == (True, cli)
+    b._plan_cache = None
+    assert any(s["what"].startswith("用 Magnitude 试现在这个模型") for s in b.search_plan()["steps"])
+    h["idle"] = True
+    for _ in range(4):
+        b.tick()
+        if b._state.get("engine_for"):
+            break
+    assert b._state["engine_for"][str(flash)]["engine"] == str(cli) and me.is_magnitude(b.engine_path())
+    assert b.status == lb.READY and isinstance(b.proc, FakeMag) and b.proc.model == str(flash)
+    assert {m.mtp for m in fake_mag.made} == {True, False}                 # 草稿层开 / 关都试了
+    assert all(m.terminated for m in fake_mag.made[:-1])                    # 换设置时卸载上一个
+    assert b.placement.get("ctx") == b.proc.ctx_used
+    assert b.measured(str(flash))["write"] == 18.0
+    assert "以后用引擎 Magnitude 0.3.20" in " ".join(e["what"] for e in b._state["away"])
+    assert b.mag_first() == (False, cli)
+    snap = b.snapshot()[0]["engines"]
+    assert snap["magnitude"]["ready"] is True and snap["magnitude"]["mtp"] in (True, False)
+    assert snap["for"][flash.name]["engine"] == "Magnitude 0.3.20"
+    b.stop()
+    assert b.status == lb.OFF and fake_mag.made[-1].terminated
+
+
+def test_a_stronger_big_moe_gets_its_magnitude_trial_and_she_goes_back(env, fake_mag):
+    cli = mag_cli(env)
+    flash = flash_model(env)
+    b, h, popen = make(env, speed=mag_faster(), prefer="ability")
+    b.tick()
+    here = b.model["path"]
+    assert here == str(env["model"]) and b.mag_first()[0] is False
+    big = b.mag_trial_target(stronger=True)
+    assert big is not None and big["path"] == str(flash)
+    b._plan_cache = None
+    assert any(s["what"].startswith("用 Magnitude 试更强的") for s in b.search_plan()["steps"])
+    h["idle"] = True
+    b.tick()
+    assert fake_mag.made and fake_mag.made[0].model == str(flash)
+    assert b._state["engine_for"][str(flash)]["engine"] == str(cli)
+    assert b.mag_trial_target(stronger=True) is None
+    assert "以后用 Magnitude 开" in " ".join(e["what"] for e in b._state["away"])
+
+
+def test_magnitude_that_cannot_open_the_model_is_noted_and_she_stays_on_llama(env, fake_mag):
+    cli = mag_cli(env)
+    flash = flash_model(env)
+    fake_mag.FAIL = "Blocked: needs 40.1 GB, 31.2 GB available"
+    b, h, popen = make(env, speed=mag_faster(), prefer="ability")
+    b.tick()
+    here, main = b.model["path"], str(b.engine_path())
+    h["idle"] = True
+    b.tick()
+    t = b._state["engine_trials"][f"{flash}|{cli}"]
+    assert t["done"] and t["failed"] and "40.1 GB" in t["why"]
+    assert "40.1 GB" in b._state["magnitude"]["last"]["why"]
+    assert b.model["path"] == here and str(b.engine_path()) == main and b.status == lb.READY
+    assert "开不起来" in b._state["away"][-1]["what"]
+    assert b.mag_trial_target(stronger=True) is None
+    snap = b.snapshot()[0]["engines"]["magnitude"]
+    assert "40.1 GB" in snap["last"]["why"] and str(env["tmp"]) not in json.dumps(snap)
+
+
+def test_if_magnitude_breaks_later_the_model_goes_back_to_llama(env, fake_mag):
+    cli = mag_cli(env)
+    fake_mag.FAIL = "magnitude serve 退出了（退出码 1）"
+    b, h, _ = make(env)
+    b._state["engine_for"] = {str(env["model"]): {"engine": str(cli), "write": 30.0, "turn": 12.0}}
+    b.tick()
+    assert b.status == lb.READY and lb.engine_kind(b.engine_path()) == "" and not b._state.get("engine_for")
+    assert "先换回 llama.cpp" in b._state["away"][-1]["what"]
+
+
+def test_her_own_magnitude_service_is_not_taken_for_another_app(env, fake_mag):
+    cli = mag_cli(env)
+    procs = []
+    b, h, _ = make(env, procs=procs)
+    b._state["engine_for"] = {str(env["model"]): {"engine": str(cli)}}
+    b.tick()
+    assert b.status == lb.READY and isinstance(b.proc, FakeMag)
+    procs.append({"pid": 9, "exe": str(cli.with_name("magnitude-service")), "cmd": "magnitude-service --model D:/m/x.gguf"})
+    assert b.foreign(force=True) == []
+    b.stop()
+    assert b.foreign(force=True) and b.foreign()[0]["app"] == "Magnitude"     # 不是她开的（他自己开的）：照常让着
