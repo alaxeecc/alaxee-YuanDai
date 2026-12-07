@@ -596,3 +596,20 @@ select e.ts, e.data->>'version' v, e.data->'scan' scan, jsonb_array_length(coale
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 10;
+
+-- 35. 挑模型按实测过的引擎上的成绩、很稀疏的大 MoE 要实测（12-07，local_brain._measured_engine / assess.sparse / _still_tuning / load_error）。
+--     基线 12-07 00:37（0.23.13）：Qwen4-35B-A3B-Abliterated-Q4_K_M 在 b13030 上实测写 22.7，页面却写“估计每秒写 7.8 — 不到 10”（默认引擎换成了没测过的新版）；
+--     12G32G 写“现在用不了：估计每秒只能写 2.4 tok”，没有“就用这个”；Flash-Next GSQ 写“引擎不认 qwen4exp-mtp”（它在 b12927 上能跑），
+--     tune 里 Flash-Next @ b13030 记着“写 25.2、一句 12.2 秒”（那次没开起来，测的是换上来的模型）；Qwen3-4B-Instruct 列了三遍。成功标准（先写好）：
+--     ① models[] 里 Qwen4 Abl Q4_K_M 的 speed ≈ 22（实测），不再写“不到 10”；
+--     ② 12G32G 是 ok、unsure 为真，why 以“还没实测”开头；他离开后 engines.trials / tune 里出现 12G32G 的实测；写 ≥ 10 → 变 best 被换上；
+--     ③ Flash-Next 的 why 里没有“qwen4exp-mtp”；tune 里不再新出现“开不起来的引擎上的成绩”；④ 同名同大小的模型只列一次。
+--     ⑤ 他 12-07：Strata 开 12G32G 报“layer 0's experts are IQ1_S/IQ4_NL”——engines.strata 里 bad_quants 有这两种，12G32G 不再用 Strata 试，改在 llama.cpp 上实测。
+select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->'speed' speed,
+       (select jsonb_agg(jsonb_build_object('n', m->>'name', 'v', m->>'verdict', 'a', m->'ability', 's', m->'speed',
+                                            'm', m->'measured', 'u', m->'unsure', 'why', m->>'why'))
+        from jsonb_array_elements(e.data->'models') m) ranked,
+       (select jsonb_object_agg(k, val) from jsonb_each(e.data->'tune') x(k, val) where k ilike '%12G32G%') g12_tune
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 10;

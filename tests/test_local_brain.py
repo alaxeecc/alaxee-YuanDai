@@ -3266,7 +3266,8 @@ def test_a_big_moe_model_too_slow_on_llama_is_measured_on_strata(env):
     here = b.model["path"]
     assert here == str(env["model"])
     rows = {r["name"]: r for r in b.models()}
-    assert rows[flash.name]["verdict"] == "no"                     # llama.cpp：放不下
+    # llama.cpp：放不下、估得很慢；很稀疏的 MoE 估不准，列为“还没实测”，不拿它当“她会用这个”
+    assert rows[flash.name]["verdict"] == "ok" and rows[flash.name].get("unsure")
     h["idle"] = True
     cand = b.strata_trial_target()
     assert cand is not None and cand["path"] == str(flash)
@@ -3629,3 +3630,122 @@ def test_the_engine_starts_with_the_lora_and_drops_it_if_it_does_not_load(env):
     b3, _h3, popen3 = make(env)                          # 记下来了：重开不再带它试
     b3.tick()
     assert b3.status == lb.READY and "--lora" not in popen3.calls[-1]
+
+
+# ---------------------------------------------------------------- 12-07 他：“没有选对啊”（0.23.13 的模型页）
+def _real_result(write: float, turn: float) -> dict:
+    return {"profile": {}, "write": write, "read": 300.0, "turn": turn, "depth": 30000, "real": lb.BENCH_V, "at": time.time()}
+
+
+def test_a_speed_measured_on_an_older_engine_is_not_lost_when_a_newer_one_arrives(env):
+    """Qwen4-35B Q4_K_M 在 b13030 上按聊天的长度实测每秒 22.7；后来下了 b13034 / b13035，没指定引擎的模型默认用最新版，
+    页面就写成了“估计每秒写 7.8，不到 10”。实测过的引擎上的成绩要留着、用那个引擎。"""
+    b, h, _ = make(env, prefer="ability")
+    b._scan()
+    path = str(env["model"])
+    old = b.engine_path(path)
+    newer = env["tmp"] / "data" / "brain" / "engine" / "b13035"
+    newer.mkdir(parents=True)
+    (newer / lb.exe_name()).write_text("x", encoding="utf-8")
+    assert str(b.engine_path(path)) == str(newer / lb.exe_name())       # 没测过：用最新版
+    b._state.setdefault("tune", {})[f"{path}|{lb._size(path)}|{old}|{lb._mtime(old)}"] = {
+        "results": [_real_result(22.7, 30.0)], "done": time.time()}
+    assert str(b.engine_path(path)) == str(old)                          # 测过：用测过的那个
+    assert b.measured(path)["write"] == 22.7
+    row = next(r for r in lb.rank_models(b.found, b.hw_now(), measured=b.measured, usable=lb.USABLE)
+               if r["path"] == path)
+    assert row.get("measured") and row["speed"] == 22.7
+
+
+def test_results_from_an_engine_that_could_not_open_the_model_do_not_count(env):
+    """Flash-Next 在 b13030 上开不起来，那里却记了“最快每秒 25.2、一句 12 秒”——其实是换上来的别的模型的成绩。"""
+    b, h, _ = make(env, prefer="ability")
+    b._scan()
+    path = str(env["model"])
+    eng = b.engine_path(path)
+    b._state.setdefault("tune", {})[f"{path}|{lb._size(path)}|{eng}|{lb._mtime(eng)}"] = {
+        "results": [_real_result(25.2, 12.2)], "done": time.time()}
+    assert b.measured(path, raw=True)["write"] == 25.2
+    b._state.setdefault("engine_trials", {})[f"{path}|{eng}"] = {"v": lb.BENCH_V, "done": True, "failed": True}
+    assert b.measured(path, raw=True) is None and b._measured_engine(path) is None
+
+
+def test_tuning_stops_counting_when_the_model_was_swapped_mid_way(env):
+    b, h, _ = make(env)
+    b.tick()
+    path = str(b.model["path"])
+    b._tuning_for = (path, str(b.engine_path()))
+    assert b._still_tuning()
+    b.model = {**b.model, "path": str(env["tmp"] / "models" / "other.gguf")}
+    assert not b._still_tuning() and "这一轮不算" in b.note
+
+
+def test_an_engine_that_does_not_know_the_mtp_head_does_not_make_the_model_bad(env):
+    """新版引擎不认 Flash-Next 的 MTP 头（qwen4exp-mtp）：关掉 MTP 再开，不记成模型坏了；以前记下的也不再显示。"""
+    kind, why = lb.load_error("llama_model_load: error loading model architecture: unknown model architecture: 'qwen4exp-mtp'")
+    assert kind == "" and "MTP" in why
+    assert lb.load_error(ARCH_LOG)[0] == "arch"
+    b, h, _ = make(env)
+    b._scan()
+    path = str(env["model"])
+    b._state.setdefault("bad", {})[path] = {"kind": "arch", "why": "现在的引擎不认这种模型（qwen4exp-mtp），要更新的引擎",
+                                            "size": lb._size(path), "engine": str(b.engine_path(path)),
+                                            "engine_mtime": lb._mtime(b.engine_path(path)), "at": time.time()}
+    assert b.why_bad({"path": path}) == ""
+
+
+def _flash_12g32g(root: Path) -> Path:
+    # 很稀疏的大 MoE：一百多 B、每个字只用约 3B，62.9 GB（显存 + 空着的内存放不下，要从硬盘读一部分专家）
+    return real_gguf(root / "Qwen3.8-Flash-Next-12G32G-L448-00001-of-00003.gguf", 62.9, arch="qwen4exp",
+                     experts=512, used=10, name="Qwen3.8 Flash Next")
+
+
+def test_a_very_sparse_moe_that_spills_to_disk_is_measured_not_written_off(tmp_path):
+    """12G32G 估出来每秒 2.4，写着“现在用不了”，连“就用这个”都没有；发布的人在更小的电脑上实测每秒 26–32。
+    这种估不准：列为“还没实测”、能用，让她实测一次。"""
+    big = _flash_12g32g(tmp_path / "models")
+    hw = {"vram_gb": 15.9, "ram_gb": 31.8, "ram_free_gb": 20.7}
+    a = lb.assess({"path": str(big), **lb.read_gguf(big)}, hw)
+    assert a["sparse"] and a["disk"] and a["speed"] < lb.TOO_SLOW
+    row = lb.rank_models([{"path": str(big), "name": big.name}], hw, usable=lb.USABLE)[0]
+    assert row["verdict"] in ("best", "ok") and row.get("unsure") and "实测" in row["why"]
+    dense = real_gguf(tmp_path / "models" / "Huge-Dense-Q4_K.gguf", 62.9, experts=0, layers=200, hidden=8192, ffn=20000)
+    row = lb.rank_models([{"path": str(dense), "name": dense.name}], hw, usable=lb.USABLE)[0]
+    assert row["verdict"] == "no"                                        # 稠密的照旧：每个字都要读硬盘上那部分
+
+
+def test_she_tries_the_sparse_moe_when_it_is_stronger_than_the_current_one(env):
+    big = _flash_12g32g(env["tmp"] / "models")
+    dense = sized(env["tmp"] / "models" / "Qwen3.8-27B-IQ3_S-3.23bpw.gguf", 10.3, experts=0, name="Qwen3.8 27B")
+    b, h, _ = make(env, prefer="ability", hw={"gpu": "RX 9060 XT", "vram_gb": 15.9, "ram_gb": 31.8})
+    b.ram_free_fn = lambda: 20.7
+    b.tick()
+    assert str(b.model["path"]) == str(dense)                            # 先用估得到能用速度的
+    cand = b.trial_target()
+    assert cand is not None and str(cand["path"]) == str(big)
+
+
+def test_the_same_file_copied_to_several_folders_is_listed_once(env):
+    """12-07 他截图：Qwen3-4B-Instruct 列了三遍。"""
+    for d in ("a", "b", "c"):
+        sized(env["tmp"] / "models" / d / "Qwen3-4B-Instruct-2507-Q4_K_M.gguf", 2.3, experts=0, name="Qwen3 4B")
+    b, h, _ = make(env)
+    b._scan_now()
+    assert sum(1 for f in b.found if f["name"] == "Qwen3-4B-Instruct-2507-Q4_K_M.gguf") == 1
+
+
+def test_strata_saying_it_cannot_read_the_expert_quants_is_remembered(env):
+    """12-07 他：Strata 开 12G32G 报“layer 0's experts are IQ1_S/IQ4_NL (gg…”。记下这几种量化，同样的模型不再用 Strata 白试；
+    llama.cpp 照旧会实测它（很稀疏的 MoE，见 test_she_tries_the_sparse_moe…）。"""
+    big = real_gguf(env["tmp"] / "models" / "Qwen3.8-Flash-Next-12G32G-L448-00001-of-00003.gguf", 62.9, arch="qwen4exp",
+                    experts=512, used=10, qtype=20, name="Qwen3.8 Flash Next")
+    assert lb.read_gguf(big)["expert_quants"] == ["IQ4_NL"]
+    b, h, _ = make(env)
+    b._scan()
+    assert b.strata_can(str(big))
+    b._strata_learn("The engine stopped while it was loading the model (exit code 1): strata generate: "
+                    "layer 0's experts are IQ1_S/IQ4_NL (ggml types 19/20), which this engine cannot run")
+    assert b._state["strata"]["bad_quants"] == ["IQ1_S", "IQ4_NL"]
+    assert not b.strata_can(str(big)) and b.strata_can(str(env["model"]))
+    b._strata_learn("These files cannot be used as they are (this is not a model size Strata knows).")
+    assert b._state["strata"]["bad_quants"] == ["IQ1_S", "IQ4_NL"]
