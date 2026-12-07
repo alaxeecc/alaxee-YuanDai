@@ -3779,3 +3779,170 @@ def test_models_that_fit_the_card_get_no_expert_offload_settings(env, monkeypatc
     b, h, _ = make(env)
     b.tick()
     assert b.cpu_moe_plan() == [] and not any(p.cpu_moe for p in b.tune_candidates(b.profile))
+
+
+# ---------------------------------------------------------------- 12-07：Strata 格式的模型包（SC117 的 Qwen4 去审查版 Balanced）
+BALANCED = "Qwen4-35B-A3B-Balanced-abliterated.strata"
+
+
+def write_pack(folder: Path, ple=True, tokenizer=True, mtp=True, vision=False, main=BALANCED) -> Path:
+    """一套假的 Strata 包（稀疏文件，大小和真的一样）：主文件开头是 STRATA 的文件头，PLE 表、草稿层在旁边，词表在 tokenizer/ 里。"""
+    p = write_sparse_bytes(folder / main, lb.STRATA_MAGIC + b"\0" * 56, lb.KNOWN_FILES[BALANCED][0])
+    if ple:
+        write_sparse_bytes(folder / "Qwen4-35B-A3B-PLE-Q4.gguf", b"GGUF", lb.KNOWN_FILES["Qwen4-35B-A3B-PLE-Q4.gguf"][0])
+    if mtp:
+        write_sparse_bytes(folder / "Qwen4-35B-A3B-MTP.strata", lb.STRATA_MAGIC, lb.KNOWN_FILES["Qwen4-35B-A3B-MTP.strata"][0])
+    if vision:
+        write_sparse_bytes(folder / "Qwen4-35B-A3B-Vision.strata", lb.STRATA_MAGIC, 893190144)
+    if tokenizer:
+        (folder / "tokenizer").mkdir(parents=True, exist_ok=True)
+        (folder / "tokenizer" / "tokenizer.json").write_text("{}", encoding="utf-8")
+    return p
+
+
+def use_the_other_one(b, env):
+    b.stop()
+    b.model = {k: v for k, v in next(f for f in b.found if f["path"] == str(env["model"])).items() if k not in ("verdict", "why")}
+    b.start(wait=True)
+    assert b.status == lb.READY and not se.is_strata(b.engine_path())
+
+
+def test_read_strata_knows_the_qwen4_pack_and_what_it_needs_beside_it(tmp_path):
+    p = write_pack(tmp_path / "pack", ple=False, tokenizer=False)
+    info = lb.read_gguf(p)                                             # 别的地方照样用 read_gguf
+    assert info["arch"] == "qwen4exp" and info["strata_pack"] and info["bpw"] == 4.85 and info["experts"] == 256
+    assert info["needs"] == ["PLE 表（Qwen4-35B-A3B-PLE-Q4.gguf）", "词表（tokenizer/tokenizer.json）"]
+    write_pack(tmp_path / "pack")
+    info = lb.read_gguf(p)
+    assert "needs" not in info and info["mtp"] is True and info["ram_extra_gb"] == 10.7
+    a = lb.assess({"path": str(p), "name": p.name, "gb": info["gb"], **info}, {"vram_gb": 15.9, "ram_gb": 31.8})
+    assert a["total"] == 35 and a["active"] == 3 and a["bpw"] == 4.8 and a["fits"] and not a["not_chat"] and a["disk"] == 0
+    # 一直占着内存的 PLE 表（约 11.5 GB）也算进去：内存放不下的那部分专家要从硬盘读，估的速度跟着慢
+    tight = lb.assess({"path": str(p), "name": p.name, "gb": info["gb"], **info}, {"vram_gb": 8, "ram_gb": 30})
+    loose = lb.assess({"path": str(p), "name": p.name, "gb": info["gb"], **{**info, "ram_extra_gb": 0}}, {"vram_gb": 8, "ram_gb": 30})
+    assert loose["disk"] == 0 and tight["disk"] > 2 and tight["speed"] < loose["speed"]
+    (tmp_path / "half.strata").write_bytes(b"\0" * 64)
+    assert "error" in lb.read_gguf(tmp_path / "half.strata")
+
+
+def test_scan_lists_strata_packs_but_not_their_ple_table_draft_layer_or_vision_file(tmp_path):
+    write_pack(tmp_path / "m" / "pack", vision=True)
+    names = [f["name"] for f in lb.scan_ggufs([tmp_path / "m"])]
+    assert names == [BALANCED]
+
+
+def test_a_strata_pack_opens_only_with_strata_and_only_with_its_files_beside_it(env):
+    pack = write_pack(env["tmp"] / "models" / "pack", ple=False)
+    b, h, _ = make(env, popen=StrataPopen())
+    b.tick()
+    assert b.model["path"] == str(env["model"])                      # 现在这个照旧
+    assert b.engine_candidates(str(pack)) == [] and b.engine_path(str(pack)) is None
+    assert "缺 PLE 表" in b.why_bad({"path": str(pack)})
+    write_pack(env["tmp"] / "models" / "pack")
+    assert "要先装 Strata" in b.why_bad({"path": str(pack)})
+    cli = fake_strata(env)
+    assert b.engine_candidates(str(pack)) == [cli] and b.engine_path(str(pack)) == cli
+    assert b.why_bad({"path": str(pack)}) == ""
+    rows = {r["name"]: r for r in b.models()}
+    assert rows[BALANCED]["verdict"] not in ("bad", "broken", "no")
+
+
+def test_a_strata_pack_is_measured_on_strata_and_she_goes_back_to_the_current_model(env):
+    cli = fake_strata(env)
+    pack = write_pack(env["tmp"] / "models" / "pack")
+    b, h, popen = make(env, popen=StrataPopen(), speed=strata_faster(fast=(650.0, 45.0)), prefer="ability")
+    stub_run(b)
+    b.tick()
+    # 测试里另一个模型是个假的小文件：包比它强得多，直接用 Strata 开起来用它
+    assert b.model["path"] == str(pack) and b.status == lb.READY and se.is_strata(b.engine_path())
+    assert popen.calls[-1][popen.calls[-1].index("--model-path") + 1] == str(pack)
+    use_the_other_one(b, env)
+    here = b.model["path"]
+    h["idle"] = True
+    cand = b.strata_trial_target()
+    assert cand is not None and cand["path"] == str(pack)
+    b.strata_trial(cand)
+    launches = [c for c in popen.calls if se.is_strata(c[0]) and "--model-path" in c]
+    assert launches and all(c[c.index("--model-path") + 1] == str(pack) for c in launches)
+    assert "--family" not in launches[0]                              # Strata 按文件里的说明认出是 Qwen4（--family 只在一种大小有几家时用）
+    assert {c[c.index("--kv") + 1] for c in launches} == {"int8"}    # 它的 .strata 只用 16 位缓存：8 位 / 4 位不各试一轮
+    assert b.measured(str(pack))["write"] == 45.0
+    assert b.model["path"] == here and b.status == lb.READY
+    assert b._state["engine_for"][str(pack)]["engine"] == str(cli)
+
+
+def test_a_strata_pack_that_will_not_open_is_remembered_and_she_keeps_the_current_model(env):
+    fake_strata(env)
+    pack = write_pack(env["tmp"] / "models" / "pack")
+    b, h, popen = make(env, popen=StrataPopen(fail="the strata-q4-lite engine is not in this package"), prefer="ability")
+    stub_run(b)
+    b.tick()
+    here = b.model["path"]
+    assert here == str(env["model"]) and b.status == lb.READY        # 包开不起来：记下，换回能用的
+    assert "not in this package" in b.why_bad({"path": str(pack)})
+    b._state["bad"].pop(str(pack))
+    b._state.pop("away", None)
+    h["idle"] = True
+    assert b.strata_trial(b.strata_trial_target()) is False
+    assert b.model["path"] == here and b.status == lb.READY and not se.is_strata(b.engine_path())
+    assert "not in this package" in b.why_bad({"path": str(pack)})    # 记下原因：Strata 换了版本才再试
+    assert b.strata_trial_target() is None and b.trial_target() is None and b.exam_target() is None
+    assert "开不起来" in " ".join(e["what"] for e in b._state["away"])
+
+
+def test_she_downloads_the_strata_pack_herself_companions_first_then_measures_it(env, monkeypatch):
+    fake_strata(env)
+    b, h, popen = make(env, popen=StrataPopen(), prefer="ability")
+    stub_run(b)
+    b.tick()
+    got = []
+
+    def download(sources, target, size=0, sha256="", progress=None, transport=None, name=""):
+        got.append((Path(target).relative_to(env["tmp"] / "data" / "brain" / "models"), size, sha256, [s.url for s in sources]))
+        if Path(target).name == BALANCED:
+            write_pack(Path(target).parent, ple=False, tokenizer=False, mtp=False)
+        elif Path(target).suffix in (".json", ".jinja"):
+            Path(target).parent.mkdir(parents=True, exist_ok=True)
+            Path(target).write_text("{}", encoding="utf-8")
+        else:
+            write_sparse_bytes(Path(target), lb.STRATA_MAGIC, size)
+        return "HF 国内镜像"
+    monkeypatch.setattr(lb.netmod, "download", download)
+    import shutil
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: type("U", (), {"free": 500 << 30})())
+    pack = b.strata_pack_target()
+    assert pack is not None and pack["id"] == "qwen4-35b-a3b-abliterated-balanced"
+    b._plan_cache = None
+    assert any("下 Qwen4 35B-A3B 去审查版" in s["what"] for s in b.search_plan()["steps"])
+    b.download_pack(b.job, pack)
+    names = [str(g[0]).replace("\\", "/") for g in got]
+    assert names[-1] == f"{pack['dir']}/{BALANCED}"                    # 主文件最后下
+    assert names[:4] == [f"{pack['dir']}/tokenizer/{n}" for n in ("tokenizer.json", "tokenizer_config.json",
+                                                                  "chat_template.jinja", "generation_config.json")]
+    assert all(g[1] and len(g[2]) == 64 for g in got)                 # 每个都按大小和 sha256 核对
+    assert any("hf-mirror.com/SC117/Qwen4-35B-A3B-abliterated-Strata/resolve/main/" in u for u in got[-1][3])
+    assert any(f["name"] == BALANCED for f in b.found)                # 下完马上找到了
+    assert b.strata_pack_target() is None and b._state["strata"]["packs"][pack["id"]]["done"]
+    assert "下好了 Qwen4 35B-A3B 去审查版" in b._state["away"][-1]["what"]
+    assert b.why_bad({"path": str(b._pack_dir(pack) / BALANCED)}) == ""
+    assert b.snapshot()[0]["engines"]["strata"]["packs"][pack["id"]]["done"]
+
+
+def test_the_strata_pack_is_not_downloaded_without_strata_room_or_disk(env, monkeypatch):
+    b, h, _ = make(env, popen=StrataPopen())
+    b.tick()
+    assert b.strata_pack_target() is None                            # 没装 Strata
+    fake_strata(env)
+    assert b.strata_pack_target() is not None
+    small, _h, _ = make(env, hw={"gpu": "RX 9060 XT", "vram_gb": 8, "ram_gb": 16})
+    assert small.strata_pack_target() is None                        # 显存 + 内存不够
+    import shutil
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: type("U", (), {"free": 20 << 30})())
+    pack = b.strata_pack_target()
+    with pytest.raises(RuntimeError):
+        b.download_pack(b.job, pack)
+    rec = b._state["strata"]["packs"][pack["id"]]
+    assert rec["disk"] and "硬盘空间不够" in rec["error"] and "设置里可以把工作区换到" in b._state["away"][-1]["what"]
+    assert b.strata_pack_target() is None                            # 一周后再看
+    rec["at"] = time.time() - 8 * 86400
+    assert b.strata_pack_target() is not None
