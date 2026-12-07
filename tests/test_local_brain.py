@@ -3749,3 +3749,38 @@ def test_strata_saying_it_cannot_read_the_expert_quants_is_remembered(env):
     assert not b.strata_can(str(big)) and b.strata_can(str(env["model"]))
     b._strata_learn("These files cannot be used as they are (this is not a model size Strata knows).")
     assert b._state["strata"]["bad_quants"] == ["IQ1_S", "IQ4_NL"]
+
+
+def test_a_sparse_moe_too_slow_by_default_is_tried_with_its_experts_in_ram(env, monkeypatch):
+    """12-07 他：Strata 开不了 12G32G。按发布者的办法（-ngl 99 --n-cpu-moe 41，12 GB 显卡）在 llama.cpp 上试：
+    默认（--fit）开每秒不到 10，就把“前 N 层专家放内存、其余放显卡”的几种开法都试一遍，够快就换过去。"""
+    import sys as _sys
+    monkeypatch.setattr(_sys.modules[__name__], "HELP", HELP + " --n-cpu-moe N")
+    big = _flash_12g32g(env["tmp"] / "models")
+    dense = sized(env["tmp"] / "models" / "Qwen3.8-27B-IQ3_S-3.23bpw.gguf", 10.3, experts=0, name="Qwen3.8 27B")
+    speed = lambda args, body: ((250.0, 26.0) if "--n-cpu-moe" in args else (60.0, 3.0)) if str(big) in args \
+        else (300.0, 15.0)   # noqa: E731
+    b, h, popen = make(env, speed=speed, prefer="ability", hw={"gpu": "RX 9060 XT", "vram_gb": 15.9, "ram_gb": 31.8})
+    b.ram_free_fn = lambda: 20.7
+    b.tick()
+    assert str(b.model["path"]) == str(dense)
+    h["idle"] = True
+    cand = b.trial_target()
+    assert str(cand["path"]) == str(big)
+    assert b.try_model(cand) is True
+    assert str(b.model["path"]) == str(big) and b.measured(str(big), raw=True)["write"] == 26.0
+    args = popen.calls[-1][0] if isinstance(popen.calls[-1][0], list) else popen.calls[-1]
+    flat = " ".join(map(str, args))
+    assert "--n-cpu-moe" in flat and "--fit off" in flat and "-ngl 999" in flat
+    plan = b.cpu_moe_plan()
+    assert len(plan) == 2 and 30 <= plan[0] < plan[1] <= 48                # 16 GB 显卡：比发布者 12 GB 的 41 层少一点
+    away = " ".join(e["what"] for e in b._state["away"])
+    assert "--n-cpu-moe" in away and "换成它了" in away
+
+
+def test_models_that_fit_the_card_get_no_expert_offload_settings(env, monkeypatch):
+    import sys as _sys
+    monkeypatch.setattr(_sys.modules[__name__], "HELP", HELP + " --n-cpu-moe N")
+    b, h, _ = make(env)
+    b.tick()
+    assert b.cpu_moe_plan() == [] and not any(p.cpu_moe for p in b.tune_candidates(b.profile))

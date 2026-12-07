@@ -613,3 +613,15 @@ select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->'spee
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 10;
+
+-- 36. 很稀疏的大 MoE 按“专家放内存”（--n-cpu-moe）实测（12-07，local_brain.cpu_moe_plan / tune_candidates / try_model）。
+--     基线 12-07：Strata 开不了 12G32G（专家是 IQ1_S/IQ4_NL）；按 Strata 文档，完整 Flash-Next 在 32 GB 内存上它只能从硬盘读专家（很慢），
+--     只有 Coder 版能正常跑。远黛开 llama.cpp 一直只用 --fit，没用发布者的 -ngl 99 --n-cpu-moe。成功标准（先写好）：
+--     ① 他离开后 tune 里出现 12G32G，results 里有 profile.cpu_moe > 0 的实测（real = BENCH_V），args 里有 --n-cpu-moe、--fit off；
+--     ② 写 ≥ 10 → model 换成 12G32G、它是 best；不到 → 留在 ok，why 写实测速度，away 里有“试了模型 … 换回”；
+--     ③ Qwen4-35B 这类放不下显卡的 MoE 也多出 cpu_moe 的设置，best 按一句的时间挑。
+select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->'speed' speed, e.data->>'profile' profile,
+       (select jsonb_object_agg(k, val) from jsonb_each(e.data->'tune') x(k, val) where k ilike '%12G32G%') g12_tune
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 10;

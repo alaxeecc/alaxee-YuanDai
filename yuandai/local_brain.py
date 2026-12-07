@@ -241,6 +241,7 @@ class Profile:
     mmap: bool = True              # 模型文件映射进来（默认）；False = 放内存的那部分读进内存（--no-mmap）
     ctx: int = 0                   # 上下文开多长（token）：0 = 默认 FIT_CTX；模型放不下显卡时按她实际会发的开短一点，省下的显存放模型
     threads: int = 0               # CPU 算放内存那部分用几个线程（-t）：0 = 引擎自己定
+    cpu_moe: int = 0               # MoE：前几层的专家放内存（--n-cpu-moe），其余整个放显卡；0 = 交给 --fit 分（见 cpu_moe_plan）
 
     def name(self) -> str:
         parts = ["MTP" if self.mtp else "普通", f"{self.parallel} 路", f"批 {self.ubatch}"]
@@ -256,6 +257,8 @@ class Profile:
             parts.append("模型读进内存")
         if self.threads:
             parts.append(f"CPU {self.threads} 线程")
+        if self.cpu_moe:
+            parts.append(f"前 {self.cpu_moe} 层专家放内存")
         if self.safe:
             parts.append("稳妥")
         if self.lean:
@@ -1461,6 +1464,7 @@ def parse_caps(help_text: str) -> dict:
             "template_kwargs": "--chat-template-kwargs" in h, "mmproj_offload": "--no-mmproj-offload" in h,
             "device": "--device" in h, "no_mmap": "--no-mmap" in h, "lazy": "--lazy-mode" in h,
             "slot_save": "--slot-save-path" in h, "cache_ram": "--cache-ram" in h, "lora": "--lora" in h,
+            "n_cpu_moe": "--n-cpu-moe" in h,
             "known": bool(h.strip())}
 
 
@@ -2528,7 +2532,14 @@ class LocalBrain:
             # 基本参数也要按她要带的量开上下文：以前写死 16384，起不来退到这一档以后她一次 3 万多个词的事全被拒（12-06）
             cmd += ["-c", str(c.ctx or max(prof.ctx or FIT_CTX, self.ctx_floor()))]
         else:
-            if c.ctx:
+            if prof.cpu_moe and caps.get("n_cpu_moe"):
+                # 发布者给 12G32G 的开法（-ngl 99 --n-cpu-moe 41）：注意力、共享层和后面几层的专家都在显卡，
+                # 前 N 层的专家放内存、CPU 算。自己定了怎么分，--fit 就关掉（不然它会再改）
+                cmd += ["-c", str(c.ctx or max(prof.ctx or FIT_CTX, self.ctx_floor())), "-ngl", "999",
+                        "--n-cpu-moe", str(prof.cpu_moe)]
+                if caps.get("fit"):
+                    cmd += ["--fit", "off"]
+            elif c.ctx:
                 cmd += ["-c", str(c.ctx)]
             elif caps.get("fit"):
                 cmd += ["--fit", "on", "--fit-ctx", str(max(prof.ctx or FIT_CTX, self.ctx_floor()))]   # 显存怎么分交给它；上下文至少这么长
@@ -3259,6 +3270,38 @@ class LocalBrain:
                 best = one
         return best
 
+    def sparse_spill(self, path: str = "") -> bool:
+        """这个模型（默认现在这个）是很稀疏、显存 + 内存放不下要从硬盘读专家的大 MoE（assess 的 sparse + disk）。"""
+        path = path or str(self.model.get("path") or "")
+        try:
+            a = assess({"path": path, **read_gguf(Path(path))}, self.hw_now())
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(a.get("sparse") and a.get("disk"))
+
+    def cpu_moe_plan(self) -> list[int]:
+        """MoE 模型放不下显卡时，--n-cpu-moe 试哪几个数：注意力、共享层、上下文缓存先放显卡，剩下的显存能放几层的专家，
+        其余几层的专家放内存（再多放几层到内存的也试一个，留余地）。不是 MoE、整个放得下、引擎不认这个参数 = []。
+        12-07 他：Strata 开不了 12G32G，那就按发布者的办法（-ngl 99 --n-cpu-moe 41，12 GB 显卡）在 llama.cpp 上试。"""
+        path = str(self.model.get("path") or "")
+        if not path or not self.caps().get("n_cpu_moe"):
+            return []
+        info = read_gguf(Path(path))
+        blocks, params, exp = int(info.get("blocks") or 0), int(info.get("params") or 0), int(info.get("expert_params") or 0)
+        if int(info.get("experts") or 0) <= 1 or not blocks or not exp or not params:
+            return []
+        lookup = int(info.get("lookup_params") or 0)
+        core_gb = max(float(info.get("size") or 0) - float(info.get("lookup_bytes") or 0), 0) / 1024 ** 3
+        exp_gb = core_gb * exp / max(params - lookup, 1)
+        dense_gb = core_gb - exp_gb
+        vram = float(self.hw_now().get("vram_gb") or 0)
+        room = vram - LEAN_MARGIN[0] / 1024 - 2.5 - dense_gb      # 给别的程序、上下文缓存和计算留 3.5 GB
+        if exp_gb <= room:
+            return []
+        per = exp_gb / blocks
+        n = min(blocks, blocks - max(int(room / per), 0))
+        return sorted({n, min(blocks, n + max(2, blocks // 12))})
+
     def tune_candidates(self, base: Profile) -> list[Profile]:
         if strata.is_strata(self.engine_path()):
             # Strata：它的引擎参数它自己调（--tune quick）；这边只比 MTP 开 / 关、缓存 8 位 / 4 位（省显存，多放专家）
@@ -3301,6 +3344,10 @@ class LocalBrain:
             # 引擎默认按 CPU 核数开，Windows 上大小核的 CPU 会把慢的小核也算进去（一个慢的拖着所有的等），
             # 线程太多还和她开着的 UE、浏览器抢 CPU。少一半试试——实测哪个快用哪个
             out.append(replace(base, threads=max(4, threads // 2)))
+        moe = [replace(base, mtp=False, parallel=1, cpu_moe=n, ctx=0) for n in self.cpu_moe_plan()] if not base.minimal else []
+        if moe and self.spills():
+            # 专家放内存的几种排在最前面：很稀疏的大 MoE（12G32G）开一次要几分钟，先试最可能快的
+            out = moe + out if self.sparse_spill() else out + moe
         seen, uniq = set(), []
         for p in out:
             if p not in seen:
@@ -4503,7 +4550,15 @@ class LocalBrain:
                     real = None
             if real and self.idle() and not self.exam_of(cand["path"]) and self.status == READY:
                 self.run_exam()                    # 开着正好考一套题：强弱按实际考的比（不光按参数估）
-            if real and self.underperforming() and self.idle():
+            if real and self.idle() and not self.underperforming() and self.slow(real) and self.sparse_spill(cand["path"]):
+                # 很稀疏的大 MoE 第一次按默认（--fit）开，没到能用的速度：估的本来就不准，按发布者那种“专家放内存”的开法
+                # 和别的设置都试一遍再下结论（12-07：12G32G 估 2.4、发布者实测 26–32）
+                self.away(f"{name} 按默认开每秒写 {tok_s(real['write'])} tok，不到 {USABLE}：试试把专家放内存（--n-cpu-moe）等几种开法")
+                self.tune()
+                tuned = self.measured(cand["path"], raw=True)
+                if tuned and tuned.get("turn") and float(tuned["turn"]) < self._turn_of(real):
+                    real = {**real, **tuned}
+            elif real and self.underperforming() and self.idle():
                 # 比按放的位置算出来的慢好几倍：多半是这一种设置不对（MTP、缓存压缩、看图文件占显存……），不是模型不行。
                 # 11/29：她的 27B IQ3_S 只试了一种设置测出每秒 4 个字，从此被当成“太慢”；同样的显卡、同样的内存，
                 # 别人用 llama.cpp 跑同一个模型每秒 20–29 个字。先把几种设置都试一遍，用最好的那个来比
