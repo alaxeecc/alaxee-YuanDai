@@ -18,7 +18,7 @@ from typing import Any, Callable
 from .config import Settings
 from .documents import MAX_FILES
 from .context import Compactor, default_budget, default_share
-from .recall import RECALL_TOOL, register as register_recall
+from .recall import register as register_recall
 from .expressive import maybe_media, media_at_start, split_media
 from .hearing import note as heard_note
 from .gestures import _LINE as GESTURE_LINE, CLOSERS as STAGE_CLOSERS, OPENERS as STAGE_OPENERS, split_gesture, stage_at_start
@@ -439,6 +439,9 @@ def needs_thought(text: str) -> bool:
     return not small_talk(text)
 
 
+WIND_DOWN = 45          # 点了“停止这一步”：会把做到的交回来的工具（派出去查）最多等它收尾这么久
+
+
 def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool],
              last_activity: Callable[[], float] | None = None,
              tick: Callable[[float], None] | None = None) -> tuple[str, Any]:
@@ -708,6 +711,19 @@ class Agent:
         self._task_messages: list[dict] = []
         register_recall(self.tools, lambda: self._task_messages, self.tasks,
                         lambda: getattr(self.tools, "task_id", "") or "")
+        # 派出去查（research.py）：要读好几个网页的，交给一个只有搜索 / 读网页的助手，用干净的上下文查，只交回报告
+        from .research import Research, register as register_research
+        self._active_run: TaskRun | None = None
+
+        def _research_event(type_: str, **data) -> None:
+            if self._active_run is not None:
+                self._active_run.event(type_, **data)
+
+        def _research_local() -> bool:
+            return is_local_url(getattr(getattr(self._current_llm(), "settings", None), "base_url", "") or "")
+        register_research(self.tools, Research(
+            self.tools, lambda: self._current_llm(), self.tasks, lambda: getattr(self.tools, "task_id", "") or "",
+            purpose_getter=lambda: getattr(self, "purpose", "") or "", local_getter=_research_local, events=_research_event))
         self._history: list[dict] = []
         self.check_claims = True         # 说自己刚做过的事、却没用工具：回答前提醒一次（honesty.py；12-06 他同意加回；做项目的她关掉）
         self.self_check = True           # 回答前那一次提醒（答应以后的事没安排好）；评估时可关掉对比
@@ -1149,6 +1165,7 @@ class Agent:
         if self.tools.opened_for != self.session_id:   # 收起来的工具组：同一段对话里打开过的一直开着（tools.py）
             self.tools.opened, self.tools.opened_for = set(), self.session_id
         self.tools.task_id = run.task_id              # 工作台（workbench.py）：这个任务的副本、留底按任务记
+        self._active_run = run                        # 派出去查（research.py）完了记一条在这个任务里
         self._escalated = False
         self.speak_while_writing = voice
         from .updates import running as _version
@@ -1350,6 +1367,7 @@ class Agent:
         self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
         run = self.tasks.reopen(task_id)
         self.tools.task_id = task_id                  # 接着做：还用这个任务原来的副本
+        self._active_run = run
         run.event("task.resumed", actor="user", previous_status=previous)
         emit(StepRecord("task", {"task_id": task_id, "resumed": True, "goal": meta.get("goal", "")}))
         if not self._plan.empty():
@@ -1594,15 +1612,28 @@ class Agent:
             def tick(secs: float) -> None:
                 emit(StepRecord("pulse", {"id": call_id, "name": name, **pulse.state(secs, limit)}))
 
+            winds_down = self.tools.winds_down(name)
+            asked = {"at": 0.0}
+
             def halt() -> bool:
+                if stopped():
+                    if winds_down:
+                        pulse.cancel()          # 整件事停了：派出去的助手也别再查了
+                    return True
                 if skip.is_set():
                     pulse.cancel()
-                    return True
-                return stopped()
+                    if not winds_down:
+                        return True
+                    # 停下以后会把已经做到的交回来的工具（派出去查）：等它收尾，最多等 WIND_DOWN 秒
+                    asked["at"] = asked["at"] or time.monotonic()
+                    return time.monotonic() - asked["at"] > WIND_DOWN
+                return False
 
             how, value = wait_for(go, limit, halt, tick=tick)
             if how == "stopped" and skip.is_set() and not stopped():
                 how = "skipped"
+            if how == "ok" and asked["at"]:
+                run.event("tool.wound_down", name=name, call_id=tc.get("id", ""), after_s=round(time.time() - t0, 1))
             skip.clear()
             if how == "ok":
                 tool_result = value if isinstance(value, str) else str(value or "")

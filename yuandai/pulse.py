@@ -56,6 +56,8 @@ class Pulse:
         self._cpu: tuple[float, float] | None = None    # (上次看的时间, 那时用掉的 CPU 秒数)
         self.cpu_busy: bool | None = None      # 最近几秒有没有在用 CPU；None = 还没看出来 / 看不出来
         self.cpu_unknowable = False            # 这台机器上看不了（读不到进程的 CPU 时间）
+        self.steps: list[str] | None = None    # 一步里面还分好几步的工具（派出去查 research.py）：每一步一行，界面上列出来
+        self._steps_total = 0
 
     # ---------- 命令喂进来 ----------
     def feed(self, chunk: bytes) -> None:
@@ -67,6 +69,24 @@ class Pulse:
             self._tail += chunk
             if len(self._tail) > TAIL_BYTES:
                 del self._tail[:-TAIL_BYTES]
+
+    # ---------- 一步里面还分好几步的工具（research.py）----------
+    def say(self, line: str, keep: int = 60) -> None:
+        """记下一行进度（搜什么、读哪页）：界面上列在这一步下面，最后一行显示在标题上。"""
+        line = " ".join(str(line or "").split())[:300]
+        with self._lock:
+            if self.steps is None:
+                self.steps = []
+            self.steps.append(line)
+            self._steps_total += 1
+            if len(self.steps) > keep:
+                del self.steps[:-keep]
+            self.at = time.monotonic()
+
+    def touch(self) -> None:
+        """还在干活（模型在写 / 在想），只是没有新的一行：别显示成“可能卡住了”。"""
+        with self._lock:
+            self.at = time.monotonic()
 
     def watch_process(self, proc, own: bool = True) -> None:
         """own=False：别人的进程（后台命令），只看它忙不忙；停掉这一步不结束它。"""
@@ -166,6 +186,13 @@ class Pulse:
         quiet = self.quiet()
         watched = self._cpu_of is not None or self.file is not None
         out = {"secs": round(secs), "limit": round(limit), "watched": watched}
+        if self.steps is not None:
+            with self._lock:
+                steps, total = list(self.steps), self._steps_total
+            # 模型在想 / 在写也会 touch：安静很久才提醒，不判“卡住”（没有进程可看，判不准）
+            out.update({"watched": True, "line": steps[-1] if steps else "", "quiet": round(quiet), "steps": steps,
+                        "steps_from": total - len(steps), "stuck": False, "cpu": None, "bytes": total})
+            return out
         if watched:
             out.update({"bytes": self.total, "line": self.last_line(), "quiet": round(quiet),
                         "cpu": self.cpu_busy})

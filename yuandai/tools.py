@@ -84,6 +84,8 @@ class Tool:
     # 影响多大：high = 做了收不回来（precheck.py：这个任务里第一次用之前先对一下他立过的规矩）。
     # 空 = 按 precheck.impact_of 推断（内置名单 + MCP 工具名里的动作）
     impact: str = ""
+    # 点了“停止这一步”以后自己会停下、把已经做到的交回来（派出去查 research.py）：Agent 等它收尾，不直接丢掉
+    winds_down: bool = False
 
 
 # 一组工具（一个 MCP 服务）有这么多个以上：平时只在系统提示里列一行，她要用时先调 open_tools 打开。
@@ -675,6 +677,10 @@ class ToolRegistry:
         tool = self.all_tools().get(name)
         return bool(tool and tool.bookkeeping)
 
+    def winds_down(self, name: str) -> bool:
+        tool = self.all_tools().get(name)
+        return bool(tool and tool.winds_down)
+
     def is_read_only(self, name: str) -> bool:
         tool = self.all_tools().get(name)
         return bool(tool and tool.read_only)
@@ -705,6 +711,9 @@ class ToolRegistry:
                 base = max(float(base), min(int((arguments or {}).get("wait") or 0), 600) + 10)
             except (TypeError, ValueError):
                 pass
+        elif tool is not None and tool.group and "__" in name:   # MCP 工具自己写了要等多久（云电脑 exec 最多 600 秒）：照它的
+            from .mcp_client import call_timeout
+            base = max(float(base), call_timeout(arguments))
         return float(base) + TOOL_GRACE
 
     def _closest(self, name: str, tools: dict[str, Tool]) -> str:

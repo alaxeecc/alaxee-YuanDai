@@ -40,6 +40,19 @@ CONNECT_TIMEOUT = 60      # 首次连接（含 npx/uvx 下载）最长等多久
 LOGIN_WAIT = 900          # 网页登录：等他在浏览器里授权最多等多久（秒）
 OAUTH_PORT = 8765         # 远黛网页服务的端口（server.serve 启动时改成实际端口）；网页登录跳回这里
 CALL_TIMEOUT = 120
+LONGEST_CALL = 900        # 工具自己带了要等多久（timeout_seconds / wait_seconds，比如云电脑跑一条命令最多 600 秒）：照它的等，再多给一点
+
+
+def call_timeout(arguments: dict | None) -> float:
+    """这一次调用最多等多久：默认 CALL_TIMEOUT；参数里写了要等更久的（云电脑 exec 的 timeout_seconds、开机的 wait_seconds），
+    照它的再加 30 秒，不然命令还在跑就被这边判超时（12-07 InstaBox）。"""
+    asked = 0.0
+    for key in ("timeout_seconds", "wait_seconds", "timeout"):
+        try:
+            asked = max(asked, float((arguments or {}).get(key) or 0))
+        except (TypeError, ValueError):
+            pass
+    return float(min(max(CALL_TIMEOUT, asked + 30), LONGEST_CALL))
 WATCH_EVERY = 5           # 每隔几秒看一眼有没有断开的服务要重连
 
 
@@ -614,15 +627,17 @@ class McpManager:
             arguments = self._uploadable(arguments, state.cwd)
         from .usage import current_purpose
         self.recent.setdefault(server, collections.deque(maxlen=50)).append((time.time(), current_purpose()))
-        fut = asyncio.run_coroutine_threadsafe(state.client.call_tool(tool, arguments), self._loop)
+        wait = call_timeout(arguments)
+        fut = asyncio.run_coroutine_threadsafe(
+            state.client.call_tool(tool, arguments, **({"read_timeout_seconds": wait} if wait > CALL_TIMEOUT else {})), self._loop)
         try:
-            text = local_paths(tool_text(fut.result(timeout=CALL_TIMEOUT), self.config_path.parent / "media"), state.cwd)
+            text = local_paths(tool_text(fut.result(timeout=wait), self.config_path.parent / "media"), state.cwd)
             if self._is_browser(state):
                 text = self._page(server).after(tool, text, state.cwd, arguments)
             return text
         except concurrent.futures.TimeoutError:
             fut.cancel()
-            return f"错误：MCP 工具 {server}/{tool} 超过 {CALL_TIMEOUT} 秒没有返回"
+            return f"错误：MCP 工具 {server}/{tool} 超过 {wait:.0f} 秒没有返回"
         except Exception as e:  # noqa: BLE001
             return f"错误：MCP 工具 {server}/{tool} 调用失败：{type(e).__name__}: {e}"
 
@@ -947,7 +962,7 @@ class McpManager:
         async def remember(r):
             if seen is not None and r.status_code >= 400:
                 seen["status"] = r.status_code
-        client = httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=300), follow_redirects=False,
+        client = httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=LONGEST_CALL), follow_redirects=False,
                                     event_hooks={"response": [remember]}, **({"proxy": proxy} if proxy else {}),
                                     **({"auth": auth} if auth is not None else {}))
         return streamable_http_client(spec["url"], http_client=client)

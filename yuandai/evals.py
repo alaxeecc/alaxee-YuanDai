@@ -195,7 +195,9 @@ def grade(task: dict, work: Path, answer: str, tool_names: list[str], status: st
         elif kind == "max_tool_calls":
             add(f"工具调用不超过 {arg} 次", len(tool_names) <= int(arg), f"实际 {len(tool_names)} 次")
         elif kind == "tool_used":
-            add(f"用过工具 {'/'.join(arg)}", any(n in arg for n in tool_names),
+            # 派出去查（research）里面就是搜索 + 读网页：考“该去网上查”的题，派出去查也算查了
+            web = set(arg) & set(WEB_TOOLS) and "research" in tool_names
+            add(f"用过工具 {'/'.join(arg)}", bool(web) or any(n in arg for n in tool_names),
                 f"实际用了：{'、'.join(tool_names) or '没用工具'}")
         elif kind == "file_exists":
             add(f"文件 {arg} 存在", (work / arg).is_file(), "文件不存在")
@@ -343,7 +345,7 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
         extensions = SkillsOnly(SkillLibrary(None, lib_root, data / "skills-state.json", external_dirs=[]))
     agent = Agent(s, llm, memory=memory, guidance=list(guidance or []), extensions=extensions)
     if not needs_web(task):
-        agent.tools.drop(*WEB_TOOLS)
+        agent.tools.drop(*WEB_TOOLS, "research")
     agent.progress = lambda _l: None
     agent.self_check = bool(self_check)
     # 前面已经聊过的几句（history）：和平时一样放进这次聊天（server 打开一段聊天也是这样接上的），一句隔一分钟

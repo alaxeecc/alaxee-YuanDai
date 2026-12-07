@@ -18,8 +18,9 @@ from __future__ import annotations
 GROUPS: dict[str, tuple[str, list[str]]] = {
     "后台命令": ("要跑好几分钟的命令（装依赖、编译、长测试、开服务）放到后台跑、回头看输出、停掉；"
                  "run_command 跑太久自己转到后台后，也用这里的 check_command 看", ["start_command", "check_command", "stop_command"]),
-    "提醒和答应的事": ("看一看、取消已经定下的提醒和答应他以后做的事（定新的用 set_reminder / promise_later，它们一直在）",
-                       ["list_reminders", "cancel_reminder", "cancel_later"]),
+    # 12-07：派出去查（research）要一直在手边，二十个装不下——set_reminder 云端 14 天只用了 3 次，收进这组
+    "提醒和答应的事": ("到点提醒他（set_reminder）；看一看、取消已经定下的提醒和答应他以后做的事（答应新的用 promise_later，它一直在）",
+                       ["set_reminder", "list_reminders", "cancel_reminder", "cancel_later"]),
     "翻以前的记录": ("他问以前聊过什么、你说过什么、他最后怎么定的（search_chats）；一件事里前面读过的原文眼前只剩摘要了，"
                      "要说出里面的具体内容（task_recall，一个字都没丢）", ["search_chats", "task_recall"]),
     "做文档": ("要给他做一份 Word / PDF / 表格文件时（写在回答里的一段字不用它）", ["make_document"]),
@@ -45,6 +46,10 @@ MCP_WHEN = {
     "github": "看或改 GitHub 上的仓库、PR、Issue、Actions（他自己电脑上的代码用 read_file / run_command）",
     "windows": "操作他电脑上的桌面程序和窗口（点、打字、截图、看窗口里有什么）；只是跑命令用 run_command",
     "unreal": "在 Unreal 编辑器里做事",
+    # 免费版只有 1 台：先看有没有再建；删了文件就没了，要先问他；exec 一次最多 10 分钟，久的放后台（nohup … > x.log 2>&1 &）
+    "instabox": ("你自己的 Linux 云电脑：他电脑上没有的、装了会弄乱他电脑的、要跑很久的、要 Linux / Docker / 安卓的放那里做。"
+                 "只有 1 台：先 list_machines，没有才 create_machine；用完 suspend_machine；delete_machine 会把文件全删掉，先问他。"
+                 "exec 一次最多 10 分钟，久的用 nohup 放后台、写日志再回头看"),
 }
 
 # 容易拿错的几种：一行一种，只放她手边真有的（ToolRegistry.lazy_prompt 按工具在不在过滤）
@@ -53,11 +58,14 @@ CHOOSE = [
      "找文件：知道文件名（或一部分）用 find_files；要找哪个文件里写了某句话用 search_files；看一个文件夹里有什么用 list_files。"),
     (("web_search", "web_fetch"),
      "上网：不知道网址先 web_search；有网址、只要读页面上的文字用 web_fetch{browser}。"),
+    (("web_fetch", "research"),
+     "要读好几个网页才能答的（调研、比较、找资料）：用 research 派出去查，网页原文不进你的上下文、只交回报告（标了 ⚠️ 的没核对上，"
+     "要用先自己读原文确认）；只查一个事实、或者知道看哪一页，直接 web_search / web_fetch。"),
     (("run_command", "start_command"),
      "命令：几十秒能跑完的用 run_command；要跑好几分钟的用 start_command 放到后台（后台命令组）。"),
     (("remember", "task_note", "promise_later", "set_reminder"),
      "记下来：关于他的、以后一直用得上的用 remember；这件事做到哪了用 task_note；答应他以后去做的用 promise_later；"
-     "到点提醒他用 set_reminder。"),
+     "到点提醒他用 set_reminder（提醒和答应的事组）。"),
 ]
 
 

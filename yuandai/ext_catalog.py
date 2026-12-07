@@ -73,6 +73,19 @@ CATALOG: list[dict] = [
                 "steps": "点右边的链接，用你的 GitHub 账号登录 → 权限已经勾好了，“Expiration”可以选久一点（比如 90 天或 No expiration）"
                          " → 拉到最下面点绿色的“Generate token” → 把 ghp_ 开头的那串复制下来粘贴到这里。",
                 "check": "https://api.github.com/user", "account": "login"}},
+    # 她自己的云电脑（12-07 他：先用免费版）：InstaBox 官方的远程 MCP 服务（https://api.instabox.sh/mcp），API Key 登录，
+    # 不用装东西；Key 拿 /v1/me 核对（Bearer ibk_… 也认）。免费版 1 台 4 核 8G、闲 30 分钟自动暂停（文件都在）、一次最多连跑 2 小时。
+    {"id": "instabox", "type": "mcp", "server": "instabox", "runtime": "", "name": "她自己的云电脑",
+     "spec": {"url": "https://api.instabox.sh/mcp", "headers": {"X-API-Key": "${INSTABOX_API_KEY}"}},
+     "gives": "她有一台自己的 Linux 云电脑（4 核 8G，带 Docker、Python、Node、浏览器、安卓）：装了会弄乱你电脑的东西、"
+              "Linux 才有的工具、要开着跑很久的事、测网站和安卓 App，都放到那台上做，不占你的电脑。",
+     "try": "在你的云电脑上把这个 GitHub 项目跑起来，告诉我能不能用",
+     "warn": "免费版：只有 1 台；30 分钟没用会自动暂停（文件都还在，用的时候再叫醒）；一次最多连着跑 2 小时，到时间要歇一会儿。",
+     "source": "InstaBox 官方（远程 MCP 服务，不用装东西）",
+     "secret": {"env": "INSTABOX_API_KEY", "label": "InstaBox API Key", "url": "https://dashboard.instabox.sh/",
+                "steps": "点右边的链接，用 GitHub 或 Google 登录 → 左边点“API keys” → 新建一个（名字随便写，比如 YuanDai）"
+                         " → 把 ibk_ 开头的那串复制下来粘贴到这里（只显示一次）。以前在聊天里贴过的 Key 已经不安全了，在同一页把它删掉（Revoke）。",
+                "check": "https://api.instabox.sh/v1/me", "account": "login"}},
     {"id": "windows", "type": "mcp", "server": "windows", "runtime": "uv", "name": "操作 Windows 软件",
      # 0.9 起必须写 serve 子命令（只写 windows-mcp 会打印用法就退出 → “Connection closed”）；固定版本，免得它再改命令行把她弄坏。
      # 它要 Python 3.14：写明 --python 3.14，电脑上 PATH 里先找到的是别的版本时 uv 也会用 3.14（没有就自己下一个）。
