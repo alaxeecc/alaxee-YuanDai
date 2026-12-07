@@ -861,11 +861,16 @@ class PISync:
                 return True
             except PIError as e:
                 self.status.update(last_error=str(e), last_error_at=time.time())
+                if getattr(e, "code", "") != "pi_not_signed_in":     # 运行账本第二批：每次没同步成（同一种错一小时记一次）
+                    from .checkup import fell_back
+                    fell_back("cloud_sync", str(e)[:200])
                 return False
             except Exception as e:  # noqa: BLE001  后台线程不能因为意外崩掉
                 self.status.update(last_error=f"同步出错：{type(e).__name__}: {e}", last_error_at=time.time())
                 from .diagnostics import report_exc
                 report_exc("云端同步", e, echo=False)
+                from .checkup import fell_back
+                fell_back("cloud_sync", e)
                 return False
             finally:
                 self.status["running"] = False

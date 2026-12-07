@@ -214,6 +214,19 @@ def test_load_once_per_task_and_record_version(roots):
     loaded = [e["data"] for e in events if e["type"] == "skill.loaded"]
     assert len(loaded) == 1 and loaded[0]["version"] == "3"
     assert len(loaded[0]["fingerprint"]) == 12 and "how" not in loaded[0]
+    assert not [e for e in events if e["type"] == "cap.skills"]       # “前面已经加载过了”不算没加载上
+
+
+def test_skill_that_failed_to_load_goes_into_the_run_ledger(roots):
+    """运行账本第二批（12-07）：想用的技能没加载上（名字不对），记 cap.skills failed，云端和体检看得到。"""
+    write_skill(roots["builtin"], "trip", "name: trip\ndescription: 规划行程")
+    agent, _llm = agent_with(roots, [call("load_skill", name="tirp"), say("好了")])
+    r = agent.chat("帮我规划去釜山的行程")
+    events = [json.loads(line) for line in (roots["data"] / "tasks" / r.task_id / "events.jsonl").read_text(
+        encoding="utf-8").splitlines()]
+    caps = [e["data"] for e in events if e["type"] == "cap.skills"]
+    assert len(caps) == 1 and caps[0]["outcome"] == "failed" and caps[0]["name"] == "tirp"
+    assert "没有可用的技能" in caps[0]["why"]
 
 
 def test_she_chooses_skills_herself_no_slash_commands(roots):

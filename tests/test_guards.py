@@ -67,7 +67,7 @@ PENDING = {
 REF = re.compile(r"`([A-Za-z0-9_./-]+\.(?:md|py|sql|yml|yaml|ps1|sh|js|css|html|json|toml|txt))`")
 
 
-@pytest.mark.parametrize("doc", ["AGENTS.md", "docs/REVIEW_QUEUE.md"])
+@pytest.mark.parametrize("doc", ["AGENTS.md", "docs/REVIEW_QUEUE.md", "docs/TRUST_BOUNDARIES.md"])
 def test_files_named_in_the_rules_exist(doc):
     text = (ROOT / doc).read_text(encoding="utf-8")
     missing = []
@@ -102,3 +102,53 @@ def test_prompt_and_tool_text_stay_under_baseline(tmp_path):
     over = {k: (v, PROMPT_BASELINE[k]) for k, v in now.items() if v > PROMPT_BASELINE[k] * SLACK}
     assert not over, (f"每次问模型都要发的字涨过基线 15% 了（现在, 基线）：{over}。"
                       "确实要加就改 PROMPT_BASELINE，并在 PR 里写为什么值得")
+
+
+# ---------------------------------------------------------------- 决策记录、复盘、PR 模板（12-07 第 8 项）
+
+DECISION_PARTS = ["## 背景", "## 决定", "## 考虑过的其他做法", "## 代价", "## 什么时候重新看"]
+POSTMORTEM_PARTS = ["## 发生了什么", "## 影响", "## 怎么发现的", "## 根本原因", "## 修了什么", "## 以后怎么提前发现"]
+
+
+def _records(folder: str, pattern: str):
+    return sorted(p for p in (ROOT / folder).glob("*.md") if re.match(pattern, p.name))
+
+
+def test_decision_records_have_all_parts_and_unique_numbers():
+    recs = _records("docs/decisions", r"\d{4}-")
+    assert recs, "docs/decisions/ 里至少要有一份决策记录"
+    nums = [p.name[:4] for p in recs]
+    assert len(nums) == len(set(nums)), f"决策记录编号重复了：{nums}"
+    for p in recs + [ROOT / "docs/decisions/TEMPLATE.md"]:
+        text = p.read_text(encoding="utf-8")
+        missing = [h for h in DECISION_PARTS if h not in text]
+        assert not missing, f"{p.name} 少了：{missing}（见 docs/decisions/README.md）"
+        assert text.startswith(f"# {p.name[:4]} ") or p.name == "TEMPLATE.md", f"{p.name} 标题要以编号开头"
+
+
+def test_postmortems_have_all_parts_and_a_real_check():
+    recs = _records("docs/postmortems", r"\d{4}-\d{2}-\d{2}-")
+    for p in recs + [ROOT / "docs/postmortems/TEMPLATE.md"]:
+        text = p.read_text(encoding="utf-8")
+        missing = [h for h in POSTMORTEM_PARTS if h not in text]
+        assert not missing, f"{p.name} 少了：{missing}（见 docs/postmortems/README.md）"
+    for p in recs:
+        last = p.read_text(encoding="utf-8").split("## 以后怎么提前发现", 1)[1]
+        assert "以后注意" not in last and len(last.strip()) > 20, f"{p.name}：“以后怎么提前发现”要写程序层的检查，不能只写以后注意"
+
+
+def test_doc_links_inside_records_resolve():
+    link = re.compile(r"\]\(([^)#:]+\.md)\)")
+    for folder in ("docs/decisions", "docs/postmortems"):
+        for p in (ROOT / folder).glob("*.md"):
+            for ref in link.findall(p.read_text(encoding="utf-8")):
+                assert (p.parent / ref).resolve().exists(), f"{p.name} 链接到不存在的 {ref}"
+
+
+def test_pr_template_keeps_the_checks():
+    text = (ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8")
+    for must in ("docs/TRUST_BOUNDARIES.md", "docs/decisions/", "docs/postmortems/", "checkup.mark",
+                 "docs/REVIEW_QUEUE.md", "docs/TOP_AGENT_PLAN.md", "功能：", "大版本："):
+        assert must in text, f"PR 模板里少了“{must}”这一条"
+    for path in ("docs/TRUST_BOUNDARIES.md", "docs/decisions", "docs/postmortems", "docs/REVIEW_QUEUE.md"):
+        assert (ROOT / path).exists(), path

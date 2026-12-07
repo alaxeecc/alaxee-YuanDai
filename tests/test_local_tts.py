@@ -346,10 +346,14 @@ def test_prepare_downloads_both_models_and_designs_her_voices(tmp_path, small_mo
     assert len(seen) == n
 
 
-def test_prepare_reports_a_plain_reason(tmp_path):
+def test_prepare_reports_a_plain_reason(tmp_path, monkeypatch):
+    from yuandai import checkup
+    seen = []
+    monkeypatch.setattr(checkup, "mark", lambda run, cap, outcome, why="", **d: seen.append((cap, outcome, d.get("which"))))
     t, _ = make(tmp_path, engine=None)
     lt.LocalTTS.real_prepare(t, wait=True)
     assert t.job["running"] is False and "本机朗读没准备好" in t.job["error"] and "引擎" in t.job["error"]
+    assert seen == [("voice_prepare", "failed", "tts")]            # 运行账本第二批：没准备好也记账
     ok, why = t.voice_ready(lt.DEFAULT_VOICE)
     assert not ok and "下载朗读模型" in why
 
