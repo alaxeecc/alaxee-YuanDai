@@ -1074,13 +1074,16 @@ class OpenAICompatibleClient:
         wired = self._fit(self._wire(messages), tools)
         grown = False
         said: list[bool] = []
-        if on_text is not None:
+        reset = getattr(on_text, "reset", None)
+        if on_text is not None and not getattr(on_text, "draft", False):
             user_text = on_text
 
             def on_text(piece: str) -> None:             # noqa: F811 — 记下有没有说出去过（说过了就不能整句重来）
                 said.append(True)
                 user_text(piece)
-        for _ in range(3):
+        for n in range(3):
+            if n and reset is not None:
+                reset()                                  # 界面上的草稿（只是给他看的）：重问之前清掉
             try:
                 return self._ask_once(wired, tools, on_text, on_reasoning, on_alive)
             except RuntimeError as e:
@@ -1124,6 +1127,8 @@ class OpenAICompatibleClient:
                 else:
                     raise
                 wired = self._fit(self._wire(messages), tools)
+        if reset is not None:
+            reset()
         return self._ask_once(wired, tools, on_text, on_reasoning, on_alive)
 
     def _ask_once(self, messages: list[dict], tools: list[dict] | None = None,

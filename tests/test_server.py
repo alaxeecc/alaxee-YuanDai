@@ -127,6 +127,10 @@ def test_chat_stream_with_tool_call(env):
     with c.stream("POST", "/api/chat", json={"message": "hello.txt 里写了什么"}) as r:
         assert r.status_code == 200
         events = [json.loads(line[6:]) for line in r.iter_lines() if line.startswith("data: ")]
+    # 回答边写边显示的草稿（answer_draft）：开场白和回答都有；这里看的是其余事件的顺序
+    drafted = "".join(e.get("text", "") for e in events if e["type"] == "answer_draft")
+    assert "我读一下。" in drafted and "文件里写的是：远黛你好" in drafted
+    events = [e for e in events if e["type"] != "answer_draft"]
     kinds = [e["type"] for e in events]
     assert kinds == ["task", "thought", "tool_call", "tool_result", "verifying", "verify", "answer", "done"]
     assert "远黛你好" in events[3]["result_preview"]

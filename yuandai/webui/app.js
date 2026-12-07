@@ -55,58 +55,7 @@ function toast(text, isErr = false) {
   toastTimer = setTimeout(() => { t.hidden = true; }, isErr ? 6000 : 2800);
 }
 
-// ---------- 极简 Markdown（先转义再排版，不执行任何 HTML） ----------
-function escapeHtml(s) {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-}
-function inlineMd(s) {
-  const codes = [];
-  s = s.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
-  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  s = s.replace(/(^|[\s（(])(https?:\/\/[^\s<）)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
-}
-function renderMarkdown(src) {
-  const text = escapeHtml(src || "");
-  const parts = text.split(/```[^\n]*\n?([\s\S]*?)```/g);
-  let html = "";
-  parts.forEach((part, idx) => {
-    if (idx % 2 === 1) { html += `<pre><code>${part.replace(/\n$/, "")}</code></pre>`; return; }
-    let list = null, para = [];
-    const flushPara = () => { if (para.length) { html += `<p>${para.map(inlineMd).join("<br>")}</p>`; para = []; } };
-    const closeList = () => { if (list) { html += `</${list}>`; list = null; } };
-    const lines = part.split("\n");
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      let m;
-      if (!line.trim()) { flushPara(); closeList(); continue; }
-      // 表格：| a | b | 下一行是 |---|---|
-      if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
-        flushPara(); closeList();
-        const cells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => inlineMd(c.trim()));
-        const head = cells(line);
-        let t = `<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>`;
-        i += 2;
-        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) {
-          const row = cells(lines[i]);
-          t += `<tr>${head.map((_, k) => `<td>${row[k] ?? ""}</td>`).join("")}</tr>`;
-          i++;
-        }
-        html += t + "</tbody></table></div>";
-        i--;
-        continue;
-      }
-      if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { flushPara(); closeList(); const n = m[1].length; html += `<h${n}>${inlineMd(m[2])}</h${n}>`; continue; }
-      if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) { flushPara(); if (list !== "ul") { closeList(); html += "<ul>"; list = "ul"; } html += `<li>${inlineMd(m[1])}</li>`; continue; }
-      if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { flushPara(); if (list !== "ol") { closeList(); html += "<ol>"; list = "ol"; } html += `<li>${inlineMd(m[1])}</li>`; continue; }
-      if ((m = line.match(/^&gt;\s?(.*)$/))) { flushPara(); closeList(); html += `<blockquote>${inlineMd(m[1])}</blockquote>`; continue; }
-      closeList(); para.push(line);
-    }
-    flushPara(); closeList();
-  });
-  return html;
-}
+// ---------- Markdown：escapeHtml / inlineMd / renderMarkdown / cleanDraft 在 markdown.js（先于本文件加载）
 
 // ================================================================ 视图切换
 // 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
@@ -1222,7 +1171,7 @@ function setThinking(turn, on) {
   if (on) {
     turn.thinking = el("div", "thinking");
     const xi = el("img", "xi"); xi.src = xiIcon(); xi.alt = "";
-    turn.thinking.append(xi, el("span", "", "远黛正在想…"));
+    turn.thinking.append(xi, el("span", "", turn.draft && !turn.draft.frozen ? "远黛正在写…" : "远黛正在想…"));
     turn.row.append(turn.thinking);
   }
   stageThinking(on);
@@ -1376,7 +1325,7 @@ function verifyLine(v) {
   return d;
 }
 
-// 模型的思考过程：边想边显示在一个可以收起的框里，想完自动收起（点一下能再展开）
+// 模型的思考过程：边想边显示在一个框里（12-07 他要看得到她怎么想的：想完不再马上收起，这一句答完才收起，点一下能再展开）
 function addReasoning(turn, text) {
   if (!turn.reasoning) {
     const d = el("details", "reasoning");
@@ -1406,8 +1355,64 @@ function endReasoning(turn, ev) {
   r.spin.remove();
   const secs = ev && ev.seconds >= 1 ? ` · ${Math.round(ev.seconds)} 秒` : "";
   r.label.textContent = `思考过程（${ev && ev.chars ? ev.chars : r.body.textContent.length} 字${secs}）`;
-  r.d.open = false;
+  (turn.thoughtBoxes = turn.thoughtBoxes || []).push(r.d);
   turn.reasoning = null;
+}
+// 这一句答完：想过的那几段收起来（回答在下面，想看再点开）
+function foldReasoning(turn) {
+  for (const d of turn.thoughtBoxes || []) d.open = false;
+  turn.thoughtBoxes = [];
+}
+
+// 回答边写边显示（12-07 他：看不到她写的过程，像卡住了）：后台每写一小段发一次 answer_draft，
+// 这里攒着、最多每 0.1 秒排一次版；写完以后正式的回答（done）替换掉草稿。
+// 写了一半去用工具（开场白）：那段话后台会作为 thought 再发一次，草稿就拿掉
+function showDraft(turn, ev) {
+  if (ev.reset) { dropDraft(turn); return; }
+  let d = turn.draft;
+  if (!d || d.frozen) {
+    if (d) dropDraft(turn);
+    const box = el("div", "answer draft live");
+    turn.row.append(box);
+    d = turn.draft = { el: box, text: "", timer: 0 };
+    const say = turn.thinking && turn.thinking.querySelector("span");
+    if (say) say.textContent = "远黛正在写…";
+  }
+  d.text += ev.text || "";
+  if (!d.timer) d.timer = setTimeout(() => paintDraft(turn, d), 100);
+}
+function paintDraft(turn, d) {
+  d.timer = 0;
+  if (turn.draft !== d) return;
+  const html = renderMarkdown(cleanDraft(d.text));
+  d.el.innerHTML = d.frozen ? html
+    : html.replace(/(<\/(?:p|li|h\d|td|code)>)((?:<\/[a-z0-9]+>)*)$/, '<span class="caret">▍</span>$1$2') || '<span class="caret">▍</span>';
+  scrollDown();
+}
+// 这段草稿不再往下写了（去检查、去用工具……）：停在那里，等正式回答
+function freezeDraft(turn) {
+  const d = turn.draft;
+  if (!d || d.frozen) return;
+  d.frozen = true;
+  clearTimeout(d.timer);
+  paintDraft(turn, d);
+  d.el.classList.remove("live");
+}
+function dropDraft(turn) {
+  const d = turn.draft;
+  if (!d) return;
+  clearTimeout(d.timer);
+  d.el.remove();
+  turn.draft = null;
+}
+// 没写完就停了（出错、他按了停止、断线）：写出来的留着给他看，标一下没写完
+function keepCutDraft(turn) {
+  const d = turn.draft;
+  if (!d) return;
+  if (!cleanDraft(d.text).trim()) { dropDraft(turn); return; }
+  freezeDraft(turn);
+  d.el.classList.add("cut");
+  turn.draft = null;
 }
 
 // 本机模型读提示（还没开始写）：显示读到哪了、还要多久，不然看起来像卡住了
@@ -1791,6 +1796,9 @@ function handleEvent(turn, ev) {
   }
   if (ev.type === "reasoning_end") { endReasoning(turn, ev); return; }
   if (turn.reasoning && ev.type !== "answer_delta") endReasoning(turn, null);
+  if (ev.type === "answer_draft") { showDraft(turn, ev); return; }
+  if (ev.type === "thought" || ev.type === "tool_call") dropDraft(turn);   // 写的是开场白：下面那行 thought 就是它
+  else if (ev.type !== "done" && ev.type !== "answer") freezeDraft(turn);
   if ((ev.type === "tool_call" || ev.type === "tool_result") && ev.name === "update_plan") {
     // 计划工具不单独显示一行，计划本身见下面的 plan
   } else if (ev.type === "plan") {
@@ -1878,6 +1886,8 @@ function handleEvent(turn, ev) {
     Object.values(turn.tools).forEach(endTool);
     unpinPlan(turn);
     setThinking(turn, false);
+    if (ev.ok) dropDraft(turn); else keepCutDraft(turn);
+    foldReasoning(turn);
     setAnswer(turn, ev.answer || ev.error, !ev.ok, ev.media);
     if (ev.ok && ev.media && ev.media.voice && ev.media.voice.autoplay) {     // 刚发来的语音条：自动放（以前的不放）
       const note = [...turn.row.querySelectorAll(".voice-note")].pop();
@@ -1987,9 +1997,10 @@ async function streamTurn(url, body, turn) {
         }
       }
     }
-    if (!gotDone) { setThinking(turn, false); setAnswer(turn, "连接已中断。可在“任务”页继续。", true); }
+    if (!gotDone) { setThinking(turn, false); keepCutDraft(turn); setAnswer(turn, "连接已中断。可在“任务”页继续。", true); }
   } catch (e) {
     setThinking(turn, false);
+    keepCutDraft(turn);
     setAnswer(turn, e.message, true);
   } finally {
     setRunning(false);
