@@ -218,6 +218,47 @@ POLL = 0.2   # 等模型、等工具时，每隔多久看一次用户有没有�
 TICK = 2.0   # 等模型、等工具时，每隔多久告诉界面一声“还在、等了多久”（pulse）
 
 
+class DraftRelay:
+    """回答边写边显示（12-07 他：看不到她写的过程，像卡住了）：模型写出来的正文攒一小段就发给界面（answer_draft），
+    界面把它当草稿实时排版显示；写完以后正式的回答（done）替换掉草稿。只是给他看的，不算“说出去了”——
+    中途出错换下一个模型、上下文满了重问都照常可以（reset：告诉界面草稿作废，重新写）。"""
+
+    MIN_CHARS, MAX_WAIT = 24, 0.15
+
+    def __init__(self, emit: Callable[[Any], None]):
+        self._emit = emit
+        self._lock = threading.Lock()
+        self.buf = ""
+        self.chars = 0
+        self._last = 0.0
+
+    def feed(self, text: str) -> None:
+        if not text:
+            return
+        with self._lock:
+            self.buf += text
+            if len(self.buf) >= self.MIN_CHARS or time.monotonic() - self._last >= self.MAX_WAIT:
+                self._flush()
+
+    def _flush(self) -> None:
+        if self.buf:
+            self.chars += len(self.buf)
+            out, self.buf = self.buf, ""
+            self._last = time.monotonic()
+            self._emit(StepRecord("answer_draft", {"text": out}))
+
+    def end(self) -> None:
+        with self._lock:
+            self._flush()
+
+    def reset(self) -> None:
+        """这段作废（换了个模型 / 重问）：界面上已经显示的草稿清掉。"""
+        with self._lock:
+            had, self.buf, self.chars = self.chars > 0, "", 0
+            if had:
+                self._emit(StepRecord("answer_draft", {"reset": True}))
+
+
 class ThinkingRelay:
     """模型的思考过程 → 界面：攒一小段再发（每个字发一次太碎），这一步结束时发 reasoning_end。"""
 
@@ -1906,9 +1947,18 @@ class Agent:
                 and not self._plan.open_steps() and not self._skill_criteria(messages)):
             spoken = SpokenStream(lambda t: emit(StepRecord("answer_delta", {"text": t})))
 
+        # 打字聊天：回答边写边显示在界面上（草稿）；语音对话里边写边说的那段界面上已经有了
+        draft = DraftRelay(emit) if emit is not None and spoken is None else None
+
         def on_text(delta: str) -> None:
             alive()
-            spoken.feed(delta)
+            if spoken is not None:
+                spoken.feed(delta)
+            if draft is not None:
+                draft.feed(delta)
+        if spoken is None and draft is not None:
+            on_text.draft = True            # type: ignore[attr-defined]  只是草稿：中途换模型、重问都可以（models / routing 看这个）
+            on_text.reset = draft.reset     # type: ignore[attr-defined]
 
         def on_reasoning(delta: str) -> None:
             alive()
@@ -1939,7 +1989,7 @@ class Agent:
 
         def ask():
             call = lambda: thinking(flag, lambda: as_purpose(purpose, lambda: chat_with(   # noqa: E731
-                llm, messages, tools, on_text if spoken is not None else None,
+                llm, messages, tools, on_text if (spoken is not None or draft is not None) else None,
                 on_reasoning=on_reasoning if think is not None else None, on_alive=alive)), budget)
             go = (lambda: fresh(call)) if retry_fresh else call
             acc = getattr(self, "_stats", None)
@@ -1958,6 +2008,8 @@ class Agent:
             live["on"] = False
             if think is not None:
                 think.end()
+            if draft is not None:
+                draft.end()
         if spoken is None:
             return how, resp
         if how == "ok":

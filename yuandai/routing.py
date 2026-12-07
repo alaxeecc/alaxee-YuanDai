@@ -177,11 +177,18 @@ class RoutedLLM:
             except (TypeError, ValueError):
                 chars = 0
 
+        draft = bool(getattr(on_text, "draft", False))   # 只是界面上的草稿：显示过也能换下一个模型
+
         def relay(text: str) -> None:
-            said["any"] = True
+            if not draft:
+                said["any"] = True
             on_text(text)
+        if draft:
+            relay.draft = True                            # type: ignore[attr-defined]
 
         def attempt(client, more: bool):
+            if draft and getattr(on_text, "reset", None) is not None:
+                on_text.reset()                           # 换了一个模型从头写：上一个写了一半的草稿清掉
             return api_health.with_spare(more, lambda: chat_with(
                 client, messages, tools, relay if on_text is not None else None,
                 on_reasoning=on_reasoning, on_alive=on_alive))

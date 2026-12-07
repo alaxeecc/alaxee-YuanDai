@@ -189,7 +189,7 @@ body:not([data-view=chat]) .seg { display: none; }
 .reasoning summary::-webkit-details-marker { display: none; }
 .reasoning summary::after { content: "▾"; font-size: 12px; opacity: .7; }
 .reasoning:not([open]) summary::after { content: "▸"; }
-.reasoning .r-body { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; margin-top: 4px; line-height: 1.6; font-size: 13px; }
+.reasoning .r-body { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; margin-top: 4px; line-height: 1.6; font-size: 13px; }
 /* 她干活的进度卡：计划每一步看得见 */
 .plan { font-size: 13px; border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px; background: var(--panel-2); box-shadow: var(--shadow); position: relative; overflow: hidden; }
 .plan::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--grad-bar); background-size: 200% 100%; animation: sheen 3.4s linear infinite; opacity: .8; }
@@ -244,6 +244,24 @@ body:not([data-view=chat]) .seg { display: none; }
 .answer ul, .answer ol { padding-left: 22px; margin: 6px 0; }
 .answer blockquote { margin: 6px 0; padding-left: 12px; border-left: 3px solid var(--velvet); color: var(--muted); }
 .answer p { margin: 6px 0; }
+/* markdown.js 补上的写法（12-07）：分隔线、删除线、五六级标题、嵌套列表、任务清单、多段引用 */
+.answer hr { border: 0; border-top: 1px solid var(--line-strong, var(--line)); margin: 12px 0; }
+.answer del { opacity: .65; }
+.answer h5, .answer h6 { font-size: 1em; margin: 10px 0 4px; }
+.answer h6 { color: var(--muted); }
+.answer li > ul, .answer li > ol { margin: 2px 0; }
+.answer li { margin: 2px 0; }
+.answer li > p { margin: 4px 0; }
+.answer li.task { list-style: none; margin-left: -20px; }
+.answer li.task input { margin: 0 6px 0 0; vertical-align: -1px; }
+.answer blockquote > p:first-child { margin-top: 0; } .answer blockquote > p:last-child { margin-bottom: 0; }
+.answer em { font-style: italic; }
+/* 边写边显示的回答（草稿）：写完换成正式的回答；没写完就停了的留着，标一下 */
+.answer.draft { border-style: dashed; }
+.answer .caret { color: var(--accent); animation: blink 1s steps(2, start) infinite; margin-left: 1px; }
+.answer.draft.cut { opacity: .8; }
+.answer.draft.cut::before { content: "没写完就停了："; display: block; color: var(--faint); font-size: 12px; margin-bottom: 4px; }
+@keyframes blink { to { visibility: hidden; } }
 .meta { color: var(--faint); font-size: 12px; padding-left: 4px; }
 .msg.proactive .answer { border-left: 3px solid var(--velvet); }
 /* 在想：小曦在打字的位置轻轻晃 */
