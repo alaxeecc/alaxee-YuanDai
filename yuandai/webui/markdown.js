@@ -8,11 +8,22 @@ function escapeHtml(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-// 行内：`代码`、**粗**、*斜*、~~删~~、[链接](http…)、裸链接。输入已经转义过
+// 电脑上的路径（C:\…、D:/…、\\服务器\…）：做成能点的，点一下打开；旁边的小按钮在文件夹里显示（12-07 他：给个路径还得自己复制去找）。
+// 输入已经转义过，放进属性里也安全（引号都转义了）
+const MD_PATH = /^(?:[A-Za-z]:[\\/]|\\\\[^\\\s]+\\)[^<>"|?*\n]*$/;
+function pathLink(p, inner) {
+  return `<a class="path-link" href="#" data-path="${p}" title="点一下打开">${inner}</a>` +
+    `<button type="button" class="path-reveal" data-path="${p}" title="在文件夹里显示" aria-label="在文件夹里显示"></button>`;
+}
+
+// 行内：`代码`、**粗**、*斜*、~~删~~、[链接](http…)、裸链接、电脑上的路径。输入已经转义过
 function inlineMd(s) {
   const keep = [];
   const hold = (html) => { keep.push(html); return `\u0000${keep.length - 1}\u0000`; };
-  s = s.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_, _t, c) => hold(`<code>${c.trim() || c}</code>`));
+  s = s.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_, _t, c) => {
+    const code = c.trim() || c;
+    return hold(MD_PATH.test(code.trim()) ? pathLink(code.trim(), `<code>${code}</code>`) : `<code>${code}</code>`);
+  });
   s = s.replace(/\\([\\`*_~\[\]()#+\-.!|>])/g, (_, c) => hold(c));                 // \* 这种：就是那个符号
   s = s.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, (_, alt, url) =>
     hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${alt || "图片"}</a>`));
@@ -20,6 +31,9 @@ function inlineMd(s) {
     hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${t}</a>`));
   s = s.replace(/(^|[\s（(：:，,])(https?:\/\/[^\s<）)，。、；]+)/g, (_, pre, url) =>
     pre + hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`));
+  // 不在 `` 里的路径：到空白或中文标点为止（带空格的路径她一般会放在 `` 里）
+  s = s.replace(/(^|[^A-Za-z0-9_\\/])((?:[A-Za-z]:[\\/]|\\\\[^\\\s]+\\)[^\s<>"|?*，。；、！？）)】」\u0000]*[^\s<>"|?*，。；、！？）)】」\u0000.,:;'])/g,
+    (_, pre, p) => pre + hold(pathLink(p, p)));
   s = s.replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, "<strong><em>$1</em></strong>");
   s = s.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?!\w)/g, "$1<strong>$2</strong>");
@@ -140,7 +154,7 @@ function mdBlocks(lines) {
         code.push(lines[i]); i++;
       }
       i++;                                  // 结尾的 ```（还没写到也没关系）
-      html += `<pre${lang ? ` data-lang="${lang}"` : ""}><code>${code.join("\n")}</code></pre>`;
+      html += codeBlock(code, lang);
       continue;
     }
     if (MD_TROW.test(line) && i + 1 < lines.length && MD_TSEP.test(lines[i + 1])) {
@@ -182,6 +196,18 @@ function mdBlocks(lines) {
   }
   flush();
   return html;
+}
+
+// 代码块：上面一条写着什么语言、几行，带“复制”；很长的（整份网页、整个文件）默认折起来，点开再看——
+// 12-07 他：她把整个 HTML 铺在聊天框里，翻都要翻好久
+const MD_FOLD_LINES = 24;
+function codeBlock(lines, lang) {
+  const pre = `<pre${lang ? ` data-lang="${lang}"` : ""}><code>${lines.join("\n")}</code></pre>`;
+  const n = lines.length;
+  const label = `${lang || "代码"} · ${n} 行`;
+  const copy = `<button type="button" class="code-copy" title="复制这段代码">复制</button>`;
+  if (n <= MD_FOLD_LINES) return `<div class="code-block"><div class="code-head"><span>${label}</span>${copy}</div>${pre}</div>`;
+  return `<details class="code-block code-fold"><summary class="code-head"><span>${label}（点开看）</span>${copy}</summary>${pre}</details>`;
 }
 
 function renderMarkdown(src) {

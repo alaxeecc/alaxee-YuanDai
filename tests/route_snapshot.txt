@@ -122,6 +122,7 @@ POST /api/models/check
 POST /api/models/favorite
 POST /api/network
 POST /api/network/check
+POST /api/open-path
 POST /api/outings/go
 POST /api/paint/key
 POST /api/paint/test

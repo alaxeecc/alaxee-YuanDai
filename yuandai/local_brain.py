@@ -117,7 +117,7 @@ SCREEN_KEEP = 1.15         # 快筛时比最快的慢不到 15% 的才留下细�
 BENCH_DEPTH = (8192, 32768)    # 实战测速前面放多少个词（按他们聊天实际的长度，夹在这个范围里：再长一次要测好几分钟）
 CALIB = (0.15, 1.0)            # 没实测过的模型：估计速度按现在这个模型“实际 ÷ 估计”打折（同一台电脑、同一种用法）
 SUSPECT = 0.5              # 只试了一种设置、测出来不到估计速度的一半：多半是那种设置不对，不当真（不拿它排名次）
-THINK_SHARE = 0.5          # 聊天时：他能等的时间里，拿多少当“这句想完答完”的目标（剩下的留给读新内容、答得长）
+THINK_ROOM = 4096          # 上下文里给“想”留的 token（想多久不设上限，12-07；想得更长上下文满了会开长重问）
 # 2026-12-02 他说：“就算慢我们也得有意义啊，我还是更想要尽量能力强些”。12-06 他定了规则：“首先选择能力够强的模型，
 # 然后再考虑速度，一般每秒写 10 token 左右就算能运行了，主要看能力”；他没要过“一句 150 秒”（以前按这个卡，12-06 他问
 # “这是什么规则，不都是看 tok/s 吗”）。能力优先时挑模型、判断“太慢要换”都按每秒写多少：USABLE 以上的里面挑能力最强的；
@@ -4131,9 +4131,8 @@ class LocalBrain:
         return max(16000, min(48000, int(float(real["read"]) * self.patience() * 2 * CHARS_PER_TOKEN)))
 
     def _reserve(self) -> int:
-        """上下文里给想和写留的 token：想的上限 + 一句回答 + 工具的来回。"""
-        cap = self.think_cap() if self.model else None
-        return int(cap if cap is not None else 2048) + 1536
+        """上下文里给想和写留的 token：想（THINK_ROOM）+ 一句回答 + 工具的来回。"""
+        return THINK_ROOM + 1536
 
     def ctx_need(self) -> int:
         """她实际会用到多长的上下文（token）：按读的速度她最多发多少字（他等不了太久，发多了也没用）+ 想和写的余量，
@@ -4179,17 +4178,6 @@ class LocalBrain:
         self._restarts.clear()
         self._start_bg()
         return True
-
-    def think_cap(self) -> int | None:
-        """聊天时最多想多少个字（token）：他能等的时间，减去不想直接答要的时间，剩下的按实测写字速度换成字数；
-        剩不下几秒就别想了。"""
-        real = self.speed_now()
-        if not real or not real.get("write"):
-            return None
-        # 他能等的是“最多等这么久”，不是“每句都用这么久”：以前把剩下的时间全给了思考，一句就拖到快两分钟（11/29 他说常见）。
-        # 现在只拿一半当目标：另一半留给读新内容（换话题、记忆、背景）、答得长一点。
-        room = self.patience() * THINK_SHARE - self.turn_typical()
-        return 0 if room < 3 else int(room * float(real["write"]))
 
     def turn_typical(self) -> float:
         """不想的时候一句大概几秒：真实聊天记下的（含读新内容、写得长）和测速的，取大的。"""
@@ -5656,7 +5644,7 @@ class LocalBrain:
                 "has_mtp": self.has_mtp() if self.model else False,
                 "mtp_reason": self.mtp_reason(), "switched": self.switched, "memory": self.memory_note,
                 "lean": int(rec.get("lean") or 0), "vram": self.vram or None,
-                "think_cap": self.think_cap() if self.model else None, "too_slow": self.too_slow(),
+                "too_slow": self.too_slow(),
                 "chat_turns": self.chat_turns() if self.model else None,
                 "work": list(self.work()), "work_learned": self.work() != WORK,
                 "measured_turn": (self.measured(self.model["path"]) or {}).get("turn") if self.model.get("path") else None,

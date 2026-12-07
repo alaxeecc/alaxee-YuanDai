@@ -84,6 +84,7 @@ from .api import brain as brain_api, checkup as checkup_api
 from .api import memory as memory_api
 from .api import platforms as platforms_api
 from .api import workspace as workspace_api
+from .api import files as files_api
 from .api.common import LOCAL_HOSTS, check_base_url as _check_base_url, host_name as _host_name, mask as _mask
 
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
@@ -593,7 +594,7 @@ class AppState:
             from . import context as context_mod, models as models_mod
             models_mod.local_trouble = self.brain.handle_trouble   # 本机大脑显存不够：让它多留显存重开，再问一次
             models_mod.timings_sink = self.brain.note_timings      # 每次答完新读了 / 写了多少：学他们聊天一句的真实工作量
-            models_mod.think_cap, models_mod.slot_keeper = self.brain.think_cap, self.brain.keep_slot   # 写得慢少想；聊天那段存档
+            models_mod.slot_keeper = self.brain.keep_slot                    # 聊天那段存档
             models_mod.local_label, models_mod.local_ctx = self.brain.short_label, self.brain.ctx_now   # 回答下面那行
             context_mod.local_budget = self.brain.context_chars    # 本机大脑读得慢：发给它的内容少一点
         if self.world_hub is not None:
@@ -2691,6 +2692,7 @@ def _done_event(result, t0: float) -> dict:
             "verification": result.verification, "gesture": getattr(result, "gesture", ""),
             "media": getattr(result, "media", None) or {}, "progress": getattr(result, "progress", None),
             "stats": getattr(result, "stats", None) or {},
+            "files": files_api.cards(getattr(result, "files", None) or []),
             "seconds": round(time.time() - t0, 1)}
 
 
@@ -5698,6 +5700,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     app.include_router(brain_api.build(st))
     app.include_router(platforms_api.build(st))
     app.include_router(workspace_api.build(st))
+    app.include_router(files_api.build(st))
 
     return app
 
