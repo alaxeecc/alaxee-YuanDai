@@ -393,7 +393,7 @@ def _read_gguf_file(path: Path, tensors: bool = True) -> tuple[dict, set, dict]:
             key = rstr()
             kv[key] = val(rd("<I"))
         names = set()
-        stats = {"params": 0, "expert_params": 0, "lookup_params": 0, "lookup_bytes": 0, "by_type": {}}
+        stats = {"params": 0, "expert_params": 0, "lookup_params": 0, "lookup_bytes": 0, "by_type": {}, "exp_types": set()}
         if tensors:
             for _ in range(n_tensors):
                 name = rstr()
@@ -411,6 +411,7 @@ def _read_gguf_file(path: Path, tensors: bool = True) -> tuple[dict, set, dict]:
                     stats["lookup_bytes"] += int(n * GGML_BITS[ttype] / 8) if ttype in GGML_BITS else 0
                 elif "_exps" in name or "_chexps" in name:     # MoE 的专家（ffn_up_exps 之类，每次只用其中几个）
                     stats["expert_params"] += n
+                    stats["exp_types"].add(ttype)
                 if nd >= 2:
                     stats["by_type"][ttype] = stats["by_type"].get(ttype, 0) + n
                 if ".nextn." in name:
@@ -480,6 +481,7 @@ def read_gguf(path) -> dict:
                 stats["lookup_bytes"] += st2["lookup_bytes"]
                 for t, n in st2["by_type"].items():
                     stats["by_type"][t] = stats["by_type"].get(t, 0) + n
+                stats["exp_types"] |= st2.get("exp_types") or set()
             except (OSError, ValueError, struct.error):
                 unreadable.append(i)                   # 多半还没下完（文件头在，张量不全）
         main_type = max(stats["by_type"].items(), key=lambda kv_: kv_[1])[0] if stats["by_type"] else None
@@ -504,6 +506,8 @@ def read_gguf(path) -> dict:
                 "params": stats["params"], "expert_params": stats["expert_params"],
                 "lookup_params": stats["lookup_params"], "lookup_bytes": stats["lookup_bytes"],
                 "quant": GGML_TYPES.get(main_type, f"类型{main_type}") if main_type is not None else "",
+                # 专家用的量化类型（Strata 只认其中几种：12-07 12G32G 的专家是 IQ1_S / IQ4_NL，它开不起来）
+                "expert_quants": sorted(GGML_TYPES.get(t, f"类型{t}") for t in stats.get("exp_types") or ()),
                 "size": size, "gb": round(size / 1024 ** 3, 1)}
         if len(parts) > 1:
             info["parts"] = len(parts)
@@ -786,14 +790,19 @@ def assess(f: dict, hw: dict) -> dict:
     speed = round(1 / t, 1) if t > 0 else 0.0
     if not fits and speed >= TOO_SLOW:
         fits = True                    # 整台电脑都装不下，但估出来从硬盘读也够快（很稀疏的 MoE）：让实测决定
+    # 很稀疏的 MoE（每个字只用到一成多一点的参数）放不下要从硬盘读专家时，上面按“放硬盘的比例”平均算的速度不准：
+    # 常用的专家会一直留在内存的缓存里，真正每个字要从硬盘读的少得多（12-07：Qwen3.8-Flash-Next 12G32G 估出来每秒 2.4，
+    # 发布的人在 12 GB 显卡、32 GB 内存上实测每秒 26–32）。这种只能实测才知道
+    sparse = bool(experts > 1 and total and active / total <= SPARSE)
     return {"total": round(total, 1), "active": round(active, 1), "ability": round(ability, 1), "speed": speed,
-            "bpw": round(bpw, 1), "fits": fits, "disk": disk, "not_chat": not_chat, "counted": counted,
+            "bpw": round(bpw, 1), "fits": fits, "disk": disk, "sparse": sparse, "not_chat": not_chat, "counted": counted,
             "lookup": round(lookup / 1e9, 1) if counted and lookup else 0.0,
             "lookup_gb": round(lookup_gb, 1) if lookup_gb and file_gb else 0.0}
 
 
 # ---------------------------------------------------------------- 模型实际放在哪、按这台电脑该有多快
 GPU_BW = 250.0             # 显卡每秒能读多少 GB（一般的游戏卡；估的）
+SPARSE = 0.15              # 激活参数不到总参数的这么多：很稀疏的 MoE（见 assess 最后）
 RAM_SPARE = 2.0            # 内存至少给系统和别的程序留这么多 GB（再挤就要往硬盘换页，整台电脑都卡）
 RAM_BW = 45.0              # 内存每秒能读多少 GB（双通道 DDR4 / DDR5 实际能用到的）
 DISK_BW = 3.0              # 放在硬盘上的那部分，算的时候每秒大概能读多少 GB（NVMe 固态，常用的页会留在内存缓存里；估的，最后看实测）
@@ -1088,6 +1097,13 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
             row.update(verdict="no", why=a["not_chat"])
         elif broken:
             row.update(verdict="broken", why=broken)
+        elif (a.get("sparse") and a.get("disk") and not a.get("measured") and a["speed"] < float(usable or TOO_SLOW)
+              and float(a["disk"]) <= float(info.get("gb") or 0) * 0.6):
+            # 一大半都要放硬盘（内存被别的程序占满了）的不算：那样整台电脑都会卡
+            # 很稀疏的 MoE 要从硬盘读一部分专家：估的速度不准（assess），不当“用不了”，让她实测一次（trial_target 会挑它）
+            row.update(verdict="ok", unsure=True,
+                       why=f"还没实测：估计每秒写 {tok_s(a['speed'])} tok，但这种很稀疏的 MoE 有约 {a['disk']:g} GB 要从硬盘读专家，"
+                           f"常用的专家会留在内存里，估不准；她会实测一次再定")
         elif not a["fits"] and not a.get("measured"):    # 实测过（比如用 Strata 把专家放在硬盘上也够快）：按实测的
             row.update(verdict="no", why=f"太大，这台电脑放不下（{info.get('gb')} GB）：大部分要从硬盘读，"
                                          f"估计每秒只能写 {a['speed']:.1f} tok")
@@ -1100,8 +1116,10 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
         else:
             row.update(verdict="ok", why="")
         rows.append(row)
-    ok = [r for r in rows if r["verdict"] == "ok"]
-    pool = ok or [r for r in rows if r["verdict"] == "slow"]       # 都太慢：慢也比没有强
+    # 还没实测、估不准的（unsure）不拿来挑“她会用这个”，也不拿来比谁强（不然别的都成了“能力太弱”）：
+    # 先用估得到能用速度的，他不在时实测它（trial_target），实测够快再换。别的都用不了时才轮到它
+    ok = [r for r in rows if r["verdict"] == "ok" and not r.get("unsure")]
+    pool = ok or [r for r in rows if r["verdict"] == "slow"] or [r for r in rows if r.get("unsure")]   # 都太慢：慢也比没有强
     if pool:
         strongest = max(r["ability"] for r in pool)
         floor = MIN_ABILITY if strongest >= MIN_ABILITY else 0
@@ -1233,6 +1251,10 @@ def load_error(tail: str) -> tuple[str, str]:
     load 别的加载失败 / "" 看不出是模型的问题。"""
     low = (tail or "").lower()
     m = re.search(r"unknown (?:model )?architecture:? *'([^']+)'", tail or "", re.I)
+    if m and re.search(r"mtp|nextn|draft|eagle", m.group(1), re.I):
+        # 不认的是 MTP 头 / 草稿模型（qwen4exp-mtp），模型本身没问题：关掉 MTP 再开（next_fallback），不当成模型坏了。
+        # 12-07 他截图：Flash-Next 写着“上次加载失败：现在的引擎不认这种模型（qwen4exp-mtp）”，可它在 b12927 上跑得好好的
+        return "", f"这个引擎不认模型的 MTP 头（{m.group(1)}），关掉 MTP 再开"
     if m:
         return "arch", f"现在的引擎不认这种模型（{m.group(1)}），要更新的引擎"
     side = "mmproj" in low or "clip" in low or "spec" in low or "draft" in low
@@ -1760,7 +1782,7 @@ class LocalBrain:
         if arch:
             out = [e for e in out if engine_knows(e, arch) is not False] or out
         cli = self.strata_cli()
-        if cli is not None and strata.supports(arch):
+        if cli is not None and path and self.strata_can(path, arch):
             out.append(cli)                              # 另一种引擎：大的 MoE 模型（Qwen4、Flash-Next……）它也许快得多
         return out
 
@@ -1781,6 +1803,9 @@ class LocalBrain:
             chosen = ((self._state.get("engine_for") or {}).get(path) or {}).get("engine")
             if chosen and Path(chosen).is_file():
                 return Path(chosen)
+            proven = self._measured_engine(path)
+            if proven is not None:
+                return proven
         own = self.own_engines()
         main = [e for e in own if engine_kind(e) == ""]
         arch = self._arch_of(path) if path else ""
@@ -1800,6 +1825,33 @@ class LocalBrain:
         borrowed = self._state.get("borrowed_engine")      # LocModel 等程序自带的（自己的还没下好时先借用）
         if borrowed and Path(borrowed).is_file():
             return Path(borrowed)
+        return None
+
+    def _trial_failed(self, path: str, engine: str) -> bool:
+        """这个模型在这个引擎上细测时开不起来（engine_trials 记着 failed）：那里记下的成绩不是它的（见 _still_tuning）。"""
+        for k, t in (self._state.get("engine_trials") or {}).items():
+            p, _, e = k.partition("|")
+            if t.get("failed") and _same_path(p, path) and _same_path(e, engine):
+                return True
+        return False
+
+    def _measured_engine(self, path: str) -> Path | None:
+        """这个模型实测（按聊天的长度）最快的那个引擎（还在电脑上的）。12-07 他截图：Qwen4-35B Q4_K_M 在 b13030 上实测
+        每秒 22.7，页面却写“估计每秒写 7.8”——后来下了 b13034 / b13035，没指定引擎的模型默认用最新版，最新版上没测过，
+        测过的成绩就“没了”，按估的排，挑错了。新版本快不快由 engine_trial 实测了再换（engine_for）。"""
+        best, best_t = None, None
+        for key, rec in (self._state.get("tune") or {}).items():
+            parts = key.split("|")
+            if len(parts) < 3 or not parts[2] or not _same_path(parts[0], path) or self._trial_failed(parts[0], parts[2]):
+                continue
+            for r in rec.get("results", []) if isinstance(rec, dict) else []:
+                if r.get("failed") or not r.get("turn") or r.get("real") != BENCH_V:
+                    continue
+                t = self._turn_of(r)
+                if best_t is None or t < best_t:
+                    best, best_t = parts[2], t
+        if best and Path(best).is_file():
+            return Path(best)
         return None
 
     def caps(self, engine: Path | None = None) -> dict:
@@ -2096,6 +2148,23 @@ class LocalBrain:
             self._scan_now()
             self._scan_done = True
 
+    def _dedupe(self, got: list[dict]) -> list[dict]:
+        """同一个文件复制了好几份（文件名一样、大小一样，在不同文件夹）只列一份。12-07 他截图：Qwen3-4B-Instruct 列了三遍。
+        留哪一份：正在用的 → 试过 / 测过速的 → 先找到的（上次找到模型的文件夹先找）。"""
+        cur = str(self.model.get("path") or "") if self.model else ""
+        used = {p.split("|")[0] for p in (self._state.get("tune") or {})} | set(self._state.get("tried") or {})
+
+        def rank(f: dict) -> int:
+            p = str(f["path"])
+            return 0 if cur and _same_path(p, cur) else 1 if any(_same_path(p, u) for u in used) else 2
+        keep: dict[tuple, dict] = {}
+        for f in got:
+            k = (str(f.get("name") or "").lower(), f.get("gb"))
+            if k not in keep or rank(f) < rank(keep[k]):
+                keep[k] = f
+        chosen = {id(f) for f in keep.values()}
+        return [f for f in got if id(f) in chosen]
+
     def _scan_now(self) -> list[dict]:
         """找一遍电脑上的模型。上次找到过模型的文件夹先找（整盘找限时 60 秒，开着 78 GB 的模型读硬盘时，
         C 盘没找完时间就到了，后面的盘都没找——12-07 云端从 0.23.5 起 models 一直是空的）；
@@ -2113,6 +2182,7 @@ class LocalBrain:
                     got.append(f)
                     have.add(k)
             got.sort(key=lambda x: x["name"].lower())
+        got = self._dedupe(got)
         before = {os.path.normcase(os.path.realpath(f["path"])) for f in old}
         new = [f for f in got if os.path.normcase(os.path.realpath(f["path"])) not in before]
         self.found = got
@@ -2177,6 +2247,8 @@ class LocalBrain:
         rec = (self._state.get("bad") or {}).get(path)
         if not rec:
             return ""
+        if re.search(r"（[^）]*(mtp|nextn|draft|eagle)[^）]*）", str(rec.get("why") or ""), re.I):
+            return ""                                  # 以前把“不认 MTP 头”记成了模型坏了（见 load_error）
         same_file = rec.get("size") == _size(path)
         same_engine = rec.get("engine") == str(engine or "") and rec.get("engine_mtime") == _mtime(engine)
         if rec.get("kind") == "corrupt" and same_file:
@@ -2268,7 +2340,7 @@ class LocalBrain:
                         "speed": None if r.get("not_chat") else r.get("speed"),
                         "verdict": r["verdict"], "why": r.get("why", ""),
                         "ability": r.get("ability"), "exam": r.get("exam"), "skill": r.get("skill"),
-                        "skill_src": r.get("skill_src", ""),
+                        "skill_src": r.get("skill_src", ""), "unsure": bool(r.get("unsure")),
                         "using": bool(using) and str(Path(r["path"])).lower() == str(Path(using)).lower()})
         return out
 
@@ -2730,6 +2802,7 @@ class LocalBrain:
         path = str(self.model.get("path", ""))
         name = self.model.get("name") or Path(path).name
         st = self._state.setdefault("strata", {})
+        self._strata_learn(why)
         st["last"] = {"at": time.time(), "why": why[:300], "model": Path(path).name,
                       "args": [a for a in proc.cmd[1:] if not re.search(r"[\\/]", a)][:40]}
         st.pop("up", None)
@@ -3415,6 +3488,7 @@ class LocalBrain:
         results = rec.setdefault("results", [])
         self.tuning = True
         cands = self.tune_candidates(base)
+        self._tuning_for = (str(self.model.get("path") or ""), str(self.engine_path() or ""))
         todo = [p for p in cands if not any(r.get("profile") == asdict(p) and float(r.get("at") or 0) >= since for r in results)]
         began = self._begin("试现在这个模型的几种设置", n=len(todo) + 2, eta_s=len(todo) * 90 + 2 * 240)
         step = 0
@@ -3433,6 +3507,8 @@ class LocalBrain:
                     self.stop()
                     self.start(wait=True, prof=prof)
                 self._phase("快测：读一段约 1500 字、写 128 个字")
+                if not self._still_tuning():
+                    break
                 if self.status != READY or self.profile != prof:
                     results.append({"profile": asdict(prof), "failed": True, "at": time.time()})
                     self.away(f"试了设置“{prof.name()}”：开不起来")
@@ -3444,7 +3520,11 @@ class LocalBrain:
                 except Exception as e:  # noqa: BLE001
                     results.append({"profile": asdict(prof), "failed": True, "error": str(e)[:200], "at": time.time()})
                 self._save_state()
+            if not self._still_tuning():
+                return rec                         # 换成别的模型了：不拿这一轮的设置去开它
             real_done = self._tune_real(results, since, step)
+            if not self._still_tuning():
+                return rec
             # 先按实战测速挑（短的快测会把 MTP、压缩缓存这类在长对话里不灵的设置测得特别快）；没测到才按快测
             ok = [r for r in results if r.get("real") == BENCH_V and r.get("turn") and float(r.get("at") or 0) >= since]
             ok = ok or [r for r in results if not r.get("failed") and r.get("turn") and float(r.get("at") or 0) >= since]
@@ -3468,7 +3548,20 @@ class LocalBrain:
             return rec
         finally:
             self.tuning = False
+            self._tuning_for = None
             self._end(began)
+
+    def _still_tuning(self) -> bool:
+        """试设置的中途模型 / 引擎还是开始时那个：重开时起不来，_model_failed 会换成别的模型（或换回别的引擎）开着，
+        这时再测，测的是另一个模型，成绩却记在原来这个名下。12-07：Flash-Next 在 b13030 上开不起来，记下的“最快每秒 25.2、
+        一句 12 秒”其实是换上来的 Qwen4-35B 的成绩。"""
+        want = getattr(self, "_tuning_for", None)
+        if not want:
+            return True
+        ok = _same_path(str(self.model.get("path") or ""), want[0]) and _same_path(str(self.engine_path() or ""), want[1])
+        if not ok:
+            self.note = "试设置的中途换了模型 / 引擎（原来那个开不起来），这一轮不算"
+        return ok
 
     def _tune_real(self, results: list, since: float, step: int = 0) -> bool:
         """快测筛完以后：开 MTP 的和不开的各拿快测最快的那种，按实战测速（bench_real）再测一次——
@@ -3494,6 +3587,8 @@ class LocalBrain:
                 self._phase("换设置要重开引擎")
                 self.stop()
                 self.start(wait=True, prof=prof)
+            if not self._still_tuning():
+                return False
             if self.status != READY or self.profile != prof:
                 results.append({"profile": prof_d, "failed": True, "real_failed": True, "at": time.time()})
                 continue
@@ -3562,6 +3657,10 @@ class LocalBrain:
                           + f"，还用 {engine_label(cur)}")
                 return False
             self.tune()
+            if str(self.model.get("path")) != path or not _same_path(str(self.engine_path() or ""), str(eng)):
+                t.update(done=True, failed=True, why="试设置时重开没起来，换成了别的模型 / 引擎")
+                self.away(f"试了用引擎 {engine_label(eng)} 跑 {name}：换设置重开时没起来，还用 {engine_label(cur)}")
+                return False
             rec = (self._state.get("tune") or {}).get(self.tune_key()) or {}
             theirs = self.measured(path, raw=True, engine=eng)
             if not rec.get("done"):
@@ -3596,6 +3695,30 @@ class LocalBrain:
             self.note = ""
 
     # ---------- Strata：另一种引擎（strata_engine.py）。装好以后它认的模型都拿它实测一轮，和 llama.cpp 比 ----------
+    def strata_can(self, path: str, arch: str = "") -> bool:
+        """Strata 能不能开这个模型：认这种架构，专家的量化类型也没有它说过不认的。12-07：Strata 开 12G32G 报
+        “layer 0's experts are IQ1_S/IQ4_NL”——记下这几种（strata.bad_quants），同样量化的模型不再白试一轮。"""
+        if not strata.supports(arch or self._arch_of(path)):
+            return False
+        bad = set((self._state.get("strata") or {}).get("bad_quants") or [])
+        if not bad:
+            return True
+        try:
+            mine = set(read_gguf(Path(path)).get("expert_quants") or [])
+        except Exception:  # noqa: BLE001
+            return True
+        return not (mine & bad)
+
+    def _strata_learn(self, why: str) -> None:
+        """Strata 说专家的量化它不认：记下是哪几种。"""
+        m = re.search(r"experts? (?:are|is|use[sd]?)\s+([A-Za-z0-9_/, ]+?)(?:\s*[(（.;:]|\s+(?:which|but|and|not)\b|$)", why or "", re.I)
+        if not m:
+            return
+        got = {q.strip().upper() for q in re.split(r"[/,\s]+", m.group(1)) if re.fullmatch(r"(?:I?Q\d\w*|TQ\d_\d|MXFP4|BF16|F16|F32)", q.strip(), re.I)}
+        if got:
+            st = self._state.setdefault("strata", {})
+            st["bad_quants"] = sorted(set(st.get("bad_quants") or []) | got)
+
     def strata_due(self) -> bool:
         """该不该装 / 更新 Strata：这台电脑的系统和显卡它有引擎、电脑上有它认的模型（Qwen4、Flash-Next、Qwen3.6-35B-A3B……），
         一周没查过。低风险的开源工具（MIT、5 万多星、发布有校验和和签名）：她自己装，装完告诉他（12-06 他定的规则）。"""
@@ -3647,7 +3770,7 @@ class LocalBrain:
         返回 (该先试, Strata 的程序)：该先试但还没装时程序是 None（先装）。"""
         c = self.conf()
         path = str(self.model.get("path") or "")
-        if c.engine or not path or not strata.supports(self._arch_of(path)):
+        if c.engine or not path or not self.strata_can(path):
             return False, None
         if not strata.platform_key() or not strata.gpu_ok(str(self.hardware().get("gpu") or "")):
             return False, None
@@ -3689,7 +3812,7 @@ class LocalBrain:
             p = str(r["path"])
             if r.get("verdict") in ("excluded", "bad") or r.get("not_chat") or str(Path(p)).lower() == here:
                 continue
-            if not strata.supports(str(r.get("arch") or self._arch_of(p))) or float(r.get("ability") or 0) < floor:
+            if not self.strata_can(p, str(r.get("arch") or "")) or float(r.get("ability") or 0) < floor:
                 continue
             t = trials.get(f"{p}|{cli}") or {}
             if t.get("v") == BENCH_V and t.get("mtime") == _mtime(cli) and (t.get("done") or int(t.get("n") or 0) >= 3):
@@ -3736,6 +3859,7 @@ class LocalBrain:
             self.start(wait=True)
             if self.status != READY or str(self.model.get("path")) != path:
                 why = ((self._state.get("strata") or {}).get("last") or {}).get("why") or self.error
+                self._strata_learn(str(why))
                 t.update(done=True, failed=True, why=str(why)[:200])
                 self.away(f"试了用 Strata 跑 {name}：开不起来（{str(why)[:120]}）")
                 return False
@@ -4241,6 +4365,8 @@ class LocalBrain:
             parts = key.split("|")
             if not _same_path(parts[0], path) or (len(parts) > 2 and not _same_path(parts[2], engine)):
                 continue
+            if len(parts) > 2 and self._trial_failed(parts[0], parts[2]):
+                continue
             done = done or bool(rec.get("done"))
             for r in rec.get("results", []):
                 # 只认实战测速的：快测（短短一段、不带缓存）只在同一个模型的设置之间比，拿来比模型不公平（35 vs 实际 12）
@@ -4299,8 +4425,8 @@ class LocalBrain:
                 return 2.0 if float(r.get("ability") or 0) > float(mine["ability"]) * 1.5 else 1.5
             return next((r for r in rows if r["verdict"] in ("best", "ok", "slow") and str(Path(r["path"])).lower() != here
                          and float(r.get("ability") or 0) > float(mine["ability"]) * 1.05
-                         and not self.slow({"write": float(r.get("speed") or 0) * room(r),
-                                            "turn": float(r.get("turn_est") or 1e9) / room(r)})
+                         and (r.get("unsure") or not self.slow({"write": float(r.get("speed") or 0) * room(r),
+                                                                "turn": float(r.get("turn_est") or 1e9) / room(r)}))
                          and fresh(r) and not self.measured(r["path"])), None)
         return None
 
@@ -5403,7 +5529,7 @@ class LocalBrain:
                "own_gb": (g.get("own") or {}).get("gb"),
                "ram_top": [{"name": o.get("name"), "gb": o.get("gb")} for o in (g.get("ram_top") or [])][:8]}
         models = [{k: m.get(k) for k in ("name", "gb", "quant", "total", "active", "lookup", "mtp", "measured", "turn", "speed",
-                                         "verdict", "why", "ability", "exam", "skill", "skill_src", "using")}
+                                         "verdict", "why", "ability", "exam", "skill", "skill_src", "using", "unsure")}
                   for m in (i.get("models") or [])][:15]
         plan = i.get("plan") or {}
         engine = i.get("engine") or ""
@@ -5431,7 +5557,8 @@ class LocalBrain:
             "for": {name(p): {"engine": engine_label(r.get("engine")), "write": r.get("write"), "turn": r.get("turn")}
                     for p, r in list((self._state.get("engine_for") or {}).items())[-8:] if isinstance(r, dict)},
             "trials": {f"{name(k.split('|')[0])} @ {engine_label(k.split('|', 1)[1])}":
-                       {x: t.get(x) for x in ("done", "failed", "write", "turn", "n", "screened_out", "quick")
+                       {x: (_no_paths(t.get(x))[:160] if x == "why" else t.get(x))
+                        for x in ("done", "failed", "write", "turn", "n", "screened_out", "quick", "why")
                         if t.get(x) is not None}
                        for k, t in list((self._state.get("engine_trials") or {}).items())[-12:] if "|" in k},
             "kind": self._state.get("engine_kind") or "", "have": [engine_label(e) for e in self.own_engines()][:6],
