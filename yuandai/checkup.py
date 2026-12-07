@@ -25,6 +25,9 @@ from typing import Any, Callable, Iterable
 DAY = 86400.0
 OK, WARN, BAD, IDLE = "ok", "warn", "bad", "idle"
 LABEL = {OK: "正常", WARN: "注意", BAD: "出问题", IDLE: "数据太少"}
+# program.error 里不算错的 kind：wake=叫醒成功（给开发者数次数的），hint=网页里写给他的说明。
+# 12-07 每日体检把它们数进去，4 种“新的程序出错”里 3 种是这两类（docs/decisions/0003）
+NOT_ERROR_KINDS = {"wake", "hint"}
 OUTCOMES = ("used", "skipped", "failed")
 EVENT = "checkup.daily"
 EVERY = 20 * 3600.0          # 多久体检一次（一天一次，留点余量：每天开远黛的时间不一样）
@@ -224,7 +227,10 @@ def check_promises(day: Window) -> dict:
 
 def check_errors(day: Window, before: set[str]) -> dict:
     why = "程序自己出的错（diagnostics）。新出现的错要先看"
-    errs = [_data(e) for e in day.events("program.error")]
+    # kind=wake 是叫醒成功给开发者数次数的、kind=hint 是网页里写给他的说明——都不是错。
+    # 12-07 体检把这两类算成“新的 4 种程序出错”里的一种，天天误报（docs/decisions/0003）
+    errs = [d for d in (_data(e) for e in day.events("program.error"))
+            if str(d.get("kind") or "error") not in NOT_ERROR_KINDS]
     sigs = {str(d.get("sig") or "") for d in errs}
     new = [d for d in errs if str(d.get("sig") or "") not in before]
     first = Counter(str(d.get("where") or "") for d in new).most_common(3)

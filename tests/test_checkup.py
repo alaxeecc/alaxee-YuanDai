@@ -114,6 +114,23 @@ def test_new_program_errors_are_flagged(tmp_path):
     assert k["program_errors"]["status"] == health.WARN and "朗读" in k["program_errors"]["detail"]
 
 
+def test_wake_and_page_hints_are_not_program_errors(tmp_path):
+    """12-07 每日体检误报：叫醒成功（kind=wake）和网页里写给他的说明（kind=hint）
+    被算成“新的 4 种程序出错”。这两类不是错；真错误照样要报。"""
+    s = TaskStore(tmp_path / "diag")
+    _task(s, ("program.error", {"sig": "w1", "where": "喊名字叫醒", "kind": "wake", "message": "叫醒了：云宝"}))
+    _task(s, ("program.error", {"sig": "h1", "where": "网页 提示框", "kind": "hint", "message": "手上有别的事"}))
+    k = _by_key(health.run_checks([(s, "program")], NOW))
+    assert k["program_errors"]["status"] == health.OK, k["program_errors"]
+
+    _task(s, ("program.error", {"sig": "e1", "where": "云端同步", "kind": "error",
+                                "message": "PermissionError: 拒绝访问"}))
+    k = _by_key(health.run_checks([(s, "program")], NOW))
+    assert k["program_errors"]["status"] == health.WARN
+    assert "云端同步" in k["program_errors"]["detail"]
+    assert "喊名字叫醒" not in k["program_errors"]["detail"]
+
+
 def test_sync_stalled(tmp_path):
     rep = health.run_checks([], NOW, sync={"signed_in": True, "last_sync": NOW - 2 * health.DAY, "last_error": "403"})
     assert _by_key(rep)["cloud_sync"]["status"] == health.BAD
