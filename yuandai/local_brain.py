@@ -86,7 +86,35 @@ KNOWN_FILES = {   # 文件名 → (大小, sha256)
     "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf": (22853663008, "55983c5a75a1ab969824077b3bb3de4146e82a9234072b48ad4e8f92ad3fe9f1"),
     "Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf": (14069266720, "36f9ec0e4c775f6efd3a61c1ea76f0875128469c3d012e3d9e2495a90e7a7150"),
     "mmproj-F16.gguf": (899283584, "71f3cbc1f7cc0f30d09d41cfa924c0060827ebc33bf15ace7e86661e856f0160"),
+    # SC117 的 Qwen4-35B-A3B 去审查版 Strata 包（Apache-2.0；大小和 sha256 是仓库的 SHA256SUMS.txt，2026-12-07 核对）。
+    # PLE 表、MTP 草稿层、词表和 Strata 官方发布的一字节不差（Strata 自己的 qwen4_family.FILES / TOKENIZER_FILES 里的 sha256 一样）
+    "Qwen4-35B-A3B-Balanced-abliterated.strata": (22636199936, "36d6f96974e0ac008a70b156fec4af4107b58d5467d872cc75039152c13fef01"),
+    "Qwen4-35B-A3B-PLE-Q4.gguf": (11520226288, "2d98fe1c307fa80497dfc5e10ac47afddee0154a210f420431fe51831cda2c60"),
+    "Qwen4-35B-A3B-MTP.strata": (375226368, "a88c15d27b271bb379ff03755c49bea761d5c17ec55ddb0b3ef36e1a3eebcbc2"),
+    "tokenizer/tokenizer.json": (13305274, "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"),
+    "tokenizer/tokenizer_config.json": (8645, "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9"),
+    "tokenizer/chat_template.jinja": (11897, "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"),
+    "tokenizer/generation_config.json": (201, "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"),
 }
+
+# Strata 自己格式的模型包（.strata）：llama.cpp 开不了，只有 Strata 能开。12-07 他同意试 SC117 的 Qwen4 去审查版 Balanced
+# （22.64 GB，平均每个参数 4.85 位，只改了第 8–33 层管拒答的那部分权重；同一张 RX 9060 XT 上 Linux 实测每秒写约 45）。
+# 文件按仓库里的样子放进 models/<dir>/（PLE 表、草稿层在旁边，词表在 tokenizer/ 里——Strata 开“自己的 .strata”时就在这些地方找）。
+# 她自己下（他同意过）：Strata 装好了、这台电脑的显卡它支持、显存 + 内存够、硬盘够，他不在的时候下。下完照常：用 Strata 开起来
+# 实测速度、考那 18 道题，比现在的强才换，开不起来记下原因、照旧用现在的。
+STRATA_PACKS = [
+    {"id": "qwen4-35b-a3b-abliterated-balanced", "repo": "SC117/Qwen4-35B-A3B-abliterated-Strata",
+     "dir": "Qwen4-35B-A3B-abliterated-Strata", "file": "Qwen4-35B-A3B-Balanced-abliterated.strata",
+     # 先下旁边的（主文件最后下：它出现了，整套就齐了，找模型时不会碰到缺东西的半套）
+     "extras": ["tokenizer/tokenizer.json", "tokenizer/tokenizer_config.json", "tokenizer/chat_template.jinja",
+                "tokenizer/generation_config.json", "Qwen4-35B-A3B-MTP.strata", "Qwen4-35B-A3B-PLE-Q4.gguf"],
+     "vram_min": 12, "need_gb": 40, "base": "Qwen4-35B-A3B",
+     "label": "Qwen4 35B-A3B 去审查版（Strata Balanced，连 PLE 表一共约 34.5 GB）"},
+]
+STRATA_MAGIC = b"STRATA\x00\x01"
+# Strata 发布的三种 Qwen4 包（字节数一样的就是同一种压法；SC117 的去审查版大小和官方的一样）：每个参数平均几位
+STRATA_QWEN4_BPW = {11489329152: 2.13, 22636199936: 4.85, 28078309376: 6.21}
+QWEN4_PLE = ("Qwen4-35B-A3B-PLE-Q4.gguf", "Qwen4-35B-A3B-PLE-Q8_0.gguf")
 
 
 def model_sources(repo: str, name: str, net=None) -> list:
@@ -450,13 +478,70 @@ def split_parts(path: Path) -> list[Path]:
     return [path.with_name(path.name[:m.start()] + f"-{i:05d}-of-{total:05d}.gguf") for i in range(1, total + 1)]
 
 
+def is_strata_file(path) -> bool:
+    return str(path or "").lower().endswith(".strata")
+
+
+def _strata_family(name: str) -> tuple[str, str]:
+    """.strata 文件名 → (架构名, 参数量的写法)。Strata 自己开的时候看文件里的说明（manifest），这边只用来排名次、
+    判断哪个引擎能开：名字认不出的当成不知道（Strata 开的时候会说）。"""
+    low = name.lower()
+    if re.search(r"qwen4[-_ ]?(?:moe|35b)", low):
+        return "qwen4exp", "35B-A3B"
+    if re.search(r"hy[-_ ]?4|hunyuan", low):
+        return "hy_v4_flash", ""
+    if "inkling" in low:
+        return "inkling2", ""
+    return "", ""
+
+
+def read_strata(path: Path) -> dict:
+    """Strata 自己格式的模型包（.strata）的基本情况：哪种模型（按文件名）、多大、旁边缺不缺它要的文件。
+    Qwen4-35B-A3B 的包要 PLE 表（Qwen4-35B-A3B-PLE-Q4.gguf，约 11.5 GB，放内存）和词表（tokenizer/tokenizer.json）
+    在旁边——Strata 开“自己的 .strata”时只在旁边找，缺了开不起来；MTP 草稿层（Qwen4-35B-A3B-MTP.strata）可有可无。"""
+    path = Path(path)
+    try:
+        size = path.stat().st_size
+        with open(path, "rb") as fh:
+            head = fh.read(len(STRATA_MAGIC))
+    except OSError as e:
+        return {"error": str(e)}
+    if head != STRATA_MAGIC:
+        return {"error": "不是 Strata 的模型包（文件开头不对，可能没下完）", "size": size, "gb": round(size / 1024 ** 3, 1)}
+    arch, label = _strata_family(path.name)
+    info = {"arch": arch, "title": path.stem, "label": label, "kind": "", "chat": True, "tokenizer": True,
+            "strata_pack": True, "size": size, "gb": round(size / 1024 ** 3, 1), "params": 0, "expert_params": 0,
+            "quant": "strata", "expert_quants": [], "mtp": False, "ctx": 0}
+    if arch == "qwen4exp":
+        folder = path.parent
+        info.update(experts=256, experts_used=8, blocks=40)
+        bpw = STRATA_QWEN4_BPW.get(size)
+        if bpw:
+            info["bpw"] = bpw
+        ple = next((folder / n for n in QWEN4_PLE if (folder / n).is_file()), None)
+        needs = []
+        if ple is None:
+            needs.append(f"PLE 表（{QWEN4_PLE[0]}）")
+        else:
+            info["ram_extra_gb"] = round(_size(ple) / 1024 ** 3, 1)      # 不进显卡，开着的时候一直占着内存
+        if not any((d / "tokenizer.json").is_file() for d in (folder / "tokenizer", folder)):
+            needs.append("词表（tokenizer/tokenizer.json）")
+        if needs:
+            info["needs"] = needs
+        info["mtp"] = (folder / "Qwen4-35B-A3B-MTP.strata").is_file()
+    return info
+
+
 def read_gguf(path) -> dict:
-    """模型的基本情况：架构、名字、层数、是不是 MoE、有没有 MTP 头、总大小。读不了返回 {"error": ...}。"""
+    """模型的基本情况：架构、名字、层数、是不是 MoE、有没有 MTP 头、总大小。读不了返回 {"error": ...}。
+    .strata（Strata 自己格式的包）也从这里读（read_strata），别的地方不用分两种。"""
     path = Path(path)
     try:
         st = path.stat()
     except OSError as e:
         return {"error": str(e)}
+    if is_strata_file(path):
+        return read_strata(path)
     parts = split_parts(path)
     # 分卷的：每一卷的大小都算进“变没变”（12-07 他：12G32G 下载了检测不到——第一卷只有 10 MB，后面两卷还在下时第一卷早就不变了）
     key = (str(path), st.st_size, int(st.st_mtime), tuple(_size(p) for p in parts[1:]))
@@ -597,11 +682,12 @@ def _lora_for(model: Path, files: list[Path]) -> str:
 def _is_sidecar(low: str) -> bool:
     """看图文件、MTP 头、草稿模型这些附属文件（不是能单独对话的模型）。"Qwen3.6-27B-Q4_K_M-mtp.gguf" 这种是带 MTP 的完整模型，不算。"""
     return ("mmproj" in low or low.startswith(("mtp-", "dflash-", "eagle3-", "dspark-")) or "draft" in low
-            or "imatrix" in low)
+            or "imatrix" in low or bool(re.search(r"-ple-[a-z0-9_.]*\.gguf$", low))     # Qwen4 的 PLE 表（Strata 包旁边的）
+            or (low.endswith(".strata") and bool(re.search(r"vision|engram|-mtp\b|-mtp\.", low))))
 
 
 def scan_ggufs(roots: list[Path], deadline: float = 8.0, depth: int = 6, stats: dict | None = None) -> list[dict]:
-    """找电脑上的 GGUF 模型文件（LocModel / LM Studio / 下载文件夹……）。限时，找到多少算多少（stats["timed_out"]）。
+    """找电脑上的 GGUF 模型文件（LocModel / LM Studio / 下载文件夹……）和 Strata 的模型包（.strata）。限时，找到多少算多少（stats["timed_out"]）。
     分卷的只列第一卷，大小按所有卷加起来算：zephel01 的 Flash-Next 12G32G 第一卷只有文件头（10 MB），
     以前按第一卷算“小于 300 MB 不是对话模型”，整个模型找不到（12-07 他：“下载了但是检测不到”）。"""
     t0 = time.monotonic()
@@ -623,12 +709,12 @@ def scan_ggufs(roots: list[Path], deadline: float = 8.0, depth: int = 6, stats: 
                         low = e.name.lower()
                         if n < depth and low not in skip and (not e.name.startswith(".") or low in (".lmstudio", ".cache", ".ollama")):
                             stack.append((Path(e.path), n + 1))
-                    elif e.name.lower().endswith(".gguf"):
+                    elif e.name.lower().endswith((".gguf", ".strata")):    # .strata：Strata 自己格式的包（只有它能开）
                         low = e.name.lower()
                         if "-of-" in low and "-00001-of-" not in low:      # 分卷：只列第一卷
                             continue
                         size = e.stat().st_size
-                        if "-00001-of-" in low:
+                        if "-00001-of-" in low and low.endswith(".gguf"):
                             size = sum(_size(p) for p in split_parts(Path(e.path)))
                         if size < MIN_GGUF or _is_sidecar(low):
                             continue
@@ -740,7 +826,7 @@ def assess(f: dict, hw: dict) -> dict:
         total, active = _size_b(info.get("label", ""))
         if not total:
             total, active = _size_b(name)
-        bpw = next((b for k, b in _BPW if re.search(rf"(?<![a-z]){k}", low)), 0.0)
+        bpw = float(info.get("bpw") or 0) or next((b for k, b in _BPW if re.search(rf"(?<![a-z]){k}", low)), 0.0)
         if total and gb and not 1.2 <= gb * 1.074 * 8 / total <= 34:
             total = active = 0.0                                    # 名字上的参数量和文件大小对不上：不信
         if not total and gb:
@@ -773,8 +859,9 @@ def assess(f: dict, hw: dict) -> dict:
     per_token = gb * (active / total if total else 1.0)            # 每写一个字要读的 GB
     # 实际用得上的带宽：显卡约七成、CPU 读内存约一半（他的电脑上 27B 稠密一部分放内存，以前按满带宽估每秒 8 个，实测 4 个）
     gpu_bw = GPU_BW * 0.7 if vram else 0.0
-    room = vram + ram - 6
-    fits = room <= 0 or gb <= room
+    extra = float(info.get("ram_extra_gb") or 0)                  # 不进显卡、一直占内存的（Strata 包旁边的 Qwen4 PLE 表，约 11.5 GB）
+    room = vram + ram - 6 - extra
+    fits = (room <= 0 and not extra) or gb <= room
     # 显卡放不下的部分放内存；内存也放不下的，引擎边算边从硬盘读（模型文件是映射进来的，用到哪页读哪页）。
     # 以前（#77）一律不用；他说要的是最终的体验，不在乎放在哪（2026-12-14）：放硬盘的那部分也算进速度里估，
     # 估出来他等得起就试，最后看实测。稠密模型每个字都要把放硬盘的那部分读一遍，估出来就慢得没法用，自然不会选；
@@ -783,7 +870,7 @@ def assess(f: dict, hw: dict) -> dict:
     free = float(hw.get("ram_free_gb") or 0)
     if gb:
         to_ram = max(gb - max(vram - 2.5, 0), 0)
-        ram_room = (free - RAM_SPARE) if free else (ram - 6 if ram else to_ram)
+        ram_room = ((free - RAM_SPARE) if free else (ram - 6 if ram else to_ram)) - extra
         disk = round(max(to_ram - max(ram_room, 0), 0), 1)
         if disk <= 0.3:
             disk = 0.0
@@ -1770,6 +1857,9 @@ class LocalBrain:
         if c.engine:
             found = find_server(Path(c.engine))
             return [found] if found else []
+        if path and is_strata_file(path):
+            cli = self.strata_cli()                      # Strata 自己格式的包：只有它能开
+            return [cli] if cli is not None else []
         own = self.own_engines()
         main = [e for e in own if engine_kind(e) == ""]
         out = main[:1 + ENGINE_OLD]
@@ -1800,6 +1890,8 @@ class LocalBrain:
                 return found
         if path is None:
             path = str(self.model.get("path") or "") if self.model else ""
+        if path and is_strata_file(path):
+            return self.strata_cli()                     # .strata 只有 Strata 能开（没装 = None，why_bad 说要先装）
         if path:
             t = self._state.get("engine_try") or {}
             if t.get("path") == path and t.get("engine") and Path(t["engine"]).is_file():
@@ -2210,7 +2302,7 @@ class LocalBrain:
             paths += [str(x).split("|")[0] for x in (st.get(k) or {})]
         out = []
         for p in paths:
-            if p and (p.lower().endswith(".gguf")):
+            if p and p.lower().endswith((".gguf", ".strata")):
                 out.append(Path(p).parent)
         return list(dict.fromkeys(out))[:20]
 
@@ -2244,6 +2336,15 @@ class LocalBrain:
     def why_bad(self, row: dict) -> str:
         """这个模型现在为什么用不了（空 = 可以试）。"""
         path = str(row.get("path", ""))
+        if is_strata_file(path):
+            needs = row.get("needs") if "needs" in row else read_gguf(Path(path)).get("needs")
+            if needs:
+                return "Strata 的模型包旁边缺 " + "、".join(needs) + "，开不起来（她下的会一起下齐）"
+            if self.strata_cli() is None:
+                hw_gpu = str(self.hardware().get("gpu") or "")
+                if not strata.platform_key() or not strata.gpu_ok(hw_gpu):
+                    return "这是 Strata 格式的模型包，只有 Strata 能开，可这台电脑的系统 / 显卡它没有引擎"
+                return "这是 Strata 格式的模型包，要先装 Strata（开源的本机引擎，她会自己装）"
         engine = self.engine_path(path)
         knows = engine_knows(engine, str(row.get("arch") or "")) if row.get("arch") else None
         if knows is False:
@@ -2829,6 +2930,22 @@ class LocalBrain:
                 self.profile = replace(self.profile, mtp=False, parallel=1)
                 self._launch()
                 return self.proc is not None
+            if is_strata_file(path):
+                # Strata 格式的包没有 llama.cpp 可退：记下原因（换了 Strata 版本或文件再试；内存 / 显存不够过几个小时再试），
+                # 她照旧用别的模型（试的时候 strata_trial / exam_trial 会换回原来的）
+                kind = "start" if MEMORY_ERROR.search(why) else "strata"
+                t = self._state.get("engine_try") or {}
+                if not (t.get("path") == path and t.get("engine") == str(proc.cli)) and not self.tuning:
+                    # 平常用的就是它：记下、换下一个能用的模型开起来（不能让她没得用）
+                    self.away(f"Strata 开 {name} 没起来（{why[:120]}），换用别的模型；Strata 有新版时再试")
+                    return self._model_failed(kind, f"Strata 没开起来：{why[:200]}")
+                self._state.setdefault("bad", {})[path] = {"kind": kind, "why": f"Strata 没开起来：{why[:200]}", "size": _size(path),
+                                                           "at": time.time(), "engine": str(proc.cli), "engine_mtime": _mtime(proc.cli)}
+                if self._state.get("model") == path:
+                    self._state.pop("model", None)
+                self._save_state()
+                self.status, self.error = FAILED, f"Strata 没开起来：{why}"
+                return False
             t = self._state.get("engine_try") or {}
             if t.get("path") == path and t.get("engine") == str(proc.cli):
                 self.status, self.error = FAILED, f"Strata 没开起来：{why}"
@@ -3306,6 +3423,9 @@ class LocalBrain:
         if strata.is_strata(self.engine_path()):
             # Strata：它的引擎参数它自己调（--tune quick）；这边只比 MTP 开 / 关、缓存 8 位 / 4 位（省显存，多放专家）
             out = [replace(base, mtp=False, parallel=1, kv="q8_0")]
+            if is_strata_file(self.model.get("path")):
+                # Strata 格式的包：缓存它只用 16 位（它的 qwen4_family.KV_CHOICES，给别的它换回默认），8 位 / 4 位不用各试一轮
+                return ([replace(base, mtp=True, parallel=1, kv="q8_0")] if self.can_mtp() else []) + out
             if self.can_mtp():
                 out = [replace(base, mtp=True, parallel=1, kv="q8_0")] + out + [replace(base, mtp=True, parallel=1, kv="q4_0")]
             else:
@@ -3809,6 +3929,100 @@ class LocalBrain:
         elif str(cli) != str(before):
             self.away(f"Strata 有新版，更新到了 {strata.version_of(cli)}：它认的模型会再实测一轮")
 
+    # ---------- Strata 格式的模型包：她自己下（12-07 他同意试 SC117 的 Qwen4 去审查版） ----------
+    PACK_RETRY = 86400          # 没下成（断网、地址都不通）隔多久再接着下（下了的部分留着，接着下）
+    PACK_DISK_RETRY = 7 * 86400  # 硬盘不够：隔这么久再看一次（他可能清出了地方）
+
+    def _pack_dir(self, pack: dict) -> Path:
+        return self.root / "models" / pack["dir"]
+
+    def pack_have(self, pack: dict) -> bool:
+        """这套包已经在电脑上了（她下的那个文件夹里，或者他自己放在别处、找模型时找到了）。"""
+        main = self._pack_dir(pack) / pack["file"]
+        if main.is_file() and _size(main) == KNOWN_FILES[pack["file"]][0]:
+            return True
+        return any(Path(str(f.get("path") or "")).name.lower() == pack["file"].lower() for f in self.found)
+
+    def strata_pack_target(self) -> dict | None:
+        """该下的 Strata 包：Strata 装好了（它认这台电脑的显卡）、显存 + 内存够、还没有、上次没下成的隔一天再接着下。
+        他指定了模型 / 引擎就不动。下多大事先算好（硬盘不够就记下、告诉他一次，一周后再看）。"""
+        c = self.conf()
+        if c.engine or c.gguf or self.job.get("running") or self.strata_cli() is None:
+            return None
+        hw = self.hardware()
+        vram, ram = float(hw.get("vram_gb") or 0), float(hw.get("ram_gb") or 0)
+        packs = (self._state.get("strata") or {}).get("packs") or {}
+        for pack in STRATA_PACKS:
+            if vram < pack["vram_min"] or vram + ram < pack["need_gb"] or self.pack_have(pack):
+                continue
+            rec = packs.get(pack["id"]) or {}
+            wait = self.PACK_DISK_RETRY if rec.get("disk") else self.PACK_RETRY
+            if rec.get("at") and time.time() - float(rec["at"]) < wait:
+                continue
+            return pack
+        return None
+
+    def pack_left(self, pack: dict) -> int:
+        """这套包还要下多少字节（下了一半的 .part 算下好的那部分）。"""
+        d = self._pack_dir(pack)
+        left = 0
+        for name in pack["extras"] + [pack["file"]]:
+            size = KNOWN_FILES[name][0]
+            f = d / name
+            if f.is_file() and _size(f) == size:
+                continue
+            part = f.with_name(f.name + ".part")
+            left += max(size - (_size(part) if part.is_file() else 0), 0)
+        return left
+
+    def download_pack(self, job: dict, pack: dict) -> None:
+        """下一套 Strata 包到 models/<dir>/（按仓库里的样子放：PLE 表、草稿层在旁边，词表在 tokenizer/ 里），每个文件按大小和
+        sha256 核对；主文件最后下。下完重新找一遍模型，之后照常：Strata 开起来实测速度、考 18 道题，比现在的强才换。"""
+        import shutil
+        st = self._state.setdefault("strata", {})
+        rec = st.setdefault("packs", {}).setdefault(pack["id"], {})
+        rec.update(at=time.time(), error="", disk=False)
+        self._save_state()
+        d = self._pack_dir(pack)
+        d.mkdir(parents=True, exist_ok=True)
+        left = self.pack_left(pack)
+        free = shutil.disk_usage(d).free
+        if free < left + (10 << 30):
+            rec.update(disk=True, error=f"硬盘空间不够：要 {left / 1024 ** 3:.0f} GB（再留 10 GB），只剩 {free / 1024 ** 3:.0f} GB")
+            self._save_state()
+            if not rec.get("told_disk"):
+                rec["told_disk"] = True
+                self._save_state()
+                self.away(f"想下 {pack['label']} 用 Strata 试试，可放模型的盘（{d.anchor or d}）只剩 {free / 1024 ** 3:.0f} GB，"
+                          f"要 {left / 1024 ** 3:.0f} GB：先没下。设置里可以把工作区换到大一点的盘")
+            raise RuntimeError(rec["error"])
+        used = ""
+        try:
+            for name in pack["extras"] + [pack["file"]]:
+                size, sha = KNOWN_FILES[name]
+                got = netmod.download(model_sources(pack["repo"], name, self.net), d / name, size=size, sha256=sha,
+                                      transport=self.transport, name=Path(name).name,
+                                      progress=lambda t: job.__setitem__("progress", f"{pack['label']}：{t}"))
+                if name == pack["file"]:
+                    used = got
+        except Exception as e:  # noqa: BLE001
+            rec["error"] = str(e)[:300]
+            self._save_state()
+            raise
+        rec.update(done=time.time(), error="")
+        self._save_state()
+        job["done"] = str(d / pack["file"])
+        job["progress"] = f"下好了：{pack['label']}" + (f"（从{used}）" if used and used != "已经有了" else "")
+        dirs = [x for x in (self._state.get("model_dirs") or []) if x != str(d)]
+        self._state["model_dirs"] = [str(d)] + dirs[:19]                 # 下好的文件夹先找（找模型限时，别漏了它）
+        self._save_state()
+        try:
+            self._scan_now()
+        except Exception:  # noqa: BLE001 — 下次找模型时也会找到
+            pass
+        self.away(f"下好了 {pack['label']}。他不在时用 Strata 开起来实测速度、考一下那 18 道题，比现在用的强才换；"
+                  "开不起来会记下原因，照旧用现在的")
+
     def strata_first(self) -> tuple[bool, Path | None]:
         """现在这个模型该不该先用 Strata 试（12-07 他：“Flash-Next 引擎试的都是 llama，没有试过 strata”）。
         以前 Strata 排在所有 llama.cpp 版本后面（每个版本快筛 + 细测，还不断有新版本），模型太慢时又先换了别的模型，
@@ -3861,6 +4075,8 @@ class LocalBrain:
                 continue
             if not self.strata_can(p, str(r.get("arch") or "")) or float(r.get("ability") or 0) < floor:
                 continue
+            if is_strata_file(p) and r.get("verdict") == "broken":
+                continue                                 # Strata 的包缺旁边的文件 / Strata 开过没起来（换了版本才再试）
             t = trials.get(f"{p}|{cli}") or {}
             if t.get("v") == BENCH_V and t.get("mtime") == _mtime(cli) and (t.get("done") or int(t.get("n") or 0) >= 3):
                 continue
@@ -4876,6 +5092,11 @@ class LocalBrain:
                 eng = self.engine_trial_target()
                 if eng is not None:
                     steps.append({"what": f"细测引擎 {engine_label(eng)}", "min": round(6 + 2 * real_min)})
+                pack = self.strata_pack_target()
+                if pack is not None:
+                    gb = self.pack_left(pack) / 1024 ** 3
+                    steps.append({"what": f"下 {pack['label']}：还要下约 {gb:.0f} GB，下完用 Strata 实测速度、考题",
+                                  "min": round(gb * 1024 / 8 / 60 + 30)})       # 按每秒 8 MB 估，再加实测、考题
         except Exception:  # noqa: BLE001 — 只是给他看的估计，算不出来就不写
             steps = []
         plan = {"steps": steps, "min": sum(int(s["min"]) for s in steps)}
@@ -5477,6 +5698,10 @@ class LocalBrain:
         if self.strata_due():
             self._job("engine", self.install_strata, wait=False)   # 另一种引擎（12-06 他：要能用多种引擎比哪个快）
             return
+        pack = self.strata_pack_target()
+        if pack is not None:
+            self._job("model", lambda job: self.download_pack(job, pack), wait=False)   # Strata 格式的模型包（12-07 他同意试）
+            return
         other = self.strata_trial_target()
         if other is not None:
             self._bg(lambda: self.strata_trial(other))   # 别的模型用 Strata 会不会快得能用（Flash-Next、Qwen4……）
@@ -5607,7 +5832,7 @@ class LocalBrain:
             "kind": self._state.get("engine_kind") or "", "have": [engine_label(e) for e in self.own_engines()][:6],
             "tune_now": self._tune_now(),
             "strata": {k: (_no_paths(v) if k in ("error", "last") else v) for k, v in (self._state.get("strata") or {}).items()
-                       if k in ("version", "error", "last", "checked", "hf_ok")},
+                       if k in ("version", "error", "last", "checked", "hf_ok", "packs")},
             "calib": self.calib() if self.model else None,
             "screen": {f"{name(k.split('|')[0])} @ {engine_label(k.split('|', 1)[1])}":
                        {x: t.get(x) for x in ("write", "turn", "failed") if t.get(x) is not None}

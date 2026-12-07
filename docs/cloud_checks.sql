@@ -625,3 +625,21 @@ select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->'spee
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 10;
+
+-- 37. Strata 格式的模型包：SC117 的 Qwen4-35B-A3B 去审查版 Balanced（12-07 他同意“试试吧”；local_brain.read_strata / STRATA_PACKS / download_pack）。
+--     基线 12-07（0.23.18）：Strata 0.1.75.2 装好了，但他电脑上的 Qwen4 GGUF（Abliterated Q4_K_M、Uncensored-AD IQ3_S）Strata 都说
+--     “not a model size Strata knows”（它只认 Unsloth 的三种 UD GGUF 和自己的 .strata）；远黛只认 .gguf。成功标准（先写好）：
+--     ① 他不在时 engines.strata.packs 里出现 qwen4-35b-a3b-abliterated-balanced：done 有值（下完）；没下成的 error 写原因（硬盘不够 disk=true）；
+--     ② models[] 里有 Qwen4-35B-A3B-Balanced-abliterated.strata，arch=qwen4exp，ability≈21，没有“缺 PLE 表 / 词表”；
+--     ③ engines.trials 里出现 “Qwen4-35B-A3B-Balanced-abliterated.strata @ Strata …”：开得起来看 write / turn（同一张卡 Linux 上约 45 tok/s），
+--        开不起来 why 写 Strata 原话、models[] 里它是 broken（“上次加载失败：Strata 没开起来…”），model 仍是原来的；
+--     ④ exams 里有它的成绩；考分比 Qwen4 Abl Q4_K_M（13/18）高、写 ≥ 10 才换成它（model 换成它），不然 model 不变。
+select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->'speed' speed,
+       e.data->'engines'->'strata'->'packs' packs,
+       (select jsonb_agg(jsonb_build_object('n', m->>'name', 'v', m->>'verdict', 'a', m->'ability', 's', m->'speed', 'why', m->>'why'))
+        from jsonb_array_elements(e.data->'models') m where m->>'name' ilike '%.strata') pack_rows,
+       (select jsonb_object_agg(k, val) from jsonb_each(e.data->'engines'->'trials') x(k, val) where k ilike '%.strata%') pack_trials,
+       (select jsonb_object_agg(k, val) from jsonb_each(e.data->'exams') x(k, val) where k ilike '%.strata%') pack_exams
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 10;
