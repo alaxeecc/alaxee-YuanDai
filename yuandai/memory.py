@@ -387,6 +387,29 @@ class DeniedGuess(ValueError):
     """远黛想猜一条推翻你说过的话的记忆。"""
 
 
+# Windows 上一边替换文件（os.replace）一边有人打开读，会短暂 PermissionError（12-07 发布前测试在 Windows 上撞到：
+# 自动整理正在写记忆，网页同时在读）。稍等重试，不让读记忆、存记忆因为撞上这一瞬间就失败。
+def _open_retrying(path: Path, tries: int = 20):
+    for attempt in range(tries):
+        try:
+            return open(path, "r", encoding="utf-8")
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.05)
+
+
+def _replace_retrying(src: str, dst: Path, tries: int = 20) -> None:
+    for attempt in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.05)
+
+
 class FileMemoryService:
     """P1 本地实现：JSONL 存储 + 关键词重叠检索。"""
 
@@ -401,7 +424,7 @@ class FileMemoryService:
 
     def _load(self) -> list[Memory]:
         out = []
-        with open(self.path, "r", encoding="utf-8") as f:
+        with _open_retrying(self.path) as f:
             for line in f:
                 line = line.strip()
                 if line:
@@ -420,7 +443,7 @@ class FileMemoryService:
                     f.write(m.to_json() + "\n")
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, self.path)
+            _replace_retrying(tmp, self.path)
         except BaseException:
             try:
                 os.unlink(tmp)
