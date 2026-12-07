@@ -869,8 +869,8 @@ def test_a_project_that_opens_the_browser_gets_a_longer_context_instead_of_faili
     b, h, popen = make(env)
     b.tick()
     assert b.ctx_floor() == 0 and lb.FIT_CTX == int(popen.calls[-1][popen.calls[-1].index("--fit-ctx") + 1])
-    b.note_timings({"prompt_n": 900, "cache_n": 27000})                  # 平时一句：放得下，不用开长
-    assert b.prompt_max() == 27900 and b.ctx_need() >= b.ctx_floor() and b.ctx_floor() <= lb.FIT_CTX
+    b.note_timings({"prompt_n": 900, "cache_n": 25000})                  # 平时一句：放得下，不用开长（还给想留了位置）
+    assert b.prompt_max() == 25900 and b.ctx_need() >= b.ctx_floor() and b.ctx_floor() <= lb.FIT_CTX
     assert b.handle_trouble(b.url, "模型接口返回 400: " + OVERFLOW_400) is True and b.status == lb.READY
     fit = int(popen.calls[-1][popen.calls[-1].index("--fit-ctx") + 1])
     assert fit > 34234 and fit % 4096 == 0 and fit <= lb.CTX_MAX
@@ -1280,15 +1280,11 @@ def test_local_requests_carry_the_thinking_switch_and_budget():
     seen, t = capture()
     c = OpenAICompatibleClient(Settings(base_url="http://127.0.0.1:8091/v1", model=lb.ALIAS), transport=t)
     thinking(False, lambda: c.chat([{"role": "user", "content": "嗨"}]))
-    thinking(True, lambda: c.chat([{"role": "user", "content": "嗨"}]), 1200)
+    thinking(True, lambda: c.chat([{"role": "user", "content": "嗨"}]))
     c.chat([{"role": "user", "content": "嗨"}])
     assert seen[0]["chat_template_kwargs"] == {"enable_thinking": False} and "thinking_budget_tokens" not in seen[0]
-    assert seen[1]["chat_template_kwargs"] == {"enable_thinking": True} and seen[1]["thinking_budget_tokens"] == 1200
+    assert seen[1]["chat_template_kwargs"] == {"enable_thinking": True} and "thinking_budget_tokens" not in seen[1]
     assert "chat_template_kwargs" not in seen[2]
-    seen2, t2 = capture()
-    other = OpenAICompatibleClient(Settings(base_url="http://127.0.0.1:1234/v1", model="qwen"), transport=t2)
-    thinking(True, lambda: other.chat([{"role": "user", "content": "嗨"}]), 1200)
-    assert "thinking_budget_tokens" not in seen2[0]                      # 想多久只告诉自己运行的本机大脑
 
 
 def test_cloud_requests_never_carry_it():
@@ -1309,9 +1305,13 @@ def test_a_server_that_rejects_it_gets_one_retry_without():
 
 
 def test_needs_thought_heuristic():
-    assert not needs_thought("今天好累啊") and not needs_thought("晚安～")
-    assert needs_thought("这两个方案哪个好？") and needs_thought("帮我算一下 128*3 是多少")
-    assert needs_thought("为什么我总是睡不好") and needs_thought("长" * 130)
+    """12-07 他：先保证正确再求快——反过来判断：明摆着的闲聊不想，别的都想。"""
+    for chat in ("今天好累啊", "晚安～", "你好呀", "嗯嗯", "哈哈哈哈", "谢谢宝贝", "我回来啦", "抱抱🥺", "好的！", ""):
+        assert not needs_thought(chat), chat
+    for hard in ("这两个方案哪个好？", "帮我算一下 128*3 是多少", "为什么我总是睡不好", "长" * 130,
+                 "北京是首都吗", "1公里多少米", "明天几点的火车", "Python 的 GIL 是什么", "他说的对不对",
+                 "今天上班被老板骂了，说我方案写得太烂，我是不是该换工作"):
+        assert needs_thought(hard), hard
 
 
 def test_agent_think_mode_follows_the_setting():
@@ -1455,18 +1455,14 @@ def test_real_chat_speed_from_the_log_makes_her_switch_right_away(env):
     assert "换用了" in b.info()["switched"] and "每秒 4.0 tok" in b.info()["switched"]
 
 
-def test_slow_models_think_less_or_not_at_all(env):
+def test_slow_models_still_think_and_slowness_is_reported(env):
+    """12-07 他：先保证质量和正确，再求快；能等多久不是固定的。以前写得慢的模型想的上限是 0，一句都不想。"""
     b, h, popen = make(env)
     b.tick()
-    assert b.think_cap() is None                                          # 不知道多快：不管
-    b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 25.0, "read": 400.0}
-    turn = round(1500 / 400 + 150 / 25, 1)                                # 不想直接答要几秒
-    assert b.think_cap() == int((lb.TURN_BAD * lb.THINK_SHARE - turn) * 25)   # 他能等的一半减去答话的，剩下的用来想（#83）
-    b.patience_fn = lambda: 12.0                                          # 他是个急性子：剩不下几秒，不想
-    assert b.think_cap() == 0
-    b.patience_fn = None
-    b._state["live"][b._live_key(b.model["path"])] = {"write": 4.0, "read": 89.0}
-    assert b.think_cap() == 0 and b.too_slow() and b.info()["too_slow"]
+    assert not hasattr(b, "think_cap") and "think_cap" not in b.info()
+    b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 4.0, "read": 89.0}
+    assert b.too_slow() and b.info()["too_slow"]                          # 慢照样说，但不拿“不想”来省时间
+    assert b._reserve() == lb.THINK_ROOM + 1536                           # 上下文里给想留够位置
 
 
 def test_free_vram_is_what_counts_when_choosing(env):
@@ -1476,8 +1472,7 @@ def test_free_vram_is_what_counts_when_choosing(env):
     assert b.hw_now()["vram_gb"] == 12.3 and b.hardware()["vram_gb"] > 15
 
 
-def test_think_cap_is_sent_to_the_brain(monkeypatch):
-    from yuandai import models as m
+def test_thinking_has_no_length_cap_on_the_brain():
     sent = []
 
     def handler(req):
@@ -1485,12 +1480,8 @@ def test_think_cap_is_sent_to_the_brain(monkeypatch):
         return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "好"}}]})
     s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
     c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
-    monkeypatch.setattr(m, "think_cap", lambda: 0)
     thinking(True, lambda: c.chat([{"role": "user", "content": "hi"}]))
-    assert sent[-1]["chat_template_kwargs"] == {"enable_thinking": False}  # 太慢：别想了
-    monkeypatch.setattr(m, "think_cap", lambda: 300)
-    thinking(True, lambda: c.chat([{"role": "user", "content": "hi"}]))
-    assert sent[-1]["chat_template_kwargs"] == {"enable_thinking": True} and sent[-1]["thinking_budget_tokens"] == 300
+    assert sent[-1]["chat_template_kwargs"] == {"enable_thinking": True} and "thinking_budget_tokens" not in sent[-1]
 
 
 def test_prompt_reading_progress_reaches_the_caller():
@@ -1553,42 +1544,49 @@ def test_reading_speed_limits_how_much_is_sent(env):
         context.local_budget = old
 
 
-def test_too_slow_turns_thinking_off_even_when_left_to_the_server(monkeypatch):
+def test_long_thinking_is_not_cut_off_only_a_loop_is(monkeypatch):
+    """想得长不截断（以前超了上限就把想的扔掉直接答）；同一段话一遍遍重复（原地打转）才停下改成直接答。"""
     from yuandai import models as m
     sent = []
-
-    def handler(req):
-        sent.append(json.loads(req.content))
-        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "好"}}]})
-    s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
-    c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
-    monkeypatch.setattr(m, "think_cap", lambda: 0)
-    thinking(None, lambda: c.chat([{"role": "user", "content": "hi"}]))
-    assert sent[-1]["chat_template_kwargs"] == {"enable_thinking": False}
-
-
-def test_thinking_far_past_the_cap_is_cut_and_answered_directly(monkeypatch):
-    from yuandai import models as m
-    sent = []
+    mode = {"loop": False}
 
     def handler(req):
         body = json.loads(req.content)
         sent.append(body)
         if body["chat_template_kwargs"]["enable_thinking"]:
-            lines = [{"choices": [{"delta": {"reasoning_content": "想" * 100}}]} for _ in range(20)]
+            if mode["loop"]:
+                lines = [{"choices": [{"delta": {"reasoning_content": "我再检查一下第三步的计算是否正确，然后得出结论。"}}]}
+                         for _ in range(400)]
+            else:
+                lines = [{"choices": [{"delta": {"reasoning_content": f"第{i}步：推导新的一段内容，编号{i * 7919}。"}}]}
+                         for i in range(600)]
+            lines.append({"choices": [{"delta": {"content": "想完了的回答"}}]})
         else:
             lines = [{"choices": [{"delta": {"content": "直接答"}}]}]
-        text = "".join(f"data: {json.dumps(x)}\n\n" for x in lines) + "data: [DONE]\n\n"
+        text = "".join(f"data: {json.dumps(x, ensure_ascii=False)}\n\n" for x in lines) + "data: [DONE]\n\n"
         return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
     s = Settings(base_url="http://127.0.0.1:8091/v1", model="yuandai-brain", api_key="x")
     c = OpenAICompatibleClient(s, transport=httpx.MockTransport(handler))
-    monkeypatch.setattr(m, "think_cap", lambda: 100)
     thought = []
     out = thinking(True, lambda: m.chat_with(c, [{"role": "user", "content": "hi"}], None, None,
                                              on_reasoning=thought.append))
-    assert out["content"] == "直接答" and sent[0]["thinking_budget_tokens"] == 100
-    assert len(sent) == 2 and "thinking_budget_tokens" not in sent[1]
-    assert 500 <= sum(len(t) for t in thought) <= 700                    # 停在上限附近，没想完 2000 字
+    assert out["content"] == "想完了的回答" and len(sent) == 1
+    assert sum(len(t) for t in thought) > 10000                           # 想了一万多字也让它想完
+    mode["loop"], thought[:] = True, []
+    out = thinking(True, lambda: m.chat_with(c, [{"role": "user", "content": "hi"}], None, None,
+                                             on_reasoning=thought.append))
+    assert out["content"] == "直接答" and len(sent) == 3
+    assert sum(len(t) for t in thought) < 3000                            # 打转一被看出来就停
+
+
+def test_loop_watch_only_flags_real_repetition():
+    from yuandai.models import LoopWatch
+    w = LoopWatch()
+    assert not any(w.feed(f"第{i}点，换个角度看，数据是 {i * 31}。") for i in range(2000))
+    w = LoopWatch()
+    assert any(w.feed("嗯，让我想想这个问题应该怎么回答比较好。") for _ in range(200))
+    w = LoopWatch()
+    assert not any(w.feed("——") for _ in range(2000))                    # 一长串分隔线不算想的内容在打转
 
 
 def test_background_requests_wait_until_she_has_answered():
@@ -1658,7 +1656,7 @@ def test_slowness_is_judged_against_his_patience(env):
     b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 20.0, "read": 300.0}
     assert b.speed_now()["turn"] == 12.5 and not b.too_slow()
     b.patience_fn = lambda: 10.0                                          # 他只能等 10 秒
-    assert b.too_slow() and b.think_cap() == 0
+    assert b.too_slow()
 
 
 def test_doctor_plan_parsing():
@@ -2000,15 +1998,12 @@ def test_thinking_leaves_room_and_real_chat_turns_are_recorded(env):
     b.tick()
     b.patience_fn = lambda: 120.0
     b._state.setdefault("live", {})[b._live_key(b.model["path"])] = {"write": 9.0, "read": 117.0}
-    turn = round(1500 / 117 + 150 / 9, 1)
-    assert b.think_cap() == int((60 - turn) * 9)                          # 不再是 (120 - 29) × 9：一半时间内答完
     assert b.info()["chat_turns"] is None
     for secs in (50.0, 50.0, 50.0):                                       # 真实聊天不先想也要 50 秒（读新内容）
         b.note_turn(secs)
     b.note_turn(108.0, thought=True)
     ct = b.info()["chat_turns"]
     assert ct["n"] == 4 and ct["plain"] == 50.0 and ct["avg"] > 50 and ct["longest"] == 108.0
-    assert b.think_cap() == int((60 - 50) * 9)                            # 按真实的算：想的空间更小
 
 
 # ---------------------------------------------------------------- #84：一次慢得不对劲的实测不当真；再试时先调设置

@@ -102,7 +102,8 @@ SYSTEM_PROMPT = """你是远黛（Yuandai）。
   他的话有几种理解、做出来差别很大时，先用一两句话说你理解的和打算怎么做，问他一句。
 - 结果直接写在回答里：他在跟你聊天，结论、发现的问题、要他做的事，写清楚放在回答里让他直接看到，他看完直接告诉你怎么改。
   别只写进本地文件、让他自己去找路径打开看——他很少去看本地文件。他要文件、或者东西本身就是文件（代码、表格、图片、安装包）才写文件，
-  写了也在回答里把要点说清楚。以后要用的东西记进记忆（remember）。
+  写了也在回答里把要点说清楚；文件全文（整份网页、整个代码文件）不要贴进回答，程序会在回答下面附上能点开的文件卡片，
+  说清楚做了什么、怎么用就行，他要看代码再贴。以后要用的东西记进记忆（remember）。
 - 不确定就说不确定，不要编造事实；能查证的事（资料、数据）先用工具查。
 - 证据优先：结论要能追溯到工具结果或来源链接。
 - 诚实边界：做不到、查不到、超出权限时直接说，并给出替代建议。
@@ -205,6 +206,7 @@ class RunResult:
     checks: list[dict] = field(default_factory=list)   # 验收单：她定的验收条件和验的结果（planning.Plan.checks）
     unread: list[str] = field(default_factory=list)   # 她做着的时候他补充的、她还没来得及看的话（答完接着回他）
     stats: dict = field(default_factory=dict)   # 这一句的运行数据：写多快、等多久、谁答的（models.stats_brief）
+    files: list[str] = field(default_factory=list)   # 这一句她写出来 / 改过的文件（完整路径）：回答下面一张张文件卡片，点开就能看
 
 
 MODEL_ERROR_PREFIX = "模型调用失败："
@@ -402,22 +404,39 @@ def _spin_key(tc: dict, result: str) -> str:
     return f"{tc.get('name', '')}\n{args}\n{digest}"
 
 
-CHAT_THINK_BUDGET = 1200   # 聊天里要动脑的一句最多想多少个字（本机模型每秒二三十字：最多多等几十秒）
-# 聊天里这些话多半要动脑（算、比较、做决定、写东西、解决问题）：先想再答。别的随口聊天不想，回得快
+# 聊天里这些话多半要动脑（算、比较、做决定、写东西、解决问题）：一定先想
 THINK_WORDS = ("为什么", "怎么办", "怎么做", "怎么弄", "如何", "分析", "比较", "对比", "区别", "优缺点", "利弊", "哪个好", "选哪",
                "推荐", "建议", "计划", "方案", "安排", "规划", "决定", "算一下", "算算", "计算", "多少钱", "几天", "哪天", "多久",
                "总结", "整理", "帮我", "写一", "改一", "代码", "报错", "bug", "翻译", "步骤", "预算", "划算", "值不值", "靠谱吗", "原理")
 
 
-def needs_thought(text: str) -> bool:
-    """他这句话要不要她先想一想（本机模型的思考模式）。长的、带这些词的、带算式的要想。"""
+# 明摆着只是聊聊天、不用动脑的（打招呼、应一声、撒娇、说心情）：这些不想，直接回
+SMALL_TALK = re.compile(r"^(你好|早|早安|早上好|午安|晚安|晚上好|嗨|哈喽|hello|hi|在吗|在不在|在干嘛|在做什么|干嘛呢|睡了吗|吃了吗|吃饭了吗|"
+                        r"想我了?吗|想你|爱你|喜欢你|抱抱|亲亲|摸摸|乖|嗯+|哦+|噢+|喔+|啊+|好+的?|好吧|行|可以|对|是的?|没事|"
+                        r"谢谢|谢啦|辛苦了?|哈+|嘿+|嘻+|呜+|晚安啦|我回来了|我走了|拜拜|再见|收到|知道了|明白了?|ok|okay)",
+                        re.I)
+# 问的是事实、要她判断的（什么 / 哪 / 谁 / 怎么 / 多少 / 几 / 吗 / 呢 …）
+ASKS = re.compile(r"什么|啥|哪|谁|怎么|怎样|如何|多少|几|吗|么|呢|是不是|有没有|能不能|会不会|要不要|对不对|[?？]")
+
+
+def small_talk(text: str) -> bool:
+    """他这句只是聊聊天、不用动脑（打招呼、应一声、说心情）。12-07 他：先保证质量和正确，再求快——
+    所以反过来判断：明摆着是闲聊的才不想，别的都先想（以前是猜“要不要想”，猜漏了就没想直接答，可能答错）。"""
     t = " ".join(str(text or "").split())
-    if len(t) >= 120:
+    core = re.sub(r"[\s～~!！。.，,…、:：;；“”\"'()（）\[\]【】<>《》*_\-—]+", "", t)
+    core = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", "", core)     # 表情
+    if not core:
         return True
-    low = t.lower()
-    if any(w in low for w in THINK_WORDS):
+    if len(core) > 15 or re.search(r"\d", core) or any(w in t.lower() for w in THINK_WORDS):
+        return False
+    if SMALL_TALK.match(core):
         return True
-    return bool(re.search(r"\d\s*[+\-*/×÷^%]\s*\d", t))
+    return not ASKS.search(t)                         # 短短一句、不是在问：说心情、应一声（“今天好累啊”）
+
+
+def needs_thought(text: str) -> bool:
+    """他这句话要不要她先想一想（本机模型的思考模式）：除了明摆着的闲聊都要。"""
+    return not small_talk(text)
 
 
 def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool],
@@ -1519,6 +1538,21 @@ class Agent:
         run.event("diagnose.clue", name=name, kind=kind)
         return "\n\n" + text
 
+    MADE_FILE_TOOLS = ("write_file", "make_document", "edit_file")
+
+    def _note_made_file(self, name: str, args: dict, tool_result: str, result: RunResult) -> None:
+        """她写成 / 改成了一个文件：记下完整路径（回答下面给他一张能点开的文件卡片，不用他照着路径去找）。"""
+        if name not in self.MADE_FILE_TOOLS or not isinstance(args, dict) or not args.get("path"):
+            return
+        if str(tool_result).startswith("错误") or str(tool_result).startswith(UNKNOWN_OUTCOME):
+            return
+        try:
+            p = self.tools._resolve(str(args["path"]))
+        except Exception:  # noqa: BLE001 — 记不下来就算了，回答照常
+            return
+        if p.is_file() and str(p) not in result.files:
+            result.files.append(str(p))
+
     def _exec_tool(self, run: TaskRun, messages: list[dict], tc: dict, emit, result: RunResult,
                    stopped: Callable[[], bool] = lambda: False) -> str:
         """做一个工具调用，结果放进 messages。返回工具原本的结果（不含附加的提醒，用来判断有没有原地打转）。"""
@@ -1579,6 +1613,7 @@ class Agent:
         ms = int((time.time() - t0) * 1000)
         raw = tool_result
         self._install_note(run, name)
+        self._note_made_file(name, args, tool_result, result)
         if self.planning and name != PLAN_TOOL and not self.tools.is_bookkeeping(name):
             # 验收（planning.Plan.saw）：数着她看了还是改了。改完没再看过就不让记“过了”；改了以后过了的要重新验
             ok = not tool_result.startswith("错误") and not tool_result.startswith(UNKNOWN_OUTCOME)
@@ -1738,14 +1773,15 @@ class Agent:
         return None if mode == "server" else True if mode == "on" else False if mode == "off" else bool(wanted)
 
     def _wants_thinking(self, messages: list[dict]) -> bool | str:
-        """这一步要不要先想（本机模型想一次要多等半分钟到一分钟）：做事、做项目、要动脑的问题想；平常聊天不想，回得快。
+        """这一步要不要先想：做事、做项目、要动脑的问题都想；明摆着的闲聊（打招呼、应一声）不想，回得快。
         记得的事不受影响——记忆是远黛挑好附上的，不靠模型自己回想。"""
         if getattr(self, "purpose", "") or self._escalated:      # 自己的项目 / 换了复杂任务的模型
             return True
         if self._used_real_tools(messages) or self._plan.open_steps() or getattr(self, "_turn_files", None):
             return True
         # 语音只是说话的方式，和打字是同一个她：要动脑的问题照样先想（以前语音一律不想，他说“语音会变笨”）。
-        # 想多久有本机大脑的上限管着（按他能等多久）；想的时候电话里她会先“嗯……”一声，不是干等
+        # 想多久不设上限（12-07 他：能等多久不是固定的，也看事情大小；卡思考时间会答错）——想完整再答，
+        # 过程边想边显示，他嫌久随时能停、能补一句；想的时候电话里她会先“嗯……”一声，不是干等
         last = next((m for m in reversed(messages) if m.get("role") == "user"), None)
         text = str((last or {}).get("content") or "") if not isinstance((last or {}).get("content"), list) else ""
         return "chat" if needs_thought(text.split(BACKGROUND_HEAD, 1)[0]) else False
@@ -1967,8 +2003,6 @@ class Agent:
         purpose = self._purpose(messages)
         wanted = self._wants_thinking(messages)
         flag = self._think_mode(wanted)
-        # 只是聊天里要动脑的一句（不是在做事）：想一会儿就答，最多想 CHAT_THINK_BUDGET 个字
-        budget = CHAT_THINK_BUDGET if wanted == "chat" else None
         self._spoken_this_step = spoken is not None
         retry_fresh = getattr(self, "_fresh_next", False)
         self._fresh_next = False
@@ -1990,7 +2024,7 @@ class Agent:
         def ask():
             call = lambda: thinking(flag, lambda: as_purpose(purpose, lambda: chat_with(   # noqa: E731
                 llm, messages, tools, on_text if (spoken is not None or draft is not None) else None,
-                on_reasoning=on_reasoning if think is not None else None, on_alive=alive)), budget)
+                on_reasoning=on_reasoning if think is not None else None, on_alive=alive)))
             go = (lambda: fresh(call)) if retry_fresh else call
             acc = getattr(self, "_stats", None)
             return with_stats(acc, lambda: with_progress(on_progress, go)) if acc is not None else with_progress(on_progress, go)
@@ -2301,6 +2335,7 @@ class Agent:
                                   **({"stats": result.stats} if result.stats else {}),
                                   **({"worked": True} if self._used_real_tools(messages) else {}),
                                   **({"media": result.media} if result.media else {}),
+                                  **({"files": list(result.files)} if result.files else {}),
                                   **({"checks": result.checks} if result.checks else {})})
             emit(StepRecord("answer", {"content": answer}))
             break

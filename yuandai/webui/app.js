@@ -57,6 +57,65 @@ function toast(text, isErr = false) {
 
 // ---------- Markdown：escapeHtml / inlineMd / renderMarkdown / cleanDraft 在 markdown.js（先于本文件加载）
 
+// 回答里的路径、文件卡片：点一下打开，小按钮在文件夹里显示（12-07 他：给个路径还得自己复制去找）；代码块的“复制”
+async function openPath(path, reveal) {
+  try {
+    const r = await api("/api/open-path", { path, reveal: !!reveal });
+    if (r.why) toast(r.why);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+document.addEventListener("click", (e) => {
+  const link = e.target.closest && e.target.closest(".path-link, .path-reveal, .file-open, .file-reveal");
+  if (link && link.dataset.path) {
+    e.preventDefault();
+    openPath(link.dataset.path, link.matches(".path-reveal, .file-reveal"));
+    return;
+  }
+  const copy = e.target.closest && e.target.closest(".code-copy");
+  if (copy) {
+    e.preventDefault();                          // 在折起来的代码块标题上：只复制，不展开
+    e.stopPropagation();
+    const code = copy.closest(".code-block").querySelector("pre code");
+    const done = () => { copy.textContent = "已复制"; setTimeout(() => { copy.textContent = "复制"; }, 1500); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code.textContent).then(done, () => toast("复制没成功，可以点开后手动选中复制", true));
+    else toast("这个窗口不让直接复制，可以点开后手动选中复制", true);
+  }
+});
+
+// 她这一句做出来的文件：回答下面一张张卡片，点名字打开，旁边“在文件夹里显示”
+const FILE_KIND = { html: "网页", htm: "网页", docx: "Word", xlsx: "Excel", pptx: "PPT", pdf: "PDF", md: "文档", txt: "文本",
+  py: "Python", js: "脚本", css: "样式", json: "数据", csv: "表格", png: "图片", jpg: "图片", jpeg: "图片", svg: "图片", mp3: "音频", wav: "音频", mp4: "视频" };
+function fileSize(n) {
+  return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " 字节";
+}
+// 以前那几句（对话记录里只记了路径）：名字、文件夹从路径里拆
+function cardOf(path) {
+  const cut = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  const name = path.slice(cut + 1);
+  const dot = name.lastIndexOf(".");
+  return { path, name, folder: path.slice(0, Math.max(cut, 0)), ext: dot > 0 ? name.slice(dot + 1).toLowerCase() : "" };
+}
+function fileCards(files) {
+  const box = el("div", "file-cards");
+  for (const f of files) {
+    const card = el("div", "file-card");
+    const open = el("a", "file-open");
+    open.href = "#"; open.dataset.path = f.path; open.title = "点一下打开：" + f.path;
+    open.append(el("span", "file-kind", FILE_KIND[f.ext] || (f.ext || "文件").toUpperCase()), el("span", "file-name", f.name));
+    const meta = el("div", "file-meta", (f.size !== undefined ? fileSize(f.size) + " · " : "") + f.folder);
+    meta.title = f.folder;
+    const reveal = el("button", "ghost small file-reveal", "在文件夹里显示");
+    reveal.type = "button"; reveal.dataset.path = f.path;
+    const main = el("div", "file-main");
+    main.append(open, meta);
+    card.append(main, reveal);
+    box.append(card);
+  }
+  return box;
+}
+
 // ================================================================ 视图切换
 // 设置页两层分栏：上面一排是大类（模型与花费、声音……），下面是这一类里的几页；一次只看一页，不用长长地往下翻。
 // 记住上次看的是哪一页
@@ -1893,6 +1952,7 @@ function handleEvent(turn, ev) {
       const note = [...turn.row.querySelectorAll(".voice-note")].pop();
       if (note && note.autoPlay) note.autoPlay();
     }
+    if (ev.ok && ev.files && ev.files.length) turn.row.append(fileCards(ev.files));
     if (ev.ok && turn.checks && turn.checks.length) turn.row.append(checksCard(turn.checks));
     if (turn.verdict) turn.row.append(turn.verdict);
     if (ev.ok && ev.stats && ev.stats.model) {
@@ -2222,6 +2282,7 @@ async function loadHistory() {
       }
     } else if (m.role === "assistant") {
       const turn = addAssistant(m.content, false, m.media);
+      if (m.files && m.files.length) turn.row.append(fileCards(m.files.map(cardOf)));
       if (m.checks && m.checks.length) turn.row.append(checksCard(m.checks));
       if (m.stats && m.stats.model) {
         turn.row.append(runStats(m.stats));
@@ -6538,8 +6599,7 @@ function renderBrain(b) {
   const best = (b.models || []).find(r => r.using);
   add("why", "为什么用它", best && best.why);
   add("why", "MTP", b.mtp_reason);
-  if (b.think_cap === 0) add("why", "思考", "这个模型写得慢，聊天时不先想，直接答");
-  else if (b.think_cap) add("why", "思考", `要动脑的话才先想，最多想约 ${b.think_cap} 个 token`);
+  add("why", "思考", "除了打招呼、应一声这类闲聊，都先想完整再答；想多久不设上限，想的过程边想边显示，嫌久可以随时停");
   const pf = b.profile || {}, pl = b.placement || {};
   if (b.profile && (pf.safe || pf.parallel === 1)) add("why", pf.safe ? "稳妥模式" : "只开一路", pf.safe
     ? "自检发现回答不对后换的：只开一路、缓存不压缩，慢一点但答得对"

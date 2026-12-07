@@ -387,15 +387,15 @@ class StreamAbandoned(Exception):
 _think = threading.local()
 
 
-def thinking(flag: bool | None, fn: Callable[[], Any], budget: int | None = None) -> Any:
+def thinking(flag: bool | None, fn: Callable[[], Any]) -> Any:
     """在“想 / 不想”下做 fn（fn 里发给本机模型的请求带上 enable_thinking）。None = 不管，跟着模型程序的设置。
-    budget：最多想多少个字（只发给远黛自己运行的本机大脑；聊天里要动脑的问题想一会儿就答，不想太久）。"""
-    prev = (getattr(_think, "flag", None), getattr(_think, "budget", None))
-    _think.flag, _think.budget = flag, budget
+    想多久不设上限（12-07 他：能等多久不是固定的，也要看事情大小；卡着时间想不完就答会答错）。"""
+    prev = getattr(_think, "flag", None)
+    _think.flag = flag
     try:
         return fn()
     finally:
-        _think.flag, _think.budget = prev
+        _think.flag = prev
 
 
 def fresh(fn: Callable[[], Any]) -> Any:
@@ -412,8 +412,29 @@ def current_fresh() -> bool:
     return bool(getattr(_think, "fresh", False))
 
 
-class _ThinkTooLong(Exception):
-    """想得比给的字数多太多（模型不认 thinking_budget_tokens）：停下，不想了直接答。"""
+class _ThinkLoop(Exception):
+    """想的时候原地打转（同一段话一遍遍重复）：本机小模型偶尔会这样，再想下去也不会有结果。"""
+
+
+class LoopWatch:
+    """盯着思考过程：最后一段话在最近的几千字里重复了很多遍 = 原地打转。只看重复，不看长短——
+    想得久不是问题（12-07 他：先保证正确再求快），一直在重复才是。"""
+
+    TAIL, WINDOW, TIMES, EVERY = 120, 6000, 6, 800
+
+    def __init__(self):
+        self.text = ""
+        self._next = self.TAIL * self.TIMES
+
+    def feed(self, delta: str) -> bool:
+        self.text = (self.text + (delta or ""))[-self.WINDOW:]
+        n = len(self.text)
+        self._next -= len(delta or "")
+        if self._next > 0 or n < self.TAIL * self.TIMES:
+            return False
+        self._next = self.EVERY
+        tail = self.text[-self.TAIL:]
+        return len(set(tail)) > 3 and self.text.count(tail) >= self.TIMES
 
 
 # 她正在回答他（agent 的一轮）：远黛自己的本机大脑上，后台的事（整理记忆、过日子、主动说话……）等这一轮做完再发。
@@ -631,16 +652,8 @@ def stats_live(acc: dict | None) -> dict | None:
     return {"tps": acc["live_tps"], "model": acc.get("model") or ""}
 
 
-# 本机大脑按实测写字速度给的“最多想多少个字”：think_cap() → None 不限 / 0 别想了（太慢，想一会儿就要好几分钟）/ N
-think_cap: "Callable[[], int | None] | None" = None
-
-
 def current_thinking() -> bool | None:
     return getattr(_think, "flag", None)
-
-
-def current_budget() -> int | None:
-    return getattr(_think, "budget", None)
 
 
 def vendor_headers(base_url: str) -> dict:
@@ -1151,42 +1164,33 @@ class OpenAICompatibleClient:
         if current_fresh() and self.local:
             payload["cache_prompt"] = False
         flag = current_thinking()
-        cap = None
         if self.settings.model == "yuandai-brain":
             wait_for_foreground()
-        if self.settings.model == "yuandai-brain" and think_cap is not None:
-            try:
-                cap = think_cap()
-            except Exception:  # noqa: BLE001
-                cap = None
-            if cap == 0 and flag is not False:
-                flag = False                         # 这台电脑上这个模型写得太慢：想一会儿就要好几分钟，直接答
         if flag is not None and self.local and not self._no_think_switch:
-            # llama.cpp（LocModel、LM Studio、远黛自己运行的本机大脑都是它）认这个：这一句想不想，不用去软件里点开关
+            # llama.cpp（LocModel、LM Studio、远黛自己运行的本机大脑都是它）认这个：这一句想不想，不用去软件里点开关。
+            # 想多久不限（以前按“他能等多久”算上限，写得慢的模型上限是 0，一句都不想；想超了把想的扔掉直接答——
+            # 越难的题越容易没想完就答。12-07 起只管“原地打转”）
             payload["chat_template_kwargs"] = {"enable_thinking": bool(flag)}
-            budget = current_budget()
-            if flag and cap:
-                budget = min(int(budget), cap) if budget else cap
-            limit = None
-            if flag and budget and self.settings.model == "yuandai-brain":
-                payload["thinking_budget_tokens"] = int(budget)
-                limit = int(budget) * 3 + 200        # 一个字（token）最多三个字符；超出这么多说明它不认上限
             try:
-                if limit is None or on_reasoning is None:
+                if not flag:
                     return self._chat(payload, on_text, on_reasoning, on_alive)
-                seen = {"n": 0}
+                watch = LoopWatch()
 
-                def capped(delta: str) -> None:
-                    seen["n"] += len(delta or "")
-                    on_reasoning(delta)
-                    if seen["n"] > limit:
-                        raise _ThinkTooLong()
+                def watched(delta: str) -> None:
+                    if on_reasoning is not None:
+                        on_reasoning(delta)
+                    if watch.feed(delta):
+                        raise _ThinkLoop()
                 try:
-                    return self._chat(payload, on_text, capped, on_alive)
-                except _ThinkTooLong:
-                    # 想太久了：不想了，直接答（前面读过的还在缓存里，不用重读）
+                    return self._chat(payload, on_text, watched, on_alive)
+                except _ThinkLoop:
+                    try:                             # 记一条：云端看得到哪个模型常这样（不用他截图报）
+                        from . import diagnostics
+                        diagnostics.report("本机模型想的时候原地打转", "同一段话重复了很多遍，这次改成不想直接答",
+                                           detail=watch.text[-600:], kind="warning")
+                    except Exception:  # noqa: BLE001
+                        pass
                     payload["chat_template_kwargs"] = {"enable_thinking": False}
-                    payload.pop("thinking_budget_tokens", None)
                     return self._chat(payload, on_text, on_reasoning, on_alive)
             except RuntimeError as e:
                 text = str(e)
@@ -1195,7 +1199,6 @@ class OpenAICompatibleClient:
                     raise                                # 别的原因的错：照常报
                 self._no_think_switch = True          # 这个程序不认：以后不带了，跟着它自己的设置
                 payload.pop("chat_template_kwargs", None)
-                payload.pop("thinking_budget_tokens", None)
         return self._chat(payload, on_text, on_reasoning, on_alive)
 
     def _chat(self, payload: dict, on_text, on_reasoning, on_alive) -> dict:
