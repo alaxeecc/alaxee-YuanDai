@@ -112,11 +112,14 @@ def prepare(data_dir: Path, net=None, transport=None, wait: bool = False, instal
         _job.update(running=True, progress="正在准备本机语音识别…", error="", done=False)
 
     def run() -> None:
+        from .checkup import mark
         try:
             _prepare(data_dir, net, transport, installer)
+            mark(None, "voice_prepare", "used", which="stt")         # 运行账本第二批：本机识别准备成没有
         except Exception as e:  # noqa: BLE001
             plain = isinstance(e, (netmod.DownloadError, RuntimeError))
             _job["error"] = ("本机语音识别没准备好：" + (str(e) if plain else netmod.explain(e)))[:400]
+            mark(None, "voice_prepare", "failed", _job["error"], which="stt")
         finally:
             _job["running"] = False
     if wait:

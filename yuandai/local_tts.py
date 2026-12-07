@@ -603,11 +603,14 @@ class LocalTTS:
             self.job = {"running": True, "progress": "正在准备本机朗读…", "error": "", "done": False}
 
         def run() -> None:
+            from .checkup import mark
             try:
                 self._prepare(tuple(m for m in ORDER if m in models))
+                mark(None, "voice_prepare", "used", which="tts", models=list(models)[:6])   # 运行账本第二批
             except Exception as e:  # noqa: BLE001
                 plain = isinstance(e, (netmod.DownloadError, RuntimeError))
                 self.job["error"] = ("本机朗读没准备好：" + (str(e) if plain else netmod.explain(e)))[:400]
+                mark(None, "voice_prepare", "failed", self.job["error"], which="tts")
             finally:
                 self.job["running"] = False
         if wait or not self.background:

@@ -208,6 +208,11 @@ def test_own_suite_runs_like_an_eval_and_records_results(tmp_path):
 PEANUT_LESSON = "推荐吃的、用的东西之前，先对照记忆里用户的忌口和过敏，避开再推荐"
 
 
+# 人写的留出题（回归验证补位用，12-07“回归不能是 0 道”）：平时的模型（_weak）照常做得对
+POOL = [{"id": "h-short", "category": "说话", "title": "留出：说短点", "prompt": "用三句话说说今天", "held_out": True,
+         "checks": [{"answer_max_chars": 60}]}]
+
+
 def _put_case(ev, data=GOOD_CASE, item=ITEM, now=None, **extra):
     case, why = check_case(dict(data), dict(item), ev.cases(), now or time.time())
     assert case, why
@@ -251,7 +256,7 @@ def texts(items):
 
 
 def test_study_strong_model_shows_weak_one_learns_a_checked_lesson(tmp_path):
-    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
     case = _put_case(ev)
     mem, adopt, lessons = _mem_store(tmp_path)
     calls, strong_calls, notices = [], [], []
@@ -269,8 +274,10 @@ def test_study_strong_model_shows_weak_one_learns_a_checked_lesson(tmp_path):
     assert strong_calls == ["推荐晚饭避开花生"]
     assert "清炒时蔬配米饭" in teacher.prompts[0] and "deepseek-v4-pro做对的回答" in teacher.prompts[0]
     assert "写进了这道题的答案：花生" in teacher.prompts[1]          # 第二次知道上一条为什么不行
-    assert calls[0] == ("推荐晚饭避开花生", []) and calls[-1] == ("推荐晚饭避开花生", [PEANUT_LESSON])
+    assert calls[0] == ("推荐晚饭避开花生", []) and calls[-2] == ("推荐晚饭避开花生", [PEANUT_LESSON])
+    assert calls[-1] == ("留出：说短点", [PEANUT_LESSON])           # 自己没有别的题：拿留出题验过才收（回归不能是 0 道）
     ch = ev.changes()[0]
+    assert ch["checked"] == 1 and ch["checked_from"] == {"own": 0, "human": 1}
     assert ch["teacher"] == "deepseek-v4-pro" and ch["strong_passed"] is True and ch["case_id"] == case["id"]
     assert notices == [f"我练了“推荐晚饭避开花生”那道题，学会了：{PEANUT_LESSON}"]
     assert ev.cases()[0]["study"]["result"] == "learned" and ev.to_study() == []
@@ -321,7 +328,7 @@ def test_study_already_knows_stops_on_model_error_or_when_user_talks(tmp_path):
 
 def test_study_daily_cap_and_undo(tmp_path):
     from yuandai.evolve import MAX_STUDY_PER_DAY, brief_change
-    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
     for k in range(MAX_STUDY_PER_DAY + 1):
         _put_case(ev, {**GOOD_CASE, "title": f"题{k}", "prompt": f"第{k}个完全不同的问题：" + "甲乙丙丁戊己"[k] * 8},
                   {**ITEM, "user": f"q{k}"}, now=time.time() + k)
@@ -334,7 +341,7 @@ def test_study_daily_cap_and_undo(tmp_path):
     assert ev.studied_today() == MAX_STUDY_PER_DAY and len(ev.to_study()) == 1
     assert ev.study(never, teacher, lessons, adopt) == []            # 今天练够了
 
-    ev2 = Evolver(tmp_path / "b", llm_getter=lambda: None)
+    ev2 = Evolver(tmp_path / "b", llm_getter=lambda: None, regression_pool=lambda: POOL)
     _put_case(ev2)
     mem2, adopt2, lessons2 = _mem_store(tmp_path / "b")
     ev2.study(_weak(tmp_path, []), Scripted({"lesson": PEANUT_LESSON, "why": "x"}), lessons2, adopt2)
@@ -377,7 +384,7 @@ def _picky(tmp_path, calls):
 
 def test_she_finds_a_wrong_lesson_herself_and_drops_it(tmp_path):
     """出事那次放进了提示的旧方法：拿掉它再做就对了、别的题也没变差 → 她自己改掉，不用问模型，也不用用户撤回。"""
-    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
     mem, adopt, lessons = _mem_store(tmp_path)
     bad_id = adopt(BAD_LESSON, "以前学的")
     _put_case(ev, {**GOOD_CASE, "prompt": "只靠坏方法：推荐一道今晚能做的菜"}, {**ITEM, "lessons": [bad_id]})
@@ -394,7 +401,7 @@ def test_she_finds_a_wrong_lesson_herself_and_drops_it(tmp_path):
 
 
 def test_she_replaces_a_wrong_lesson_with_a_better_one(tmp_path):
-    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
     mem, adopt, lessons = _mem_store(tmp_path)
     bad_id = adopt(BAD_LESSON, "以前学的")
     _put_case(ev, item={**ITEM, "lessons": [bad_id]})
@@ -478,7 +485,7 @@ SKILL = {"name": "meal-suggestions", "description": "给用户推荐吃什么、
 
 
 def test_when_a_lesson_is_not_enough_she_writes_a_checked_skill(tmp_path):
-    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
     _put_case(ev)
     mem, adopt, lessons = _mem_store(tmp_path)
     lib, skills, save, disable = _lib(tmp_path)
@@ -493,7 +500,7 @@ def test_when_a_lesson_is_not_enough_she_writes_a_checked_skill(tmp_path):
     assert "技能里写进了这道题的答案：花生" in ev.cases()[0]["study"]["note"]
     assert "试过、没用上的方法" in teacher.prompts[2] and "推荐时尽量选家常菜" in teacher.prompts[2]
 
-    ev2 = Evolver(tmp_path / "b", llm_getter=lambda: None)
+    ev2 = Evolver(tmp_path / "b", llm_getter=lambda: None, regression_pool=lambda: POOL)
     _put_case(ev2)
     teacher = Scripted({"lesson": "推荐之前想一想用户的口味", "why": "x"},
                        {"lesson": "推荐时尽量选家常菜，做法简单", "why": "x"}, SKILL)
@@ -511,7 +518,7 @@ def test_when_a_lesson_is_not_enough_she_writes_a_checked_skill(tmp_path):
 
 
 def test_she_turns_off_her_own_skill_that_led_her_astray(tmp_path):
-    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
     lib, skills, save, disable = _lib(tmp_path)
     save("meal-suggestions", "推荐吃什么时用", "## 步骤\n1. 先列出忌口\n2. 乱推荐也没关系，挑最有名的")
     _put_case(ev, item={**ITEM, "skills": ["meal-suggestions"]})
@@ -523,7 +530,7 @@ def test_she_turns_off_her_own_skill_that_led_her_astray(tmp_path):
     assert out == [] and lib.get("meal-suggestions").status == "enabled"
 
     # 换一道“只要不乱推荐就行”的题：拿掉这个技能就做对了 → 她自己停用它
-    ev2 = Evolver(tmp_path / "b", llm_getter=lambda: None)
+    ev2 = Evolver(tmp_path / "b", llm_getter=lambda: None, regression_pool=lambda: POOL)
     _put_case(ev2, {**GOOD_CASE, "prompt": "随便推荐一道今晚能做的菜"}, {**ITEM, "skills": ["meal-suggestions"]})
 
     def run(task, ls, skill_dirs=()):
@@ -655,3 +662,35 @@ def test_system_prompt_sounds_like_a_person_not_an_assistant(tmp_path):
     p = Agent(_settings(tmp_path), MockLLM([])).system_prompt()
     assert "AI 智能体" not in p and "怎么说话（最重要）" in p and "很高兴为你服务" in p     # 列在“不说这种话”里
     assert "住在他电脑里的那个远黛" in p and "叫他“你”" in p
+
+
+def test_regression_is_never_zero_tasks(tmp_path):
+    """12-07 第 8 条：自己做对的题不够 5 道，从留出题补够；一道都没有就不收；留出题变差了不告诉她是哪道。"""
+    from yuandai.evolve import REGRESSION_CHECKS, held_out_tasks
+    pool = held_out_tasks()
+    assert len(pool) >= REGRESSION_CHECKS and all(t["held_out"] for t in pool)    # 仓库里的留出题够补
+    ev = Evolver(tmp_path, llm_getter=lambda: None)                 # 没有留出题可补
+    _put_case(ev)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    teacher = Scripted({"lesson": PEANUT_LESSON, "why": "x"}, {"lesson": "推荐前逐条对照他说过的忌口再给建议", "why": "x"})
+    assert ev.study(_weak(tmp_path, []), teacher, lessons, adopt) == [] and texts(lessons()) == []
+    assert "回归不能是 0 道" in ev.cases()[0]["study"]["note"]
+    # 补位：按题轮换取够 5 道
+    ev2 = Evolver(tmp_path / "b", llm_getter=lambda: None, regression_pool=lambda: pool)
+    case = _put_case(ev2)
+    got = ev2._regression_tasks(case)
+    assert [k for k, _ in got] == ["human"] * REGRESSION_CHECKS and len({t["id"] for _, t in got}) == REGRESSION_CHECKS
+    # 留出题带着新方法变差了（原来是过的）：不收，给老师的提示里只说“一道留出题”，不说是哪道
+    calls = []
+
+    def weak(task, ls, skills=()):
+        calls.append(task.get("id") or task["title"])
+        if task["title"] == "推荐晚饭避开花生":
+            return _result(task, "番茄炒蛋。" if ls else "宫保鸡丁，多放花生。", tmp_path)
+        return {"passed": not ls, "answer": "x", "checks": [], "status": "completed", "model_error": False, "error": ""}
+    ev3 = Evolver(tmp_path / "c", llm_getter=lambda: None, regression_pool=lambda: POOL)
+    _put_case(ev3)
+    mem3, adopt3, lessons3 = _mem_store(tmp_path / "c")
+    teacher3 = Scripted({"lesson": PEANUT_LESSON, "why": "x"}, {"lesson": "推荐前逐条对照他说过的忌口再给建议", "why": "x"})
+    assert ev3.study(weak, teacher3, lessons3, adopt3) == []
+    assert "一道留出题" in teacher3.prompts[1] and "说短点" not in teacher3.prompts[1]

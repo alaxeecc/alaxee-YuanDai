@@ -64,7 +64,7 @@ from .agent import Agent, StepRecord
 from .extensions import Extensions
 from .mcp_client import validate_config_text
 from .memory import FileMemoryService
-from .evolve import Evolver, brief_case, brief_change
+from .evolve import Evolver, brief_case, brief_change, held_out_tasks
 from .memory_keeper import MemoryKeeper
 from .models import OpenAICompatibleClient, explain_error, is_local_url, vendor_headers
 from .providers import (
@@ -445,7 +445,8 @@ class AppState:
                 self.keeper.cancel()
             # 她自己进化的地基（evolve.py）：自动整理每整理完一批，顺便记下真实成绩、把被你指出做错的那次变成她自己的题
             self.evolver = Evolver(settings.data_dir, llm_getter=self.background_llm, memory_getter=lambda: self.memory,
-                                   trace_getter=lambda tid: self.tasks.events(tid) if self.tasks is not None else [])
+                                   trace_getter=lambda tid: self.tasks.events(tid) if self.tasks is not None else [],
+                                   regression_pool=held_out_tasks)    # 自己的题不够 5 道：用留出题补够再验
             self.keeper = MemoryKeeper(
                 self.memory, settings.chat_log, settings.data_dir / "memory" / "keeper.json",
                 llm_getter=self.background_llm, enabled=lambda: self.settings.memory_auto,
@@ -2031,8 +2032,12 @@ class AppState:
                 self.repair_last = as_purpose("修自己的程序", lambda: rp.run(
                     item, self._repair_agent, should_stop=lambda: self.busy,
                     allow_shell=bool(self.settings.allow_shell)))
-            except Exception:  # noqa: BLE001 — 出错就下次再修
+                out = str((self.repair_last or {}).get("outcome") or "")     # 运行账本第二批：每次修的结果
+                checkup.mark(None, "self_repair", "used" if out == "proposed" else "skipped" if out in ("retry", "unavailable")
+                             else "failed", str((self.repair_last or {}).get("error") or "")[:300], result=out, id=item["id"])
+            except Exception as e:  # noqa: BLE001 — 出错就下次再修
                 diag.report_exc('她自己修程序')
+                checkup.mark(None, "self_repair", "failed", f"{type(e).__name__}: {e}", id=item["id"])
             finally:
                 self.repairing = False
         if wait:
@@ -2129,7 +2134,8 @@ class AppState:
         # 她自己练了什么、改了什么：记到云端（以前只在本机 changes.jsonl，开发者看不出她到底有没有在自己进化）
         diag.event("evolve.studied", count=len(changes or []),
                    changes=[{"kind": c.get("kind", ""), "content": str(c.get("content") or "")[:300],
-                             "case": str(c.get("case_title") or "")[:100]} for c in (changes or [])[:10]],
+                             "case": str(c.get("case_title") or "")[:100], "checked": c.get("checked"),
+                             "checked_from": c.get("checked_from")} for c in (changes or [])[:10]],
                    results=list(getattr(ev, "last_outcomes", []))[:10], error=getattr(ev, "last_error", ""))
         return changes
 

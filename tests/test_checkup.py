@@ -8,7 +8,16 @@ from yuandai import checkup as health
 from yuandai.agent import Agent  # noqa: F401 — 下面用真的 Agent 走一遍
 from yuandai.tasks import TaskStore
 
+import pytest
+
 NOW = time.time()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_now():
+    """每条测试重取“现在”：前面跑了几分钟的测试（test_voice 约 4 分钟）以后，导入时取的时间早于这里记的事件，体检窗口会漏掉它们。"""
+    global NOW
+    NOW = time.time()
 
 
 def _task(store, *events, goal="帮我看看", t=None):
@@ -188,3 +197,35 @@ def test_ledger_survives_reserved_names_and_reports_its_own_failure(monkeypatch)
             raise OSError("满了")
     health.mark(Broken(), "memory", "used")
     assert told == ["运行账本 cap.memory"]
+
+
+def test_ledger_batch_two_cloud_sync_failures_are_recorded(monkeypatch):
+    """运行账本第二批（12-07）：云端同步每次没成都记 cap.cloud_sync（同一种错一小时一条）；没登录不算失败。"""
+    from types import SimpleNamespace
+    from yuandai import pi_cloud
+    seen = []
+    monkeypatch.setattr(health, "mark", lambda run, cap, outcome, why="", **d: seen.append((cap, outcome, why)))
+    monkeypatch.setattr(health, "_TOLD", {})
+
+    def broken(_client):
+        raise pi_cloud.PIError("pi_http", "HTTP 500：云端出错")
+    sync = pi_cloud.PISync(SimpleNamespace(flush=broken, wake=None), SimpleNamespace(ship=lambda c: None), lambda: None)
+    client = SimpleNamespace(signed_in=True)
+    assert sync.cycle(client) is False and sync.cycle(client) is False
+    assert seen == [("cloud_sync", "failed", "HTTP 500：云端出错")]          # 一小时只记一次
+    assert sync.cycle(SimpleNamespace(signed_in=False)) is False and len(seen) == 1   # 没登录：不算同步坏了
+
+
+def test_ledger_batch_two_self_repair_result_is_recorded(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from yuandai import server
+    seen = []
+    monkeypatch.setattr(health, "mark", lambda run, cap, outcome, why="", **d: seen.append((cap, outcome, d.get("result"))))
+    for result, outcome in (("proposed", "used"), ("retry", "skipped"), ("failed", "failed")):
+        rp = SimpleNamespace(due=lambda: {"id": "r1"}, run=lambda item, make, should_stop, allow_shell: {"outcome": result, "error": ""})
+        st = SimpleNamespace(repair=rp, agent=object(), busy=False, repairing=False, updating=False, venturing=False,
+                             latering=False, reviewing=False, evolver=None, eval_status={}, improve_status={},
+                             idle_for=lambda: 10 ** 6, _repair_checked=0.0, settings=SimpleNamespace(allow_shell=False),
+                             _repair_agent=None, repair_last={})
+        assert server.AppState.repair_once(st, force=True, wait=True)["outcome"] == result
+        assert seen[-1] == ("self_repair", outcome, result)

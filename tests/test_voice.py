@@ -1413,9 +1413,13 @@ def test_local_stt_prepare_error_is_told(tmp_path, monkeypatch):
         raise netmod.DownloadError("哪个地址都下不下来")
     monkeypatch.setattr(local_stt, "available", lambda: True)
     monkeypatch.setattr(netmod, "download", boom)
+    from yuandai import checkup
+    seen = []
+    monkeypatch.setattr(checkup, "mark", lambda run, cap, outcome, why="", **d: seen.append((cap, outcome, d.get("which"))))
     local_stt.real_prepare(tmp_path, wait=True)           # conftest 把 prepare 换成了假的：这里用真的
     st = local_stt.status(tmp_path)
     assert not st["running"] and "哪个地址都下不下来" in st["error"] and "本机语音识别没准备好" in st["error"]
+    assert seen == [("voice_prepare", "failed", "stt")]            # 运行账本第二批
     local_stt._job.update(error="")
 
 

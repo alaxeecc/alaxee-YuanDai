@@ -1731,6 +1731,10 @@ class Agent:
             skill = self._library().get(str(args.get("name", "")))
             if skill is not None:
                 self._skill_loaded(run, emit, skill)
+        elif name == "load_skill" and not raw.startswith(("技能 ", "错误：工具")):   # 运行账本第二批（12-07）：技能想用却没加载上
+            # （名字不对、文件坏了、被停用；“前面已经加载过了”和参数写坏不算）
+            from .checkup import mark
+            mark(run, "skills", "failed", raw[:200], name=str(args.get("name", ""))[:80])
         if name == PLAN_TOOL and self.planning and not tool_result.startswith("错误"):
             plan = self._plan.to_dict()
             run.event("plan.updated", **plan)

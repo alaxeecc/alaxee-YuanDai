@@ -53,6 +53,10 @@ SIMILAR = 0.8                 # 和已有的题这么像就不重复出
 MAX_STUDY_PER_DAY = 3         # 一天最多练几道题（练一道要让模型做好几遍，花钱）
 LESSON_TRIES = 2              # 一道题最多试几条方法
 REGRESSION_CHECKS = 5         # 学到一条方法后，拿以前做对的几道题验证没变差
+# 她自己的题不够 5 道时，从人写的留出题（evals/daily_tasks.yaml 里 held_out: true 的）补够（12-07 第 8 条“回归不能是 0 道”：
+# 以前只从她自己做对的题里挑，一道都没有时等于没验就收下了）。留出题的失败不给她看（只说“一道留出题变差了”），防止背答案。
+# 补了还是 0 道（读不到题）：不收这条方法。
+HUMAN_TAG = "留出题"
 STUDY_AGAIN_AFTER = 3 * 86400 # 没学会的题，隔几天再练（那时她学到的别的方法可能已经变了）
 MAX_STUDY_TRIES = 2           # 一道题最多练几轮
 LESSON_MAX_CHARS = 100
@@ -227,9 +231,12 @@ def similar(a: str, b: str) -> float:
 
 class Evolver:
     def __init__(self, data_dir: Path, llm_getter: Callable[[], Any], memory_getter: Callable[[], Any] | None = None,
-                 trace_getter: Callable[[str], list[dict]] | None = None):
-        """trace_getter(任务编号) → 任务记录的事件（tasks.TaskStore.events）：从走过的弯路里学要看工具调用的经过。"""
+                 trace_getter: Callable[[str], list[dict]] | None = None,
+                 regression_pool: Callable[[], list[dict]] | None = None):
+        """trace_getter(任务编号) → 任务记录的事件（tasks.TaskStore.events）：从走过的弯路里学要看工具调用的经过。
+        regression_pool() → 人写的留出题（evals 任务格式），自己的题不够验证时补上（held_out_tasks）。"""
         self.root = Path(data_dir) / "evolve"
+        self.regression_pool = regression_pool
         self.llm_getter = llm_getter
         self.memory_getter = memory_getter
         self.trace_getter = trace_getter
@@ -846,6 +853,8 @@ class Evolver:
 
     def _log_change(self, kind: str, case: dict | None, **fields) -> dict:
         dropped = fields.pop("dropped", None) or []
+        if "checked" in fields and getattr(self, "last_checked", None):
+            fields.setdefault("checked_from", dict(self.last_checked))
         change = {"id": f"chg-{int(time.time() * 1000)}", "at": time.time(), "kind": kind,
                   "memory_id": fields.pop("memory_id", ""), "content": fields.pop("content", ""),
                   "case_id": case["id"] if case else "", "case_title": case["task"]["title"] if case else "",
@@ -853,17 +862,37 @@ class Evolver:
         self._append(self.changes_path, change)
         return change
 
+    def _regression_tasks(self, case: dict) -> list[tuple[str, dict]]:
+        """拿来验证的题：[(来源 own / human, 题)]。自己做对的最近几道；不够 REGRESSION_CHECKS 道从留出题里补（按这道题轮换，
+        不同的题验不同的几道）。"""
+        own = [("own", c["task"]) for c in self.cases() if c["id"] != case["id"] and _passing(c)][-REGRESSION_CHECKS:]
+        need = REGRESSION_CHECKS - len(own)
+        pool: list[dict] = []
+        if need > 0 and self.regression_pool is not None:
+            try:
+                pool = [t for t in (self.regression_pool() or []) if isinstance(t, dict) and t.get("prompt")]
+            except Exception:  # noqa: BLE001 — 读不到留出题：只用自己的（一道都没有就不收，见 _regression）
+                pool = []
+        if pool:
+            start = int(hashlib.sha1(str(case.get("id") or "").encode()).hexdigest(), 16) % len(pool)
+            pool = (pool[start:] + pool[:start])[:need]
+        return own + [("human", t) for t in pool]
+
     def _regression(self, case, runner, base: tuple, new: tuple, go) -> tuple[int, str]:
-        """以前做对的几道题换成新的（方法, 技能）组合重做；没过的再用原来的组合做一次——原来的也没过，
-        说明是那道题本身不稳，不怪新的。"""
-        others = [c for c in self.cases() if c["id"] != case["id"] and _passing(c)][-REGRESSION_CHECKS:]
-        for c in others:
-            self._set_progress(f"在练：{case['task']['title']}（验证“{c['task']['title']}”没变差）")
-            if go(runner, c["task"], *new)["passed"]:
+        """以前做对的几道题（不够从留出题补）换成新的（方法, 技能）组合重做；没过的再用原来的组合做一次——原来的也没过，
+        说明是那道题本身不稳（或本来就不会），不怪新的。一道能验的都没有：不收（回归不能是 0 道）。"""
+        tasks = self._regression_tasks(case)
+        self.last_checked = {"own": sum(1 for k, _ in tasks if k == "own"), "human": sum(1 for k, _ in tasks if k == "human")}
+        if not tasks:
+            return 0, "（没有能拿来验证的题，回归不能是 0 道）"
+        for kind, t in tasks:
+            name = t.get("title") or t.get("id") or ""
+            self._set_progress(f"在练：{case['task']['title']}（验证“{name if kind == 'own' else HUMAN_TAG}”没变差）")
+            if go(runner, t, *new)["passed"]:
                 continue
-            if go(runner, c["task"], *base)["passed"]:
-                return len(others), c["task"]["title"]
-        return len(others), ""
+            if go(runner, t, *base)["passed"]:
+                return len(tasks), name if kind == "own" else f"一道{HUMAN_TAG}"
+        return len(tasks), ""
 
     def _write_skill(self, llm, case, weak, example, example_from, tried, last_problem, specifics, leaks,
                      skills) -> tuple[dict, str, str]:
@@ -1266,3 +1295,12 @@ def brief_change(c: dict, memory_status: str = "", stats: dict | None = None, sk
 
 
 __all__ = ["Evolver", "check_case", "signal_of", "brief_case", "brief_change", "SIGNAL_TEXT", "CATEGORY"]
+
+
+def held_out_tasks(path: Path | None = None) -> list[dict]:
+    """人写的留出题（evals/daily_tasks.yaml 里 held_out: true 的）：自己练习时补回归验证用。读不到 = []。"""
+    try:
+        from . import evals
+        return [t for t in evals.load_suite(path)["tasks"] if t.get("held_out")]
+    except Exception:  # noqa: BLE001
+        return []
