@@ -676,3 +676,33 @@ select e.type, count(*) n,
 from pi.task_events e
 where e.type in ('model.fallback', 'model.responded', 'model.failed', 'model.abandoned') and e.ts > now() - interval '7 days'
 group by e.type order by n desc;
+
+-- 40. 内核六段（12-07，1.0.0；yuandai/core/ stages check exams）+ 记忆考试没考成的原因（exam_auto.skipped）。
+--     基线 12-07（0.23.21）：没有分段账；云端 30 天 0 条 exam.*（发版关卡一直空放），没考成的原因查不到。成功标准（先写好）：
+--     ① 1.0.0 起他交给她的事每件都有一条 core.stages（条数 ≈ task.started + task.resumed），六段都不是 none（计划、自检可以是 skipped）；
+--     ② 取记忆 failed 为 0；执行 failed ≈ model.failed；自检 asks 里各种的数目 ≈ 对应事件（answer.promise_check / plan.unfinished / checks.asked）；
+--     ③ checkup.daily 里有 core_stages、core_exam（16/16）、exam 三项；
+--     ④ 一天内出现 exam.memory，或者 exam.skipped 说清原因（not_idle 带 max_idle_min / blocked；no_free_model；stopped 带 done/total；model_errors）。
+select s.k stage, count(*) n,
+       count(*) filter (where e.data->'stages'->s.k->>'outcome' = 'used') used,
+       count(*) filter (where e.data->'stages'->s.k->>'outcome' = 'skipped') skipped,
+       count(*) filter (where e.data->'stages'->s.k->>'outcome' = 'failed') failed,
+       count(*) filter (where e.data->'stages'->s.k->>'outcome' = 'none') none,
+       percentile_cont(0.5) within group (order by (e.data->'stages'->s.k->>'ms')::float) ms_p50,
+       (select jsonb_object_agg(w, c) from (select e2.data->'stages'->s.k->>'why' w, count(*) c from pi.task_events e2
+          where e2.type = 'core.stages' and e2.ts > now() - interval '7 days' and e2.data->'stages'->s.k ? 'why'
+          group by 1 order by 2 desc limit 4) x) top_why
+from pi.task_events e cross join (values ('understand'), ('recall'), ('plan'), ('act'), ('check'), ('report')) s(k)
+where e.type = 'core.stages' and e.ts > now() - interval '7 days'
+group by s.k order by s.k;
+
+select e.ts, e.type, e.data->>'release' release, e.data->>'reason' reason,
+       left((e.data - 'release' - 'reason' - 'actor')::text, 300) detail
+from pi.task_events e
+where e.type in ('exam.memory', 'exam.skipped') and e.ts > now() - interval '7 days'
+order by e.ts desc limit 20;
+
+select e.ts, e.data->>'version' v, i->>'key' k, i->>'status' st, i->>'value' val, left(i->>'detail', 200) detail
+from pi.task_events e, jsonb_array_elements(e.data->'items') i
+where e.type = 'checkup.daily' and i->>'key' in ('core_stages', 'core_exam', 'exam') and e.ts > now() - interval '7 days'
+order by e.ts desc limit 15;

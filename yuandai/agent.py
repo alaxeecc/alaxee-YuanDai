@@ -18,7 +18,7 @@ from typing import Any, Callable
 from .config import Settings
 from .documents import MAX_FILES
 from .context import Compactor, default_budget, default_share
-from .recall import register as register_recall
+from .recall import RECALL_TOOL, register as register_recall
 from .expressive import maybe_media, media_at_start, split_media
 from .hearing import note as heard_note
 from .gestures import _LINE as GESTURE_LINE, CLOSERS as STAGE_CLOSERS, OPENERS as STAGE_OPENERS, split_gesture, stage_at_start
@@ -32,7 +32,9 @@ from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_l
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
 from .honesty import CLAIM_TAIL, EVIDENCE_TAIL, claim_prompt, claimed_work, evidence_prompt, tool_kind, unbacked
 from .planning import CHANGES_FOR_CHECKS, CHECK_TOOL, VERIFY_ASKS, TOOL_NAME as PLAN_TOOL, LoopWatch, Plan, \
-    needs_own_checks, register_plan_tool, unfinished_prompt, verify_prompt
+    needs_own_checks, register_plan_tool
+from .core import check
+from .core.stages import ACT, CHECK, PLAN, RECALL, REPORT, UNDERSTAND, Ledger
 from .moments import Moments
 from .obstacles import ObstacleLog
 from .pulse import Pulse, bind as bind_pulse
@@ -1105,13 +1107,18 @@ class Agent:
         """
         emit = on_step or (lambda _s: None)
         self._turn_context, self._added_heard = "", []
-        self._turn_images = self.look(images or [], user_input, emit) or None
-        self._turn_files = self.read_files(files or [], emit) or None
+        led = self._ledger = Ledger()                 # 这个任务的分段账（core/stages.py）：理解 → 取记忆 → 计划 → 执行 → 自检 → 汇报
+        with led.time(UNDERSTAND):
+            self._turn_images = self.look(images or [], user_input, emit) or None
+            self._turn_files = self.read_files(files or [], emit) or None
+        led.note(UNDERSTAND, images=len(images or []) or None, files=len(files or []) or None, voice=voice or None)
 
         # 长期记忆放在系统提示里（记忆不多时全部放进去，多了按和这句话的相关程度挑）
         self.last_memory_cap = {}
-        _, related = self.memory_prompt(user_input)
+        with led.time(RECALL):
+            _, related = self.memory_prompt(user_input)
         memory_cap = dict(self.last_memory_cap or {"outcome": "failed", "why": "没走到挑记忆那一步"})
+        self._ledger_recall(memory_cap, len(related))
         # 这一轮放进提示的“学到的做事方法”：记进对话日志，以后哪条常在出错的那几轮里，她自己能发现它学错了（evolve.py）
         self.last_lessons = [m.id for m in related if m.kind == LESSON]
 
@@ -1175,12 +1182,65 @@ class Agent:
                   **({"voice": True} if voice else {}), **({"heard": self._turn_heard} if self._turn_heard else {}))
         from .checkup import mark
         mark(run, "memory", memory_cap.pop("outcome"), memory_cap.pop("why", ""), **memory_cap)   # 运行账本
+        led.note(RECALL, turns=len(context) // 2 or None)
         run.checkpoint(messages)
         emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))
         try:
             return self._run(run, messages, user_input, emit, should_stop or (lambda: False))
         finally:
             self.note_earlier()
+
+    def _ledger_recall(self, cap: dict, picked: int) -> None:
+        """取记忆这一段记进分段账：放进几条（共几条）；没放 = 跳过（为什么）；读不出来 = 失败。"""
+        led = self._led()
+        if cap.get("outcome") == "failed":
+            led.fail(RECALL, str(cap.get("why") or "读不出记忆"))
+        elif cap.get("outcome") == "skipped":
+            led.skip(RECALL, str(cap.get("why") or "没有和这句话有关的"))
+        else:
+            led.note(RECALL, picked=picked, total=cap.get("total"), lessons=cap.get("lessons") or None)
+
+    def _led(self) -> Ledger:
+        """这个任务的分段账（还没有的话开一本：单独调用某一段的测试、后台的小活）。"""
+        led = getattr(self, "_ledger", None)
+        if led is None:
+            led = self._ledger = Ledger()
+        return led
+
+    def _ledger_tool(self, name: str, ok: bool) -> None:
+        """一个工具做完：记账本的哪一段（计划工具 → 计划；找记忆 → 取记忆；其余 → 执行）。"""
+        led = self._led()
+        if name in (PLAN_TOOL, CHECK_TOOL):
+            led.add(PLAN, "updates")
+        elif name in ("search_memory", "search_chats", RECALL_TOOL):
+            led.add(RECALL, "more")
+        if name != PLAN_TOOL and name != CHECK_TOOL:
+            led.add(ACT, "tools")
+            if not ok:
+                led.add(ACT, "tool_errors")
+
+    def _ledger_close(self, run: TaskRun, result: RunResult, status: str) -> list | None:
+        """任务结束：补上计划 / 自检 / 汇报，记一条 core.stages（每个任务一条，在 task.* 之前），返回 ⓘ 里那几行。"""
+        led = self._led()
+        if self.planning and not self._plan.empty():
+            steps = self._plan.steps
+            led.note(PLAN, steps=len(steps), done=sum(1 for x in steps if x.get("status") == "done"),
+                     checks=len(self._plan.checks) or None)
+        elif not led.outcome(PLAN):
+            led.skip(PLAN, "这件事不用列计划" if self.planning else "没开计划")
+        if not led.outcome(CHECK):
+            led.skip(CHECK, "没走到交差")
+        media = [w for k, w in (("voice", "语音条"), ("sticker", "表情包"), ("image", "图"), ("song", "歌")) if (result.media or {}).get(k)]
+        if status in ANSWERED:
+            led.note(REPORT, status=status, status_text=STATUS_TEXT.get(status, status), media=media,
+                     chars=len(result.answer or ""), files=len(result.files or []) or None)
+        else:
+            led.fail(REPORT, f"没做完：{STATUS_TEXT.get(status, status)}")
+        summary = led.summary()
+        if summary:
+            run.event("core.stages", **summary)
+        self._ledger = None                            # 下一个任务开新的一本
+        return led.brief()
 
     def _send_media(self, answer: str, wants: dict, emit: Callable[[StepRecord], None],
                     worked: bool = False) -> tuple[str, dict]:
@@ -1340,6 +1400,8 @@ class Agent:
         只读的直接重做；可能有副作用的不重做，告诉模型“结果不明，先检查再决定”。
         """
         self.last_lessons = []           # 接着做的任务：这一轮没有重新挑方法
+        led = self._ledger = Ledger(resumed=True)
+        led.skip(RECALL, "接着做：用的是当初挑好的记忆")
         # 接着做的：他这句话的时间用当初说的时候（没做成的那条记录里有）
         self._turn_images = None
         self._turn_files = None
@@ -1370,6 +1432,7 @@ class Agent:
         self.tools.task_id = task_id                  # 接着做：还用这个任务原来的副本
         self._active_run = run
         run.event("task.resumed", actor="user", previous_status=previous)
+        led.note(UNDERSTAND, resumed=previous, interjected=bool(interjection) or None)
         emit(StepRecord("task", {"task_id": task_id, "resumed": True, "goal": meta.get("goal", "")}))
         if not self._plan.empty():
             emit(StepRecord("plan", self._in_mind(self._plan.to_dict())))
@@ -1683,6 +1746,7 @@ class Agent:
             run.update(plan=plan)
             emit(StepRecord("plan", self._in_mind(plan)))
         unknown = tool_result.startswith(UNKNOWN_OUTCOME)
+        self._ledger_tool(name, ok=not tool_result.startswith("错误") and not unknown)
         run.event("tool.finished", name=name, call_id=tc.get("id", ""),
                   ok=not tool_result.startswith("错误") and not unknown, unknown=unknown,
                   result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
@@ -1878,6 +1942,7 @@ class Agent:
             self._picked = RoutedLLM([(got[0], got[1]), (label_of(self.llm), self.llm)],
                                      gate=getattr(self.llm, "gate", None), kind="main")
         self._escalated = True
+        self._led().note(UNDERSTAND, stronger=label)
         run.event("model.escalated", reason=f"{rg.WORD[g]}的事：{why}", model=label, grade=g)
         run.update(escalated=True)
         if emit is not None:
@@ -2134,7 +2199,10 @@ class Agent:
         back = sb.StepBack(sb.every(self.settings) if self.planning else 0)   # 每做一段退一步看（stepback.py）
         self._stuck = False
         self._last_route = {}
-        self._route_by_grade(run, messages, emit)
+        led = self._led()
+        with led.time(UNDERSTAND):
+            self._route_by_grade(run, messages, emit)
+        led.note(UNDERSTAND, grade=getattr(self, "_grade", "") or None)
         while True:
             if cap and steps >= cap:
                 status = PAUSED
@@ -2160,8 +2228,11 @@ class Agent:
             t0 = time.time()
             llm = self._current_llm()
             try:
-                how, resp = self._ask_model(llm, self._context_view(run, llm, messages), stopped, emit)
+                with led.time(ACT):
+                    how, resp = self._ask_model(llm, self._context_view(run, llm, messages), stopped, emit)
                 swap = self._model_notice(llm, run, emit)
+                if swap:
+                    led.add(ACT, "switched")
                 if swap and not getattr(self, "_swap", ""):
                     self._swap = swap
                 if how == "stopped":
@@ -2183,6 +2254,7 @@ class Agent:
                 break
             steps += 1
             result.model_calls += 1
+            led.add(ACT, "calls")
             tool_calls = resp.get("tool_calls") or []
             content = resp.get("content")
             route = resp.pop("_route", None) or {}
@@ -2208,7 +2280,8 @@ class Agent:
                 if content:
                     emit(StepRecord("thought", {"content": content}))
                 for tc in tool_calls:
-                    raw = self._exec_tool(run, messages, tc, emit, result, stopped)
+                    with led.time(ACT):
+                        raw = self._exec_tool(run, messages, tc, emit, result, stopped)
                     key = _spin_key(tc, raw)
                     spins[key] = spins.get(key, 0) + 1
                     back.add(tc["name"], tc.get("arguments", {}), raw,
@@ -2216,7 +2289,9 @@ class Agent:
                 # 到了一段 / 卡住了（反复、连着出错，上次看过以后又做了几步）：退一步看
                 stuck, self._stuck = self._stuck and back.every > 0 and back.since >= sb.STUCK_MIN, False
                 if (back.due() or stuck) and not stopped():
-                    self._step_back(run, messages, back, goal, emit, stopped, stuck=stuck)
+                    with led.time(CHECK):
+                        self._step_back(run, messages, back, goal, emit, stopped, stuck=stuck)
+                    led.add(CHECK, "stepbacks")
                 hint = self._watch.budget_hint(steps, cap) if self.planning and cap else ""
                 if hint and messages[-1].get("role") == "tool":
                     messages[-1]["content"] += "\n\n" + hint
@@ -2245,74 +2320,26 @@ class Agent:
                 continue
             messages.append({"role": "assistant", "content": answer})
             run.checkpoint(messages)
-            # 答应了以后再做 / 再找他（“有眉目了告诉你”“晚点给你一版”），这一轮却没安排好：提醒一次（later.py）——
-            # 一轮说完她就停了，没安排好的话兑现不了
-            found = self._honesty_check(answer, messages) if not (stopped() or (cap and steps >= cap)) else {}
-            if found:
-                self._watch.promise_asked = True
-                emit(StepRecord("thought", {"content": answer}))
-                messages.append({"role": "user", "content": aside(honesty_reminder(found))})
-                for kind, event in (("ahead", "answer.promise_check"), ("claims", "answer.claim_check")):
-                    if found.get(kind):
-                        run.event(event, phrases=found[kind])
-                if found.get("unbacked"):
-                    self._watch.evidence_asked = True
-                    run.event("answer.evidence_check", found=found["unbacked"], did=[e["name"] for e in found["log"]][:30])
-                run.checkpoint(messages)
-                continue
-            if self._watch.evidence_asked and not stopped():
-                # 问过一次以后的回答：还对不上就记下来（只记不再拦，给说话违和检查和云端复查看有没有用）
-                self._watch.evidence_asked = False
-                still = unbacked(answer, self._turn_log(messages))
-                if still:
-                    run.event("answer.evidence_left", found=still)
-            # 修正过的回答在提“上一版”（他没看过）：让她去掉重写一次
-            if (self._watch.repaired and not self._watch.meta_asked and META_LEAK.search(answer or "")
-                    and not stopped() and not getattr(self, "_spoken_this_step", False)):
-                self._watch.meta_asked = True
-                emit(StepRecord("thought", {"content": answer}))
-                messages.append({"role": "user", "content": META_PROMPT})
-                run.event("answer.meta_check", found=META_LEAK.search(answer).group(0))
-                run.checkpoint(messages)
-                continue
-            # 计划里还有没做完的步骤：提醒一次（做完，或标为放弃并说明），再给最终回答
-            if (self.planning and self._plan.open_steps() and not self._watch.unfinished_asked
-                    and not stopped() and not (cap and steps >= cap)):
-                self._watch.unfinished_asked = True
-                if answer:
+            # 自检（core/check.py）：话要有凭证 → 不提“上一版” → 计划做完 → 副本合并 → 验收，第一道拦下的提醒一次、接着做
+            ask = check.next_ask(check.Turn(self, run, answer, messages, stopped, at_cap=bool(cap and steps >= cap)))
+            if ask is not None:
+                if answer or ask.show == "always":
                     emit(StepRecord("thought", {"content": answer}))
-                messages.append({"role": "user", "content": aside(unfinished_prompt(self._plan))})
-                run.event("plan.unfinished", steps=[s["text"] for s in self._plan.open_steps()])
+                messages.append({"role": "user", "content": ask.prompt})
+                for name, data in ask.events:
+                    run.event(name, **data)
+                for kind, data in ask.steps:
+                    emit(StepRecord(kind, data))
+                for kind in ask.kinds:
+                    self._led().push(CHECK, "asks", kind)
                 run.checkpoint(messages)
                 continue
-            # 副本里改了还没合并回他的项目（workbench.py）：提醒一次——不然他的项目还是原样，她却说改好了
-            bench = getattr(self.tools, "workbench", None)
-            note = bench.unmerged_note(run.task_id) if bench is not None and not self._watch.bench_asked else ""
-            if note and not stopped() and not (cap and steps >= cap):
-                self._watch.bench_asked = True
-                if answer:
-                    emit(StepRecord("thought", {"content": answer}))
-                messages.append({"role": "user", "content": aside(note)})
-                run.event("workbench.unmerged", note=note[:400])
-                run.checkpoint(messages)
-                continue
-            # 交差前先验收（planning.py，2026-12-03 他要“像 Antigravity 那样自动测试、反复验证”）：
-            # 有验收条件没验完 / 没过 / 改过以后要重新验的，让她真去验、没过的接着改；动手改了几次却没写验收条件的，先让她写。
-            # 最多问 VERIFY_ASKS 次，之后按现在的样子交差（验收单上照实是 ✗ / 没验）
-            if self._needs_verifying() and not stopped() and not (cap and steps >= cap):
-                self._watch.verify_asks += 1
-                if answer:
-                    emit(StepRecord("thought", {"content": answer}))
-                messages.append({"role": "user", "content": aside(verify_prompt(self._plan, self._watch.verify_asks))})
-                run.event("checks.asked", n=self._watch.verify_asks, summary=self._plan.check_summary(),
-                          open=[c["text"] for c in self._plan.open_checks()])
-                emit(StepRecord("checking", {"n": self._watch.verify_asks, **self._plan.check_summary()}))
-                run.checkpoint(messages)
-                continue
+            self._led().note(CHECK, gates="passed")
             criteria = self._skill_criteria(messages)
             if self._used_real_tools(messages) or criteria:
                 emit(StepRecord("verifying", {}))
                 checker = self.verify_llm or self._current_llm()
+                t_check = time.perf_counter()
                 how, v = wait_for(lambda: thinking(self._think_mode(True), lambda: as_purpose(
                                       getattr(self, "purpose", "") or "检查", lambda: verify(
                                       checker, goal, messages, answer, self.settings.working_dir,
@@ -2328,6 +2355,8 @@ class Agent:
                 result.verify_calls += v.pop("model_calls", 0)
                 self._model_notice(checker, run, emit)
                 result.verification = v
+                led.ms[CHECK] += (time.perf_counter() - t_check) * 1000
+                led.note(CHECK, verdict=v.get("verdict_text") or v["verdict"])
                 run.event("verification.finished", verdict=v["verdict"], reason=v["reason"],
                           problems=v["problems"], checks=v["checks"], by_model=v["by_model"],
                           **({"rechecked": v["rechecked"]} if v.get("rechecked") else {}))
@@ -2344,6 +2373,8 @@ class Agent:
                     messages.append({"role": "user", "content": REPAIR_PROMPT.format(
                         problems=problems, scheduled=scheduled_note(messages))})
                     run.event("task.repair_requested", actor="verifier", problems=v["problems"])
+                    led.add(CHECK, "repairs")
+                    led.push(CHECK, "asks", "repair")
                     self._watch.repaired = True
                     run.checkpoint(messages)
                     continue
@@ -2407,11 +2438,19 @@ class Agent:
         media = {k: (v if k == "voice_failed" else True) for k, v in (result.media or {}).items()}
         if not result.stats:
             result.stats = self._stats_brief(result)
+        try:
+            stages = self._ledger_close(run, result, status)
+        except Exception as e:  # noqa: BLE001 — 记账出错不影响交差（留痕，checkup.fell_back）
+            from .checkup import fell_back
+            fell_back("core.stages", e)
+            stages, self._ledger = None, None
         run.event(f"task.{status}", answer=result.answer[:2000], error=result.error[:2000],
                   model_calls=result.model_calls, tool_calls=result.tool_calls, progress=result.progress,
                   **({"call": True} if self.speak_while_writing else {}), **({"media": media} if media else {}),
                   **({"stats": result.stats} if result.stats else {}),
                   **({"checks": self._plan.check_summary()} if self.planning and self._plan.checks else {}))
+        if stages and isinstance(result.stats, dict) and result.stats:
+            result.stats["stages"] = stages            # 回答下面 ⓘ 里的分段（task.* 那条里不再带一份，core.stages 有）
         v = result.verification
         run.update(
             status=status,
