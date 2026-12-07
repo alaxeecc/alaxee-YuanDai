@@ -659,3 +659,20 @@ select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->'spee
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 10;
+
+-- 39. 模型组与悄悄换（12-07 路由第 2–4 次；router/order guard resume groups log）。
+--     基线 12-07（0.23.20，7 天）：model.fallback 108 条全在对话里冒提示；model.failed 里写到一半断了约 19 次（WinError 10054、
+--     magpie Cline / ChatGPT 中途断）直接报错；model.abandoned 89 次他停下（中位 7 秒）。成功标准（先写好）：
+--     ① model.fallback 大多 silent = true；对话里的“⇄”只剩 Key / 权限 / 余额 / 下架；
+--     ② model.responded 有 late（首字守护换过）、continued（接着写）、group、tps；continued 的那一步之后同一任务没有 task.failed；
+--     ③ 写到一半断了的 model.failed 后面紧跟同一步的 model.responded（continued），中途断报给他的次数比基线少一半以上；
+--     ④ 他停下（abandoned why=stopped）在 30 秒内的次数下降。
+select e.type, count(*) n,
+       count(*) filter (where (e.data->>'silent')::boolean) silent,
+       count(*) filter (where (e.data->>'late')::int > 0) late,
+       count(*) filter (where (e.data->>'continued')::boolean) continued,
+       count(*) filter (where e.data ? 'group') grouped,
+       percentile_cont(0.5) within group (order by (e.data->>'tps')::float) filter (where e.data ? 'tps') tps_p50
+from pi.task_events e
+where e.type in ('model.fallback', 'model.responded', 'model.failed', 'model.abandoned') and e.ts > now() - interval '7 days'
+group by e.type order by n desc;
