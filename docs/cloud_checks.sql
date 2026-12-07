@@ -583,3 +583,16 @@ select e.ts, e.data->>'version' v, e.data->'model'->>'name' model, e.data->'spee
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 10;
+
+-- 34. 分卷模型找得到、开着时下好的也找得到、models 不再是空的（12-07，local_brain.scan_ggufs / _scan_now / _rescan_maybe）。
+--     基线 12-07：他说 zephel01 的 Flash-Next 12G32G“下载了但是检测不到”——第一卷只有文件头（10 MB），按第一卷算小于 300 MB 被跳过；
+--     而且 0.23.5 起 machine.brain.models 一直是 []（整盘找 60 秒，开着 78 GB 的模型读硬盘时没找完就超时；只在开远黛时找一次）。成功标准（先写好）：
+--     ① 更新后 models[] 不空，里面有 “Qwen3.8-Flash-Next-12G32G-L448-00001-of-00003.gguf”，gb ≈ 62.8（三卷加起来），不是 bad；
+--     ② scan 有值：n 和 models 个数对得上；timed_out 为真时 models 也不空（上次找到的留着）；
+--     ③ 他不在时 engines.trials / exams 里出现 12G32G（试过、考过）。
+select e.ts, e.data->>'version' v, e.data->'scan' scan, jsonb_array_length(coalesce(e.data->'models', '[]'::jsonb)) n,
+       (select jsonb_agg(jsonb_build_object('n', m->>'name', 'v', m->>'verdict', 'gb', m->'gb', 'a', m->'ability', 's', m->'speed', 'why', m->>'why'))
+        from jsonb_array_elements(e.data->'models') m where m->>'name' ilike '%12G32G%') g12
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 10;

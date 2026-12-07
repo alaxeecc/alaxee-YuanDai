@@ -204,9 +204,104 @@ def test_scan_skips_sidecars_and_later_split_parts(tmp_path):
     assert names == ["Qwen3.6-27B-Q4_K_M-mtp.gguf", "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"]
 
 
+def rest_parts(path: Path) -> Path:
+    """名字是 -00001-of-0000N 的：把后面几卷也放上（只有文件头），不然算“分卷没下全”。"""
+    for p in lb.split_parts(path)[1:]:
+        if not p.exists():
+            p.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, 0))
+    return path
+
+
+def test_a_split_model_whose_first_part_is_only_the_header_is_found(tmp_path):
+    """12-07 他：zephel01 的 Flash-Next 12G32G“下载了但是检测不到”。它的第一卷只有文件头（10 MB），张量在第二、三卷
+    （44 GB + 19 GB）：以前按第一卷的大小算“小于 300 MB 不是对话模型”，整个跳过。现在按所有卷加起来算。"""
+    d = tmp_path / "Downloads" / "L448"
+    first = d / "Qwen3.8-Flash-Next-12G32G-L448-00001-of-00003.gguf"
+    real_gguf(first, 0.01, arch="qwen4exp", layers=2, hidden=64, experts=4, ffn=32, name="Qwen3.8 Flash Next")
+    for i, gb in ((2, 44.3), (3, 18.5)):
+        real_gguf(d / f"Qwen3.8-Flash-Next-12G32G-L448-0000{i}-of-00003.gguf", gb, arch="qwen4exp", layers=40,
+                  hidden=4096, experts=448, ffn=1024, qtype=21, name="Qwen3.8 Flash Next")
+    st: dict = {}
+    found = lb.scan_ggufs([tmp_path], stats=st)
+    assert [f["name"] for f in found] == [first.name] and found[0]["gb"] == pytest.approx(62.8, abs=0.2)
+    assert st["n"] == 1 and st["timed_out"] is False
+    info = lb.read_gguf(first)
+    assert info["arch"] == "qwen4exp" and info["parts"] == 3 and not info.get("missing") and info["gb"] == pytest.approx(62.8, abs=0.2)
+    assert info["params"] > 100e9                                         # 参数在后两卷里，也数进来了
+
+
+def test_a_split_model_still_downloading_says_which_parts_are_missing(tmp_path):
+    first = sized(tmp_path / "Big-MoE-Q2_K-00001-of-00003.gguf", 30.0, experts=128, name="Big MoE")
+    (tmp_path / "Big-MoE-Q2_K-00003-of-00003.gguf").unlink()
+    found = lb.scan_ggufs([tmp_path])
+    assert [f["name"] for f in found] == [first.name]                     # 列出来（不是找不到），写清楚缺哪卷
+    hw = {"vram_gb": 15.9, "ram_gb": 31.8, "vram_free_gb": 13.0, "ram_free_gb": 20.0}
+    row = lb.rank_models(found, hw, usable=lb.USABLE)[0]
+    assert row["verdict"] == "bad" and "缺第 3 卷" in row["why"] and "一共 3 卷" in row["why"]
+    rest_parts(first)                                                     # 下完了：同一个第一卷，不能用缓存里“缺卷”的结果
+    row = lb.rank_models(found, hw, usable=lb.USABLE)[0]
+    assert row["verdict"] != "bad"
+
+
+def test_models_downloaded_while_she_runs_are_found_without_restarting(env):
+    """以前只在开远黛时找一次模型：开着的时候下好的，要重开才看得到。现在隔 RESCAN_EVERY 再找一遍，找到了告诉他。"""
+    b, h, popen = make(env)
+    b.tick()
+    assert b.found and b._scan_done
+    names = {f["name"] for f in b.found}
+    new = sized(env["tmp"] / "models" / "L448" / "Qwen3.8-Flash-Next-12G32G-L448-00001-of-00003.gguf", 0.01,
+                experts=448, name="Qwen3.8 Flash Next")
+    for i in (2, 3):
+        sized(new.with_name(f"Qwen3.8-Flash-Next-12G32G-L448-0000{i}-of-00003.gguf"), 30.0, experts=448)
+    b.tick()
+    assert {f["name"] for f in b.found} == names                          # 还没到时间：不每次都找（整盘找很费硬盘）
+    b._scan_at -= lb.RESCAN_EVERY + 1
+    b.tick()
+    assert new.name in {f["name"] for f in b.found}
+    assert any("找到新的模型" in e["what"] and new.name in e["what"] for e in b._state["away"])
+    assert str(new.parent) in b._state["model_dirs"]                       # 下次先找这些文件夹
+    data, _ = b.snapshot()
+    assert data["scan"]["n"] == len(b.found) and data["scan"]["timed_out"] is False
+
+
+def test_folders_of_models_she_tried_are_searched_first(env, monkeypatch):
+    """整盘找限时 60 秒，开着大模型读硬盘时 C 盘没找完就超时（0.23.5 起云端 models 一直是空的）：
+    她开过、试过的模型所在的文件夹先找，整盘的放后面。"""
+    b, h, popen = make(env)
+    other = env["tmp"] / "E" / "LocModel" / "models"
+    b._state["tune"] = {f"{other / 'Qwen4-35B-A3B-Q4_K_M.gguf'}|123|llama-server.exe|456": {}}
+    b._state["model"] = str(other / "Qwen3.8-27B-IQ3_S.gguf")
+    seen = []
+
+    def spy(roots, deadline=8.0, depth=6, stats=None):
+        seen.extend(roots)
+        if stats is not None:
+            stats.update(timed_out=False, secs=0.1, n=0)
+        return []
+    monkeypatch.setattr(lb, "scan_ggufs", spy)
+    other.mkdir(parents=True)
+    b._scan_now()
+    assert seen[0] == other
+
+
+def test_a_timed_out_scan_keeps_the_models_found_before(env, monkeypatch):
+    b, h, popen = make(env)
+    b.tick()
+    before = {f["name"] for f in b.found}
+    assert before
+
+    def slow(roots, deadline=8.0, depth=6, stats=None):
+        if stats is not None:
+            stats.update(timed_out=True, secs=60.0, n=0)
+        return []
+    monkeypatch.setattr(lb, "scan_ggufs", slow)
+    b._scan_now()
+    assert {f["name"] for f in b.found} == before and b.scan_info["timed_out"]
+
+
 def sized(path: Path, gb: float, **kw) -> Path:
     write_gguf(path, big=False, **kw)
-    return resize_sparse(path, int(gb * 1024 ** 3))
+    return rest_parts(resize_sparse(path, int(gb * 1024 ** 3)))
 
 
 def test_pick_model_prefers_what_fits_and_runs_fast(tmp_path):
@@ -610,7 +705,7 @@ def real_gguf(path: Path, gb: float, arch="qwen3moe", label="", layers=48, hidde
     for t, dims in tensors:
         out += _s(t) + struct.pack("<I", len(dims)) + b"".join(struct.pack("<Q", d) for d in dims) + struct.pack("<IQ", qtype, 0)
     path.parent.mkdir(parents=True, exist_ok=True)
-    return write_sparse_bytes(path, out, int(gb * 1024 ** 3))
+    return rest_parts(write_sparse_bytes(path, out, int(gb * 1024 ** 3)))
 
 
 def test_parameters_are_counted_from_the_tensors_not_the_name(tmp_path):

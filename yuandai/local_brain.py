@@ -54,7 +54,8 @@ HF_HOSTS = ("https://huggingface.co", "https://hf-mirror.com")   # 第二个是�
 MS_HOST = "https://modelscope.cn"      # 魔搭社区：unsloth 的模型在这里有一模一样的副本，国内最快
 START_TIMEOUT = 900        # 大模型第一次加载可能要好几分钟（从硬盘读 20GB）
 RESTART_LIMIT = 3          # 意外退出后 10 分钟内最多自己重开几次
-MIN_GGUF = 300 * 1024 ** 2  # 小于这个的 GGUF 多半不是对话模型
+MIN_GGUF = 300 * 1024 ** 2  # 小于这个的 GGUF 多半不是对话模型（分卷的按所有卷加起来算）
+RESCAN_EVERY = 15 * 60      # 开着的时候隔多久再找一遍模型（他下好新模型不用重开远黛）
 CTX_MIN = 16384            # 上下文最短开这么长（她的人设、记忆、最近的对话加起来要几千字）
 CHARS_PER_TOKEN = 1.5      # 中文大概一个 token 一个半字（估发多少字对应多少 token）
 FIT_CTX = 32768            # 上下文至少这么长（她的提示加记忆加对话一万多字，留够余地）
@@ -452,19 +453,24 @@ def read_gguf(path) -> dict:
         st = path.stat()
     except OSError as e:
         return {"error": str(e)}
-    key = (str(path), st.st_size, int(st.st_mtime))
+    parts = split_parts(path)
+    # 分卷的：每一卷的大小都算进“变没变”（12-07 他：12G32G 下载了检测不到——第一卷只有 10 MB，后面两卷还在下时第一卷早就不变了）
+    key = (str(path), st.st_size, int(st.st_mtime), tuple(_size(p) for p in parts[1:]))
     if key in _gguf_cache:
         return _gguf_cache[key]
     try:
         kv, names, stats = _read_gguf_file(path)
-        parts = split_parts(path)
         size = 0
-        for p in parts:
+        missing = []
+        for i, p in enumerate(parts, 1):
             try:
                 size += p.stat().st_size
             except OSError:
-                pass
-        for p in parts[1:]:
+                missing.append(i)
+        unreadable = []
+        for i, p in enumerate(parts[1:], 2):
+            if i in missing:
+                continue
             try:
                 _kv, more, st2 = _read_gguf_file(p)
                 names |= more
@@ -475,7 +481,7 @@ def read_gguf(path) -> dict:
                 for t, n in st2["by_type"].items():
                     stats["by_type"][t] = stats["by_type"].get(t, 0) + n
             except (OSError, ValueError, struct.error):
-                pass
+                unreadable.append(i)                   # 多半还没下完（文件头在，张量不全）
         main_type = max(stats["by_type"].items(), key=lambda kv_: kv_[1])[0] if stats["by_type"] else None
         arch = str(kv.get("general.architecture", ""))
         blocks = int(kv.get(f"{arch}.block_count", 0) or 0)
@@ -499,6 +505,12 @@ def read_gguf(path) -> dict:
                 "lookup_params": stats["lookup_params"], "lookup_bytes": stats["lookup_bytes"],
                 "quant": GGML_TYPES.get(main_type, f"类型{main_type}") if main_type is not None else "",
                 "size": size, "gb": round(size / 1024 ** 3, 1)}
+        if len(parts) > 1:
+            info["parts"] = len(parts)
+        if missing:
+            info["missing"] = missing
+        if unreadable:
+            info["unreadable"] = unreadable
     except (OSError, ValueError, struct.error) as e:
         info = {"error": f"{type(e).__name__}: {e}", "size": st.st_size, "gb": round(st.st_size / 1024 ** 3, 1)}
     _gguf_cache[key] = info
@@ -533,10 +545,7 @@ def sidecars(model: Path) -> dict:
     mm = [p for p in files if "mmproj" in p.name.lower()]
     # MTP 头：mtp-xxx.gguf（llama.cpp 转换工具的名字），或者名字里带 mtp、但比模型小得多的文件（xxx-mtp-head.gguf 之类）；
     # “Qwen3.6-27B-Q4_K_M-mtp.gguf”这种和模型差不多大的，是带 MTP 的完整模型，不是附属文件
-    try:
-        whole = model.stat().st_size
-    except OSError:
-        whole = 0
+    whole = sum(_size(p) for p in split_parts(model))     # 分卷的按全部卷算（第一卷可能只有文件头，几 MB）
 
     def small(p: Path) -> bool:
         try:
@@ -584,9 +593,12 @@ def _is_sidecar(low: str) -> bool:
             or "imatrix" in low)
 
 
-def scan_ggufs(roots: list[Path], deadline: float = 8.0, depth: int = 6) -> list[dict]:
-    """找电脑上的 GGUF 模型文件（LocModel / LM Studio / 下载文件夹……）。限时，找到多少算多少。"""
-    stop = time.monotonic() + deadline
+def scan_ggufs(roots: list[Path], deadline: float = 8.0, depth: int = 6, stats: dict | None = None) -> list[dict]:
+    """找电脑上的 GGUF 模型文件（LocModel / LM Studio / 下载文件夹……）。限时，找到多少算多少（stats["timed_out"]）。
+    分卷的只列第一卷，大小按所有卷加起来算：zephel01 的 Flash-Next 12G32G 第一卷只有文件头（10 MB），
+    以前按第一卷算“小于 300 MB 不是对话模型”，整个模型找不到（12-07 他：“下载了但是检测不到”）。"""
+    t0 = time.monotonic()
+    stop = t0 + deadline
     seen, out = set(), []
     skip = {"windows", "program files (x86)", "$recycle.bin", "node_modules", ".git", "system volume information",
             "temp", "tmp", "winsxs"}
@@ -606,10 +618,12 @@ def scan_ggufs(roots: list[Path], deadline: float = 8.0, depth: int = 6) -> list
                             stack.append((Path(e.path), n + 1))
                     elif e.name.lower().endswith(".gguf"):
                         low = e.name.lower()
-                        size = e.stat().st_size
-                        if size < MIN_GGUF or _is_sidecar(low):
-                            continue
                         if "-of-" in low and "-00001-of-" not in low:      # 分卷：只列第一卷
+                            continue
+                        size = e.stat().st_size
+                        if "-00001-of-" in low:
+                            size = sum(_size(p) for p in split_parts(Path(e.path)))
+                        if size < MIN_GGUF or _is_sidecar(low):
                             continue
                         real = os.path.realpath(e.path)
                         if real not in seen:
@@ -618,6 +632,8 @@ def scan_ggufs(roots: list[Path], deadline: float = 8.0, depth: int = 6) -> list
                                         "mtime": e.stat().st_mtime})
                 except OSError:
                     continue
+    if stats is not None:
+        stats.update(timed_out=time.monotonic() >= stop, secs=round(time.monotonic() - t0, 1), n=len(out))
     return sorted(out, key=lambda x: x["name"].lower())
 
 
@@ -1047,6 +1063,14 @@ def rank_models(found: list[dict], hw: dict, exclude=(), bad: Callable[[dict], s
         info = {**f, **read_gguf(f["path"])}
         if info.get("error"):
             rows.append({**f, "verdict": "bad", "why": "读不了（可能没下完或损坏）"})
+            continue
+        if info.get("missing") or info.get("unreadable"):
+            n = info.get("parts")
+            if info.get("missing"):
+                why = f"分卷没下全：缺第 {'、'.join(map(str, info['missing']))} 卷（一共 {n} 卷），下完她会自己发现"
+            else:
+                why = f"第 {'、'.join(map(str, info['unreadable']))} 卷读不了（一共 {n} 卷）：可能还没下完或下坏了"
+            rows.append({**f, **{k: info.get(k) for k in ("gb", "arch", "parts")}, "verdict": "bad", "why": why})
             continue
         a = assess(info, hw)
         real = measured(f["path"]) if measured else None
@@ -1615,6 +1639,9 @@ class LocalBrain:
         self.away_for: Callable[[], float] | None = None   # 他多久没说话了（秒；server 接上），设置页说还要等多久
         self.idle_why = ""                       # 他不在、她却什么都没试的原因（设置页看）
         self._scan_done = False
+        self._scan_at = 0.0                      # 上次找模型是什么时候（RESCAN_EVERY 以后再找一遍）
+        self._rescanning = False
+        self.scan_info: dict = {}                # 上次找模型：找到几个、用了几秒、是不是超时了（云端看）
         self._retry_at = 0.0
         self.patience_fn: Callable[[], float] | None = None   # 他聊天时能等多少秒（patience.py，从他的反应学的）
         self.advisor: Callable[[str], str] | None = None      # 规则解决不了时，问谁想办法（brain_doctor.py）
@@ -2066,8 +2093,70 @@ class LocalBrain:
 
     def _scan(self) -> None:
         if not self._scan_done:
-            self.found = scan_ggufs(self.roots(), deadline=60)
+            self._scan_now()
             self._scan_done = True
+
+    def _scan_now(self) -> list[dict]:
+        """找一遍电脑上的模型。上次找到过模型的文件夹先找（整盘找限时 60 秒，开着 78 GB 的模型读硬盘时，
+        C 盘没找完时间就到了，后面的盘都没找——12-07 云端从 0.23.5 起 models 一直是空的）；
+        超时了，上次找到的、文件还在的照旧留着。返回新找到的（以前没有的）。"""
+        known = [Path(d) for d in (self._state.get("model_dirs") or []) if d] + self._tried_dirs()
+        roots = list(dict.fromkeys([d for d in known if d.exists()] + list(self.roots())))
+        st: dict = {}
+        got = scan_ggufs(roots, deadline=60, stats=st)
+        old = list(self.found or [])
+        have = {os.path.normcase(os.path.realpath(f["path"])) for f in got}
+        if st.get("timed_out"):
+            for f in old:
+                k = os.path.normcase(os.path.realpath(f["path"]))
+                if k not in have and Path(f["path"]).is_file():
+                    got.append(f)
+                    have.add(k)
+            got.sort(key=lambda x: x["name"].lower())
+        before = {os.path.normcase(os.path.realpath(f["path"])) for f in old}
+        new = [f for f in got if os.path.normcase(os.path.realpath(f["path"])) not in before]
+        self.found = got
+        self._scan_at = time.time()
+        self.scan_info = {"n": len(got), "secs": st.get("secs"), "timed_out": bool(st.get("timed_out")), "at": self._scan_at}
+        dirs = list(dict.fromkeys(str(Path(f["path"]).parent) for f in got))[:20]
+        if dirs and dirs != self._state.get("model_dirs"):
+            self._state["model_dirs"] = dirs
+            self._save_state()
+        if old and new:
+            self._plan_cache = None
+            self.away("找到新的模型：" + "、".join(f.get("name") or Path(f["path"]).name for f in new[:3])
+                      + ("等" if len(new) > 3 else "") + "（他不在时会试一下、考一下）")
+        return new
+
+    def _tried_dirs(self) -> list[Path]:
+        """她开过、试过、考过的模型所在的文件夹（记录里有完整路径）：更新以后第一次找，model_dirs 还没有时也先找这些。"""
+        st = self._state
+        paths = [str(st.get("model") or "")]
+        for k in ("tune", "engine_trials", "engine_screen", "exam", "bad", "engine_for"):
+            paths += [str(x).split("|")[0] for x in (st.get(k) or {})]
+        out = []
+        for p in paths:
+            if p and (p.lower().endswith(".gguf")):
+                out.append(Path(p).parent)
+        return list(dict.fromkeys(out))[:20]
+
+    def _rescan_maybe(self) -> None:
+        """隔一阵子再找一遍（以前只在开远黛时找一次：开着的时候下好的模型，要重开远黛才看得到）。"""
+        if not self._scan_done or self._rescanning or time.time() - self._scan_at < RESCAN_EVERY:
+            return
+        self._rescanning = True
+
+        def run() -> None:
+            try:
+                self._scan_now()
+            except Exception:  # noqa: BLE001 — 找不到就下次再找
+                self._scan_at = time.time()
+            finally:
+                self._rescanning = False
+        if self.background:
+            threading.Thread(target=run, daemon=True, name="brain-rescan").start()
+        else:
+            run()
 
     def _scan_bg(self) -> None:
         if self._scan_done:
@@ -5048,6 +5137,7 @@ class LocalBrain:
                 self.stop()
             self.status, self.error, self.note = OFF, "", ""
             return self.status
+        self._rescan_maybe()
         if self.tuning or self._preparing:
             return self.status
         heavy = self.heavy.running() if (self.heavy is not None and c.yield_to_heavy) else ""
@@ -5356,6 +5446,7 @@ class LocalBrain:
         data["exams"] = {name(k.rpartition("|")[0]): {x: r.get(x) for x in ("right", "n", "valid", "v", "wrong", "engine", "at")}
                          for k, r in list((self._state.get("exam") or {}).items())[-12:] if isinstance(r, dict)}
         data["plan"] = plan or None
+        data["scan"] = dict(self.scan_info) or None      # 找模型：找到几个、几秒、超没超时（models 空的时候看原因）
         data = _strip_paths(data)          # 别处带出来的完整路径（比如 baseline 里的引擎位置）也只留文件名
         p = data["placement"] or {}
         key = json.dumps([data["enabled"], data["status"], data["error"], model.get("path"), data["profile"],
