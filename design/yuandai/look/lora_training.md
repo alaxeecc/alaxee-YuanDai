@@ -33,7 +33,10 @@ RX 9060 XT 16GB，**Windows 下没有 CUDA**，Kolors/diffusers 的训练是靠 
 → 最佳方案 = 路线 A + 仓库里的一键脚本 **`train_yuandai_lora.sh`**。他只做四件事：
 
 1. 注册 AutoDL（autodl.com）或恒源云，实名认证（10 分钟内搞定）；
-2. 租 **按量计费 · RTX 4090 · PyTorch 2.x CUDA 12.x** 实例（约 1~2 元/小时，总共几块钱）；
+2. 租 **按量计费 · RTX 4090 / RTX 4090D · PyTorch 2.x CUDA 12.x** 实例（约 1~2 元/小时，总共几块钱）：
+   - **RTX 4090D（中国版，略降功耗）完全够用**——25 张图 LoRA 训练吃不满它。
+   - **不要租 vGPU-32GB（约 1.58 元/时）**：多人分时共享物理卡，CUDA 能力残缺，Kolors 训练大概率报错白烧钱。
+   - 哪个机房按钮显示“1卡可租”就点哪个；选完按量计费即可。
 3. 下载仓库里的 **`design/yuandai/look/lora_dataset.zip`**（img/ 结构，3.2MB，现为 **25 张图 + 25 个同名字幕**），
    上传到实例（AutoDL 控制台 → 文件 → 上传）；
 4. 打开 `design/yuandai/look/train_yuandai_lora.sh` 的 Raw 链接，**整段复制、粘贴到实例终端、回车**；
