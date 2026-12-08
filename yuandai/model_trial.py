@@ -1,13 +1,20 @@
-"""新模型试用（进化④b，2026-12-08）：设置里出现没见过的模型，先拿**她做对过的旧题**考一遍——
-少对了就直说比现在差，通知 + 能力页显示；**配置一个字不改**（换不换他定，模型选择是他的权限）。
+"""新模型试用 → 同题 A/B 自动换（进化④b + ④ auto_any，2026-12-08）：
+设置里出现没见过的模型（三栏 + **“最近使用”里只存没上岗的**）排队 → 拿她的旧题（含**试过没做对的**）新旧各跑同一套 →
+**判分只认程序检查**（检查员 verdict / _judged 一类 AI 评分不参与——12-08 他定的验证规矩）→
+新模型严格多对、有效题 ≥2：**自动写日常模型那一栏**（和 /api/switch 同一条写路）+ 通知 + **一键撤回**（存原值）；
+差了 / 打平：直说，配置一个字不改。
 从 server.py 搬出来的（架构守门：server.py 只许越来越短，tests/test_architecture.py）。"""
 from __future__ import annotations
 
 import threading
 
+import os
+import time
+
 from . import diagnostics as diag
+from . import config as cfg
 from . import evals, routing, usage
-from .evolve import TRIAL_MAX_PER_DAY
+from .evolve import AB_MIN_VALID, TRIAL_MAX_PER_DAY
 
 
 class TrialHooks:
@@ -25,6 +32,9 @@ class TrialHooks:
     def trial_now(self):
         return trial_now(self)
 
+    def trial_undo(self) -> dict | None:
+        return undo_brief(self)
+
 
 def factory_for(st, model: str):
     """某个指定模型的做题工厂：在 routes 里找到它、按那栏的地址和 Key 走；就是主模型则按日常设置走。"""
@@ -36,7 +46,9 @@ def factory_for(st, model: str):
     rs = getattr(s, "routes", None) or {}
     route = next((r for r in rs.values() if isinstance(r, dict) and r.get("model") == model), None)
     if route is None and model != (s.model or ""):
-        return None                                # 配置里找不到这个模型
+        route = candidate_entry(st, model)         # “最近使用”里只存没上岗的：A/B 也要能跑它
+        if route is None:
+            return None                            # 配置里找不到这个模型
 
     def make(_s):
         base = evals._default_llm(s if route is None else routing.settings_for(s, route))
@@ -52,13 +64,118 @@ def sync(st) -> None:
         return
     try:
         rs = getattr(s, "routes", None) or {}
-        ev.sync_models([s.model] + [r.get("model") for r in rs.values() if isinstance(r, dict)])
+        names = [s.model] + [r.get("model") for r in rs.values() if isinstance(r, dict)]
+        local = cfg.read_local_settings(getattr(st, "local_path", None))
+        names += [r.get("model") for r in local.get("recent") or [] if isinstance(r, dict)]  # 只存没上岗的也是候选
+        ev.sync_models([n for n in names if n])
     except Exception:  # noqa: BLE001
         diag.report_exc('登记新模型')
 
 
+TRIAL_UNDO_ID = "trial-switch"    # /api/evolve/undo 用这个 id 撤回自动换的模型
+
+
+def candidate_entry(st, model: str) -> dict | None:
+    """候选模型的完整一栏（服务 / 地址 / Key 变量名）：先看路由里解析好的 candidates，再看“最近使用”。
+    只按名字认得但找不到地址的返回 None（不换、不跑——没地址的模型没法用）。"""
+    s = st.settings
+    if s is None:
+        return None
+    rs = getattr(s, "routes", None) or {}
+    c = next((x for x in rs.get("candidates") or [] if isinstance(x, dict) and x.get("model") == model), None)
+    provider = str((c or {}).get("provider") or "")
+    if not provider:
+        try:
+            local = cfg.read_local_settings(getattr(st, "local_path", None))
+            r = next((x for x in local.get("recent") or [] if isinstance(x, dict) and x.get("model") == model), None)
+            provider = str((r or {}).get("provider") or "")
+        except Exception:  # noqa: BLE001 — 读不了就当没有这个候选
+            return None
+    if not provider:
+        return None
+    env = os.environ if getattr(st, "environ", None) is None else st.environ
+    e = routing.entry_of(provider, model, env, st.customs())
+    return e if e.get("base_url") else None
+
+
+def apply_switch(st, model: str) -> bool:
+    """A/B 证明更好：把日常模型那一栏写成它（和 /api/switch 同一条写路），原值存进撤回记录。
+    写失败返回 False（rec 里就不算换过，通知照实说）。"""
+    entry = candidate_entry(st, model)
+    if entry is None:
+        return False
+    try:
+        local = cfg.read_local_settings(st.local_path)
+        before = {"provider": local.get("provider"), "model": dict(local.get("model") or {}),
+                  "main_group": local.get("main_group")}
+        cur = st.settings
+        local["provider"] = entry.get("provider") or local.get("provider") or ""
+        local.pop("main_group", None)             # 换成单个模型：不再用组（和 /api/switch 一致）
+        local["model"] = {**(local.get("model") or {}), "base_url": entry.get("base_url") or "",
+                          "model": model, "api_key_env": entry.get("key_env") or "",
+                          "temperature": getattr(cur, "temperature", None)}
+        cfg.write_local_settings(local, st.local_path)
+        if st.evolver is not None:
+            st.evolver.trial_undo_set({"at": time.time(), "model": model, "before": before})
+        applied = st.apply_settings()
+        diag.event("evolve.auto_switch", model=model, base_url=str(entry.get("base_url") or ""),
+                   applied=bool(applied))
+        return True
+    except Exception:  # noqa: BLE001 — 写失败就不算换，别让试用线程崩
+        diag.report_exc("自动换模型")
+        return False
+
+
+def undo_brief(st) -> dict | None:
+    """能力页用：有没有可撤回的自动换（有就给按钮）。"""
+    ev = st.evolver
+    if ev is None:
+        return None
+    x = ev.trial_undo()
+    if not isinstance(x, dict):
+        return None
+    return {"at": x.get("at"), "model": x.get("model"),
+            "restored": str((((x.get("before") or {}).get("model")) or {}).get("model") or "")}
+
+
+def undo_switch(st) -> dict | None:
+    """一键撤回：把日常模型那一栏恢复成换之前的原值（12-08 他定：+通知+一键撤回）。"""
+    ev = st.evolver
+    if ev is None:
+        return None
+    x = ev.trial_undo_take()
+    if not isinstance(x, dict):
+        return None
+    try:
+        local = cfg.read_local_settings(st.local_path)
+        before = x.get("before") or {}
+        if before.get("model"):
+            local["model"] = before["model"]
+        else:
+            local.pop("model", None)              # 原来就没有这一项：恢复成没有
+        if before.get("provider"):
+            local["provider"] = before["provider"]
+        if before.get("main_group"):
+            local["main_group"] = before["main_group"]
+        else:
+            local.pop("main_group", None)
+        cfg.write_local_settings(local, st.local_path)
+        applied = st.apply_settings()
+        diag.event("evolve.auto_switch_undo", model=x.get("model"), applied=bool(applied))
+        restored = str((before.get("model") or {}).get("model") or "")
+        try:
+            st._evolve_notify(f"已撤回：日常模型恢复成 {restored or '原来的设置'}")
+        except Exception:  # noqa: BLE001
+            pass
+        return {"restored": restored or "原来的设置"}
+    except Exception:  # noqa: BLE001
+        diag.report_exc("撤回换模型")
+        return None
+
+
 def trial_now(st):
-    """试排队里第一个新模型：结果直说（差了就是差了），不自动换。"""
+    """同题 A/B 试排队里第一个新模型（进化④ auto_any）：证明更好就自动写配置 + 通知（可撤回）；
+    差了 / 打平：直说，配置一个字不改。"""
     ev, settings = st.evolver, st.settings
     if ev is None or settings is None:
         return None
@@ -66,20 +183,41 @@ def trial_now(st):
     def trial_run(model: str, task: dict) -> dict:
         factory = factory_for(st, model)
         if factory is None:
-            return {"passed": False, "error": "配置里找不到这个模型"}
+            return {"passed": False, "error": "配置里找不到这个模型", "model_error": True}
         lessons = [c for _, c in st.lessons_now()]
         skill_dirs = [s["path"] for s in st.skills_now()]
+        base = settings
+        if model != (settings.model or ""):        # 候选：按它的地址/模型跑（真工厂自己也认得；测试工厂按 s.model 区分新旧）
+            entry = candidate_entry(st, model)
+            if entry is not None:
+                base = routing.settings_for(settings, entry)
         return usage.as_purpose("新模型试用", lambda: evals.run_task(
-            task, settings, factory, should_stop=lambda: st.busy,
+            task, base, factory, should_stop=lambda: st.busy,
             lessons=lessons, skill_dirs=skill_dirs))
 
-    rec = ev.run_model_trial(trial_run)
+    incumbent = str(settings.model or "") or None
+    rec = ev.run_model_trial(trial_run, incumbent=incumbent)
     if rec is None:
         return None
-    text = (f"新模型 {rec['model']} 试了她的 {rec['n']} 道旧题（现在模型都做对过）：过了 {rec['passed']} 道"
-            + ("——比现在差，直说；换不换你定" if rec["worse"] else "——不比现在差；换不换你定"))
+    if rec.get("switched"):
+        rec["switched"] = apply_switch(st, str(rec.get("model") or ""))   # 写失败不算换
+    ab = rec.get("ab") or {}
+    if rec.get("switched"):
+        text = (f"同题 A/B：新模型 {rec['model']} 比现在用的 {ab.get('incumbent') or ''} "
+                f"多对 {int(ab.get('cand') or 0) - int(ab.get('inc') or 0)} 道"
+                f"（{ab.get('valid')} 道有效题，只按程序判分）——已自动换到日常模型；不满意可以在能力页一键撤回。")
+    elif rec.get("worse") and ab:
+        text = (f"同题 A/B：新模型 {rec['model']} 比现在用的 {ab.get('incumbent') or ''} "
+                f"少对 {int(ab.get('inc') or 0) - int(ab.get('cand') or 0)} 道——比现在差，直说；配置没动。")
+    elif rec.get("worse"):
+        text = (f"新模型 {rec['model']} 试了她的 {rec['n']} 道旧题（现在模型都做对过）：过了 {rec['passed']} 道"
+                "——比现在差，直说；换不换你定")
+    else:
+        text = (f"新模型 {rec['model']} 试了她的 {rec['n']} 道同题：过了 {rec['passed']} 道"
+                + (f"（和现任打平 {ab.get('inc')} 道）" if ab else "")
+                + "——不比现在差；换不换你定")
     diag.event("evolve.model_trial", model=rec["model"], n=rec["n"], passed=rec["passed"],
-               worse=bool(rec["worse"]), at=rec["at"])
+               worse=bool(rec["worse"]), switched=bool(rec.get("switched")), at=rec["at"])
     try:
         st._evolve_notify(text)
     except Exception:  # noqa: BLE001 — 通知失败不影响结果已记录

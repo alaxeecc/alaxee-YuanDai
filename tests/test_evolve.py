@@ -997,3 +997,65 @@ def test_evolve_rate_knob_changes_caps(tmp_path):
     assert ev.run_model_trial(lambda m, task: {"passed": True}) is None
     ev.set_rate("不认识的档")
     assert ev.status()["rate"] == "normal"                                # 乱填按正常算
+
+
+def test_ab_auto_switch_program_only_and_ceiling_cases(tmp_path):
+    """进化④ auto_any（12-08 他定：同题证明更好就自动换）：
+    批次含“试过没做对的”题（旧题全对测不出更好）；新旧各跑同一套；**判分只认程序检查**
+    （结果里带 verification="fail" 也不作数——检查员是 AI，不参与换模型）；有效题 ≥2 且新模型严格多对 → switched。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    ev.set_rate("fast")                       # 一天上限 4 个：这个测试要试 3 个模型
+    now = time.time()
+    for i in range(2):                                          # 2 道做对过的
+        _put_case(ev, data={**GOOD_CASE, "title": f"旧题{i}", "prompt": f"问题 {i}"},
+                  now=now - 200 + i, last_passed=True)
+    for i in range(2):                                          # 2 道试过没做对的（突破天花板）
+        _put_case(ev, data={**GOOD_CASE, "title": f"错题{i}", "prompt": f"错问 {i}"},
+                  now=now - 100 + i, last_passed=False, study={"result": "not_learned"})
+    ev.sync_models(["main-x"])
+    ev.sync_models(["main-x", "new-x"])
+    calls = []
+
+    def trial_run(model, task):
+        calls.append((model, task.get("title")))
+        if model == "main-x":                                   # 现任：旧题对、错题错
+            return {"passed": not str(task.get("title")).startswith("错题")}
+        return {"passed": True, "verification": "fail"}         # 新模型全对；检查员说没对上——不作数
+
+    rec = ev.run_model_trial(trial_run, now=now, incumbent="main-x")
+    assert rec is not None
+    assert rec["ab"] == {"incumbent": "main-x", "inc": 2, "cand": 4, "valid": 4}
+    assert rec["switched"] is True and rec["worse"] is False
+    assert {m for m, _ in calls} == {"main-x", "new-x"}         # 新旧都跑了同一套
+    titles = [t for m, t in calls if m == "new-x"]
+    assert titles[:2] == ["错题0", "错题1"]                      # 错题在前：突破天花板
+
+    # 打平不换（证明不了更好）
+    ev.sync_models(["main-x", "new-x", "tie-x"])
+    rec2 = ev.run_model_trial(lambda m, t: {"passed": not str(t.get("title")).startswith("错题")},
+                              now=now, incumbent="main-x")
+    assert rec2 is not None and rec2["switched"] is False and rec2["worse"] is False
+
+    # 模型出错的题两边不比（只算有效题）；有效题不足 2 道：哪怕净胜也不换（一题不叫证明）
+    ev.sync_models(["main-x", "new-x", "tie-x", "fragile-x"])
+
+    def inc_fail_one(model, task):
+        return {"passed": task.get("title") != "旧题0"}
+
+    def cand_ok_one_error_rest(model, task):
+        if task.get("title") == "旧题0":
+            return {"passed": True}
+        return {"passed": False, "model_error": True}            # 候选其余三道全挂：不算输赢
+
+    rec3 = ev.run_model_trial(cand_ok_one_error_rest, now=now, incumbent="main-x")
+    assert rec3 is not None and rec3["ab"]["valid"] == 1 and rec3["switched"] is False
+
+
+def test_trial_undo_state_roundtrip(tmp_path):
+    """自动换的原值只留最近一次：set → take 两次只有第一次有（撤回只能按一次）。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    assert ev.trial_undo() is None
+    ev.trial_undo_set({"at": 1.0, "model": "better", "before": {"model": {"model": "old"}}})
+    assert (ev.trial_undo() or {}).get("model") == "better"
+    assert ev.trial_undo_take() == {"at": 1.0, "model": "better", "before": {"model": {"model": "old"}}}
+    assert ev.trial_undo() is None and ev.trial_undo_take() is None

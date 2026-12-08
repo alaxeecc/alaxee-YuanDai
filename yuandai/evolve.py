@@ -53,6 +53,7 @@ SIMILAR = 0.8                 # 和已有的题这么像就不重复出
 MAX_STUDY_PER_DAY = 3         # 一天最多练几道题（练一道要让模型做好几遍，花钱）
 TRIAL_PER_MODEL = 5           # 新模型试用：最多拿 5 道旧题（进化④b，省钱）
 TRIAL_MAX_PER_DAY = 2         # 新模型试用：一天最多试 2 个模型
+AB_MIN_VALID = 2              # 同题 A/B 自动换的最低有效题数（进化④ auto_any：一题定生死不叫“证明更好”）
 # 进化频率（12-08 他定：前期快、后期自己调低；无上限和死限制都不合理——频率是他的旋钮）。
 # (出题/天, 练习/天, 试用模型/天)；没 set_rate 的（单测直连 Evolver）按 normal 常量走
 RATES = {"fast": (10, 8, 4), "normal": (5, 3, 2), "slow": (2, 1, 1), "off": (0, 0, 0)}
@@ -1362,9 +1363,14 @@ class Evolver:
         start = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, 0))
         return sum(1 for x in self._state().get("trials") or [] if float(x.get("at") or 0) >= start)
 
-    def run_model_trial(self, trial_run, now: float | None = None) -> dict | None:
-        """试排队里第一个新模型（进化④b）：拿**她已经做对过的旧题**让新模型做同一套——
-        少对了几道就直说比现在差，不自动换（换不换他定，模型选择是他的权限）。
+    def run_model_trial(self, trial_run, now: float | None = None, incumbent: str | None = None) -> dict | None:
+        """同题 A/B 试排队里第一个新模型（进化④ auto_any，12-08 他定：同题证明更好就自动换，无论贵贱）。
+        批次 = 她试过**没做对**的题（突破天花板——旧题全对测不出“更好”）+ 做对过的题，最多 TRIAL_PER_MODEL 道；
+        给了 incumbent（现任日常模型）就新旧各跑同一套。**判分只认程序检查**（evals.grade 全是程序检查；
+        检查员 verdict、_judged 那类 AI 评分一律不参与——12-08 他定的验证规矩）。
+        有效题（两边都不是模型出错）≥ AB_MIN_VALID 且新模型严格多对 → rec["switched"]=True；
+        写配置不在这（server 侧 apply_switch：写完记原值，可一键撤回）。
+        incumbent=None 退回旧口径：只跑新模型，基准=历史做对的题。
         trial_run(model, task) → evals.run_task 的结果（server 侧带工厂、方法、技能，和练习同条件）。"""
         now = now or time.time()
         with self._lock:
@@ -1374,24 +1380,43 @@ class Evolver:
             pending = list(st.get("trial_pending") or [])
             if not pending or self.trial_today(now) >= self.cap("trial"):
                 return None
-            # 基准 = 现在模型做对过的旧题：重考/自考过的（last_passed）或练习时直接做对的（already）
-            cases = [c for c in self._read_jsonl(self.cases_path)
-                     if c.get("last_passed") or (c.get("study") or {}).get("result") == "already"][:TRIAL_PER_MODEL]
-            if not cases:                           # 没有旧题基准：等她有题了再试
+
+            def _done(c: dict) -> bool:
+                return bool(c.get("last_passed")) or (c.get("study") or {}).get("result") == "already"
+
+            cases = self._read_jsonl(self.cases_path)
+            failed = [c for c in cases if not _done(c) and c.get("study")]   # 试过没做对的：突破天花板
+            batch = (failed + [c for c in cases if _done(c)])[:TRIAL_PER_MODEL]
+            if not batch:                           # 没有可比的题：等她有题了再试
                 return None
             model = pending[0]
             self.running = True
+
+        def _run(who: str, c: dict) -> dict:
+            try:
+                r = trial_run(who, c.get("task") or {})
+            except Exception:  # noqa: BLE001 — 一道题出错不能中断整个试用
+                r = {}
+            return r if isinstance(r, dict) else {}
+
         try:
-            passed = 0
-            for c in cases:
-                try:
-                    r = trial_run(model, c.get("task") or {})
-                except Exception:  # noqa: BLE001 — 一道题出错不能中断整个试用
-                    r = {}
-                passed += int(bool(r.get("passed")))
-            rec = {"model": model, "at": now, "n": len(cases), "passed": passed,
-                   "worse": passed < len(cases),      # 旧题是现在模型做对过的：少对 = 比现在差
-                   "cases": [str((c.get("task") or {}).get("title") or "")[:40] for c in cases]}
+            cand = [_run(model, c) for c in batch]
+            cand_n = sum(int(bool(r.get("passed"))) for r in cand)
+            rec = {"model": model, "at": now, "n": len(batch), "passed": cand_n,
+                   "worse": cand_n < sum(1 for c in batch if _done(c)),   # 没跑现任的旧口径：做对过的少对了 = 差
+                   "cases": [str((c.get("task") or {}).get("title") or "")[:40] for c in batch],
+                   "switched": False}
+            if incumbent and incumbent != model:   # 他刚把日常模型换成它：和自己比没意义，退回历史基准口径
+                inc = [_run(incumbent, c) for c in batch]
+                # 两边都有效（都不是模型出错）的题才算数；只看 passed（程序判分）
+                valid = [(a, b) for a, b in zip(inc, cand)
+                         if not a.get("model_error") and not b.get("model_error")]
+                if valid:
+                    inc_n = sum(int(bool(a.get("passed"))) for a, _ in valid)
+                    cand_v = sum(int(bool(b.get("passed"))) for _, b in valid)
+                    rec["ab"] = {"incumbent": incumbent, "inc": inc_n, "cand": cand_v, "valid": len(valid)}
+                    rec["worse"] = cand_v < inc_n
+                    rec["switched"] = bool(len(valid) >= AB_MIN_VALID and cand_v > inc_n)
         finally:
             with self._lock:
                 self.running = False
@@ -1401,6 +1426,27 @@ class Evolver:
             st["trials"] = ((st.get("trials") or []) + [rec])[-20:]
             self._save_state(st)
         return rec
+
+    # ---------- 自动换模型的撤回（进化④ auto_any：+通知+一键撤回） ----------
+    def trial_undo_set(self, rec: dict) -> None:
+        """自动换写进配置前，把原值存这里（只留最近一次）。"""
+        with self._lock:
+            st = self._state()
+            st["trial_undo"] = rec
+            self._save_state(st)
+
+    def trial_undo(self) -> dict | None:
+        with self._lock:
+            x = self._state().get("trial_undo")
+            return dict(x) if isinstance(x, dict) else None
+
+    def trial_undo_take(self) -> dict | None:
+        with self._lock:
+            st = self._state()
+            x = st.pop("trial_undo", None)
+            if x is not None:
+                self._save_state(st)
+            return x if isinstance(x, dict) else None
 
 
 TIP_MIN_N = 8          # 每格至少这么多次，才够格给推荐（进化④：推荐必须有依据）

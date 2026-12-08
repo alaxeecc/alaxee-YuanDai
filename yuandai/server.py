@@ -87,7 +87,7 @@ from .api import workspace as workspace_api
 from .api import files as files_api
 from .api import model_groups as model_groups_api
 from .api.common import LOCAL_HOSTS, check_base_url as _check_base_url, host_name as _host_name, mask as _mask
-from .model_trial import TrialHooks                 # 进化④b 新模型试用：方法本体在 model_trial.py（server.py 只许变短）
+from .model_trial import TRIAL_UNDO_ID, TrialHooks, undo_switch   # 试用/A-B 自动换/撤回：方法本体在 model_trial.py（server.py 只许变短）
 
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
 
@@ -1490,8 +1490,7 @@ class AppState(TrialHooks):
             return {"outcome": "idle"}
         recent = getattr(mcp, "recent", None)
         uses = [t for t, _ in list((recent or {}).get(name) or ())] if isinstance(recent, dict) else []
-        # 他刚说过话也不收：12-03 云端，他在窗口里填好 Apify 的表、问她“填成这样行不行”，
-        # 窗口离打开刚满 3 分钟就被收回后台重开——他没存的表没了，她再看只剩空白页。
+        # 他刚说过话也不收：12-03 云端，他在窗口里填好 Apify 的表、问她“填成这样行不行”，窗口离打开刚满 3 分钟就被收回后台重开——他没存的表没了，她再看只剩空白页。
         heard = float(getattr(self.sharer, "last_user_at", 0) or 0)
         if time.time() - max(uses + [self._browser_shown_at, heard]) < self.BROWSER_HIDE_AFTER:
             return {"outcome": "idle"}
@@ -1734,8 +1733,7 @@ class AppState(TrialHooks):
                                 allow_read_outside_root=False, allow_write_outside_root=False)
         llm = self.venture_llm_factory(s) if getattr(self, "venture_llm_factory", None) else self.background_llm()
         a = Agent(s, llm, memory=self.memory, extensions=self.extensions)
-        # 浏览器是和平时共用的那一个，它存的文件在远黛的 data/mcp-files（不在项目的 data 里）：项目里也能读
-        # （云端 12-02：项目里读浏览器存的页面、截图，被当成“工作目录以外”拒绝）
+        # 浏览器是和平时共用的那一个，它存的文件在远黛的 data/mcp-files（不在项目的 data 里）：项目里也能读（云端 12-02：项目里读浏览器存的页面、截图，被当成“工作目录以外”拒绝）
         a.tools.read_also = [self.settings.data_dir / "mcp-files"]
         a.tools.add_provider(self._login_tools)       # 做项目时登录网站也从密码本取
         main = self.agent
@@ -4773,7 +4771,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "cases": [brief_case(c) for c in cases[-30:]], "status": ev.status(), "changes": changes,
                 "strong": bool(st._practice_factory("strong")) if st.settings else False,
                 "by_model": by_model, "model_tips": model_tips(by_model, roles),
-                "trials": ev.trials(), "trial_pending": ev.trial_queue()}
+                "trials": ev.trials(), "trial_pending": ev.trial_queue(), "trial_undo": st.trial_undo()}
 
     @app.post("/api/evolve/study")
     def evolve_study():
@@ -4793,6 +4791,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/evolve/undo")
     def evolve_undo(body: EvolveUndoIn):
+        if body.id == TRIAL_UNDO_ID:              # 撤回自动换的模型（进化④ auto_any：一键撤回）
+            return {"ok": True, "switch": undo_switch(st) or {}}
         try:
             c = st.evolver.undo(body.id, lambda mid, why: st.memory.negate(mid, why), st.memory.restore,
                                 st._set_own_skill)
