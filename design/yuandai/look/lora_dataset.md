@@ -177,3 +177,26 @@ c19 藏青连衣裙 / c20 浅粉家居服·早晨 / c21 托腮看书 / c22 窗�
 `test_01_desk_read`、`test_02_talk`、`cand_06_look_up`、`cand_07_side_reading`——他没选入；
 `test_01_desk_read` 仍保留为 P4 书桌看书片段的候选首帧（与 LoRA 集合是两个角色），
 但按本把关表它要入 LoRA 需再过一轮韩系妆面校正。
+
+## 第三轮补生成（2026-12-09，**双参考图**：pick_kr_1 + front_kr_1，等他挑）
+
+他的判定：第二轮（cand_14..23）“脸型五官不像”——判断正确：**单参考图锁不住脸，小漂不可避免**。
+本轮改为以 KR1 定稿 + 正面化版**双参考**生成，提示词逐项锁脸型/眼/唇/发型/妆面（
+soft oval face、gently pointed chin、peach-blossom eyes、soft peach-eyeshadow Korean makeup、natural skin）。
+肉眼验收（Arena 抽查）：cand_24 正脸白衬衫≈KR1 本尊级别；cand_28 书桌对话同脸、眼神与妆面一致。
+仍可能有瑕疵——他挑编号入封闭集，没入选的不进：
+
+| 文件 | 方向 | 图里内容 |
+|---|---|---|
+| cand_24_front_smile | 正脸·白衬衫·中性背景 | 正脸主档级（若入选，直接替代 test 类样板） |
+| cand_25_bookshelf_grey | 浅灰针织·书架旁 | 家里/休息场景 |
+| cand_26_navy_cardigan2 | 藏青开衫·米白内搭·明亮室内 | 穿搭一 |
+| cand_27_desk_writing | 书桌写东西·低头专注 | P4 书桌看书首帧补位 |
+| cand_28_talk_window | 窗边对话·嘴微张·白上衣 | 说话循环首帧补位 |
+| cand_29_champagne_knit | 香槟针织·金色窗光 | 穿搭二 |
+| cand_30_home_morning2 | 晨光·浅粉家居服·床 | 睡觉/起床戏份 |
+| cand_31_reading_rest | 靠椅读书·白上衣 | 书桌看书变体 |
+| cand_32_34_portrait | 3/4 编辑肖像·85mm | 角度一致性 |
+| cand_33_lookaway | 望窗·3/4 侧脸 | 角度一致性 |
+
+入选流程：他给编号 → 我裁 1024 并配同名字幕（沿用第二轮把关表）→ 重新打包 lora_dataset.zip → 凑满 15~20 再训。
