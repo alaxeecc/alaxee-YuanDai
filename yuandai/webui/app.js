@@ -369,6 +369,7 @@ function fillSettings() {
   $("#f-temperature").value = s.temperature;
   $("#temp-value").textContent = s.temperature;
   $("#p-shell").checked = s.permissions.allow_shell;
+  $("#p-skill-scripts").checked = !!s.permissions.allow_skill_scripts;
   $("#p-verify").checked = s.verify !== false;
   $("#p-stall").value = s.stall_minutes || 10;
   $("#p-evolve").value = s.evolve_rate || "fast";
@@ -829,6 +830,7 @@ async function saveSettings(stay = false, use = true) {
     evolve_rate: ["fast", "normal", "slow", "off"].includes($("#p-evolve").value) ? $("#p-evolve").value : "fast",
     permissions: {
       allow_shell: $("#p-shell").checked,
+      allow_skill_scripts: $("#p-skill-scripts").checked,
       allow_read_outside_root: $("#p-read-out").checked,
       allow_write_outside_root: $("#p-write-out").checked,
     },

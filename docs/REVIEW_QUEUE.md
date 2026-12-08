@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #363 | ARENA | ⑥ 沙箱第 1 步（带脚本的技能）：`allow_skill_scripts` 默认关（设置 → 权限新开关，打开算放宽权限走 Windows Hello 确认）、开了命令跑在 `data/sandbox`（相对技能路径先变绝对）、命令里写法指向沙箱外的报出路径不执行（读不拦）；`sandbox` 入 NOT_SYNCED；全量 1935 | 默认关着时 `run_command`/`start_command` 遇技能脚本被拒且提示去哪开；开了后真跑起来且 cwd=沙箱（子进程测试）；`copy`/重定向到沙箱外被拦；拦不全是已知边界（python -c 能绕，靠开关本身） |
 | #362 | ARENA | 同分支两件：① auto_any 同题 A/B（错题在前、只认程序判分、有效题≥2）→ 自动写日常模型栏 + 通知 + 一键撤回（`trial-switch`）、UI 比分/撤回按钮；② P0 并行子代理 `delegate`（1–3 只读助手独立上下文并行、各交回报告、2 轮×3×10 有界、先进懒组） | 换模型后能力页有 A/B 比分、撤回恢复原值、变差只直说；delegate 拆任务真并行（Barrier 测试）、只读 schema、常发工具仍≤20；③ P1 Proposal 规矩 `propose`（拒绝过的挡住、再提必须 changed、入云同步）；④ 能力页频率行排版修复（`.field-line select`，12-08 他截图的标签竖排）；⑤ 对话 TypeError 兜底：`attach_block` 兼容路径字符串（她写过文件后下一句必炸的 string indices）+ 聊天出口 `fail_text`（带「出在 文件:行」并上云）；全量 1929 |
 | #361 | ARENA | 修他报的两件：①裸路径空格截断（`C:\Program…` 截成 `C:\Program`，点开错）→ trimPathLink 整条链上+句子尾巴裁掉，18 例测试；②TypeError 只有消息没位置 → origin_hint「出在 文件:行」进 later/模型失败文案 + 完整堆栈上云（server:1664 静默路径补上）。测试 2016 |
 | #360 | ARENA | 验证四层裁定（他原话进主人定第 5 条）：L1 程序结果 / L2 真实后果=权威、L3 检查员只对账触发自修且 **verdict 不进成绩**（scorecard 新 `doubt`，留分母不进分子，能力页显示“检查员没对上 X 件”）、L4 他只审和他相关的；底线原文重写；②自动换 A/B 判分只认程序检查；测试 2010 |
