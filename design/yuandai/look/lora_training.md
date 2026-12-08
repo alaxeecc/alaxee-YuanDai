@@ -15,6 +15,18 @@ RX 9060 XT 16GB，**Windows 下没有 CUDA**，Kolors/diffusers 的训练是靠 
 
 下面先讲 **A**，因为它最像你会顺畅做到的；C 放在最后聊聊它为什么别先碰。
 
+## 先答你那个小细节：压缩该选“文件夹”还是“全选文件”？
+
+- **最稳的做法（已默认）**：直接用仓库里的 `lora_dataset.zip`。它里面就是 `img/xxx.jpg` + `img/xxx.txt`，
+  解压出来**只有一层 `img/`**，不会多套一层文件夹——仓库里已经打好，不需要你手动再压。
+- **如果你想自己动手压**：打开 `img` 文件夹 → **Ctrl+A 全选 36 个文件** → 右键“添加到压缩文件”，
+  压缩包解压后文件直接在当前目录。这种也能跑。
+- **会出“两层文件夹”的压法**：直接右键压缩 `lora_dataset`（整个项目目录）→ 解压后多一层
+  `lora_dataset/img/xxx`。**现在也不怕了**——`train_yuandai_lora.sh` 的解压步骤会自动找“含 .txt 的那层目录”，
+  不管你用上面哪种压法，都会统一指到 `img/` 再开始校验。两层也能识别。
+- **千万别漏的配对规则**：每张 `xxx_face.jpg` 必须配一个 `xxx_face.txt`。脚本会在训练前自动校验
+  （图数=字幕数、逐张查缺），缺一个都会停下来告诉你，不会白训。
+
 ## 路线 A：租一台 4090 训练 LoRA——**最小操作版（推荐）**
 
 他 12-09：不想琢磨命令、要“我找到最佳方案后配合我、尽量别让我自己摸索”。
@@ -22,7 +34,7 @@ RX 9060 XT 16GB，**Windows 下没有 CUDA**，Kolors/diffusers 的训练是靠 
 
 1. 注册 AutoDL（autodl.com）或恒源云，实名认证（10 分钟内搞定）；
 2. 租 **按量计费 · RTX 4090 · PyTorch 2.x CUDA 12.x** 实例（约 1~2 元/小时，总共几块钱）；
-3. 下载仓库里的 **`design/yuandai/look/lora_dataset.zip`**（img/ 结构，1.6MB，含 9 张图 + 同名字幕），
+3. 下载仓库里的 **`design/yuandai/look/lora_dataset.zip`**（img/ 结构，3.2MB，现为 **18 张图 + 18 个同名字幕**），
    上传到实例（AutoDL 控制台 → 文件 → 上传）；
 4. 打开 `design/yuandai/look/train_yuandai_lora.sh` 的 Raw 链接，**整段复制、粘贴到实例终端、回车**；
    贴报错给我（如果有）。
@@ -38,13 +50,11 @@ RX 9060 XT 16GB，**Windows 下没有 CUDA**，Kolors/diffusers 的训练是靠 
    D:\lora\yuandai\img\yd_01.txt
    ...
    ```
-   - **拷哪些最后由他在 `lora_dataset.md` 的 A/B 档与候选里勾**；不够 20 就先走下一轮生成（按把关表）再来。
-2. 每张图配一个同名 `.txt`，内容用统一的触发词（靠它就能叫出她）：
+   - **当前 zip 已是把关过的 18 张最终版，直接用即可**——不够或想再加，让 Arena 出下一轮、你点头入集后重打包。
+2. 每张图配一个同名 `.txt`（已全部配好），统一触发词 `ydchr`：
    ```
    ydchr, 1girl, black wavy hair, air bangs, peach-blossom eyes, soft makeup, 20 years old
    ```
-   侧脸图把 `soft makeup` 等词按实情改；`step2_hairback` 用 `low ponytail` 替换 `black wavy hair`。
-3. 打包成 `yuandai_lora_set.zip`（img 文件夹 + 字幕）。
 
 ### 第 1 步：租机器
 
@@ -101,7 +111,7 @@ accelerate launch --config_file default_config.yaml train_dreambooth_lora.py \
 
 说明与默认值来源：命令来自 Kolors 官方 `dreambooth/README.md`（8×V100、27GB 的默认配置之上做了缩减）；
 与他数据对应的改动：rank 8（数据少别开大）、lr 2e-5（官方值，不要乱调）、去掉 `--train_text_encoder`
-（9 张图先别训文本编码器）、去掉 `--with_prior_preservation`（`num_class_images=10` 仅备着，先不喂先验集；
+（18 张图先别训文本编码器）、去掉 `--with_prior_preservation`（`num_class_images=10` 仅备着，先不喂先验集；
 如果 1500 步后出图开始“崩”成同一张脸，再加回先验 preservation 重训）。
 **这条命令没在他机器上实测过**——平台、底模、数据三样哪样报错都整段发我。
 
@@ -114,8 +124,17 @@ accelerate launch --config_file default_config.yaml train_dreambooth_lora.py \
 python infer_dreambooth.py "ydchr, 1girl, reading a book at a desk by the window, white shirt"
 ```
 
-**过关线**：他一眼看出“还是她”，且妆面、脸型、发型不飘。不过关就：降 lr、降 steps、增补数据，重训一次。
-两轮不过换方案（rank 16 或回炉 P0 补生成）。
+**过关线**：他一眼看出“还是她”，且妆面、脸型、发型不飘。不过关对照表：
+
+| 症状 | 大概率原因 | 下一步 |
+|---|---|---|
+| 生成的图“不像她”，人物飘移 | 训练不足或 lr 偏低 | steps 1500→2500，或 lr 2e-5→3e-5，重训 |
+| 出图对，但妆面/发型飘 | 字幕没描述妆面发型，模型没锚住 | 字幕补 `peach-blossom eyes, air bangs`（已配好），重训即可 |
+| “像个混血/欧美脸” | 数据里混入风格漂移图 + lr 过高 | lr 2e-5→1e-5，检查封闭集是否有异风格图 |
+| 画质崩坏/颜色炸裂 | fp16 显存/步数过激 | 先重跑默认参数；仍崩就把报错最后 50 行发我 |
+| 挂 LoRA 和不挂差不多 | LoRA 权重没加载上 | 检查 infer 命令的 lora 路径/权重；发我命令输出 |
+
+两轮不过换方案（rank 16 或补数据回炉）。
 
 ### 第 6 步：归档
 
