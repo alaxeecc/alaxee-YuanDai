@@ -46,7 +46,7 @@ from . import life
 from . import local_brain as lb
 from . import net as netmod
 from .net import NET
-from . import exam_auto, memory_exam, skill_admit
+from . import browser_exam, exam_auto, memory_exam, skill_admit
 from . import pi_cloud as pc
 from . import checkup
 from . import diagnostics as diag
@@ -2507,7 +2507,7 @@ class EvalRunIn(BaseModel):
     planning: bool = True     # False：关掉任务计划和自我提醒，和 P2 之前的做法对比
     self_check: bool = True   # False：关掉回答前的自查（答应以后 / 没做说成做了 / 叫错人 / 编他的话），看这些规则能不能删
     suite: str = "daily"      # daily 能力评估 / memory 记忆考试（evals/memory_exam.yaml）/ memory_big 记忆大考 / own
-    #                           / talk 说话违和检查（evals/talk_checks.yaml）
+    #                           / talk 说话违和检查（evals/talk_checks.yaml）/ browser 浏览器真用（evals/browser_tasks.yaml）
 
 
 class ClientLogIn(BaseModel):
@@ -4902,7 +4902,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def evals_run(body: EvalRunIn | None = None):
         planning = True if body is None else body.planning
         self_check = True if body is None else body.self_check
-        which = body.suite if body is not None and body.suite in ("memory", "memory_big", "own", "talk") else "daily"
+        which = body.suite if body is not None and body.suite in ("memory", "memory_big", "own", "talk", "browser") else "daily"
         crowd = memory_exam.CROWD if which == "memory_big" else 0      # 大考：混进几百条别的记忆再考
         which = "memory" if crowd else which
         with st.lock:
@@ -4914,11 +4914,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 suite = (memory_exam.load_exam(st.memory_exam) if which == "memory"
                          else st.evolver.suite() if which == "own"
                          else evals.load_suite(st.talk_suite or evals.TALK_SUITE) if which == "talk"
-                         else evals.load_suite(st.eval_suite))
+                         else browser_exam.load_browser_suite() if which == "browser" else evals.load_suite(st.eval_suite))
             except Exception as e:  # noqa: BLE001 — 任务集缺失或写错：给出明确提示，不报 500
-                raise HTTPException(400, f"{'记忆考试题目' if which == 'memory' else '评估任务集'}读不出来：{e}") from e
+                raise HTTPException(400, f"{'记忆考试题目' if which == 'memory' else '浏览器真用题' if which == 'browser' else '评估任务集'}读不出来：{e}") from e
             if not suite["tasks"]:
-                raise HTTPException(400, "她还没有自己出的题：你指出她哪里做错以后，她会自己把那次变成题")
+                raise HTTPException(400, "浏览器真用题是空的（evals/browser_tasks.yaml）" if which == "browser" else "她还没有自己出的题：你指出她哪里做错以后，她会自己把那次变成题")
             st.eval_stop.clear()
             st.eval_status = {"running": True, "planning": planning, "self_check": self_check, "suite": which, "crowd": crowd, "index": 0,
                               "total": len(suite["tasks"]),
@@ -4938,8 +4938,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     report = memory_exam.run_exam(settings, suite, llm_factory=factory, keeper_llm_getter=keeper,
                                                   on_progress=progress, should_stop=st.eval_stop.is_set,
                                                   check_first=True, crowd=crowd)
-                else:
-                    report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
+                else:    # 浏览器真用（场景考试第二批）which=="browser" 走 run_browser_suite：探 Playwright MCP、起离线小站、替 {site} 再真跑
+                    report = (browser_exam.run_browser_suite if which == "browser" else evals.run_suite)(settings, suite, llm_factory=factory, on_progress=progress,
                                              should_stop=st.eval_stop.is_set, check_first=True, planning=planning,
                                              self_check=self_check,
                                              lessons=[c for _i, c in st.lessons_now()] if which == "own" else None,

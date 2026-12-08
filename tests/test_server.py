@@ -753,6 +753,41 @@ tasks:
     assert status["self_check"] is False and c.get("/api/evals").json()["reports"][0]["self_check"] is False
 
 
+def test_evals_run_browser_dispatches_to_browser_exam(env, monkeypatch):
+    """评估口子认得 suite="browser"：读仓库里的题（{site} 占位还没替换——替换在 browser_exam 里做），
+    按和 evals.run_suite 同一套 kwargs 分发过去，报告带 suite=browser 存进历史。"""
+    from yuandai import browser_exam
+
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    seen: dict = {}
+
+    def fake_run(settings, suite=None, llm_factory=None, on_progress=None, **kw):
+        seen["suite"] = suite
+        seen["kw"] = kw
+        now = time.time()
+        r = {"id": "b1", "category": "找信息", "title": "打开首页念出口令", "passed": True, "model_error": False,
+             "checks": [{"check": "任务正常结束", "ok": True, "detail": ""}], "answer": "", "status": "answered",
+             "error": "", "tools": ["browser__browser_navigate"], "seconds": 0.1}
+        return {"id": time.strftime("e%Y%m%d-%H%M%S"), "started": now, "finished": now, "suite": "browser", "suite_version": 1,
+                "model": "deepseek-chat", "runtime": "test", "planning": True, "self_check": True, "guidance": [],
+                "results": [r], "stopped": False, "aborted": "", "complete": True,
+                "summary": {"passed": 1, "valid": 1, "total": 1, "rate": 1.0, "model_calls": 0, "seconds": 0.1}}
+
+    monkeypatch.setattr(browser_exam, "run_browser_suite", fake_run)
+    assert c.post("/api/evals/run", json={"suite": "browser"}).json()["total"] == 10   # 仓库题集 10 道
+    for _ in range(100):
+        status = c.get("/api/evals").json()["status"]
+        if not status["running"]:
+            break
+        time.sleep(0.05)
+    assert status["error"] == "" and status["suite"] == "browser" and status["report_id"]
+    assert seen["suite"]["tasks"], "server 要把读好的题交进去"
+    assert "{site}" in seen["suite"]["tasks"][0]["prompt"]        # 占位符在 browser_exam 里才换成考场地址
+    assert "lessons" in seen["kw"] and "skill_dirs" in seen["kw"]  # 和 evals.run_suite 同一套 kwargs
+    assert c.get("/api/evals").json()["reports"][0]["suite"] == "browser"
+
+
 def test_evals_missing_suite_is_clear_error(env, tmp_path):
     c, st = env["client"], env["state"]
     st.eval_suite = tmp_path / "nope.yaml"

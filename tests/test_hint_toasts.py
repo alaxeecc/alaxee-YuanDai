@@ -26,7 +26,7 @@ def test_guidance_toasts_go_through_hint_not_report():
                 "她还没停下来，稍等再点一次", "先粘贴 GitHub 上 Skill 的网页地址",
                 "先写一句回复", "语音组件还没装好", "语音用不了", "没有拿到麦克风"):
         assert f'hintToast("{msg}' in JS, f"说明类提示没走 hintToast：{msg}"
-    assert JS.count('hintToast("先选一个模型吧")') == 7
+    assert JS.count('hintToast("先选一个模型吧")') == 8   # 12-09 起多一个：评估页「浏览器真用」按钮的同一句守卫
     assert 'toast("先选一个模型吧", true)' not in JS
     # 他点“让她现在上网”被拦下的原话（“手上有别的事”）是说明
     assert 'catch (err) { hintToast(err.message); }   // 服务器拦下来的原话' in JS
