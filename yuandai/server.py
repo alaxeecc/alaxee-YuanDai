@@ -570,6 +570,8 @@ class AppState(TrialHooks):
         self.agent.world_prompt = self.world_prompt
         self.agent.world_parts = self.world_parts
         self.settings = settings
+        if self.evolver is not None:               # 进化频率旋钮（12-08 他定）：每次 reload 都对一遍
+            self.evolver.set_rate(getattr(settings, "evolve_rate", "normal"))
         if self.brain is None or self.brain.root != settings.data_dir / "brain":
             if self.brain is not None:
                 self.brain.stop()
@@ -2452,6 +2454,7 @@ class SettingsIn(BaseModel):
     verify: bool | None = None  # 完成检查是否请检查员；None 表示不改（兼容旧网页）
     # 她连续多久没有任何动静就算卡住、停下来（分钟，3–60）；None = 不改（兼容旧网页）。任务本身不限时、不限步数
     stall_minutes: int | None = Field(None, ge=cfg.STALL_MIN // 60, le=cfg.STALL_MAX // 60)
+    evolve_rate: str | None = None   # 进化频率 fast/normal/slow/off（12-08 他定：前期快、后期自己调；None = 不改）
 
 
 class ProbeIn(BaseModel):
@@ -2995,6 +2998,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "key_masked": _mask(s.api_key),
                 "verify": s.verify != "off",
                 "stall_minutes": round(s.stall_timeout / 60),
+                "evolve_rate": s.evolve_rate,
                 "permissions": {
                     "allow_shell": s.allow_shell,
                     "allow_read_outside_root": s.allow_read_outside_root,
@@ -3080,6 +3084,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                   if k not in ("max_steps", "task_time_limit")}           # 以前网页存的步数 / 时间上限：取消了
         if body.stall_minutes is not None:
             budget["stall_timeout"] = body.stall_minutes * 60
+        if body.evolve_rate in ("fast", "normal", "slow", "off"):
+            budget["evolve_rate"] = body.evolve_rate
         if budget:
             local["budget"] = budget
         else:
@@ -4778,6 +4784,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(409, "她正在练习")
         if not ev.to_study():
             raise HTTPException(400, "现在没有要练的题：她自己的题都会了，或者没学会的过几天再练")
+        if ev.status().get("rate") == "off":
+            raise HTTPException(400, "进化频率现在是“停”：设置里调回 快 / 正常 / 慢 才能练")
         if ev.studied_today() >= ev.status()["max_study_per_day"]:
             raise HTTPException(400, "今天已经练够了，明天再练")
         st.start_study()

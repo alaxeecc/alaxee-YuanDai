@@ -897,6 +897,13 @@ def test_stall_setting_and_no_step_or_time_limit(env):
     assert save(c, env["work"], stall_minutes=1).status_code == 422
     r = save(c, env["work"], stall_minutes=25)
     assert r.json()["state"]["settings"]["stall_minutes"] == 25 and st.agent.settings.stall_timeout == 1500
+    # 进化频率旋钮（12-08 他定：前期快、后期自己调；乱填不存）
+    assert r.json()["state"]["settings"]["evolve_rate"] == "fast"
+    r = save(c, env["work"], evolve_rate="slow")
+    assert r.json()["state"]["settings"]["evolve_rate"] == "slow" and st.settings.evolve_rate == "slow"
+    assert st.evolver.status()["rate"] == "slow"                      # 旋钮接到她身上
+    r = save(c, env["work"], evolve_rate="瞎填")
+    assert r.json()["state"]["settings"]["evolve_rate"] == "slow"
     r = save(c, env["work"], max_steps=120)                            # 旧网页还带着 max_steps：不理它
     assert r.status_code == 200 and st.agent.settings.max_steps == 0
     assert r.json()["state"]["settings"]["stall_minutes"] == 25        # 不带 stall_minutes：不改

@@ -53,6 +53,9 @@ SIMILAR = 0.8                 # 和已有的题这么像就不重复出
 MAX_STUDY_PER_DAY = 3         # 一天最多练几道题（练一道要让模型做好几遍，花钱）
 TRIAL_PER_MODEL = 5           # 新模型试用：最多拿 5 道旧题（进化④b，省钱）
 TRIAL_MAX_PER_DAY = 2         # 新模型试用：一天最多试 2 个模型
+# 进化频率（12-08 他定：前期快、后期自己调低；无上限和死限制都不合理——频率是他的旋钮）。
+# (出题/天, 练习/天, 试用模型/天)；没 set_rate 的（单测直连 Evolver）按 normal 常量走
+RATES = {"fast": (10, 8, 4), "normal": (5, 3, 2), "slow": (2, 1, 1), "off": (0, 0, 0)}
 LESSON_TRIES = 2              # 一道题最多试几条方法
 REGRESSION_CHECKS = 5         # 学到一条方法后，拿以前做对的几道题验证没变差
 # 她自己的题不够 5 道时，从人写的留出题（evals/daily_tasks.yaml 里 held_out: true 的）补够（12-07 第 8 条“回归不能是 0 道”：
@@ -244,6 +247,8 @@ class Evolver:
         self.memory_getter = memory_getter
         self.trace_getter = trace_getter
         self._lock = threading.RLock()
+        self.rate: tuple[int, int, int] | None = None   # 进化频率档（None = normal 常量）
+        self.rate_level = ""
         self.running = False
         self.progress = ""
 
@@ -522,6 +527,20 @@ class Evolver:
                                 dropped=[(c["memory_id"], c["content"])],
                                 notice=f"上次猜的“{_short(c['content'])}”管用了，记牢了")
 
+    def set_rate(self, level: str) -> None:
+        """进化频率（fast / normal / slow / off）：12-08 他定，前期快、后期自己调低。"""
+        lvl = str(level or "").strip()
+        if lvl not in RATES:
+            lvl = "normal"
+        self.rate_level = lvl
+        self.rate = RATES[lvl]
+
+    def cap(self, kind: str) -> int:
+        """这一档下某类每天最多几个（cases 出题 / study 练习 / trial 试用）。"""
+        if self.rate is None:
+            return {"cases": MAX_PER_DAY, "study": MAX_STUDY_PER_DAY, "trial": TRIAL_MAX_PER_DAY}[kind]
+        return self.rate[{"cases": 0, "study": 1, "trial": 2}[kind]]
+
     def scorecard(self, days: int = 7, now: float | None = None) -> dict:
         """最近 days 天的真实成绩。同一轮先记了“做好了”、后来又被指出做错的，以后来的为准。"""
         now = now or time.time()
@@ -620,7 +639,7 @@ class Evolver:
             made_today = sum(1 for c in self.cases(active_only=False)
                              if _now_day(float(c.get("created") or 0)) == _now_day(now))
             for item in pending:
-                if made_today >= MAX_PER_DAY:
+                if made_today >= self.cap("cases"):
                     keep.append(item)        # 今天出够了：明天再出
                     continue
                 try:
@@ -756,7 +775,7 @@ class Evolver:
         self._study_weak_model = ""
         try:
             now = now or time.time()
-            room = MAX_STUDY_PER_DAY - self.studied_today(now)
+            room = self.cap("study") - self.studied_today(now)
             todo = self.to_study(now)[:max(0, min(room, limit if limit is not None else room))]
             for case in todo:
                 if stop():
@@ -1288,13 +1307,13 @@ class Evolver:
         return {"pending": len(st.get("pending") or []), "running": self.running, "last_run": st.get("last_run"),
                 "last_error": st.get("last_error", ""), "skipped": (st.get("skipped") or [])[-10:],
                 "progress": getattr(self, "progress", ""), "to_study": len(self.to_study()),
-                "studied_today": self.studied_today(), "max_study_per_day": MAX_STUDY_PER_DAY,
+                "studied_today": self.studied_today(), "max_study_per_day": self.cap("study"),
                 "last_study": st.get("last_study"), "study_error": st.get("study_error", ""),
                 "last_review": st.get("last_review"), "found_by_self": len(st.get("candidates") or []),
                 "review": (st.get("reviews") or [None])[-1],
                 # 新模型试用（进化④b）：排队几个、今天试了几个
                 "trial_pending": len(st.get("trial_pending") or []), "trial_today": self.trial_today(),
-                "max_trial_per_day": TRIAL_MAX_PER_DAY}
+                "max_trial_per_day": self.cap("trial"), "rate": self.rate_level or "normal"}
 
     # ---------- 进化④b：新模型试用（先过她自己的题，换不换他定） ----------
     def sync_models(self, models: list[str], now: float | None = None) -> list[str]:
@@ -1345,7 +1364,7 @@ class Evolver:
                 return None
             st = self._state()
             pending = list(st.get("trial_pending") or [])
-            if not pending or self.trial_today(now) >= TRIAL_MAX_PER_DAY:
+            if not pending or self.trial_today(now) >= self.cap("trial"):
                 return None
             # 基准 = 现在模型做对过的旧题：重考/自考过的（last_passed）或练习时直接做对的（already）
             cases = [c for c in self._read_jsonl(self.cases_path)

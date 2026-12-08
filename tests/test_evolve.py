@@ -970,3 +970,25 @@ def test_run_model_trial_uses_passed_cases_and_says_when_worse(tmp_path):
     st["trial_pending"] = ["z"]
     ev._save_state(st)
     assert ev.run_model_trial(trial_run, now=now) is None                  # 今天到顶了
+
+
+def test_evolve_rate_knob_changes_caps(tmp_path):
+    """12-08 他定：频率是他的旋钮（前期快、后期调低；无上限和死限制都不合理）。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    st = ev.status()
+    assert st["rate"] == "normal" and st["max_study_per_day"] == 3       # 没 set_rate：按 normal 常量
+    ev.set_rate("fast")
+    st = ev.status()
+    assert st["rate"] == "fast" and st["max_study_per_day"] == 8 and st["max_trial_per_day"] == 4
+    ev.set_rate("off")
+    st = ev.status()
+    assert st["rate"] == "off" and st["max_study_per_day"] == 0 and st["max_trial_per_day"] == 0
+    # 停：排队的题一道也不出；试用也停（手动按钮给单独的提示）
+    ev._save_state({"pending": [dict(ITEM)]})
+    assert ev.make_cases() == []
+    ev.sync_models(["a"])
+    ev.sync_models(["a", "b"])
+    assert ev.trial_queue() == ["b"]
+    assert ev.run_model_trial(lambda m, task: {"passed": True}) is None
+    ev.set_rate("不认识的档")
+    assert ev.status()["rate"] == "normal"                                # 乱填按正常算

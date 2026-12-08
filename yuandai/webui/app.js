@@ -371,6 +371,7 @@ function fillSettings() {
   $("#p-shell").checked = s.permissions.allow_shell;
   $("#p-verify").checked = s.verify !== false;
   $("#p-stall").value = s.stall_minutes || 10;
+  $("#p-evolve").value = s.evolve_rate || "fast";
   $("#p-read-out").checked = s.permissions.allow_read_outside_root;
   $("#p-write-out").checked = s.permissions.allow_write_outside_root;
   selectProvider(s.provider, false);
@@ -825,6 +826,7 @@ async function saveSettings(stay = false, use = true) {
     temperature: parseFloat($("#f-temperature").value),
     verify: $("#p-verify").checked,
     stall_minutes: Math.max(3, Math.min(60, parseInt($("#p-stall").value, 10) || 10)),
+    evolve_rate: ["fast", "normal", "slow", "off"].includes($("#p-evolve").value) ? $("#p-evolve").value : "fast",
     permissions: {
       allow_shell: $("#p-shell").checked,
       allow_read_outside_root: $("#p-read-out").checked,
