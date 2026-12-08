@@ -37,10 +37,19 @@ RX 9060 XT 16GB，**Windows 下没有 CUDA**，Kolors/diffusers 的训练是靠 
    - **RTX 4090D（中国版，略降功耗）完全够用**——25 张图 LoRA 训练吃不满它。
    - **不要租 vGPU-32GB（约 1.58 元/时）**：多人分时共享物理卡，CUDA 能力残缺，Kolors 训练大概率报错白烧钱。
    - 哪个机房按钮显示“1卡可租”就点哪个；选完按量计费即可。
+   - 账户余额¥0.00时先充值——**充 10 元足够**（1.88 元/时，训练 20~40 分钟）。
 3. 下载仓库里的 **`design/yuandai/look/lora_dataset.zip`**（img/ 结构，3.2MB，现为 **25 张图 + 25 个同名字幕**），
    上传到实例（AutoDL 控制台 → 文件 → 上传）；
-4. 打开 `design/yuandai/look/train_yuandai_lora.sh` 的 Raw 链接，**整段复制、粘贴到实例终端、回车**；
-   贴报错给我（如果有）。
+4. 打开实例**终端**，**整段粘贴下面三条命令、回车**；任何报错整段贴给我：
+   ```
+   curl -L -o /root/lora_dataset.zip https://github.com/alaxeecc/alaxee-YuanDai/raw/main/design/yuandai/look/lora_dataset.zip
+   curl -L -o /root/yuandai_lora_train.sh https://github.com/alaxeecc/alaxee-YuanDai/raw/main/design/yuandai/look/train_yuandai_lora.sh
+   bash /root/yuandai_lora_train.sh /root/lora_dataset.zip
+   ```
+   （实例启动后先 `nvidia-smi` 能看到卡，即 [0/8] 检查会过。）
+   **镜像选“基础镜像 · PyTorch 2.x · Python 3.10 · CUDA 12.x”**（如 PyTorch 2.1.0/3.10/12.1；驱动 620.73/CUDA 13.5 向后兼容）。
+   **国内机房访问 GitHub 偶尔很慢/卡住**：curl 卡住→浏览器先下载 zip 和 .sh，控制台“文件”上传到 /root；
+   脚本里 `git clone Kolors` 或模型下载卡半天→把卡住的位置发我，换镜像源。
 
 ——下面的“第 0~6 步”是脚本自动做的事，保留给想知道细节/脚本失败时的手动对照。
 
