@@ -110,7 +110,8 @@ def _absolutize_skill_paths(command: str, base: Path) -> str:
     for m in reversed(hits):                            # 从后往前替换，前面的偏移不变
         raw = (m.group(1) or m.group(2) or m.group(3) or "").strip().strip("\"'")
         p = Path(raw)
-        if not raw or p.is_absolute():
+        # 有根的不改写：Windows 上 "/x" 有根但 is_absolute() 是 False（没盘符）——只认 anchor 才两边平台一致
+        if not raw or p.anchor:
             continue
         abs_t = str(base / p)
         rep = f'"{abs_t}"' if m.group(1) is not None else (f"'{abs_t}'" if m.group(2) is not None else abs_t)
