@@ -513,7 +513,13 @@ tasks:
 
 
 def _wait_study(st):
-    for _ in range(200):
+    # 先等它“开始”：study 是后台线程，刚拉起时 running 还没置上——慢机器（出包的 Windows）
+    # 上一查就漏过，changes 还空着就断言了（12-08 v1.6.9 出包测试红过一次，12-05/12-06 同款）
+    for _ in range(250):
+        if st.evolver.running:
+            break
+        time.sleep(0.02)
+    for _ in range(500):                    # 再等它“结束”，最多 ~10 秒
         if not st.evolver.running:
             return
         time.sleep(0.02)
