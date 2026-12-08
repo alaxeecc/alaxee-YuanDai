@@ -741,6 +741,13 @@ class Agent:
         register_research(self.tools, Research(
             self.tools, lambda: self._current_llm(), self.tasks, lambda: getattr(self.tools, "task_id", "") or "",
             purpose_getter=lambda: getattr(self, "purpose", "") or "", local_getter=_research_local, events=_research_event))
+        # 分头干活（subagents.py，P0 并行子代理 12-08）：1–3 个只读助手独立上下文并行跑、各交回短报告；
+        # research 是它的“只查网页”特例（带原文核对）。助手不给动手工具，一个任务最多派 2 轮。
+        from .subagents import Delegate, register as register_delegate
+        register_delegate(self.tools, Delegate(
+            self.tools, lambda: self._current_llm(), self.tasks, lambda: getattr(self.tools, "task_id", "") or "",
+            purpose_getter=lambda: getattr(self, "purpose", "") or "", local_getter=_research_local,
+            events=_research_event))
         self._history: list[dict] = []
         self.check_claims = True         # 说自己刚做过的事、却没用工具：回答前提醒一次（honesty.py；12-06 他同意加回；做项目的她关掉）
         self.self_check = True           # 回答前那一次提醒（答应以后的事没安排好）；评估时可关掉对比
