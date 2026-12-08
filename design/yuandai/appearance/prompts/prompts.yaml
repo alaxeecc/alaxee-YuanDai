@@ -41,6 +41,17 @@ prompts:
     source: his_words（原话见 character/body.md）
     notes: MetaHuman 会把身体拉回真人范围——这条只用于生图/出参考，不给 UE 当参数用
 
+  - id: master-canon
+    version: 1
+    purpose: 他一直在用的远黛主提示词（角色底板：面部/身材/肤色/姿势/构图/灯光/画风一整条）
+    positive: "见 master-prompt.txt（原文照录，不压缩、不改写）"
+    negative: ""
+    params: { steps: 25, guidance_scale: 7.5, seed: null }
+    size: "竖版全身（底板规格：70–85mm 视角、5500K–5600K、白无缝棚背景、正面自然站姿）"
+    status: tested        # 他自述“我之前一直在用”
+    source: his_words（2026-12-08 发来 `角色档案.txt`）
+    notes: 与定脸 KR1/身材 A 方向**冲突**（脸型/五官/发型/比例）——冲突未拍板，见 ../character/canon-2026-12.md；拍板后按赢家更新 character/ 与 prompts，不改 master-prompt.txt 原文
+
   # TODO(他给我之后才能补)：
   # - 抽卡各风格（韩系/国风/日系/生活照）的实际正向提示词原文——PREFERENCES 只记录了选择结果，没存原 prompt
   # - KR 1 原图出处的模型（Kolors vs Qwen-Image）——对比时用了两种模型，哪张属于哪家没记

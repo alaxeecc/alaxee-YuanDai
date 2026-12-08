@@ -3,9 +3,7 @@
 规则见 `AGENTS.md` 的“三家协作”：先合后验。每合一份在“待复验”加一行；任何一家开工先挑别家的一两条验掉，
 在那个 PR 下按 `docs/TRIPARTITE_REVIEW.md` 的模板留言，没问题挪到“已验”，有问题开修复 PR。
 
-## 待复验
-
-| PR | 谁做的 | 改了什么 | 重点看 |
+| #378 | ARENA | 他 12-08 试跑浏览器考试（**9/10**，唯一失分 b-form：填对了但工具调用 21 > 14；正确性没丢）+ appearance 更新：① CAPABILITY_TOP 两个缺口段落改记第一批基线（失分模式 = 工具节制，不是正确性）② 他发来一直在用的**主提示词** `prompts/master-prompt.txt`（原文照录；与 KR 1/A 方向**冲突**→新 `character/canon-2026-12.md` 列冲突+等他拍板，不静默覆盖）③ 换装预设 `prompts/outfits.yaml`（8 套得体日常/场合穿搭，base+outfit 拼装说明，全部 draft）④ UE5 按他裁定**暂缓**（考虑预渲染视频 vs 实时模型），appearance README/profile 同步⑤ lab 初始化：Arena 令牌对 visual-lab **二次确认无写权限**（git push / gh api 建 blob 都 403），初始化步骤改成 GitHub **网页版**说明（不再放命令行）⑥ profile 记“20 岁，成年女性” | ①canon-2026-12.md 里三件事：脸（KR1 vs 鹅蛋）、发型（空气刘海黑 vs 玫瑰粉公主切）、双轨身材（生图幻想 vs UE5 真人）是否成立；②outfits.yaml 8 套穿搭碎片他看看方向对不对；③appearance README 的 lab 网页初始化步骤是否清楚；④他本人确认后才往 lab 放任何她的图 |
 |---|---|---|---|
 | #377 | ARENA | 远黛视觉体系 v1 + 果冻动效微调：① `design/yuandai/appearance/`（text-only 真相：character 档案从 look/ 提炼[待定项标待定]、prompts.yaml 带版本[Kolors 反向词照录、身材 A 标 draft、抽卡原文缺口如实列]、models/MANIFEST[权重不进 git]、lab-scaffold[推 yuandai-visual-lab 的包；Arena 令牌无 lab 写权限，**由他本人推**]）② webui 果冻微调（MOTION.md；风格零妥协）：--spring token、按钮 scale(.94) 回弹、hover→120ms、设置卡片错峰入场、“聊天/陪伴”选中指示条胶囊弹簧滑动（placeSegPill）、4 个图标三态动画、focus-visible 焦点环；伴侣舞台/alaxee-kit/圆角/配色全不动 | ①切“聊天/陪伴”胶囊真的滑过去；设置卡片依次淡入；按钮按压回弹；②少一点动效/系统关动画时全部回静态；③键盘 Tab 所有按钮有焦点环；④appearance 分仓与 lab 脚手架 README 步骤是否清楚；⑤他本人推 lab 后告诉我，指针钉 commit |
 |---|---|---|---|
