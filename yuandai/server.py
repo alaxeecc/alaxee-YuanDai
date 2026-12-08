@@ -502,6 +502,8 @@ class AppState:
         self.agent = Agent(settings, llms["main"], memory=self.memory,
                            extensions=self.extensions, tasks=self.tasks)
         self.agent.strong_llm, self.agent.verify_llm = llms["strong"], llms["verify"]
+        # 挑“学到的做事方法”时看战绩（进化缺口③“挑得准”）：用 lambda 读当前 evolver，reload 重建也不脱节
+        self.agent.lesson_stats = lambda: (self.evolver.lesson_stats() if self.evolver is not None else {})
         # 在 UE 编辑器里运行 Python（ue_body.py）：打开了 UE5 形象才有这个工具
         ue_py = ue_body.python_tool(lambda: self.settings,
                                     lambda: self.avatar_settings(cfg.read_local_settings(self.local_path)))
