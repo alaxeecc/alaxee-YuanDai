@@ -84,3 +84,24 @@ ydchr, 1girl, black wavy hair, air bangs, peach-blossom eyes, soft smile,
 
 - LoRA 权重（.safetensors，通常 100–300MB）：进**本仓库 Releases** 或留本机，**不进 git**；
 - 本清单与裁切图：本私有仓库（裁切图均派生自仓内已有的她的图，仍是她的私人素材，不外发、不进公开处）。
+
+## P0.5 补生成候选（2026-12-09，Arena 用 KR 1 参考图逐张生成，等他过目）
+
+> 他问“我电脑上没有对应的工作流”——KR 1 本来就是 Arena 这边生成的，补生成走同一条路，
+> 不需要他本机装 Kolors/ComfyUI。全部以 `pick_kr_1.jpg` 为参考、提示词锁定同脸。
+> **以下都是候选，不是定稿；他挑中哪几张、哪些不像她，才决定入选。**
+
+| 文件 | 方向 | 用途 |
+|---|---|---|
+| `lora_candidates/test_01_desk_read.jpg` | 书桌前低头看书·白衬衫·江景窗 | P4 书桌看书首帧候选 / LoRA |
+| `lora_candidates/test_02_talk.jpg` | 正对镜头·气微微张嘴·米色针织 | 说话循环首帧候选 / LoRA |
+| `lora_candidates/cand_03_eyes_closed.jpg` | 闭眼安静·米白毛衣 | LoRA 表情 |
+| `lora_candidates/cand_04_soft_smile.jpg` | 对镜头轻轻笑·白衬衫 | LoRA 表情 |
+| `lora_candidates/cand_05_serious.jpg` | 认真回答·蓝衬衫 | LoRA 表情 |
+| `lora_candidates/cand_06_look_up.jpg` | 托腮·晚间·桌面 | LoRA 角度 |
+| `lora_candidates/cand_07_side_reading.jpg` | 侧脸看书 | LoRA 角度 |
+| `lora_candidates/cand_08_turn_back.jpg` | 回头看你·白针织·办公窗边 | P4 回头 2s 首帧候选 / LoRA |
+| `lora_candidates/cand_10_grey_knit.jpg` | 浅灰针织·对镜头平静 | LoRA 穿搭 |
+
+本轮生成额度满（10 张），**米色风衣 / 藏青开衫 / 书桌对话** 三个方向下轮补。
+若他确认候选里有足够多“像她”的，训练集 = A 档（4）+ B 档（≤3）+ 他选中的候选，轻松过 20 张。
