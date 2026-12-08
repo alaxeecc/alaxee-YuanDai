@@ -214,3 +214,26 @@ soft oval face、gently pointed chin、peach-blossom eyes、soft peach-eyeshadow
 | cand_33_lookaway | 望窗·3/4 侧脸 | 角度一致性 |
 
 入选流程：他给编号 → 我裁 1024 并配同名字幕（沿用第二轮把关表）→ 重新打包 lora_dataset.zip → 凑满 15~20 再训。
+
+## 第四轮补生成（2026-12-09，“精致感优先”版，双参考 + 写真级提示词，等他挑）
+
+他反馈：“后面生成的不如原来的几张精致”。本轮提示词锁定写真级：
+`flawless refined Korean idol pictorial`、`luminous dewy skin`、`delicate eyelashes`、`gradient pink lips`、
+`85mm portrait lens`、`high-key soft lighting` + 双参考（pick_kr_1 + front_kr_1）。
+Arena 抽查 cand_34（淡粉棚底·微笑）与 cand_41（白衬衫·托腮）——妆面、皮肤光泽、睫毛细节均回到 KR1 原版档位。
+
+| 文件 | 方向 |
+|---|---|
+| cand_34_pink_smile | 淡粉棚底·闭唇微笑（≈KR1 原版调性） |
+| cand_35_pink_shy | 淡粉棚底·低头轻笑 |
+| cand_36_pink_clear | 淡粉棚底·清冷直视 |
+| cand_37_cream_sidelight | 米白针织·窗光侧光·浅笑 |
+| cand_38_window_sill | 白衬衫·倚窗·松弛自信 |
+| cand_39_nude_knit | 裸粉细针织·金窗光·浅笑 |
+| cand_40_greyblue_bookshelf | 灰蓝衬衫·书架·专注 |
+| cand_41_white_chinhand | 白衬衫·托腮看镜头 |
+| cand_42_blackcardigan | 黑针织开衫·冷冽·发丝 rim light |
+| cand_43_beige_book | 米开衫·捧书·窗边柔光 |
+
+入选规则同前：他给编号 → 我裁 1024 + 同名字幕 → 重打包 zip。封闭集已有 12 张，不要求他必须挑；
+愿意继续选就从这里挑“精致感最够”的——质量优先于数量。
