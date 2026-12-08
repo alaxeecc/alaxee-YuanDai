@@ -32,7 +32,7 @@ RX 9060 XT 16GB，**Windows 下没有 CUDA**，Kolors/diffusers 的训练是靠 
 
 1. 训练集目录结构（Windows 上 `D:\lora\yuandai\`）：
    ```
-   D:\lora\yuandai\img/          # 实例图（先把 lora_dataset/ 里 12 张拷过来）
+   D:\lora\yuandai\img/          # 实例图（先把 lora_dataset/ 里 9 张拷过来，他挑满后会到 15~20 张）
    D:\lora\yuandai\img\yd_01.jpg  # 每张图配同名 .txt 字幕文件
    D:\lora\yuandai\img\yd_01.txt
    ...
@@ -100,7 +100,7 @@ accelerate launch --config_file default_config.yaml train_dreambooth_lora.py \
 
 说明与默认值来源：命令来自 Kolors 官方 `dreambooth/README.md`（8×V100、27GB 的默认配置之上做了缩减）；
 与他数据对应的改动：rank 8（数据少别开大）、lr 2e-5（官方值，不要乱调）、去掉 `--train_text_encoder`
-（12 张图先别训文本编码器）、去掉 `--with_prior_preservation`（`num_class_images=10` 仅备着，先不喂先验集；
+（9 张图先别训文本编码器）、去掉 `--with_prior_preservation`（`num_class_images=10` 仅备着，先不喂先验集；
 如果 1500 步后出图开始“崩”成同一张脸，再加回先验 preservation 重训）。
 **这条命令没在他机器上实测过**——平台、底模、数据三样哪样报错都整段发我。
 
