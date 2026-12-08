@@ -223,3 +223,13 @@ def test_small_things_he_noticed_on_12_06():
     assert "list.dataset.sig === sig" in load and 'details.outing[open]' in load and "c.open = true" in load
     assert 'data-group="models" data-tab="brain"' in HTML and 'data-group="advanced" data-tab="brain"' not in HTML
     assert HTML.index('data-tab="model"') < HTML.index('data-tab="brain"') < HTML.index('data-tab="voice"')
+
+
+def test_settings_frequency_row_label_stays_horizontal():
+    """12-08 他截图：设置 → 能力里“她自己进化的频率”的说明被挤成一列竖排字、右边空一大片。
+    根因 = 通用 `.card select { width: 100% }` 把下拉撑满，`.field-line > span`（min-width: 0）被压成 0 宽，
+    中文逐字换行。number input 当年同款修过（width: 96px; flex: none），select 在这里补同款。"""
+    assert ".field-line select { width: auto; flex: none; }" in CSS
+    # p-evolve 确实住在 field-line 行里（HTML 结构没变，规则才对得上）
+    i = HTML.index('id="p-evolve"')
+    assert HTML.rfind('<div class="field-line">', 0, i) != -1

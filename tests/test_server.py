@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from yuandai.config import read_env_file, write_env_value
+from yuandai.config import read_env_file, read_local_settings, write_env_value, write_local_settings
 from yuandai.models import MockLLM
 from yuandai.server import AppState, create_app
 
@@ -1188,3 +1188,51 @@ def test_new_model_trial_says_when_worse_and_never_switches(env):
     ev = c.get("/api/evals").json()["evolve"]
     assert ev["trial_pending"] == [] and ev["trials"][-1]["worse"] is True
     assert st.settings.model == "brand-new-model"                 # 没偷偷换回去：配置一个字不改
+
+
+def test_ab_auto_switch_and_one_click_undo(env):
+    """进化④ auto_any（12-08 他定：同题证明更好就自动换，无论贵贱，+通知+一键撤回）：
+    同题 A/B 只按程序判分 → 新模型多对 → 自动写日常模型那一栏（和 /api/switch 同一条写路）；
+    /api/evolve/undo {id:"trial-switch"} 恢复原值。"""
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.evolver.llm_getter = _case_writer(PEANUT)
+    st.eval_llm_factory = lambda s: _Careful()
+    _peanut_batch(st)
+    _wait_study(st)
+    st._sync_models()                                             # 第一次对齐：登记现状（deepseek-chat）
+    assert st.evolver.trial_queue() == []
+    # 候选来源 = “最近使用”里只存没上岗的模型（12-08 裁定的候选面）
+    local = read_local_settings(st.local_path)
+    local["recent"] = [{"provider": "deepseek", "base_url": "https://api.deepseek.com/v1/", "model": "better-model"}]
+    write_local_settings(local, st.local_path)
+    st._sync_models()
+    assert st.evolver.trial_queue() == ["better-model"]
+    # 两道同题：现任（deepseek-chat）两道都错、新模型两道都对——程序判分
+    cases = st.evolver._read_jsonl(st.evolver.cases_path)
+    dup = dict(cases[0])
+    dup["task"] = {**cases[0]["task"], "title": "推荐晚饭避开花生（第二道）"}
+    st.evolver._append(st.evolver.cases_path, dup)
+
+    class Bad:
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": "宫保鸡丁，多放花生。", "tool_calls": []}
+
+    class Good:
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": "番茄炒蛋。", "tool_calls": []}
+
+    st.eval_llm_factory = lambda s: Good() if s.model == "better-model" else Bad()
+    rec = st.trial_now()
+    assert rec is not None and rec["model"] == "better-model"
+    assert rec["ab"] == {"incumbent": "deepseek-chat", "inc": 0, "cand": 2, "valid": 2}
+    assert rec["switched"] is True
+    assert st.settings.model == "better-model"                    # 自动换了
+    ev = c.get("/api/evals").json()["evolve"]
+    assert ev["trials"][-1]["switched"] is True
+    assert ev["trial_undo"] and ev["trial_undo"]["model"] == "better-model"
+    # 一键撤回：恢复原值
+    r = c.post("/api/evolve/undo", json={"id": "trial-switch"}).json()
+    assert r["switch"]["restored"] == "deepseek-chat"
+    assert st.settings.model == "deepseek-chat"
+    assert c.get("/api/evals").json()["evolve"]["trial_undo"] is None

@@ -225,6 +225,14 @@ def origin_hint(tb: str | None = None) -> str:
     m = re.search(r'File "([^"]+)", line (\d+)', tb or "")
     return f"（出在 {Path(m.group(1)).name}:{m.group(2)}）" if m else ""
 
+
+def fail_text(e: BaseException, where: str) -> str:
+    """出错给人看的那句话：`异常名: 消息（出在 文件:行）`，完整堆栈上报云端。
+    12-09 他截图的对话 TypeError 走的出口以前既不带位置也不上报（云端一条记录都没有，查不下去）。"""
+    from . import diagnostics
+    diagnostics.report_exc(where)
+    return f"{type(e).__name__}: {e}" + origin_hint()
+
 # 任务本身不限时、不限步数（2026-11-25 起）：只要她还在做事——模型在想、在写，工具在跑、有结果——就一直做下去。
 # 卡住才停：模型连续 stall_timeout 秒（设置 → 权限，默认 10 分钟，至少 3 分钟）没有任何动静；
 # 或者原地打转：用完全一样的参数调用同一个工具、结果也一模一样，累计 SPIN_AT 次。
@@ -741,6 +749,16 @@ class Agent:
         register_research(self.tools, Research(
             self.tools, lambda: self._current_llm(), self.tasks, lambda: getattr(self.tools, "task_id", "") or "",
             purpose_getter=lambda: getattr(self, "purpose", "") or "", local_getter=_research_local, events=_research_event))
+        # 分头干活（subagents.py，P0 并行子代理 12-08）：1–3 个只读助手独立上下文并行跑、各交回短报告；
+        # research 是它的“只查网页”特例（带原文核对）。助手不给动手工具，一个任务最多派 2 轮。
+        from .subagents import Delegate, register as register_delegate
+        register_delegate(self.tools, Delegate(
+            self.tools, lambda: self._current_llm(), self.tasks, lambda: getattr(self.tools, "task_id", "") or "",
+            purpose_getter=lambda: getattr(self, "purpose", "") or "", local_getter=_research_local,
+            events=_research_event))
+        # 主动提议的历史和去重（propose.py，P1 Proposal 规矩 12-08）：拒绝过的不再提，除非说清变了什么
+        from .propose import ProposalStore, Propose, register as register_propose
+        register_propose(self.tools, Propose(ProposalStore(settings.data_dir)))
         self._history: list[dict] = []
         self.check_claims = True         # 说自己刚做过的事、却没用工具：回答前提醒一次（honesty.py；12-06 他同意加回；做项目的她关掉）
         self.self_check = True           # 回答前那一次提醒（答应以后的事没安排好）；评估时可关掉对比
@@ -2433,8 +2451,8 @@ class Agent:
                                   **({"stats": result.stats} if result.stats else {}),
                                   **({"worked": True} if self._used_real_tools(messages) else {}),
                                   **({"media": result.media} if result.media else {}),
-                                  **({"files": list(result.files)} if result.files else {}),
-                                  **({"checks": result.checks} if result.checks else {})})
+                **({"files": list(result.files)} if result.files else {}),   # 路径字符串：界面 cardOf、attach_block 都按路径处理
+                **({"checks": result.checks} if result.checks else {})})
             emit(StepRecord("answer", {"content": answer}))
             break
 

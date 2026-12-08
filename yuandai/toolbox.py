@@ -23,6 +23,11 @@ GROUPS: dict[str, tuple[str, list[str]]] = {
                        ["set_reminder", "list_reminders", "cancel_reminder", "cancel_later"]),
     "翻以前的记录": ("他问以前聊过什么、你说过什么、他最后怎么定的（search_chats）；一件事里前面读过的原文眼前只剩摘要了，"
                      "要说出里面的具体内容（task_recall，一个字都没丢）", ["search_chats", "task_recall"]),
+    # 12-08 P0 并行子代理：新工具先收起来（按真实调用次数定去留，和 start_command 同规矩）；她点名直接调用也照做
+    "分头干活": ("同时查/读几件互不相干的事、长任务想拆块：delegate 拆 1–3 件分头去干（只读助手并行跑、各交回一份报告，"
+                 "一个任务最多派两轮；改文件跑命令动手的事不给它）", ["delegate"]),
+    "提议和建议": ("向他提议一件事（建议、方案、“要不要我……”）或记录他对提议的答复时用 propose："
+                 "拒绝过的不再提，除非写清这次变了什么", ["propose"]),
     "做文档": ("要给他做一份 Word / PDF / 表格文件时（写在回答里的一段字不用它）", ["make_document"]),
     "画画": ("他想要一张图（画画、头像、壁纸、插画），或者你想画点什么给他看", ["draw_image"]),
     "唱歌": ("他让你唱歌、点歌", ["sing"]),
@@ -63,6 +68,9 @@ CHOOSE = [
      "要用先自己读原文确认）；只查一个事实、或者知道看哪一页，直接 web_search / web_fetch。"),
     (("run_command", "start_command"),
      "命令：几十秒能跑完的用 run_command；要跑好几分钟的用 start_command 放到后台（后台命令组）。"),
+    (("research", "delegate"),
+     "要拆开分头干的：几件互不相干的事同时查/读、或者长任务想拆块，用 delegate 拆 1–3 件派出去（只读助手并行、各交回报告）；"
+     "只查网页且要核对原文的用 research。"),
     (("remember", "task_note", "promise_later", "set_reminder"),
      "记下来：关于他的、以后一直用得上的用 remember；这件事做到哪了用 task_note；答应他以后去做的用 promise_later；"
      "到点提醒他用 set_reminder（提醒和答应的事组）。"),

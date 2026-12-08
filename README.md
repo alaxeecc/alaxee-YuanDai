@@ -105,7 +105,7 @@
 - [产品愿景与身份定义](docs/PRODUCT_VISION.md)
 - [总体架构大纲](docs/ARCHITECTURE_OVERVIEW.md)
 - [认知、决策与任务工作流](docs/COGNITION_AND_WORKFLOW.md)
-- [开发路线图](docs/DEVELOPMENT_ROADMAP.md)
+- [开发路线图](docs/archive/DEVELOPMENT_ROADMAP.md)
 - [质量与评估框架](docs/EVALUATION_FRAMEWORK.md)
 - [已确认方向与待研究问题](docs/DECISIONS_AND_OPEN_QUESTIONS.md)
 - [P1 技术设计](docs/P1_TECHNICAL_DESIGN.md)

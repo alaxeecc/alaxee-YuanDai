@@ -50,6 +50,7 @@ SYNCED: list[tuple[str, str | None, str]] = [
     ("skills_files", "skills/", "她的技能（你装的和她自己写的）"),      # 以 / 结尾：整个文件夹打成一份
     ("guidance", "improve/active.json", "她做事的心得"),
     ("reminders", "reminders.json", "提醒和她答应你的事"),
+    ("proposals", "proposals.jsonl", "她向你提过的建议和你的答复（拒绝过的不再提——换台电脑也别再问一遍）"),
     # 12-05 复查（他问“重装后能力会不会退化”）补上的三样：都是她用出来的本事，丢了要从头摸
     ("sites", "sites.json", "她记的网站经验（怎么登录、按钮在哪、常去哪页）"),
     ("core", "memory/core.json", "哪些事她一直记着（包括你提醒过她一次的）"),

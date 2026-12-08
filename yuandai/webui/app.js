@@ -4046,11 +4046,28 @@ function renderEvolve(ev) {
     }
   }
   for (const tip of (ev.model_tips || [])) score.append(el("div", "hint", "💡 " + tip));
-  // 新模型试用（进化④b）：结果直说，换不换他定
+  // 新模型试用 → 同题 A/B 自动换（进化④ auto_any）：证明更好就换（程序判分）、通知、可一键撤回
   for (const tr of (ev.trials || [])) {
-    score.append(el("div", "hint", `🧪 ${memDate(tr.at)}新模型试用：${tr.model} 在她的 ${tr.n} 道旧题`
-      + `（现在模型都做对过）过了 ${tr.passed} 道`
-      + (tr.worse ? "——比现在差，直说；换不换你定" : "——不比现在差；换不换你定")));
+    const ab = tr.ab;
+    const head = `🧪 ${memDate(tr.at)}${ab ? "同题 A/B" : "新模型试用"}：${tr.model} `
+      + (ab ? `和现任 ${ab.incumbent} 各跑 ${tr.n} 道同题（只按程序判分）：它对 ${ab.cand} 道、现任对 ${ab.inc} 道`
+        : `试了她的 ${tr.n} 道旧题（现在模型都做对过）过了 ${tr.passed} 道`);
+    const tail = tr.switched ? "——更好，已自动换到日常模型" : tr.worse ? "——比现在差，直说；配置没动" : "——不比现在差；换不换你定";
+    score.append(el("div", "hint", head + tail));
+  }
+  if (ev.trial_undo) {
+    const row = el("div", "hint", `↩️ 刚自动换过模型：${ev.trial_undo.model}（${memDate(ev.trial_undo.at)}）`);
+    const undo = el("button", "ghost small", "撤回这次换模型");
+    undo.type = "button";
+    undo.onclick = async () => {
+      try {
+        const r = await api("/api/evolve/undo", { id: "trial-switch" });
+        toast(r && r.switch && "restored" in r.switch ? `已恢复成 ${r.switch.restored || "原来的设置"}` : "没有可撤回的");
+        await loadEvals();
+      } catch (e) { toast(String(e && e.message || e)); }
+    };
+    row.append(undo);
+    score.append(row);
   }
   if ((ev.trial_pending || []).length) {
     score.append(el("div", "hint", `⏳ 待试的新模型：${ev.trial_pending.join("、")}（趁她空闲考她的旧题）`));

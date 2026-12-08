@@ -446,6 +446,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .field-line > span { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .field-line small { color: var(--muted); font-size: 13px; }
 .field-line input[type=number]:not([type=checkbox]):not([type=range]) { width: 96px; flex: none; text-align: center; }  /* 要比通用 input 规则更具体，否则被撑成 100% 宽 */
+.field-line select { width: auto; flex: none; }   /* 同上：通用 .card select 会把它撑成 100% 宽，把左边的说明挤成竖排（12-08 他截图报的） */
 
 /* ---------- 记忆 ---------- */
 .memory-form .row { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
