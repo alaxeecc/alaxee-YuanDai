@@ -69,6 +69,23 @@ def test_open_path_opens_files_and_only_reveals_programs(tmp_path, monkeypatch):
     assert e.value.status_code == 404 and "找不到" in e.value.detail
 
 
+def test_reveal_in_folder_quotes_paths_with_spaces_for_explorer(tmp_path, monkeypatch):
+    """带空格的路径要拼成 explorer /select,"…"（引号紧跟逗号）。
+    list2cmdline 的默认是把整个 /select,… token 包引号，explorer 解析不了 → 退回打开“文档”
+    （12-08 他截图：项目文件夹“2026-12-08 股票小资金门槛”点“在文件夹里显示”开出来是文档）。"""
+    monkeypatch.setattr(sys, "platform", "win32")
+    seen = []
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: seen.append(cmd))
+    folder = tmp_path / "2026-12-08 股票小资金门槛"
+    folder.mkdir()
+    f = folder / "scan.py"
+    f.write_text("print()\n", encoding="utf-8")
+    open_path(str(f), tmp_path)                    # .py：只在文件夹里显示（不直接运行）
+    open_path(str(folder), tmp_path, reveal=True)  # 文件夹本身：在文件夹里显示（选中它）
+    assert seen == [f'explorer /select,"{f.resolve()}"',
+                    f'explorer /select,"{folder.resolve()}"']
+
+
 def test_files_she_made_come_back_as_cards(tmp_path):
     work = tmp_path / "work"
     work.mkdir()

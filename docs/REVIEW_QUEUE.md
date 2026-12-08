@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #370 | ARENA | 修他 12-08 截图：文件卡片/路径链接「在文件夹里显示」带空格路径开出来是「文档」——`launch_default` 以前把 `["explorer", "/select,C:\a b\c"]` 交给 list2cmdline，整 token 连引号包起来（`"/select,C:\a b\c"`）explorer 解析不了就退回默认文件夹；改成拼 `explorer /select,"C:\a b\c"`（引号紧跟逗号，文档写法）；全量 2044 | 带空格的项目文件夹（`2026-12-08 股票小资金门槛`）卡片点「在文件夹里显示」真打开并选中该文件；正文里带空格的路径链接同修；不带空格的老路径照常 |
 | #368 | ARENA | 出包机时序加固：`_wait_study` 两段等——先等练习「开始」（后台线程刚拉起时 `running` 还没置上，慢机器一查就漏过 → changes 空着就断言，12-08 v1.6.9 首次出包构建红过、12-05/12-06 同款）再等「结束」；tests-only 不发版 | 无需重点看（测试辅助函数）；下次出包构建 `test_she_practices_learns_a_lesson_and_it_can_be_undone` 不再偶发红 |
 | #367 | ARENA | ⑥-3 多题归纳：写技能前 `_siblings_for_skill` 把其他没做对的题（≤5）摆给老师挑真同类（`SKILL_PROMPT` 新增候选段 + JSON `related` 字段），技能按一类写；入库前 `_skill_smoke` 带新技能在 related 题上再做 ≤2 道，做对几道进 change 记录和通知（冒烟只报数不挡入库，本题+回归仍是门槛）；同毫秒 case id 撞车用 prompt 兜底；全量 2043 | 技能 prompt 里真出现候选段且列了同类题；change 里 related/covered 对；通知带“顺带把 N 道同类题也做对了”；没 related 的老路零额外开销；主课+回归验证链不变 |
 | #366 | ARENA | ⑥-2 第 2 层：带脚本的 `save_skill` 改**暂存 + 真跑**——`stage_new`（必须自带 evals/evals.json，没题不收）→ `skill_admit.tick` 挂 mind 心跳后台跑 `run_skill_evals`（状态/停止按钮共用、和手动评估互不并发）→ 判定（100%、用过、不退步、不更差）过了才进库并主动说一声，没过说清哪个用例、暂存留着改；网络抖动静默重试 3 次；`_decide` 先比上次报告再说跑不通；全量 2042 | 暂存的不会被 load_skill 扫到；pass 流真进库+暂存清掉；fail 流 marker=failed+通知；flaky 重试不冤枉；tick 不重入（busy）；手动评估 409 闸不冲突 |
