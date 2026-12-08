@@ -34,7 +34,7 @@
 - **落地**：\`evolve.run_model_trial\`（A/B、错题在前、valid≥2 严格多对才 switched、model_error 两边剔除）+ \`model_trial.apply_switch/undo_switch\`（写 local 那栏、原值留一次）+ \`/api/evolve/undo {id:"trial-switch"}\` + UI 比分/撤回按钮。
 - **测试** +3（全量 1910 通过，基线 f09904c 实测 1907）。
 
-## 2026-12-08 · P0 并行子代理：delegate 分头干活（#363）
+## 2026-12-08 · P0 并行子代理：delegate 分头干活（#362）
 
 - **缺口**（CAPABILITY_TOP 最大结构缺口）：她严格串行；Hermes/nanobot/Deep Agents 都有拆任务分头干。
 - **落地**：`yuandai/subagents.py` —— `delegate` 工具把 1–3 件互不相干的事拆给**只读助手**（独立上下文、云端并行、本机顺序），各交回一份短报告；她的上下文里只多这几份报告。research = 查网页特例（带原文核对），分工写进 CHOOSE。
