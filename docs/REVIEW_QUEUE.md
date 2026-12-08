@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #366 | ARENA | ⑥-2 第 2 层：带脚本的 `save_skill` 改**暂存 + 真跑**——`stage_new`（必须自带 evals/evals.json，没题不收）→ `skill_admit.tick` 挂 mind 心跳后台跑 `run_skill_evals`（状态/停止按钮共用、和手动评估互不并发）→ 判定（100%、用过、不退步、不更差）过了才进库并主动说一声，没过说清哪个用例、暂存留着改；网络抖动静默重试 3 次；`_decide` 先比上次报告再说跑不通；全量 2042 | 暂存的不会被 load_skill 扫到；pass 流真进库+暂存清掉；fail 流 marker=failed+通知；flaky 重试不冤枉；tick 不重入（busy）；手动评估 409 闸不冲突 |
 | #365 | ARENA | ⑥-2 准入闸第 1 层：`save_skill` 新增 `files`（scripts/evals/references/assets），入库前沙箱自测（路径/大小/后缀、`.py` 编译、`evals/evals.json` 结构）；**检查在归档前**（没过旧版原样、历史不留痕），没过的留 `data/sandbox/skill-admit/` 对着改；更新=整套替换；全量 1942 | 坏脚本保存被拒且旧版完好；evals 引用文件必须同批给；纯文字技能行为不变；工具回执带“过了沙箱自测/去哪开开关”提示 |
 | #363 | ARENA | ⑥ 沙箱第 1 步（带脚本的技能）：`allow_skill_scripts` 默认关（设置 → 权限新开关，打开算放宽权限走 Windows Hello 确认）、开了命令跑在 `data/sandbox`（相对技能路径先变绝对）、命令里写法指向沙箱外的报出路径不执行（读不拦）；`sandbox` 入 NOT_SYNCED；全量 1935 | 默认关着时 `run_command`/`start_command` 遇技能脚本被拒且提示去哪开；开了后真跑起来且 cwd=沙箱（子进程测试）；`copy`/重定向到沙箱外被拦；拦不全是已知边界（python -c 能绕，靠开关本身） |
 | #362 | ARENA | 同分支两件：① auto_any 同题 A/B（错题在前、只认程序判分、有效题≥2）→ 自动写日常模型栏 + 通知 + 一键撤回（`trial-switch`）、UI 比分/撤回按钮；② P0 并行子代理 `delegate`（1–3 只读助手独立上下文并行、各交回报告、2 轮×3×10 有界、先进懒组） | 换模型后能力页有 A/B 比分、撤回恢复原值、变差只直说；delegate 拆任务真并行（Barrier 测试）、只读 schema、常发工具仍≤20；③ P1 Proposal 规矩 `propose`（拒绝过的挡住、再提必须 changed、入云同步）；④ 能力页频率行排版修复（`.field-line select`，12-08 他截图的标签竖排）；⑤ 对话 TypeError 兜底：`attach_block` 兼容路径字符串（她写过文件后下一句必炸的 string indices）+ 聊天出口 `fail_text`（带「出在 文件:行」并上云）；全量 1929 |
