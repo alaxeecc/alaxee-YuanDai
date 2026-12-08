@@ -241,7 +241,17 @@ def start_study(st) -> bool:
 
 
 def kick_after_study(st) -> None:
-    """练习跑完了：排队的新模型接着试（触发点在 server.study_now 尾巴）。"""
+    """练习跑完了：还有该练的接着练，再试排队的新模型（一天最多 TRIAL_MAX_PER_DAY 个，run_model_trial 自己把关）。
+
+    接着练（12-08 补）：踢练习的那一脚可能撞上前面的练习还在跑（start_study 不开始，之前没人补踢）——
+    出包机连续两次红在“练习没跑起来”这类慢机器时序上。练完这一场就把队列里剩下的补上；
+    这次练习自己报了错就不再连着踢（免得坏一场接着坏一场）。
+    """
     ev = st.evolver
-    if ev is not None and ev.trial_queue() and not st.busy:
+    if ev is None:
+        return
+    if getattr(ev, "last_error", "") == "" and getattr(st, "study_auto", True) \
+            and not st.busy and st.start_study():
+        return          # 练习优先（start_study 的规矩）：接着练的这一场自己会再踢下一场
+    if ev.trial_queue() and not st.busy:
         threading.Thread(target=st.trial_now, daemon=True, name="evolve-trial").start()
