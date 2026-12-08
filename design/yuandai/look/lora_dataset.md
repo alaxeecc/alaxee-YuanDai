@@ -154,6 +154,13 @@ ydchr, 1girl, black wavy hair, air bangs, peach-blossom eyes, soft smile,
 - 当前封闭集 **7 张**：`pick_kr_1_face` `front_kr_1_face` `t_kr1_34_face` `t_kr1_side_face` `cand_03/04/05_face`；
 - 实话：7 张远小于训练建议（≥15），**必须靠他从第三轮双参考候选（cand_24..33，见下节）继续挑**才能成团。
 
+## 他 12-09 挑选（第三轮）入集：23 / 24 / 26 / 27 / 29 —— 封闭集 12 张
+
+入选并已裁切+配字幕：`cand_23_face`（白衬衫·驻窗）、`cand_24_face`（正脸白衬衫·中性背景）、
+`cand_26_face`（藏青开衫）、`cand_27_face`（书桌写字·低头专注，脸偏小 258px，仍留）、`cand_29_face`（香槟针织·金窗光）。
+**当前封闭集（12 张）**：`pick_kr_1_face` `front_kr_1_face` `t_kr1_34_face` `t_kr1_side_face`
+`cand_03/04/05/23/24/26/27/29_face` + 每张同名 `.txt`。`lora_dataset.zip` 已重打包。
+
 ## 他 12-09 再裁定：只放最贴合的（“肯定越像越好”）——封闭集现为 9 张
 
 他原话要点：“lora_dataset里的图都是扁的……那些不好看的就挑出来，只放最贴合的”。
