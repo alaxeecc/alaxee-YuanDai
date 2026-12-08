@@ -1,0 +1,68 @@
+# 远黛 · 换装预设（outfits）
+#
+# 设计：**底板 + 穿搭块 + 场景/姿态块**，一次只改一个变量。
+# - 底板：prompts/master-prompt.txt 的“基础信息+面部+身材+肤色”段落（定脸以 canon-2026-12.md 他的拍板为准）
+# - 穿搭块：本文件。换衣只换穿搭块，脸/发/身材不动
+# - 场景/姿态块：poses/（暂空，等选定姿势库）+ scene 直接写几句
+# - 成片：Kolors/Qwen-Image 出草稿 → 满意 → 放进 lab references/approved/（要他点头）
+#
+# 规矩：
+# - 这里只收**得体的日常/场合穿搭**；私密穿搭不做成预设——那类个人记录不进 Git
+# - fragment 中英双语并列（Kolors 中文强、Qwen-Image 中英都行、以后换模型时兼容）
+# - status 全部 draft（没生图实测过）；实测后升 tested，进 approved 要他点
+# - 提示词是松约束：脸/姿势要一致靠 LoRA + ControlNet OpenPose，本文件管“穿什么”
+
+outfits:
+  - id: knit-home
+    version: 1
+    occasion: 居家
+    fragment: "米白粗针织家居服，软领，浅灰打底，不化妆般的清纯居家造型 / cozy ivory knit homewear over a light grey base, clean fresh home look"
+    negative_extra: "浓妆，首饰堆叠"
+    status: draft
+  - id: tee-denim
+    version: 1
+    occasion: 日常出门
+    fragment: "白色纯棉T恤，高腰牛仔裤，小白鞋，双肩包 / white cotton t-shirt, high-waisted jeans, white sneakers, casual daylook"
+    negative_extra: ""
+    status: draft
+  - id: shirt-skirt
+    version: 1
+    occasion: 通勤／上班
+    fragment: "浅蓝色衬衫，深色及膝半身裙，细皮带，米色乐福鞋，利落通勤 / light blue shirt, dark knee-length skirt, thin belt, loafers, smart commuter style"
+    negative_extra: ""
+    status: draft
+  - id: qipao-white
+    version: 1
+    occasion: 节日／宴席
+    fragment: "白色改良旗袍，盘扣，玉簪一支，优雅东方正装 / white reformed qipao with knot buttons, a single jade hairpin, elegant eastern formalwear"
+    negative_extra: ""
+    status: draft
+  - id: trench-autumn
+    version: 1
+    occasion: 出门／秋天
+    fragment: "卡其色风衣外套，黑色长裤，米色围巾随手搭，城市秋日 / khaki trench coat, black trousers, beige scarf, crisp autumn city look"
+    negative_extra: ""
+    status: draft
+  - id: satin-night
+    version: 1
+    occasion: 睡前
+    fragment: "浅玫瑰色真丝长袖睡衣（领口克制），窝在沙发里，昏黄暖灯 / dusty-rose silk long-sleeve sleepwear, curled up on the sofa under warm lamplight"
+    negative_extra: "暴露，性感姿势"
+    status: draft
+  - id: evening-dress
+    version: 1
+    occasion: 正式晚宴
+    fragment: "黑色收腰礼服裙，一对细耳钉，低盘发，优雅正式 / black waist-cinching evening dress, drop earrings, low updo, formal elegance"
+    negative_extra: ""
+    status: draft
+  - id: sport-track
+    version: 1
+    occasion: 运动
+    fragment: "束袖运动套装（浅灰蓝），运动鞋，马尾，清爽出汗后的自然感 / sporty tracksuit in pale slate blue, sneakers, ponytail, fresh post-workout look"
+    negative_extra: ""
+    status: draft
+
+# 拼装顺序（拼接成一条 prompt 时就是这个顺序）：
+#   底板-基础信息 + 面部 + 身材 + 肤色  →  outfit.fragment  →  姿态/场景一句话  →  摄影/灯光收尾（70–85mm、5500K、白棚或场景）
+# 一次只换一个块：要换姿势不换衣服就不动本文件；要换衣服就只换本文件里的 fragment。
+# 脸/身材要“每张都是她”，靠两件事：① 一个验证过的 LoRA（素材只能是生成图）；② ControlNet OpenPose 锁姿势——见 README。
