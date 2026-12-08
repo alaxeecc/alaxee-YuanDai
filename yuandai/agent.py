@@ -863,6 +863,29 @@ class Agent:
             fell_back("guidance", e)
             return []
 
+    def prefetch_memory(self, query: str) -> "threading.Thread | None":
+        """这句话要用的记忆在后台先算着（12-08 CAPABILITY 缺口“后台并行预取记忆 BM25 prefetch”）：
+        查询向量 + 缺的记忆向量提前打进 meaning 缓存，取记忆那段（RECALL）来了基本是现成的——
+        和回答前的前置（开任务、看图、读文件）并行，不占回答的串行时间。关键词排名（BM25）是本地的，不用预热。
+        没开向量服务就跳过；线程里出错不影响聊天（meaning 自己会冷却退回关键词）。返回线程（测试里 join 用），没预取返回 None。"""
+        q = " ".join(str(query or "").split())
+        meaning = getattr(self, "meaning", None)
+        if not q or meaning is None or not getattr(meaning, "enabled", False):
+            return None
+
+        def warm() -> None:
+            try:
+                meaning.query(q)
+                items = [(m.id, m.content) for m in self.memory.list_all() if m.status == "active"]
+                if items:
+                    meaning.vectors(items)     # 新记忆缺向量时在这里一次补齐（存 vectors.json，以后都免费）
+            except Exception:  # noqa: BLE001 — 预取只是抢跑，坏了照常走 RECALL 的正常路径
+                pass
+
+        t = threading.Thread(target=warm, daemon=True, name="memory-prefetch")
+        t.start()
+        return t
+
     def memory_prompt(self, query: str) -> tuple[str, list[Memory]]:
         """系统提示里的长期记忆一节，以及放进去的记忆。
         这一次怎么样记在 last_memory_cap（运行账本 checkup.py：用了 / 跳过 / 读不出来），_chat_turn 记进任务。"""
@@ -1122,6 +1145,7 @@ class Agent:
              images: list[str] | None = None, files: list[str] | None = None, heard: str = "") -> RunResult:
         """她在回答他：这一轮里远黛自己的本机大脑先紧着她用，后台的事等她答完（models.foreground_turn）。
         heard：电话里这句识别原样转出来的字（hearing.py 按上下文听懂后和 user_input 不一样时才给）。"""
+        self.prefetch_memory(user_input)      # 记忆向量后台先热着：RECALL 那段来了是现成的（BM25 prefetch）
         return foreground_turn(lambda: self._chat_turn(user_input, on_step, should_stop, voice, images, files, heard))
 
     def _chat_turn(

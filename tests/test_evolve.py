@@ -819,7 +819,8 @@ def test_lessons_over_the_budget_prefer_recently_proven_ones():
     def les(cid: str, content: str) -> Memory:
         return Memory(id=cid, content=content, kind=LESSON, status=ACTIVE, created_at=now)
 
-    a = les("a", "推晚饭先避开他说过不能吃的" + "甲" * 40)      # 关键词最贴、没战绩
+    # BM25（12-08）下长度也归一：a 得真比 c 贴（多命中一次“晚饭”），不然51 字的 c 会以微弱优势反超
+    a = les("a", "推晚饭先避开他说过不能吃的，晚饭别忘了" + "甲" * 40)   # 关键词最贴、没战绩
     b = les("b", "报销先问清楚发票抬头" + "乙" * 40)            # 没那么贴、战绩好
     c = les("c", "推晚饭时顺带问要不要辣" + "丙" * 40)          # 贴、但被指出过
     stats = {"b": {"uses": 6, "corrected": 0, "last_used": now},
