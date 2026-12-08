@@ -1,0 +1,86 @@
+# 远黛身份 LoRA · 训练集分级清单（P0，2026-12-09）
+
+> 他 12-09 确认：B 路线（影级预渲染）为主、图生视频本机慢跑、先书桌看书。
+> 本文档是 `docs/SCENE_VIDEO_PLAN.md` 的 P0 产物：哪些图算“她”（KR 1 身份）、哪些不算、为什么，
+> 以及怎么从现状补到 20~40 张可用训练集。**最终入选集由他过目拍板。**
+
+## 一句话结论
+
+- 现有 **10 张人脸裁切**已生成（`lora_dataset/`，1024×1024，全部 KR 1 身份）：6 张稳定可用，4 张是同一段建模流水线里的相似变体——
+  **唯一构图其实只有 4~5 种**（原片 / 正面化 / 3/4 侧 / 正侧脸 + 中性影棚底图）。
+- **离 20~40 张还差得远，而且缺“活”的变化**（表情、角度、场景、穿搭）。但这不是障碍：
+  下一步就是在他的机器上用 KR 1 做 img2img 低变异补生成，他挑选后拼出完整训练集。
+
+## 分级
+
+### A 档 · 建议直接入选（KR 1 身份，1024 裁切已备好）
+
+| 裁切 | 原图 | 说明 |
+|---|---|---|
+| `lora_dataset/pick_kr_1_face.jpg` | `look/pick_kr_1.jpg` (832×1248) | KR 1 定稿·笑·黑卷发空气刘海·白上衣。主档，唯一“有感染力”的一张 |
+| `lora_dataset/front_kr_1_face.jpg` | `look/front_kr_1.jpg` (843×1264) | 正面化 KR 1（他选脸时做的正面检验版）。正面过关的依据 |
+| `lora_dataset/t_kr1_34_face.jpg` | `look/t_kr1_34.jpg` (843×1264) | 3/4 侧脸检验版 |
+| `lora_dataset/t_kr1_side_face.jpg` | `look/t_kr1_side.jpg` (843×1264) | 正侧脸检验版（人工框裁，脖子/发尾全保留） |
+
+### B 档 · 中性影棚底图（同一身份，可入但与 A 档高度相似）
+
+| 裁切 | 原图 | 说明 |
+|---|---|---|
+| `lora_dataset/step1_neutral_face.jpg` | `look/model/step1_neutral.jpg` | 去笑后的中性表情，KR 1 同脸 |
+| `lora_dataset/step2_hairback_face.jpg` | `look/model/step2_hairback.jpg` | 扎低发髻版（身份一致，发型不同——可贡献“发型不变脸不变”） |
+| `lora_dataset/step3_chin_face.jpg` | `look/model/step3_chin.jpg` | 下巴修正版（= 建模底板） |
+| `lora_dataset/head_front_v2_face.jpg` | `look/model/head_front_v2.jpg` | 中性正面（白底·平光） |
+| `lora_dataset/head_front_final_face.jpg` | `look/model/head_front_final.jpg` | 同上的定稿 |
+| `lora_dataset/head_front_face.jpg` | `look/model/head_front.jpg` | 同上的第一版 |
+
+> B 档 6 张彼此是同一底图的修图链上产物（脸像素级接近），**最多选 2~3 张入选**，否则权重被“同一张脸的副本”主导。
+> 建议入选：`step2_hairback`（发型变体最有用）+ `head_front_v2`。`head_front_face/final` 与 `step3_chin` 三张可只留一张备用。
+
+### C 档 · 备选（同身份、但风格可能污染，等他拍板）
+
+| 文件 | 内容 | 犹豫点 |
+|---|---|---|
+| `look/r5_1.jpg` | KR 1 的脸·国风交领·发簪 | 身份是 KR 1，但他明确没选这版穿搭（“KR 的换成国风很奇怪”）。入训 caption 标注 `chinese style, hairpin` 可隔离，也可以不入 |
+
+### 明确排除（≠KR 1 身份，或不是人脸图）
+
+| 组 | 文件 | 原因 |
+|---|---|---|
+| 另一个人的脸 | `pick_kr_2` `front_kr_2` `t_kr2_34` `t_kr2_side` | 同为韩系精致路线但是**不同的生成个体**（棕卷发·浓妆·粉针织），混训会把脸拉成平均脸，两败俱伤 |
+| 国风挑脸 | `pick_cn_1..6` `front_cn_*` `t_cn5/t_cn4_*` `compare_test_cn45/cn6` `compare_r5` | CN 1/4/5/6 长相不同的候选脸，他没选这条线做默认（CN 系定位：他很喜欢的“国风韵味”偏好，但都没当选定稿） |
+| 日系/生活照 | `pick_jp_1` `front_jp_1` `pick_life_1` `front_life_1` `pick_n_*` | 不同候选，未选 |
+| 建模底图·背脸 | `head_back.jpg` `head_left.jpg`（96px 太小）`head_right.jpg` | 无正脸信息 / 分辨率不够 |
+| 对比/组图 | `compare_*.jpg` | 多联小图，裁脸不均匀、标签噪声大，不用于训练 |
+| 身材参考 | `body_a.jpg` `body_b.jpg` | 全身小脸、质量偏软，留给 P2 全身设定板参考，不入身份 LoRA |
+| 主提示词玫瑰粉版 | （无对应图，未生成） | 备选设定，不参与本轮 LoRA |
+
+## 补生成到 20~40 张（在他机器上，Kolors / painter.py）
+
+KR 1 现稀缺的变化：**表情**（现在全是笑/中性/侧脸）、**场景里自然的样子**、**得体日常服装**。
+建议以 `pick_kr_1` 为 img2img 参考（低 denoise 0.35–0.5）+ 远黛现有 `prompts.yaml` 风格约束，生成下面这些方向，
+他每组挑 1~2 张满意的入选（目标 +15~25 张）：
+
+1. **表情扩展**：微微张嘴说着话 / 低头看书的专注 / 闭眼安静想事 / 轻轻笑 / 认真回答。（5 个方向，书桌看书场景直接要用）
+2. **角度扩展**：仰头看你 / 侧脸看书 / 回头。（3 个方向）
+3. **穿搭得体日常**（8 套 outfits.yaml 方向，任选 4）：白衬衫 / 浅灰针织 / 米色风衣 / 藏青开衫。（4 个方向）
+4. **场景**：书桌前白天（只此一个主打场景，P4 要用它出首帧）。（1 个方向）
+
+每组多生成几张他挑——**宁缺毋滥，他看腻了宁可少也不混入“像又不像”的图**。
+
+## Caption 建议（Kolors / SDXL 双语后端，尽量短）
+
+```
+ydchr, 1girl, black wavy hair, air bangs, peach-blossom eyes, soft smile,
+```
+侧脸/正面化图在此基础上替换表情与角度词；`step2_hairback` 用 `low ponytail` 替代 `black wavy hair`；`r5_1`（若入）加 `chinese style, hairpin`。
+
+## 训练起点配置（未实测，以他机器为准）
+
+- 工具：`sd-scripts`（kohya_ss）的 **Kolors/SDXL** LoRA 分支，或 Kolors 官方仓库自带训练脚本；显存 16G 够训 SDXL LoRA（rank 16/32，1024 分辨率，bf16）；
+- 起点：lr 1e-4（text encoder 可不训练）、1500~2000 steps、batch 2、caption dropout 0.1；
+- 验收：同提示词 ± LoRA 各出 4 张——他亲眼“是同一个人”才算过；不过就把配置和报错发我调整。
+
+## 产物归属
+
+- LoRA 权重（.safetensors，通常 100–300MB）：进**本仓库 Releases** 或留本机，**不进 git**；
+- 本清单与裁切图：本私有仓库（裁切图均派生自仓内已有的她的图，仍是她的私人素材，不外发、不进公开处）。
