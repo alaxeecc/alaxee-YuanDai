@@ -1151,3 +1151,33 @@ def test_she_asks_him_to_log_in_from_chat_and_window_goes_back_after(env):
     assert st.browser_once()["outcome"] == "idle"                         # 他刚说完话：也先不收
     st.sharer.last_user_at = time.time() - st.BROWSER_HIDE_AFTER - 1
     assert st.browser_once()["outcome"] == "hidden" and calls[-1] == ("relaunch", True)
+
+
+def test_new_model_trial_says_when_worse_and_never_switches(env):
+    """进化④b：设置里出现没见过的模型 → 排队；拿她做对过的旧题试一遍，
+    比现在差就直说（能力页 + 通知），配置一个字不改（换不换他定）。"""
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.evolver.llm_getter = _case_writer(PEANUT)
+    st.eval_llm_factory = lambda s: _Careful()
+    _peanut_batch(st)
+    _wait_study(st)
+    assert c.get("/api/evals").json()["evolve"]["count"] == 1     # 有 1 道做对过的旧题当基准
+
+    st._sync_models()                                             # 第一次对齐：登记现状，不试不花钱
+    assert st.evolver.trial_queue() == []
+    st.settings.model = "brand-new-model"                         # 他换了个没见过的模型
+    st._sync_models()
+    assert st.evolver.trial_queue() == ["brand-new-model"]
+
+    class Flaky:                                                  # 新模型这道题做错了
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": "宫保鸡丁，多放花生。", "tool_calls": []}
+
+    st.eval_llm_factory = lambda s: Flaky()
+    rec = st.trial_now()
+    assert rec is not None and rec["model"] == "brand-new-model"
+    assert rec["n"] == 1 and rec["passed"] == 0 and rec["worse"] is True
+    ev = c.get("/api/evals").json()["evolve"]
+    assert ev["trial_pending"] == [] and ev["trials"][-1]["worse"] is True
+    assert st.settings.model == "brand-new-model"                 # 没偷偷换回去：配置一个字不改

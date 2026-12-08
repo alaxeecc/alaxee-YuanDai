@@ -2569,6 +2569,8 @@ class Agent:
             rec.update(task_id=result.task_id, status=result.status, tool_calls=result.tool_calls,
                        verdict=(result.verification or {}).get("verdict", ""),
                        model=str(route.get("used") or route.get("model") or self.settings.model or ""),
+                       # 这件事几档（router/grade.py，问模型前按任务定的，和谁答无关：按模型比成绩要分档看）
+                       grade=str(getattr(self, "_grade", "") or ""),
                        lessons=list(getattr(self, "last_lessons", []) or []), skills=list(result.skills or []))
             if getattr(self, "last_reply_limit", 0):
                 rec["limit"] = int(self.last_reply_limit)

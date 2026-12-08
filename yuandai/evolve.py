@@ -51,6 +51,8 @@ CASE_CHECKS = {"answer_contains", "answer_contains_any", "answer_not_contains", 
                "answer_max_chars", "answer_humanlike"}
 SIMILAR = 0.8                 # 和已有的题这么像就不重复出
 MAX_STUDY_PER_DAY = 3         # 一天最多练几道题（练一道要让模型做好几遍，花钱）
+TRIAL_PER_MODEL = 5           # 新模型试用：最多拿 5 道旧题（进化④b，省钱）
+TRIAL_MAX_PER_DAY = 2         # 新模型试用：一天最多试 2 个模型
 LESSON_TRIES = 2              # 一道题最多试几条方法
 REGRESSION_CHECKS = 5         # 学到一条方法后，拿以前做对的几道题验证没变差
 # 她自己的题不够 5 道时，从人写的留出题（evals/daily_tasks.yaml 里 held_out: true 的）补够（12-07 第 8 条“回归不能是 0 道”：
@@ -320,6 +322,8 @@ class Evolver:
                        "status": t.get("status", ""), "verdict": t.get("verdict", ""), "model": t.get("model", ""),
                        # 这一轮带没带工具：按模型分“纯聊天 / 带工具的活”（进化④推荐的“哪几类任务”）
                        "tools": int(t.get("tool_calls") or 0),
+                       # 这件事几档（grade：要紧 / 复杂 / 一般 / 简单）——按任务定的，同档比才公平
+                       "grade": str(t.get("grade") or ""),
                        "user": str(t.get("user") or "")[:200], "answer": str(t.get("assistant") or "")[:300],
                        "lessons": [str(x) for x in t.get("lessons") or []][:10],
                        "skills": [str(x) for x in t.get("skills") or []][:10]}
@@ -541,6 +545,7 @@ class Evolver:
         real —— 最近 N 天真实对话，按“答话的模型”分开：做好几成、AI 腔，纯聊天 / 带工具的活分开；
         study —— 她自己的题，按“平时用的模型”分开：练过几道、直接做对几道（st.studied 最近 50 条）。
         数据每条本来就记了，只是从来没汇总过（docs/EVOLVE_ROADMAP ④ 验收第 1 条）。"""
+        from .router.grade import WORD      # 要紧 / 复杂 / 一般 / 简单（按任务定的档）
         now = now or time.time()
         latest: dict[tuple, dict] = {}
         for o in self._read_jsonl(self.outcomes_path):
@@ -552,7 +557,8 @@ class Evolver:
                 continue
             m = str(o.get("model") or "")
             r = rows.setdefault(m, {"model": m, "n": 0, "ok": 0, "corrected": 0, "unfinished": 0, "ai": 0,
-                                    "chat_n": 0, "chat_ok": 0, "tools_n": 0, "tools_ok": 0, "last_at": 0.0})
+                                    "chat_n": 0, "chat_ok": 0, "tools_n": 0, "tools_ok": 0, "grades": {},
+                                    "last_at": 0.0})
             sig = o.get("signal", OK) if o.get("signal") in SIGNAL_TEXT else OK
             r["n"] += 1
             r["ok"] += int(sig == OK)
@@ -564,6 +570,11 @@ class Evolver:
                 k = "tools" if int(o.get("tools") or 0) > 0 else "chat"
                 r[f"{k}_n"] += 1
                 r[f"{k}_ok"] += int(sig == OK)
+            g = str(o.get("grade") or "")
+            if g:                                  # 档（旧记录没有就只进总数）
+                cell = r["grades"].setdefault(WORD.get(g, g), {"n": 0, "ok": 0})
+                cell["n"] += 1
+                cell["ok"] += int(sig == OK)
         real = []
         for r in rows.values():
             n = r["n"]
@@ -574,6 +585,8 @@ class Evolver:
                          "chat_rate": round(r["chat_ok"] / r["chat_n"], 3) if r["chat_n"] else None,
                          "tools_n": r["tools_n"],
                          "tools_rate": round(r["tools_ok"] / r["tools_n"], 3) if r["tools_n"] else None,
+                         "grades": {w: {"n": c["n"], "rate": round(c["ok"] / c["n"], 3) if c["n"] else None}
+                                    for w, c in r["grades"].items()},
                          "last_at": r["last_at"]})
         real.sort(key=lambda x: -x["n"])
         st = self._state()
@@ -1278,7 +1291,89 @@ class Evolver:
                 "studied_today": self.studied_today(), "max_study_per_day": MAX_STUDY_PER_DAY,
                 "last_study": st.get("last_study"), "study_error": st.get("study_error", ""),
                 "last_review": st.get("last_review"), "found_by_self": len(st.get("candidates") or []),
-                "review": (st.get("reviews") or [None])[-1]}
+                "review": (st.get("reviews") or [None])[-1],
+                # 新模型试用（进化④b）：排队几个、今天试了几个
+                "trial_pending": len(st.get("trial_pending") or []), "trial_today": self.trial_today(),
+                "max_trial_per_day": TRIAL_MAX_PER_DAY}
+
+    # ---------- 进化④b：新模型试用（先过她自己的题，换不换他定） ----------
+    def sync_models(self, models: list[str], now: float | None = None) -> list[str]:
+        """对一遍配置里的模型（日常 / 复杂 / 后台 + 主模型）：没见过的新模型排队试用。
+        第一次对齐只登记不试——已经在用的模型不花冤枉钱。返回这次新排队的。"""
+        now = now or time.time()
+        clean = sorted({str(m).strip() for m in models if str(m).strip()})
+        with self._lock:
+            st = self._state()
+            known = set(st.get("known_models") or [])
+            pending = list(st.get("trial_pending") or [])
+            tried = {str(x.get("model") or "") for x in st.get("trials") or []}
+            new: list[str] = []
+            changed = False
+            if not known:
+                st["known_models"] = clean          # 第一次：登记现状（要落盘，不然下次又当第一次）
+                changed = True
+            else:
+                for m in clean:
+                    if m not in known and m not in tried and m not in pending:
+                        pending.append(m)
+                        new.append(m)
+                st["known_models"] = sorted(known | set(clean))
+                st["trial_pending"] = pending
+                changed = True
+            if changed:
+                self._save_state(st)
+            return new
+
+    def trial_queue(self) -> list[str]:
+        return list(self._state().get("trial_pending") or [])
+
+    def trials(self) -> list[dict]:
+        return list(self._state().get("trials") or [])
+
+    def trial_today(self, now: float | None = None) -> int:
+        now = now or time.time()
+        start = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, 0))
+        return sum(1 for x in self._state().get("trials") or [] if float(x.get("at") or 0) >= start)
+
+    def run_model_trial(self, trial_run, now: float | None = None) -> dict | None:
+        """试排队里第一个新模型（进化④b）：拿**她已经做对过的旧题**让新模型做同一套——
+        少对了几道就直说比现在差，不自动换（换不换他定，模型选择是他的权限）。
+        trial_run(model, task) → evals.run_task 的结果（server 侧带工厂、方法、技能，和练习同条件）。"""
+        now = now or time.time()
+        with self._lock:
+            if self.running:
+                return None
+            st = self._state()
+            pending = list(st.get("trial_pending") or [])
+            if not pending or self.trial_today(now) >= TRIAL_MAX_PER_DAY:
+                return None
+            # 基准 = 现在模型做对过的旧题：重考/自考过的（last_passed）或练习时直接做对的（already）
+            cases = [c for c in self._read_jsonl(self.cases_path)
+                     if c.get("last_passed") or (c.get("study") or {}).get("result") == "already"][:TRIAL_PER_MODEL]
+            if not cases:                           # 没有旧题基准：等她有题了再试
+                return None
+            model = pending[0]
+            self.running = True
+        try:
+            passed = 0
+            for c in cases:
+                try:
+                    r = trial_run(model, c.get("task") or {})
+                except Exception:  # noqa: BLE001 — 一道题出错不能中断整个试用
+                    r = {}
+                passed += int(bool(r.get("passed")))
+            rec = {"model": model, "at": now, "n": len(cases), "passed": passed,
+                   "worse": passed < len(cases),      # 旧题是现在模型做对过的：少对 = 比现在差
+                   "cases": [str((c.get("task") or {}).get("title") or "")[:40] for c in cases]}
+        finally:
+            with self._lock:
+                self.running = False
+        with self._lock:
+            st = self._state()
+            st["trial_pending"] = [m for m in (st.get("trial_pending") or []) if m != model]
+            st["trials"] = ((st.get("trials") or []) + [rec])[-20:]
+            self._save_state(st)
+        return rec
 
 
 TIP_MIN_N = 8          # 每格至少这么多次，才够格给推荐（进化④：推荐必须有依据）
@@ -1305,6 +1400,25 @@ def tips(by_model: dict, roles: dict[str, str] | None = None) -> list[str]:
     def cheng(d: float) -> str:
         return (f"{d * 10:.1f}".rstrip("0").rstrip(".")) or "0"
 
+    # 0) 同一档的活里比（档在问模型前按任务定，和谁答无关——同档难度相当，最硬的依据）
+    grade_cells: list[tuple[str, dict, dict]] = []
+    for r in real:
+        for w, cell in (r.get("grades") or {}).items():
+            if (cell.get("n") or 0) >= TIP_MIN_N and cell.get("rate") is not None:
+                grade_cells.append((w, r, cell))
+    best_g = None
+    for w in dict.fromkeys(x[0] for x in grade_cells):
+        cells = [(r, c) for ww, r, c in grade_cells if ww == w]
+        for i, (a, ca) in enumerate(cells):
+            for b, cb in cells[i + 1:]:
+                d = abs(ca["rate"] - cb["rate"])
+                if best_g is None or d > best_g[0]:
+                    best_g = (d, w, a, b, ca, cb)
+    if best_g and best_g[0] >= TIP_DIFF:
+        d, w, a, b, ca, cb = best_g
+        hi, chi, lo, clo = (a, ca, b, cb) if ca["rate"] >= cb["rate"] else (b, cb, a, ca)
+        out.append(f"「{w}」档的活 {hi['model']} 明显做得更好：{pct(chi['rate'])}（{chi['n']} 次）"
+                   f"vs {pct(clo['rate'])}（{clo['n']} 次），差 {cheng(d)} 成——换不换你定")
     # 1) 纯聊天：任两个够次数的模型，差距最大的那对（差 ≥ 两成才说）
     chat = [r for r in real if (r.get("chat_n") or 0) >= TIP_MIN_N and r.get("chat_rate") is not None]
     best = None

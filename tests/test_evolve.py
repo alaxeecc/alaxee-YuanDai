@@ -892,3 +892,81 @@ def test_log_turn_records_the_model_that_answered(tmp_path):
     a.log_turn("hi2", "答案2", RunResult(answer="答案2", status="done"))
     rows = [json.loads(x) for x in s.chat_log.read_text(encoding="utf-8").splitlines()]
     assert rows[-1]["model"] == "fake"
+
+
+def test_model_stats_records_grades(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    ev.observe([{"t": now - 10, "user": "a", "model": "A", "status": "completed", "verdict": "pass",
+                 "tool_calls": 0, "grade": "hard"}], [])
+    ev.observe([{"t": now - 20, "user": "b", "model": "A", "status": "completed", "verdict": "fail",
+                 "tool_calls": 0, "grade": "hard"}], [])
+    ev.observe([{"t": now - 30, "user": "c", "model": "A", "status": "completed", "verdict": "pass",
+                 "tool_calls": 0, "grade": "easy"}], [])
+    ev.observe([{"t": now - 40, "user": "d", "model": "A", "status": "completed", "verdict": "pass",
+                 "tool_calls": 0}], [])          # 旧记录 / 没档：只进总数
+    rows = {r["model"]: r for r in ev.model_stats(now=now)["real"]}
+    g = rows["A"]["grades"]
+    assert g["复杂"]["n"] == 2 and abs(g["复杂"]["rate"] - 0.5) < 0.01
+    assert g["简单"] == {"n": 1, "rate": 1.0}
+    assert "" not in g and rows["A"]["n"] == 4
+
+
+def test_model_tips_same_grade_is_the_first_evidence():
+    from yuandai.evolve import tips
+    by = {"real": [
+        {"model": "m1", "n": 20, "rate": 0.8, "chat_n": 5, "chat_rate": 0.8, "tools_n": 5, "tools_rate": 0.8,
+         "grades": {"复杂": {"n": 10, "rate": 0.9}}},
+        {"model": "m2", "n": 20, "rate": 0.7, "chat_n": 5, "chat_rate": 0.8, "tools_n": 5, "tools_rate": 0.8,
+         "grades": {"复杂": {"n": 12, "rate": 0.6}}},
+    ]}
+    out = tips(by, {"m1": "main", "m2": "strong"})
+    # 同一档难度相当（档按任务定、和谁答无关）：这是最硬的依据，放第一条
+    assert len(out) == 1 and "「复杂」档" in out[0] and "m1" in out[0]
+    assert "差 3 成" in out[0] and "10 次" in out[0] and "12 次" in out[0] and "你定" in out[0]
+
+
+# ---------- 进化④b：新模型试用（先过她自己的题，换不换他定） ----------
+
+def test_sync_models_seeds_once_then_queues_new(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    assert ev.sync_models(["a", "b"]) == []              # 第一次只登记：已在用的不试、不花钱
+    assert ev.trial_queue() == []
+    assert ev.sync_models(["a", "b", "c"]) == ["c"]      # 新出现的排队
+    assert ev.trial_queue() == ["c"]
+    assert ev.sync_models(["a", "b", "c"]) == []         # 不重复排
+    st = ev._state()
+    st["trials"] = [{"model": "c", "at": time.time(), "n": 1, "passed": 1, "worse": False}]
+    st["trial_pending"] = []
+    ev._save_state(st)
+    assert ev.sync_models(["a", "b", "c"]) == []         # 试过的不再排
+
+
+def test_run_model_trial_uses_passed_cases_and_says_when_worse(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    for i in range(3):                                   # 3 道旧题：现在模型都做对过
+        _put_case(ev, data={**GOOD_CASE, "title": f"旧题{i}", "prompt": f"问题 {i}"},
+                  now=now - 100 + i, last_passed=True)
+    _put_case(ev, data={**GOOD_CASE, "title": "没基准", "prompt": "另一个问题"},
+              now=now - 50, last_passed=False)           # 没做对过：不进试用（没有可比的基准）
+    ev.sync_models(["main-x"])
+    ev.sync_models(["main-x", "new-x"])                 # 排队 new-x
+    calls = []
+
+    def trial_run(model, task):
+        calls.append((model, task.get("title")))
+        return {"passed": task.get("title") != "旧题2"}  # 有一道做错
+
+    rec = ev.run_model_trial(trial_run, now=now)
+    assert rec is not None and rec["model"] == "new-x"
+    assert rec["n"] == 3 and rec["passed"] == 2 and rec["worse"] is True   # 少对 = 比现在差，直说
+    assert all(m == "new-x" for m, _ in calls) and len(calls) == 3
+    assert ev.trial_queue() == [] and ev.trial_today(now=now) == 1
+    assert ev.run_model_trial(trial_run, now=now) is None                  # 没排队的：不试
+    # 一天最多两个
+    st = ev._state()
+    st["trials"] = (st.get("trials") or []) + [{"model": "x2", "at": now, "n": 1, "passed": 1, "worse": False}]
+    st["trial_pending"] = ["z"]
+    ev._save_state(st)
+    assert ev.run_model_trial(trial_run, now=now) is None                  # 今天到顶了

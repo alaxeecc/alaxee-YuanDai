@@ -378,7 +378,8 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
     return {
         "id": task["id"], "category": task["category"], "title": task["title"], "prompt": task["prompt"],
         "held_out": bool(task.get("held_out")),
-        "model": settings.model or "",                # 这道题是谁答的（进化④：自己的题通过率按模型）
+        # 这道题是谁答的：答话那一步实际路由到的（组模板 / 换模型后 settings.model 不作数；进化④）
+        "model": str((getattr(agent, "_last_route", None) or {}).get("used") or settings.model or ""),
         "passed": passed, "checks": checks,
         # 模型调用出错（连不上、限流、Key 不对）：说明不了远黛的能力，单独统计
         "model_error": status not in ANSWERED and (error or "").startswith(MODEL_ERROR_PREFIX), "answer": (answer or "")[:1500], "status": status,

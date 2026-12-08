@@ -87,6 +87,7 @@ from .api import workspace as workspace_api
 from .api import files as files_api
 from .api import model_groups as model_groups_api
 from .api.common import LOCAL_HOSTS, check_base_url as _check_base_url, host_name as _host_name, mask as _mask
+from .model_trial import TrialHooks                 # 进化④b 新模型试用：方法本体在 model_trial.py（server.py 只许变短）
 
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
 
@@ -210,7 +211,7 @@ def _dropped_text(d) -> str:
 _DIGITS_RE = re.compile(r"\d+")   # 出错记录里同一个接口算一种（路径里的编号换掉）
 
 
-class AppState:
+class AppState(TrialHooks):
     """进程内唯一的远黛实例。改设置时重建模型与工具，保留会话和记忆。"""
 
     MIND_EVERY: float | None = 2.0   # mind 线程多久看一次“该不该想想了 / 要不要说”（秒）；None 表示不自动看（测试用）
@@ -1965,6 +1966,7 @@ class AppState:
         # 实践里发现学错了：某条方法常出现在你指出没做好的那几轮里，就自己改掉（不用模型，也不用你插手）
         ev.review_usage(self.lessons_now(), self._retire_lesson, notify=self._evolve_notify,
                         skills=[s["name"] for s in self.skills_now() if s["mine"]], disable_skill=self._disable_own_skill)
+        self._sync_models()              # 设置里出现没见过的模型就登记排队（进化④b）
         if self.study_auto and not self.busy:
             self.start_study()           # 有该练的题就趁空闲练一练（一天最多几道，你一说话就停）
 
@@ -2103,14 +2105,6 @@ class AppState:
                 if self.gate else base
         return make
 
-    def start_study(self) -> bool:
-        ev = self.evolver
-        if ev is None or ev.running or self.agent is None or not ev.to_study() \
-                or ev.studied_today() >= ev.status()["max_study_per_day"]:
-            return False
-        threading.Thread(target=self.study_now, daemon=True, name="evolve-study").start()
-        return True
-
     def study_now(self) -> list[dict]:
         ev, settings = self.evolver, self.settings
         weak, strong = self._practice_factory("main"), self._practice_factory("strong")
@@ -2140,6 +2134,8 @@ class AppState:
                              "case": str(c.get("case_title") or "")[:100], "checked": c.get("checked"),
                              "checked_from": c.get("checked_from")} for c in (changes or [])[:10]],
                    results=list(getattr(ev, "last_outcomes", []))[:10], error=getattr(ev, "last_error", ""))
+        from . import model_trial
+        model_trial.kick_after_study(self)          # 练完了：排队的新模型接着试（进化④b）
         return changes
 
     # 技能（skills.py）：练习时带上她现在能用的；她可以把一类事的做法写成技能，写错了的也会自己停用
@@ -4753,6 +4749,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         on = {s["name"] for s in st.skills_now()}
         changes = [brief_change(c, status_of.get(c.get("memory_id"), ""), stats, skill_on=c.get("skill") in on,
                                 skill_stats=sstats) for c in ev.changes()[-20:]]
+        st._sync_models()              # 设置里出现没见过的模型就登记排队（进化④b）
         # 进化④：按模型看成绩 + 有依据的推荐（只提醒，不自动换——模型选择是他的权限）
         by_model = ev.model_stats()
         roles: dict[str, str] = {}
@@ -4769,7 +4766,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {"week": ev.scorecard(7), "month": ev.scorecard(30), "count": len(cases),
                 "cases": [brief_case(c) for c in cases[-30:]], "status": ev.status(), "changes": changes,
                 "strong": bool(st._practice_factory("strong")) if st.settings else False,
-                "by_model": by_model, "model_tips": model_tips(by_model, roles)}
+                "by_model": by_model, "model_tips": model_tips(by_model, roles),
+                "trials": ev.trials(), "trial_pending": ev.trial_queue()}
 
     @app.post("/api/evolve/study")
     def evolve_study():

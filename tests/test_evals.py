@@ -502,3 +502,24 @@ def test_practice_and_exams_cannot_go_online_unless_the_task_is_about_searching(
         run_task(task, _settings(tmp_path), llm_factory=lambda s: llm)
         assert llm.names and ("web_search" in llm.names) is online and ("web_fetch" in llm.names) is online
         assert "run_command" not in llm.names
+
+
+def test_run_task_model_is_the_route_that_answered(tmp_path):
+    """进化④：这道题是谁答的——答话那一步实际路由到的（_route.used），没有才退回 settings 默认。"""
+    from yuandai.evals import run_task
+    task = {"id": "x", "category": "t", "title": "t", "prompt": "1 加 1 等于几",
+            "checks": [{"answer_contains": "2"}]}
+
+    class Routed:
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": "2", "tool_calls": [], "_route": {"used": "routed-x"}}
+
+    out = run_task(task, _settings(tmp_path), llm_factory=lambda s: Routed())
+    assert out["model"] == "routed-x"
+
+    class Plain:
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": "2", "tool_calls": []}
+
+    out2 = run_task(task, _settings(tmp_path), llm_factory=lambda s: Plain())
+    assert out2["model"] == _settings(tmp_path).model      # 没有路由记录 → 退回默认

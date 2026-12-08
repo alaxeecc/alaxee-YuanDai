@@ -4043,6 +4043,15 @@ function renderEvolve(ev) {
     }
   }
   for (const tip of (ev.model_tips || [])) score.append(el("div", "hint", "💡 " + tip));
+  // 新模型试用（进化④b）：结果直说，换不换他定
+  for (const tr of (ev.trials || [])) {
+    score.append(el("div", "hint", `🧪 ${memDate(tr.at)}新模型试用：${tr.model} 在她的 ${tr.n} 道旧题`
+      + `（现在模型都做对过）过了 ${tr.passed} 道`
+      + (tr.worse ? "——比现在差，直说；换不换你定" : "——不比现在差；换不换你定")));
+  }
+  if ((ev.trial_pending || []).length) {
+    score.append(el("div", "hint", `⏳ 待试的新模型：${ev.trial_pending.join("、")}（趁她空闲考她的旧题）`));
+  }
   const stt = ev.status || {};
   $("#eval-own").disabled = !ev.count;
   $("#evolve-actions").hidden = !ev.count;
