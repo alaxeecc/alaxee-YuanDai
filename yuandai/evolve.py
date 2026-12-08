@@ -1010,20 +1010,31 @@ class Evolver:
     # ---------- 实践里发现学错了：自己改掉 ----------
     def usage_stats(self, field: str = "lessons", days: int = 30, now: float | None = None) -> dict[str, dict]:
         """field="lessons"：每条学到的方法在真实对话里放进提示几次；field="skills"：每个技能被用上几次。
-        以及其中几次被用户指出没做好。"""
+        以及其中几次被用户指出没做好、最近一次是什么时候（last_used，能力页“多久没被用上”、进化缺口③挑得准用）。"""
         now = now or time.time()
         latest: dict[tuple, dict] = {}
+        last_seen: dict[str, float] = {}          # 最近一次：全程算（超窗口的老方法才不会被误说成“还没用上过”）
         for o in self._read_jsonl(self.outcomes_path):
-            if now - float(o.get("t") or 0) <= days * 86400 and o.get(field):
+            if not o.get(field):
+                continue
+            if o.get("signal") != MODEL_ERROR:
+                for key in o[field]:
+                    last_seen[str(key)] = max(last_seen.get(str(key), 0.0), float(o.get("t") or 0))
+            if now - float(o.get("t") or 0) <= days * 86400:
                 latest[(o.get("t"), o.get("user"))] = o
         stats: dict[str, dict] = {}
         for o in latest.values():
             if o.get("signal") == MODEL_ERROR:
                 continue
             for key in o[field]:
-                s = stats.setdefault(key, {"uses": 0, "corrected": 0})
+                s = stats.setdefault(str(key), {"uses": 0, "corrected": 0, "last_used": 0.0})
                 s["uses"] += 1
                 s["corrected"] += int(o.get("signal") == CORRECTED)
+                s["last_used"] = max(float(s.get("last_used") or 0), last_seen.get(str(key), 0.0))
+        # 全程用过、但最近 30 天窗口里一次都没进提示的：只给 last_used（次数是窗口内的 0）
+        for key, t in last_seen.items():
+            if key not in stats:
+                stats[key] = {"uses": 0, "corrected": 0, "last_used": t}
         return stats
 
     def lesson_stats(self, days: int = 30, now: float | None = None) -> dict[str, dict]:
@@ -1307,7 +1318,8 @@ def brief_change(c: dict, memory_status: str = "", stats: dict | None = None, sk
             "dropped": [d.get("content", "") for d in c.get("dropped") or []]
             + [f"技能 {n}" for n in c.get("dropped_skills") or []], "skill": c.get("skill", ""),
             "undone": bool(c.get("undone")), "retired": gone and not c.get("undone"),
-            "uses": s.get("uses", 0), "corrected": s.get("corrected", 0)}
+            "uses": s.get("uses", 0), "corrected": s.get("corrected", 0),
+            "last_used": float(s.get("last_used") or 0)}      # 能力页“多久没被用上”（进化缺口③）
 
 
 __all__ = ["Evolver", "check_case", "signal_of", "brief_case", "brief_change", "SIGNAL_TEXT", "CATEGORY"]

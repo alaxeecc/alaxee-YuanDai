@@ -75,14 +75,17 @@
      现在在做的几个项目下次开工会先补预检。
      结构化笔记：`task_note` 加 `kind`（confirmed 已经确认的 / blocker 挡路的 / next 接下来要做的）；收成摘要时按类排（`context._note_lines`），
      “挡路的”里加上程序从出错结果里收的（同一个工具、同一句错算一道，带步号和次数，最多 6 道）——她没记，撞过的坎也不会因为收摘要丢掉。
-   - **还没做：网上查资料分出去做**（独立上下文、只拿结论和出处）。要另起一个只读的她、管预算和停止，和工作台副本、检查员怎么配合要单独设计，下一轮做。
+   - **已上线（12-07，#344）：网上查资料分出去做**——见下面第六节：`research()` 只给助手搜索 / 读网页的工具（最多 14 次），
+     报告固定格式（结论、要点带照抄原文和网址、没查到的），程序核对原话和网址，原文用 `task_recall` 找得回。
 6. **模型路由第 2~4 步**（`docs/PLAN_ROUTER.md`）：同一段对话粘着一个模型、首字前不行悄悄换、设置里看得到各模型的情况。
+   - **已上线（12-07，#348）**：模型分组、路由模式、粘着（stickiness）、首字前不行悄悄换、静默切换、断点续传、提示模板、
+     路由日志——`yuandai/routing.py`。复查用 `docs/cloud_checks.sql` 第 39 条。
 7. **内核理成几段**（理解 → 取记忆 → 计划 → 执行 → 自检 → 汇报，每段记账、各有考试）→ **1.0**。
    - **已上线（12-07，1.0.0）**：`yuandai/core/`（分段账 `stages.py`、自检五道关 `check.py`、每段小考 `exams.py`）。
      每个任务一条 `core.stages`，回答下面 ⓘ 看得到六段；每日体检加 `core_stages` / `core_exam` / `exam`；
      记忆考试没考成的原因上报 `exam.skipped`。详见 `docs/PLAN_AGENT_CORE.md`“内核六段”，云端复查 `cloud_checks.sql` 40。
 8. **收尾**：进化七个缺口（先做“回归不能是 0 道”）、运行账本第二批、决策记录 / PR 模板 / 复盘模板 / 信任边界清单、文档守门。
-   - 12-07（1.1.0，#350）：回归不能是 0 道（自己的题不够用人写的留出题补，凑不出就不收）；运行账本第二批四样（云端同步、自己修程序、本机语音准备、技能加载）；[`docs/decisions/`](decisions/README.md)、[`docs/postmortems/`](postmortems/README.md)、[`docs/TRUST_BOUNDARIES.md`](TRUST_BOUNDARIES.md)、PR 模板，`tests/test_guards.py` 守格式。云端看 `docs/cloud_checks.sql` #41。进化缺口②的前两类信号已做（12-07 #354：走了弯路的轮次出“下次一次做对”的题，trace 附原做法、`check_case` 照旧把关；整理 feedback 收“你确定吗”式追问和交了结果不接茬直接转话题——都要求原话+高置信；第 3 类等信号质量验证，`cloud_checks.sql` #43），接着做 ③–⑦。
+   - 12-07（1.1.0，#350）：回归不能是 0 道（自己的题不够用人写的留出题补，凑不出就不收）；运行账本第二批四样（云端同步、自己修程序、本机语音准备、技能加载）；[`docs/decisions/`](decisions/README.md)、[`docs/postmortems/`](postmortems/README.md)、[`docs/TRUST_BOUNDARIES.md`](TRUST_BOUNDARIES.md)、PR 模板，`tests/test_guards.py` 守格式。云端看 `docs/cloud_checks.sql` #41。进化缺口②的前两类信号已做（12-07 #354：走了弯路的轮次出“下次一次做对”的题，trace 附原做法、`check_case` 照旧把关；整理 feedback 收“你确定吗”式追问和交了结果不接茬直接转话题——都要求原话+高置信；第 3 类等信号质量验证，`cloud_checks.sql` #43），③ 的“看得见 + 挑得准”已做（12-07 #355：`usage_stats` 带 `last_used`、能力页显示“多久没用上”、放不下时近期管用的方法优先；会退休 / 合并 / 防打架等 `last_used` 的数据回来再做），接着 ③余下和 ④–⑦。
 
 ## 一、真实数据（P0：先用数据确认，不凭推断）
 

@@ -4103,7 +4103,9 @@ function renderLearned(changes) {
     const meta = el("div", "m-meta");
     meta.append(el("span", "", memDate(c.at)));
     if (c.case_title) meta.append(el("span", "", `从“${c.case_title}”${c.kind === "retire" ? "发现的" : "学的"}`));
-    if (c.uses) meta.append(el("span", "", `平时用上 ${c.uses} 次` + (c.corrected ? `，其中你指出没做好 ${c.corrected} 次` : "")));
+    if (c.uses) meta.append(el("span", "", `平时用上 ${c.uses} 次` + (c.corrected ? `，其中你指出没做好 ${c.corrected} 次` : "")
+      + `，${memDate(c.last_used)}用上过`));                          // 多久没被用上（进化缺口③）
+    else if (c.kind !== "retire") meta.append(el("span", "", "还没用上过"));
     if (c.undone) meta.append(el("span", "badge neg", "你撤回了"));
     else if (c.retired) meta.append(el("span", "badge neg", c.kind === "skill" ? "已停用" : "后来她自己改掉了"));
     body.append(meta);

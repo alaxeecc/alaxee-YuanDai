@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from yuandai import evals
 from yuandai.agent import Agent, RunResult
 from yuandai.config import Settings
-from yuandai.evolve import CATEGORY, MAX_PER_DAY, Evolver, check_case, signal_of
+from yuandai.evolve import CATEGORY, MAX_PER_DAY, Evolver, brief_change, check_case, signal_of
 from yuandai.memory import FileMemoryService
 from yuandai.memory_keeper import MemoryKeeper
 from yuandai.memory_tools import remember
@@ -422,7 +422,8 @@ def test_lesson_that_keeps_showing_up_in_corrected_turns_is_retired(tmp_path):
               "lessons": [bad_id] if k < 4 else [good_id]} for k in range(8)]
     ev.observe(turns, [{"turn": turns[k], "problem": "又推荐了川菜", "evidence": "说了不吃辣"} for k in (0, 1, 2, 5)])
     stats = ev.lesson_stats()
-    assert stats[bad_id] == {"uses": 4, "corrected": 3} and stats[good_id]["corrected"] == 1
+    assert stats[bad_id]["uses"] == 4 and stats[bad_id]["corrected"] == 3 and stats[bad_id]["last_used"] > 0 \
+        and stats[good_id]["corrected"] == 1
     out = ev.review_usage(lessons(), mem.negate)
     assert [c["dropped"][0]["id"] for c in out] == [bad_id] and texts(lessons()) == [PEANUT_LESSON]
     assert ev.review_usage(lessons(), mem.negate) == []                      # 只改一次
@@ -550,7 +551,8 @@ def test_her_skill_that_keeps_failing_in_real_use_is_turned_off(tmp_path):
     turns = [{"t": now - 50 + k, "user": f"推荐{k}", "assistant": "…", "status": "completed",
               "skills": ["meal-suggestions"]} for k in range(4)]
     ev.observe(turns, [{"turn": turns[k], "problem": "推荐了不能吃的", "evidence": "我不能吃这个"} for k in (0, 1, 3)])
-    assert ev.usage_stats("skills")["meal-suggestions"] == {"uses": 4, "corrected": 3}
+    sk = ev.usage_stats("skills")["meal-suggestions"]
+    assert sk["uses"] == 4 and sk["corrected"] == 3 and sk["last_used"] > 0
     out = ev.review_usage([], lambda *a: None, skills=["meal-suggestions"], disable_skill=disable)
     assert [c["dropped_skills"] for c in out] == [["meal-suggestions"]]
     assert lib.get("meal-suggestions").status == "disabled"
@@ -741,3 +743,45 @@ def test_keeper_prompt_asks_for_hinted_dissatisfaction_too(tmp_path):
     assert "追问怀疑她刚给的答案" in llm.prompts[0] and "只字不接" in llm.prompts[0]
     turns, fb = seen[0]
     assert len(fb) == 1 and fb[0]["turn"]["user"] == "文件我改好了"     # #1 是这批的第一轮；原话把关：话在那一轮之后
+
+
+# ---------------------------------------------------------------- 进化缺口③：挑得准、看得见（12-07）
+def test_usage_stats_says_when_each_method_was_last_used(tmp_path):
+    """能力页要显示“多久没被用上”：stats 带 last_used。全程算——超出 30 天统计窗口的老方法，
+    次数是 0、但 last_used 还在，不会被误说成“还没用上过”。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    ev.observe([{"t": now - 100, "user": "a", "assistant": "x", "status": "completed", "lessons": ["m-1"]},
+                {"t": now - 50, "user": "b", "assistant": "x", "status": "completed", "lessons": ["m-1", "m-2"]}], [])
+    s = ev.lesson_stats()
+    assert s["m-1"]["uses"] == 2 and s["m-1"]["last_used"] == now - 50
+    assert s["m-2"]["uses"] == 1 and s["m-2"]["last_used"] == now - 50
+    ev.observe([{"t": now - 60 * 86400, "user": "c", "assistant": "x", "status": "completed", "lessons": ["m-3"]}], [])
+    s = ev.lesson_stats()
+    assert s["m-3"] == {"uses": 0, "corrected": 0, "last_used": now - 60 * 86400}
+    c = brief_change({"id": "ch-1", "kind": "lesson", "content": "x", "at": now, "memory_id": "m-3"}, "", s)
+    assert c["last_used"] == now - 60 * 86400 and c["uses"] == 0
+
+
+def test_lessons_over_the_budget_prefer_recently_proven_ones():
+    """挑得准：放不下的时候，近期用上过、也没被指出没做好的整组排前面（组内仍按相关程度）；
+    没战绩的、被指出过的不占这个便宜。"""
+    from yuandai.memory import ACTIVE, LESSON, Memory, select_lessons
+    now = time.time()
+
+    def les(cid: str, content: str) -> Memory:
+        return Memory(id=cid, content=content, kind=LESSON, status=ACTIVE, created_at=now)
+
+    a = les("a", "推晚饭先避开他说过不能吃的" + "甲" * 40)      # 关键词最贴、没战绩
+    b = les("b", "报销先问清楚发票抬头" + "乙" * 40)            # 没那么贴、战绩好
+    c = les("c", "推晚饭时顺带问要不要辣" + "丙" * 40)          # 贴、但被指出过
+    stats = {"b": {"uses": 6, "corrected": 0, "last_used": now},
+             "c": {"uses": 6, "corrected": 3, "last_used": now}}
+    budget = 120                                                # 每条约 79 字：只装得下一条
+    assert [m.id for m in select_lessons([a, b, c], "推晚饭", budget=budget)] == ["a"]
+    assert [m.id for m in select_lessons([a, b, c], "推晚饭", budget=budget, stats=stats)] == ["b"]
+
+
+def test_ability_page_shows_when_a_method_was_last_used():
+    js = (Path(__file__).resolve().parents[1] / "yuandai" / "webui" / "app.js").read_text(encoding="utf-8")
+    assert "`，${memDate(c.last_used)}用上过`" in js and '"还没用上过"' in js

@@ -753,3 +753,15 @@ select e.ts, e.data->>'version' v, e.data->>'found' found, e.data->>'self_made' 
 from pi.task_events e
 where e.type = 'evolve.reviewed' and e.ts > now() - interval '14 days'
 order by e.ts desc limit 20;
+
+-- 44. 方法挑得准、看得见（12-07，进化缺口③第一批：usage_stats 带 last_used、能力页“多久没用上”、
+--     select_lessons 放不下时近期管用的整组优先）。成功标准（先写好）：
+--     ① 题库重考成绩不降：evolve.studied 的 results 里 not_learned / 回退不因排序改动变多（挑得准是加权不是换心）；
+--     ② 能力页每条方法显示“平时用上 X 次……N 天前用上过 / 还没用上过”（本机看，不上云端）；
+--     ③ 提示里“学到的”一节仍 ≤1500 字（LESSON_BUDGET，本来就有上限，本机）；
+--     ④ 会退休 / 会合并 / 防打架是③下一批：等 last_used 攒出“谁长期没用上”的数据再定冷宫门槛。
+select e.ts, e.data->>'version' v, count(*) studied,
+       count(*) filter (where left(r::text, 40) like '%not_learned%') not_learned
+from pi.task_events e, jsonb_array_elements(e.data->'results') r
+where e.type = 'evolve.studied' and e.ts > now() - interval '14 days'
+group by 1, 2 order by 1 desc limit 20;
