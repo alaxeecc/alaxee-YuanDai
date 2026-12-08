@@ -1,7 +1,7 @@
 # 远黛 · 视觉体系（appearance）
 
-> 2026-12-08 建立。她的形象、模型、动画、渲染、提示词的**规范与真相**都放这里；
-> 大图、glb、LoRA、UE 成片这些二进制资产放公开仓库 **`alaxeecc/yuandai-visual-lab`**（公开 = 可读，**不 = 授权分发**；她的形象是用户的私人财产）。
+> 2026-12-08 建立，2026-12-09 按他裁定改为**单仓**：她的形象、模型、动画、渲染、提示词的**规范与真相**都放这里，二进制定稿图也放本私有仓库；
+> 公开仓 `alaxeecc/yuandai-visual-lab` 保留空壳、需要时再建（不 = 授权分发；她的形象是用户的私人财产）。
 > 品牌层（图标 / logo / 字体 / 时段图标）在 [`design/alaxee-kit/`](../../alaxee-kit/)，两件事的分工：**alaxee-kit = 远黛这个产品怎么看起来**，**appearance = 远黛这个人本人长什么样**。
 
 ## 单一真相源（哪个东西只有一个家）
@@ -13,21 +13,19 @@
 | ~~yuandai-visual-lab（公开仓库）~~ **双仓方案已废弃（12-09 他裁定）** | 视觉资产（参考图、turnaround、UE/ComfyUI 成片、小的 LoRA 清单）**全部放本私有仓库**；超大文件（>100MB 或成批 raw 图）走 GitHub Releases，**不进 git** | 公开仓 `alaxeecc/yuandai-visual-lab` 保留空 README，需要时再建用 |
 | `docs/UE5.md`、`docs/WORLD.md`、`docs/VOICE.md` | UE5/MetaHuman 接线、小世界协议、语音 | 实现细节，不搬进来 |
 
-**两层互查：** 本文件和 `character/`、`models/MANIFEST.md` 里凡是指向 visual-lab 的内容，都带 `todo:` 或 `pin@<commit>` 标记——等 lab 里有东西了，把 commit hash 钉上去，避免“指针腐烂”。
-
 ## 怎么用
 
-1. **改她之前先改档案**：想换头发/妆造/衣服，先改 `character/*.md`，再出图；出过的图只有进了 `look/`（历史）或 lab 的 `references/approved/`（定稿）才算数。
+1. **改她之前先改档案**：想换头发/妆造/衣服，先改 `character/*.md`，再出图；出过的图只有进了 `look/`（历史）/ 本目录 `references/`（定稿）或本仓库的 Releases 附件（超大文件）才算数。
 2. **提示词改一处**：`prompts/prompts.yaml`，带 `version` 字段，改就是加新版本、不覆盖旧版本。
 3. **模型**：`models/MANIFEST.md` 只记清单（来源/许可证/sha256/用途）；**权重文件不进任何 git**（GitHub 单文件 100MB 硬限制，且仓库永远变胖）。
-4. **实验**：`experiments/LOG.md` 只收一句话结论 + 缩略图（<200KB）；全尺寸原图进 lab 或留本机。
+4. **实验**：`experiments/LOG.md` 只收一句话结论 + 缩略图（<200KB）；全尺寸原图进本仓库 `references/` 或 Releases，或留本机。
 
 ## 不可进任何仓库的东西
 
-- 米哈游《BSide: Olivia Lin》的林离参考截图（**版权是米哈游的**；`look/PREFERENCES.md` 已有此红线，lab 的 `RULE.md` 再写一遍）——理解喜好用，不进仓库、不照着生成她的脸。
+- 米哈游《BSide: Olivia Lin》的林离参考截图（**版权是米哈游的**；`look/PREFERENCES.md` 已有此红线）——理解喜好用，不进仓库、不照着生成她的脸。
 - 任何真人照片（她的建模底图全部为生成图；若将来 LoRA 训练素材含真人照片，那些图不进 git、不进 lab、不公开）。
 - `.env`、Key、token——永远不进。
-- LoRA / 底模权重——进 visual-lab 的 Releases 或留本机，不进 git。
+- LoRA / 底模权重——进本仓库 Releases 或留本机，不进 git。
 
 ## 双仓方案废弃说明（12-09 裁定）
 
