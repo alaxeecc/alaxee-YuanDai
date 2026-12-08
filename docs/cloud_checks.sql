@@ -774,3 +774,12 @@ select e.ts, jsonb_array_length(coalesce(e.data->'models', '[]'::jsonb)) models,
 from pi.task_events e
 where e.type = 'evolve.reviewed' and e.ts > now() - interval '7 days'
 order by e.ts desc limit 5;
+
+-- 46. 进化④b：新模型试用（12-08，先过她的旧题、差了直说、不自动换）。
+--     成功标准（先写好）：evolve.model_trial 有记录、n ≤5、同一天不超过 2 条；
+--     试完配置没被改（events 里不出现改模型 / 换路由类事件——换不换他定）。
+select e.ts, e.data->>'model' model, (e.data->>'n')::int n, (e.data->>'passed')::int passed,
+       e.data->>'worse' worse
+from pi.task_events e
+where e.type = 'evolve.model_trial' and e.ts > now() - interval '30 days'
+order by e.ts desc limit 20;

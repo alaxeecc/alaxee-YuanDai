@@ -15,6 +15,13 @@
 - **三家互验：** `docs/REVIEW_QUEUE.md` 里 12 条 ARENA 合的还等豆包 / Cline 复验。
 - **还开着的老问题：** `server.py` 里一处偶发的报错堆栈、DSML 写成文字的工具调用、403 时换备用、v6 的残留进程、边写边念、摄像头依赖。
 
+## 2026-12-08 · 进化④b + 自查调整：新模型试用、实际路由、同档比较
+
+- **④b 新模型试用**：`sync_models`（第一次只登记不试）→ 排队 → `run_model_trial`（她做对过的旧题 ≤5 道、≤2 模型/天、练习 already 也算基准）→ 试用结果通知 + 能力页（🧪/⏳ 行）；**配置不改，换不换他定**；`evolve.model_trial` 进云端（#46）。
+- **调整①**：`run_task` 的 model = `_last_route.used`（实际答话的路由），没有才退回 settings 默认。
+- **调整②**：log_turn / observe 记任务**档**（grade 四档）；`model_stats` 分档通过率；`tips` 新增**同档比较**（同档 = 按任务定的同一难度，最硬依据）放第一条。
+- 试用触发：`_on_keeper_batch` + `_evolve_info` 里 `_sync_models`；练习跑完顺带清试用队列。
+
 ## 2026-12-08 · 进化④第一轮：按模型看成绩 + 有依据的推荐（只提醒）
 
 - **按模型看成绩**：`Evolver.model_stats()`——真实对话按“答话的模型”（含纯聊天 / 带工具的活分类），她自己的题按“平时用的模型”（练过几道、直接做对几道）；能力页显示 + `evolve.reviewed` 带 `models` 简表（云端 #45，事件里 list/dict 直通）。
