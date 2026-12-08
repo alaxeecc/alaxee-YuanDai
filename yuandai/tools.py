@@ -363,6 +363,7 @@ class ToolRegistry:
         # 工作台（workbench.py）：改他的 git 项目先拿副本、改别的文件先留底。Agent 每个任务开始时设 task_id
         self.workbench = None
         self.task_id = ""
+        self.source_watch = None    # 源变化监控（source_diff.py）：web_fetch 成功后登记快照，agent 挂上
         self._bench_notes: list[str] = []
         self._register_defaults()
         self._add(Tool(
@@ -1554,7 +1555,12 @@ class ToolRegistry:
         text = re.sub(r"(?s)<[^>]+>", "\n", html)
         text = re.sub(r"[ \t]+", " ", text)
         text = re.sub(r"\n\s*\n+", "\n", text).strip()
-        return text[:8000] or "（页面没有可读文本，可能是纯图片/JS 渲染页面）"
+        out = text[:8000] or "（页面没有可读文本，可能是纯图片/JS 渲染页面）"
+        # 源变化监控（source_diff.py）：这次任务读到的页面 = 这件事依赖的源，跑着的时候后台盯着变没变
+        sw = getattr(self, "source_watch", None)
+        if sw is not None and self.task_id and not out.startswith("（页面没有"):
+            sw.watch(self.task_id, url, out)
+        return out
 
 
 def _size(n: int) -> str:
