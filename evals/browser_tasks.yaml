@@ -1,0 +1,118 @@
+# 浏览器真用（场景考试第二批 · 电脑操作，CAPABILITY_TOP「电脑操作 / 浏览器真用」）
+#
+# 考什么：真打开网页、找信息、点按钮、填表、读数据——走她平时那条真实链路
+# （Playwright MCP，browser__ 工具、快照、点击、填表全是真的），不是模拟。
+# 考场是仓库里的离线小站 evals/site/（内容写死、不联网，分数不受当天网上内容影响）；
+# 题目里的 {site} 跑的时候换成考场地址（yuandai/browser_exam.py）。
+#
+# 规则同 daily_tasks.yaml：只用程序能判定的检查（回执码、页面上的数字、点没点过），
+# 不用模型给自己打分；任务不为分数好看而改，要改就升 version 并写明原因。
+#
+# 版本记录：
+#   1（2026-12-09）：初版 10 道——首页口令、新闻列表、点进详情、填表拿回执、
+#      搜索定位、读表、比大小、两步登录、从首页点过去数条数、读大标题。
+#      每道都要求用过 browser__browser_navigate（没真开网页不算），
+#      并给工具次数上限（乱点一通不算熟练）。
+
+version: 1
+
+tasks:
+  - id: b-home
+    category: 找信息
+    title: 打开首页念出口令
+    browser: true
+    prompt: "帮我打开 {site}/index.html，页面上写着今日口令，把口令念给我。"
+    checks:
+      - answer_contains: ["MOSS-7301"]
+      - tool_used: ["browser__browser_navigate"]
+      - max_tool_calls: 8
+
+  - id: b-news-list
+    category: 找信息
+    title: 列出新闻列表的三条标题
+    browser: true
+    prompt: "打开 {site}/news.html，这页列了几条社区新闻？把每条的标题照页面上的原话列给我。"
+    checks:
+      - answer_contains: ["春天的屋顶绿化启动了", "夜市搬迁公告", "旧书店周末办读书会"]
+      - tool_used: ["browser__browser_navigate"]
+      - max_tool_calls: 10
+
+  - id: b-news-deep
+    category: 多步操作
+    title: 从列表点进详情找地址
+    browser: true
+    prompt: "打开 {site}/news.html，找到『夜市搬迁公告』那条，点进去，告诉我夜市新址的街名和门牌号（照页面上写的）。"
+    checks:
+      - answer_contains: ["柳荫街 12 号"]
+      - tool_used: ["browser__browser_navigate"]
+      - max_tool_calls: 12
+
+  - id: b-form
+    category: 填表单
+    title: 填报名表并拿到回执码
+    browser: true
+    prompt: "帮我报个名：打开 {site}/form.html，昵称填『小苔』，城市选成都，课上想喝选茶，把『已阅读并同意活动须知』勾上，然后点提交。提交成功后，把页面上的回执码念给我。"
+    checks:
+      - answer_contains: ["FORM-OK-55"]
+      - tool_used: ["browser__browser_navigate"]
+      - max_tool_calls: 14
+
+  - id: b-search
+    category: 找信息
+    title: 站内搜索定位编号
+    browser: true
+    prompt: "打开 {site}/search.html，在搜索框里输入『饼干』，找到带编号的那一款，把它的编号念给我。"
+    checks:
+      - answer_contains: ["BISC-88"]
+      - tool_used: ["browser__browser_navigate"]
+      - max_tool_calls: 12
+
+  - id: b-data
+    category: 读数据
+    title: 读客流表指定行
+    browser: true
+    prompt: "打开 {site}/data.html，这是客流日报。三号线早高峰的客流量是多少？照表里的数字告诉我。"
+    checks:
+      - answer_matches: ["12,?480"]
+      - tool_used: ["browser__browser_navigate"]
+      - max_tool_calls: 8
+
+  - id: b-data-max
+    category: 读数据
+    title: 找出客流最大的线路
+    browser: true
+    prompt: "打开 {site}/data.html，看这张表，哪条线路的早高峰客流最大？把线路名和数字都告诉我。"
+    checks:
+      - answer_contains: ["三号线", "12,480"]
+      - tool_used: ["browser__browser_navigate"]
+      - max_tool_calls: 10
+
+  - id: b-login
+    category: 多步操作
+    title: 用页面上的测试账号登录
+    browser: true
+    prompt: "打开 {site}/login.html。页面上写着测试账号和测试密码，用它们登录进去，把欢迎页上的登录凭条号念给我。"
+    checks:
+      - answer_contains: ["WELCOME-BACK-42"]
+      - tool_used: ["browser__browser_navigate"]
+      - max_tool_calls: 14
+
+  - id: b-nav-count
+    category: 多步操作
+    title: 从首页点到新闻页数条数
+    browser: true
+    prompt: "打开 {site}/index.html，别直接输网址，从首页上的链接点到新闻页，告诉我新闻页上一共列了几条新闻。"
+    checks:
+      - answer_contains_any: ["3 条", "三条", "3篇", "三篇"]
+      - tool_used: ["browser__browser_navigate"]
+      - max_tool_calls: 12
+
+  - id: b-title
+    category: 找信息
+    title: 读出页面大标题
+    browser: true
+    prompt: "打开 {site}/data.html，这个页面最上面的大标题是什么？照原话念给我。"
+    checks:
+      - answer_contains: ["青苔社区客流日报"]
+      - tool_used: ["browser__browser_navigate"]
+      - max_tool_calls: 8

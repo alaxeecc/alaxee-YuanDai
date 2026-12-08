@@ -3823,6 +3823,7 @@ function renderEvalStatus(st) {
   $("#eval-memory").hidden = running;
   $("#eval-memory-big").hidden = running;
   $("#eval-talk").hidden = running;
+  $("#eval-browser").hidden = running;
   $("#eval-own").hidden = running;
   $("#eval-stop").hidden = !running;
   const box = $("#eval-results");
@@ -3833,7 +3834,7 @@ function renderEvalStatus(st) {
   const passed = (st.results || []).filter((r) => r.passed).length;
   const modelErrors = (st.results || []).filter((r) => r.model_error).length;
   if (running) {
-    const label = st.suite === "memory" ? (st.crowd ? "记忆大考：" : st.auto ? "记忆考试（新版本自己考，你一说话就停）：" : "记忆考试：") : st.suite === "own" ? "她自己的题：" : st.suite === "talk" ? "说话违和检查：" : st.planning === false ? "（关掉计划对比）" : "";
+    const label = st.suite === "memory" ? (st.crowd ? "记忆大考：" : st.auto ? "记忆考试（新版本自己考，你一说话就停）：" : "记忆考试：") : st.suite === "own" ? "她自己的题：" : st.suite === "talk" ? "说话违和检查：" : st.suite === "browser" ? "浏览器真用：" : st.planning === false ? "（关掉计划对比）" : "";
     const noSelf = st.self_check === false ? "（关掉回答前自查）" : "";
     $("#eval-progress").textContent = label + noSelf + (st.current === "检查模型连接" ? "正在检查模型连接…"
       : (st.current || "").startsWith("整理聊天") ? `先把聊天交给她整理：${st.current.replace(/^整理聊天/, "")}`
@@ -3982,7 +3983,7 @@ async function loadEvals() {
     const s = rep.summary || {};
     const row = el("div", "memory");
     const body = el("div", "m-body");
-    body.append(el("div", "m-content", (rep.suite === "memory" ? (rep.crowd ? "记忆大考 · " : rep.auto ? "记忆考试（自己考的）· " : "记忆考试 · ") : rep.suite === "own" ? "她自己的题 · " : rep.suite === "talk" ? "说话违和检查 · " : "")
+    body.append(el("div", "m-content", (rep.suite === "memory" ? (rep.crowd ? "记忆大考 · " : rep.auto ? "记忆考试（自己考的）· " : "记忆考试 · ") : rep.suite === "own" ? "她自己的题 · " : rep.suite === "talk" ? "说话违和检查 · " : rep.suite === "browser" ? "浏览器真用 · " : "")
       + `通过 ${s.passed}/${s.valid ?? s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`
       + (rep.suite === "memory" && rep.keeper_model && rep.keeper_model !== rep.model ? `（整理：${rep.keeper_model}）` : "")
       + (s.model_errors ? ` · ${s.model_errors} 个模型调用出错` : "")));
@@ -4191,6 +4192,14 @@ $("#eval-talk").addEventListener("click", async () => {
     await api("/api/evals/run", { suite: "talk" });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-talk").disabled = false; }
+});
+$("#eval-browser").addEventListener("click", async () => {
+  $("#eval-browser").disabled = true;
+  try {
+    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
+    await api("/api/evals/run", { suite: "browser" });
+    await loadEvals();
+  } catch (e) { toast(e.message, true); } finally { $("#eval-browser").disabled = false; }
 });
 $("#eval-memory-big").addEventListener("click", async () => {
   $("#eval-memory-big").disabled = true;

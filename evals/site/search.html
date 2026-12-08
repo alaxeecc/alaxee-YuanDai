@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>青苔社区 · 站内搜索</title>
+<style>
+  body { font-family: sans-serif; margin: 2em auto; max-width: 640px; line-height: 1.8; color: #243; }
+  input { width: 60%; padding: .5em; font-size: 1em; }
+  li { list-style: square; margin: .4em 0; }
+  .muted { color: #88a; }
+</style>
+</head>
+<body>
+  <h1>站内搜索</h1>
+  <p><a href="index.html">回首页</a></p>
+  <p><input type="text" id="q" placeholder="输入关键词，比如：花艺、饼干、读书会" oninput="filter()"></p>
+  <ul id="list">
+    <li data-k="花艺 周末 课程">周末花艺课（周日下午两点，三楼活动室）</li>
+    <li data-k="饼干 海盐 零食">邻里分享的海盐饼干，编号 BISC-88，烤箱配方公开</li>
+    <li data-k="读书会 旧书店">旧书店读书会（周六下午两点）</li>
+    <li data-k="屋顶 绿化 认领">屋顶绿化种植格认领</li>
+    <li data-k="夜市 搬迁">夜市搬迁公告</li>
+  </ul>
+  <p class="muted" id="count"></p>
+  <script>
+    function filter() {
+      var q = document.getElementById("q").value.trim();
+      var items = document.querySelectorAll("#list li");
+      var shown = 0;
+      items.forEach(function (li) {
+        var hit = !q || (li.dataset.k + li.textContent).indexOf(q) >= 0;
+        li.style.display = hit ? "" : "none";
+        if (hit) shown++;
+      });
+      document.getElementById("count").textContent = q ? ("匹配 " + shown + " 条") : "";
+    }
+  </script>
+</body>
+</html>

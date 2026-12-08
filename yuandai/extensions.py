@@ -86,3 +86,25 @@ class SkillsOnly:
 
     def prompt(self) -> str:
         return skills_prompt(self.skills.catalog())
+
+
+class McpOnly:
+    """只有外部服务、没有技能：浏览器真用考试（evals/browser_tasks.yaml，场景考试第二批）用——
+    考的是操作本身，不带技能；.mcp 照常给 Agent（站点笔记、按 mcp-files 找文件的诊断都照旧）。"""
+
+    def __init__(self, mcp: McpManager, work_root: Path | None = None):
+        self.mcp = mcp
+        self.work_root = Path(work_root) if work_root is not None else (mcp.work_root or Path.cwd())
+
+    def start(self, wait: bool = True) -> None:
+        self.mcp.reload(wait=wait)
+
+    def close(self) -> None:
+        self.mcp.close()
+
+    def attach(self, registry) -> None:
+        registry.add_provider(self.mcp.tools)
+
+    def prompt(self) -> str:
+        from .mcp_client import files_note
+        return files_note(self.mcp.files_dir, self.work_root) if self.mcp.servers else ""

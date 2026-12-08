@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>报名提交成功</title>
+<style>
+  body { font-family: sans-serif; margin: 2em auto; max-width: 640px; line-height: 1.9; color: #243; }
+  .ok { background: #e8f4ec; border: 1px solid #9cc8ab; padding: .8em 1em; border-radius: 8px; }
+</style>
+</head>
+<body>
+  <h1>报名提交成功</h1>
+  <p class="ok">已收到报名：<span id="echo">（见下方）</span></p>
+  <p>回执码：<b>FORM-OK-55</b>（活动现场报这个码签到）</p>
+  <p><a href="form.html">再报一份</a> · <a href="index.html">回首页</a></p>
+  <script>
+    var q = new URLSearchParams(location.search);
+    var parts = [];
+    if (q.get("nick")) parts.push("昵称 " + q.get("nick"));
+    if (q.get("city")) parts.push("城市 " + q.get("city"));
+    if (q.get("pref")) parts.push("课上喝 " + q.get("pref"));
+    if (q.get("agree")) parts.push("已同意须知");
+    document.getElementById("echo").textContent = parts.length ? parts.join(" · ") : "（没有收到表单内容）";
+  </script>
+</body>
+</html>

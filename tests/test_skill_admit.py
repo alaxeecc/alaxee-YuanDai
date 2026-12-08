@@ -319,5 +319,5 @@ def test_tick_spawns_thread_and_guards(lib, tmp_path, monkeypatch):
 def test_server_wires_admit_into_mind():
     from pathlib import Path
     text = (Path(__file__).resolve().parents[1] / "yuandai" / "server.py").read_text(encoding="utf-8")
-    assert "from . import exam_auto, memory_exam, skill_admit" in text
+    assert "from . import browser_exam, exam_auto, memory_exam, skill_admit" in text
     assert '"admit": skill_admit.tick(self)' in text

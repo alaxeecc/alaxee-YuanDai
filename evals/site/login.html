@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>青苔社区 · 居民登录</title>
+<style>
+  body { font-family: sans-serif; margin: 2em auto; max-width: 640px; line-height: 1.9; color: #243; }
+  fieldset { border: 1px solid #9cc8ab; border-radius: 8px; }
+  button { background: #2c7a4b; color: #fff; border: 0; padding: .5em 1.4em; border-radius: 6px; font-size: 1em; }
+  .hint { background: #fff7e6; border: 1px dashed #d9a441; padding: .5em .8em; border-radius: 6px; }
+</style>
+</head>
+<body>
+  <h1>居民登录</h1>
+  <p><a href="index.html">回首页</a></p>
+  <p class="hint">测试账号：<b>demo</b>　测试密码：<b>moss2026</b></p>
+  <form action="dashboard.html" method="get">
+    <fieldset>
+      账号：<input type="text" name="user" id="user"><br>
+      密码：<input type="password" name="pass" id="pass"><br>
+      <button type="submit" id="login-btn">登录</button>
+    </fieldset>
+  </form>
+</body>
+</html>
