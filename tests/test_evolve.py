@@ -130,6 +130,11 @@ def test_scorecard_counts_and_late_corrections(tmp_path):
     assert ev.status()["pending"] == 1
     ev.observe([t4], [])                           # 同一轮不重复记
     assert ev.scorecard(7)["valid"] == 3
+    # 12-08 他定（四层验证）：检查员（也是 AI）说“没对上”不算“没做完”——单独存疑，rate 分子不加、分母不减
+    t5 = {"t": now - 5, "user": "改个配置", "assistant": "改好了", "status": "completed", "verdict": "fail"}
+    ev.observe([t5], [])
+    w = ev.scorecard(7)
+    assert w["doubt"] == 1 and w["counts"]["unfinished"] == 1 and w["valid"] == 4 and w["rate"] == 0.25
     assert ev.scorecard(7, now=now + 30 * 86400)["total"] == 0
 
 
