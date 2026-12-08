@@ -785,3 +785,23 @@ def test_lessons_over_the_budget_prefer_recently_proven_ones():
 def test_ability_page_shows_when_a_method_was_last_used():
     js = (Path(__file__).resolve().parents[1] / "yuandai" / "webui" / "app.js").read_text(encoding="utf-8")
     assert "`，${memDate(c.last_used)}用上过`" in js and '"还没用上过"' in js
+
+
+def test_pick_candidates_keeps_a_mix_of_signal_kinds(tmp_path):
+    """12-08 最优解：走弯路的题别把别的信号挤掉——每天挑 3 条，同一类最多 2 条，挑剩的留着明天。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    cands = [{"t": now - 100, "user": "在吗", "answer": "您好！有什么可以帮您的吗？",
+              "problem": "说话有 AI 腔：客服腔", "source": "self", "evidence": "", "attempts": 0}]
+    for i in range(3):                          # 走弯路的三条最新：不设限的话会把名额占满
+        cands.append({"t": now - 10 - i, "user": f"任务{i}", "answer": "x", "kind": "detour", "source": "self",
+                      "problem": f"上次这个任务做成了，但中间走了弯路（run_command）：下次遇到要一次做对{i}",
+                      "evidence": "", "attempts": 0})
+    st_path = tmp_path / "evolve" / "state.json"
+    st_path.parent.mkdir(parents=True, exist_ok=True)
+    st_path.write_text(json.dumps({"pending": [], "candidates": cands}, ensure_ascii=False), encoding="utf-8")
+    picked = ev._pick_candidates(now)
+    kinds = [c.get("kind") or "self" for c in picked]
+    assert len(picked) == 3 and kinds.count("detour") == 2 and kinds.count("self") == 1
+    left = ev._state()["candidates"]
+    assert len(left) == 1 and left[0].get("kind") == "detour"           # 挑剩的走弯路留着明天
