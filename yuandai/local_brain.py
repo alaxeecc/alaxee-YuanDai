@@ -1916,9 +1916,12 @@ class LocalBrain:
             out.append(mc)                               # 第三种：专家放硬盘也快的 Magnitude（Flash-Next 这种放不下的）
         return out
 
-    def engine_path(self, path: str | None = None) -> Path | None:
-        """模型 path（默认现在这个）用哪个引擎：他指定的 → 正在试的 → 试出来这个模型最快的 → 最近别的模型试出来最快的那种 →
-        自己下的最新版（认得这种模型的）→ 借用别的程序的。"""
+    def engine_path(self, path: str | None = None, *, quick: bool = True) -> Path | None:
+        """模型 path（默认现在这个）用哪个引擎：他指定的 → 正在试的 → 试出来这个模型最快的（engine_for → 实测 → 快筛）→
+        别的模型试出来最快的那种（ROCm…）→ 这台电脑上别的模型比出来最快的（没测过的不默认最新版）→
+        自己下的最新版（认得这种模型的）→ 借用别的程序的。
+        quick=False：不把快筛和别的模型的比试当默认（只按已经定下的：他指定 / 试出来的 / 实测 / 换过的种类）——
+        快筛判定“要不要换引擎”时用：那批成绩正在定，不能自己跟自己比。"""
         c = self.conf()
         if c.engine:
             found = find_server(Path(c.engine))
@@ -1938,6 +1941,10 @@ class LocalBrain:
             proven = self._measured_engine(path)
             if proven is not None:
                 return proven
+            if quick:
+                screened = self._screen_engine(path)   # 没实测的：这个模型快筛完过，按快筛最快的选（不落到没筛过的最新版）
+                if screened is not None:
+                    return screened
         own = self.own_engines()
         main = [e for e in own if engine_kind(e) == ""]
         arch = self._arch_of(path) if path else ""
@@ -1946,6 +1953,10 @@ class LocalBrain:
             pref = [e for e in own if engine_kind(e) == hint]
             if pref and (not arch or engine_knows(pref[0], arch) is not False):
                 return pref[0]
+        if path and quick:
+            best = self._proven_engine(arch)               # 没测过的模型：这台电脑上别的模型比出来最快的，不默认最新版
+            if best is not None:
+                return best
         if main:
             if arch:
                 knows = [e for e in main if engine_knows(e, arch) is not False]
@@ -1985,6 +1996,64 @@ class LocalBrain:
         if best and Path(best).is_file():
             return Path(best)
         return None
+
+    def _screen_engine(self, path: str) -> Path | None:
+        """这个模型快筛过、引擎还在盘上的：没有实测时按快筛最快的选。快测在同一个模型的引擎之间比是准的
+        （SCREEN_KEEP 的注释）。以前快筛只在“比现在这个慢 15% 以上”时才写进 engine_for，没写（现在这个本来就是
+        最快的那档）就落回“最新版”——12-07 他电脑上 27B 快筛出 b13030 最快，b13034 / b13035 都慢一点，
+        可新版本一来，没 engine_for 的模型全默认用上了最新版：有证据却不按证据选。
+        只认“这一轮筛完整了”的成绩：筛到一半就换引擎，下一个快测的结果一出来又得换回去。"""
+        screens = self._state.get("engine_screen") or {}
+        cands = [e for e in self.engine_candidates(path) if not is_alt(e)]
+        if not cands or not all(self._screened(screens.get(f"{path}|{e}"), e) for e in cands):
+            return None
+        best, best_t = None, None
+        for key, rec in screens.items():
+            p, _, e = key.partition("|")
+            if not e or not _same_path(p, path):
+                continue
+            eng = Path(e)
+            if not self._screened(rec, eng) or rec.get("failed") or not rec.get("turn"):
+                continue
+            t = float(rec["turn"])
+            if best_t is None or t < best_t:
+                best, best_t = eng, t
+        return best if best is not None and best.is_file() else None
+
+    def _proven_engine(self, arch: str = "") -> Path | None:
+        """这台电脑上“别的模型比出来”最快的引擎：同一个模型至少两个引擎有过新鲜的快筛 / 实测（能比才算证据），
+        按每个模型里它的名次算分（最快的耗时 ÷ 它的耗时，加起来），赢分相同用更新的版。没测过的模型用它——
+        12-07 云端：b13030 在 14B / 27B 上都最快，b13034 / b13035 都慢一点，可没证据的模型全默认落到最新版上
+        （新的不一定快：同一个 27B 实聊 b12927 每秒 18.6、b13030 11.7，见 ENGINE_OLD）。"""
+        rows: dict[str, dict[Path, float]] = {}
+        for key, rec in (self._state.get("engine_screen") or {}).items():
+            p, _, e = key.partition("|")
+            if not e or rec.get("failed") or not rec.get("turn"):
+                continue
+            eng = Path(e)
+            if self._screened(rec, eng):
+                row = rows.setdefault(p, {})
+                row[eng] = min(row.get(eng, 1e18), float(rec["turn"]))
+        for key, t in (self._state.get("engine_trials") or {}).items():
+            p, _, e = key.partition("|")
+            if not e or t.get("failed") or not t.get("turn"):
+                continue
+            eng = Path(e)
+            if t.get("v") != BENCH_V or t.get("mtime") != _mtime(eng):
+                continue
+            row = rows.setdefault(p, {})
+            row[eng] = min(row.get(eng, 1e18), float(t["turn"]))
+        scores: dict[Path, float] = {}
+        for row in rows.values():
+            if len(row) < 2:                       # 只有一个引擎有数：比不出来，不算证据
+                continue
+            fastest = min(row.values())
+            for eng, t in row.items():
+                if eng.is_file() and (not arch or engine_knows(eng, arch) is not False):
+                    scores[eng] = scores.get(eng, 0.0) + fastest / t
+        if not scores:
+            return None
+        return max(scores, key=lambda e: (scores[e], _build_no(e)))
 
     def caps(self, engine: Path | None = None) -> dict:
         engine = engine or self.engine_path()
@@ -5229,7 +5298,7 @@ class LocalBrain:
             return
         best_e = min(ok, key=lambda e: float(ok[e]["turn"]))
         best_t = float(ok[best_e]["turn"])
-        cur = self.engine_path(path)
+        cur = self.engine_path(path, quick=False)      # 现状按“已经定下的”算：这批快筛还没定，不能拿它跟它自己比
         trials = self._state.setdefault("engine_trials", {})
         out, bad = [], []
         moved = ""
@@ -6063,6 +6132,7 @@ class LocalBrain:
         data["live"], data["tune"] = self._snapshot_history(name)
         data["engines"] = {
             "for": {name(p): {"engine": engine_label(r.get("engine")), "write": r.get("write"), "turn": r.get("turn")}
+                    | ({k: r[k] for k in ("screen", "quick") if r.get(k) is not None})   # screen：快筛选的（还没有实测数）
                     for p, r in list((self._state.get("engine_for") or {}).items())[-8:] if isinstance(r, dict)},
             "trials": {f"{name(k.split('|')[0])} @ {engine_label(k.split('|', 1)[1])}":
                        {x: (_no_paths(t.get(x))[:160] if x == "why" else t.get(x))

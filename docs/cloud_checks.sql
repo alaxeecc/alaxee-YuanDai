@@ -728,3 +728,15 @@ select type, data->>'outcome' outcome, coalesce(data->>'which', data->>'result',
 from pi.task_events
 where type in ('cap.cloud_sync', 'cap.self_repair', 'cap.voice_prepare', 'cap.skills') and ts > now() - interval '7 days'
 group by 1, 2, 3 order by 1, 4 desc;
+
+-- 42. 引擎选择按证据（12-07，local_brain.engine_path：这一轮快筛完的、别的模型比出来的，都算数）。12-07 他电脑上的实情：
+--     27B 快筛出 b13030 最快（每秒写 2.0 vs 最新 b13035 的 1.74）、14B 实测 b13030 最快（22.7 每秒 vs 最新 b13034 的 7.8），
+--     可没 engine_for 的模型全默认落到最新版——新的不一定快（同一个 27B 实聊 b12927 每秒 18.6、b13030 11.7）。成功标准（先写好）：
+--     ① 他更新后，没实测过的模型开起来用的引擎（data->>'engine'）是有证据的那个：14B / 27B 开 b13030，不是最新的 b13034 / b13035；
+--     ② engines.for 里快筛换的带 screen: true、细测赢的带按聊天长度的 write / turn；不再有“默认最新版、可它在别的模型上都输着”；
+--     ③ 快筛一轮没筛完时不按半截成绩换引擎（“先换成它”的 away 只在整轮筛完的判定里出现），筛完后 engine_screen_target 归 0。
+select e.ts, e.data->>'version' v, e.data->>'model' model, e.data->>'engine' engine,
+       e.data->'engines'->'for' engine_for, e.data->'engines'->'screen' screen, e.data->'plan' plan
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '14 days'
+order by e.ts desc limit 20;
