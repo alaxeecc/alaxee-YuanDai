@@ -533,3 +533,19 @@ def test_local_context_overflow_is_explained_as_too_short_a_context_not_a_weak_m
     out = explain_error(text)
     assert "31,686" in out and "16,384" in out and "上下文" in out
     assert "只适合小事" not in out and "每分钟" not in out and "关掉" not in out
+
+
+def test_origin_hint_points_at_where_it_raised():
+    """12-08 他报的 TypeError 只有一句消息没有位置：失败文案要带出错的文件:行（她照着自己修）。"""
+    from yuandai.agent import origin_hint
+    tb = ('Traceback (most recent call last):\n'
+          '  File "/x/yuandai/models.py", line 1446, in _stream\n'
+          "    chunk['error']\n"
+          "TypeError: string indices must be integers, not 'str'")
+    assert origin_hint(tb) == "（出在 models.py:1446）"
+    assert origin_hint("") == ""
+    assert origin_hint("没有堆栈") == ""
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        assert "test_model_errors.py" in origin_hint()   # 不传 tb：取当前正在处理的异常

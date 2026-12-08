@@ -11,6 +11,7 @@ import json
 import re
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -213,6 +214,16 @@ class RunResult:
 
 
 MODEL_ERROR_PREFIX = "模型调用失败："
+
+
+def origin_hint(tb: str | None = None) -> str:
+    """模型失败时带上出错的文件:行（12-08 他报的 “TypeError: string indices must be integers, not 'str'”
+    只有一句消息、没有位置，查不下去）。取堆栈第一层 File 行——真正抛出的地方；拿不到就不加。
+    不传 tb 就取“当前正在处理的这个异常”（在 except 里直接调）。出错位置她下一轮看得到
+    （照着读代码自己修），完整堆栈走 diag.report_exc 上云。"""
+    tb = traceback.format_exc() if tb is None else tb
+    m = re.search(r'File "([^"]+)", line (\d+)', tb or "")
+    return f"（出在 {Path(m.group(1)).name}:{m.group(2)}）" if m else ""
 
 # 任务本身不限时、不限步数（2026-11-25 起）：只要她还在做事——模型在想、在写，工具在跑、有结果——就一直做下去。
 # 卡住才停：模型连续 stall_timeout 秒（设置 → 权限，默认 10 分钟，至少 3 分钟）没有任何动静；
@@ -2263,8 +2274,9 @@ class Agent:
                     break
             except Exception as e:
                 status = FAILED
-                result.error = MODEL_ERROR_PREFIX + explain_error(f"{type(e).__name__}: {e}")
-                run.event("model.failed", error=result.error[:1000])
+                tb = traceback.format_exc()
+                result.error = MODEL_ERROR_PREFIX + explain_error(f"{type(e).__name__}: {e}") + origin_hint(tb)
+                run.event("model.failed", error=(result.error + "\n" + tb).strip()[:1000])
                 break
             steps += 1
             result.model_calls += 1

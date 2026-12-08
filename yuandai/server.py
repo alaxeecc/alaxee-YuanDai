@@ -60,7 +60,7 @@ from . import skill_evals as se
 from . import skills_install as si
 from . import world as wd
 from .chats import ChatStore
-from .agent import Agent, StepRecord
+from .agent import Agent, StepRecord, origin_hint
 from .extensions import Extensions
 from .mcp_client import validate_config_text
 from .memory import FileMemoryService
@@ -1660,8 +1660,8 @@ class AppState(TrialHooks):
         try:
             r = usage.as_purpose("接着做答应他的事", lambda: a.chat(store.brief(item, job_note), should_stop=stop))
             status, answer, gesture, error = r.status, (r.answer or "").strip(), r.gesture, r.error or ""
-        except Exception as e:  # noqa: BLE001
-            status, answer, gesture, error = "failed", "", "", f"{type(e).__name__}: {e}"
+        except Exception as e:  # noqa: BLE001 — 出错位置（origin_hint）写进文案给他/她看，完整堆栈上云（12-08 TypeError 查不下去）
+            status, answer, gesture, error = "failed", "", "", f"{type(e).__name__}: {e}" + origin_hint(); diag.report_exc("答应的事")
         about = {"by": PROMISE, "what": item["what"], "created_at": item.get("created_at")}
         if status in ANSWERED and answer:
             if item.get("repeat") and lt.CANCEL_MARK in answer:     # 定时去做的：他说过不用再做了
