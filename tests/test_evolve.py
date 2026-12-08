@@ -805,3 +805,90 @@ def test_pick_candidates_keeps_a_mix_of_signal_kinds(tmp_path):
     assert len(picked) == 3 and kinds.count("detour") == 2 and kinds.count("self") == 1
     left = ev._state()["candidates"]
     assert len(left) == 1 and left[0].get("kind") == "detour"           # 挑剩的走弯路留着明天
+
+
+# ---------- 进化④ 模型路由按证据（2026-12-08）：按模型看成绩 + 有依据的推荐 ----------
+
+def test_model_stats_splits_by_model_and_category(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    # A：聊天 2 次（1 对 1 错）+ 带工具 1 次做对；B：聊天 1 次被纠正
+    ev.observe([{"t": now - 10, "user": "a", "model": "A", "task_id": "a", "status": "completed",
+                 "verdict": "pass", "tool_calls": 0}], [])
+    ev.observe([{"t": now - 20, "user": "b", "model": "A", "task_id": "b", "status": "completed",
+                 "verdict": "pass", "tool_calls": 3}], [])
+    ev.observe([{"t": now - 30, "user": "c", "model": "A", "task_id": "c", "status": "completed",
+                 "verdict": "fail", "tool_calls": 0}], [])
+    tb = {"t": now - 40, "user": "d", "model": "B", "task_id": "d", "status": "completed",
+          "verdict": "pass", "tool_calls": 0}
+    ev.observe([tb], [{"turn": tb, "problem": "没按要求来", "evidence": "我说过要短"}])   # 被指出没做好 → corrected
+    st = ev._state()
+    st["studied"] = [{"case": "k1", "at": now - 5, "result": "already", "model": "A"},
+                     {"case": "k2", "at": now - 6, "result": "already", "model": "A"},
+                     {"case": "k3", "at": now - 7, "result": "not_learned", "model": "B"}]
+    ev._save_state(st)
+    stats = ev.model_stats(now=now)
+    rows = {r["model"]: r for r in stats["real"]}
+    assert rows["A"]["n"] == 3 and abs(rows["A"]["rate"] - 2 / 3) < 0.01
+    assert rows["A"]["chat_n"] == 2 and rows["A"]["chat_rate"] == 0.5
+    assert rows["A"]["tools_n"] == 1 and rows["A"]["tools_rate"] == 1.0
+    assert rows["B"]["n"] == 1 and rows["B"]["rate"] == 0.0 and rows["B"]["corrected"] == 1
+    srows = {r["model"]: r for r in stats["study"]}
+    assert srows["A"]["n"] == 2 and srows["A"]["passed"] == 2 and srows["A"]["rate"] == 1.0
+    assert srows["B"]["n"] == 1 and srows["B"]["passed"] == 0
+
+
+def test_model_tips_cite_category_and_diff_and_never_auto_switch():
+    from yuandai.evolve import tips
+    roles = {"m1": "main", "m2": "strong"}
+    by = {"real": [
+        {"model": "m1", "n": 20, "rate": 0.8, "chat_n": 10, "chat_rate": 0.9, "tools_n": 10, "tools_rate": 0.7},
+        {"model": "m2", "n": 20, "rate": 0.7, "chat_n": 10, "chat_rate": 0.7, "tools_n": 10, "tools_rate": 0.95},
+    ]}
+    out = tips(by, roles)
+    text = " ".join(out)
+    # 验收：写清哪几类任务、差几成
+    assert "「聊天」" in text and "m1" in text and "差 2 成" in text          # 90% vs 70%
+    assert "「带工具的活」" in text and "m2" in text and "差 2.5 成" in text  # 95% vs 70%
+    # 红线：只提醒，换不换他定
+    assert all("你定" in t for t in out)
+
+
+def test_model_tips_daily_enough_on_chat_and_quiet_when_sample_small():
+    from yuandai.evolve import tips
+    roles = {"m1": "main", "m2": "strong"}
+    by = {"real": [
+        {"model": "m1", "n": 20, "rate": 0.85, "chat_n": 12, "chat_rate": 0.85, "tools_n": 8, "tools_rate": 0.85},
+        {"model": "m2", "n": 15, "rate": 0.8, "chat_n": 12, "chat_rate": 0.8, "tools_n": 3, "tools_rate": 1.0},
+    ]}
+    out = tips(by, roles)
+    # 聊天差 5 分（不到两成）不提“更好”；带工具 m2 只有 3 次不够格；日常不比复杂差 → “日常就够”
+    assert len(out) == 1 and "日常模型" in out[0] and "就够" in out[0] and "你定" in out[0]
+    small = {"real": [
+        {"model": "m1", "n": 3, "rate": 1.0, "chat_n": 3, "chat_rate": 1.0, "tools_n": 0, "tools_rate": None},
+        {"model": "m2", "n": 3, "rate": 0.0, "chat_n": 3, "chat_rate": 0.0, "tools_n": 0, "tools_rate": None},
+    ]}
+    assert tips(small, roles) == []          # 样本不够 8 次：一条都不说（推荐必须有依据）
+
+
+def test_study_records_which_model_practiced(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    _put_case(ev)
+    ev._record_study(ev.cases()[0], {"result": "already", "note": "x", "model": "m-weak"}, now=time.time())
+    st = ev._state()
+    assert st["studied"][-1]["model"] == "m-weak"
+    assert ev.cases()[0]["study"]["model"] == "m-weak"
+    assert any(r["model"] == "m-weak" for r in ev.model_stats()["study"])
+
+
+def test_log_turn_records_the_model_that_answered(tmp_path):
+    s = _settings(tmp_path)
+    a = Agent(s, Scripted())
+    a._last_route = {"used": "strong-x"}        # 升级 / 换模型后答话的那个
+    a.log_turn("hi", "答案", RunResult(answer="答案", status="done"))
+    rows = [json.loads(x) for x in s.chat_log.read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["model"] == "strong-x"
+    a._last_route = {}                           # 没有路由记录 → 退回默认
+    a.log_turn("hi2", "答案2", RunResult(answer="答案2", status="done"))
+    rows = [json.loads(x) for x in s.chat_log.read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["model"] == "fake"

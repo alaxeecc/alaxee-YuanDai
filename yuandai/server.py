@@ -1799,7 +1799,8 @@ class AppState:
         finally:
             self.reviewing = False
         if isinstance(rec, dict):
-            diag.event("evolve.reviewed", **{k: (v if isinstance(v, (int, float, bool)) else str(v)[:300])
+            # 数组 / 对象（models、self_titles）直通成 JSON；其余太长的截断（进化④：云端要能按 models 查）
+            diag.event("evolve.reviewed", **{k: (v if isinstance(v, (int, float, bool, list, dict)) else str(v)[:300])
                                              for k, v in list(rec.items())[:20]})
         if self.study_auto and not self.busy:
             self.start_study()           # 复盘出了新题、或发现有题退步了：照常趁空闲练（一天最多几道）
@@ -4752,9 +4753,23 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         on = {s["name"] for s in st.skills_now()}
         changes = [brief_change(c, status_of.get(c.get("memory_id"), ""), stats, skill_on=c.get("skill") in on,
                                 skill_stats=sstats) for c in ev.changes()[-20:]]
+        # 进化④：按模型看成绩 + 有依据的推荐（只提醒，不自动换——模型选择是他的权限）
+        by_model = ev.model_stats()
+        roles: dict[str, str] = {}
+        s = st.settings
+        if s is not None:
+            rs = getattr(s, "routes", None) or {}
+            for key, role in (("main", "main"), ("strong", "strong"), ("background", "background")):
+                m = (rs.get(key) or {}).get("model")
+                if m:
+                    roles[str(m)] = role
+            if s.model:
+                roles.setdefault(str(s.model), "main")
+        from .evolve import tips as model_tips
         return {"week": ev.scorecard(7), "month": ev.scorecard(30), "count": len(cases),
                 "cases": [brief_case(c) for c in cases[-30:]], "status": ev.status(), "changes": changes,
-                "strong": bool(st._practice_factory("strong")) if st.settings else False}
+                "strong": bool(st._practice_factory("strong")) if st.settings else False,
+                "by_model": by_model, "model_tips": model_tips(by_model, roles)}
 
     @app.post("/api/evolve/study")
     def evolve_study():

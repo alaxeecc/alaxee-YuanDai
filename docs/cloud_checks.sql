@@ -765,3 +765,12 @@ select e.ts, e.data->>'version' v, count(*) studied,
 from pi.task_events e, jsonb_array_elements(e.data->'results') r
 where e.type = 'evolve.studied' and e.ts > now() - interval '14 days'
 group by 1, 2 order by 1 desc limit 20;
+
+-- 45. 进化④：按模型的成绩进了每日复盘（12-08，能力页“按模型看成绩”+ 有依据的推荐只提醒不换）。
+--     成功标准（先写好）：evolve.reviewed 的 data 里 models 是长度 1–4 的数组、每项有 model / n / rate；
+--     同一条复盘里 rate、turns、found 等原有数字不变；推荐文本只在本机能力页展示（不进云端）。
+select e.ts, jsonb_array_length(coalesce(e.data->'models', '[]'::jsonb)) models,
+       e.data->'models' models_text
+from pi.task_events e
+where e.type = 'evolve.reviewed' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 5;
