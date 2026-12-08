@@ -740,3 +740,16 @@ select e.ts, e.data->>'version' v, e.data->>'model' model, e.data->>'engine' eng
 from pi.task_events e join pi.tasks t using (owner, task_id)
 where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '14 days'
 order by e.ts desc limit 20;
+
+-- 43. 进化缺口②的两类新信号（12-07，evolve.observe 排“走了弯路”的题 + memory_keeper 提示词收“他没明说的不满”）。
+--     第 1 类：做成了但出错重试才走通的轮次，出“下次一次做对”的题（trace 附原做法，check_case 照旧把关）；
+--     第 2 类：feedback 收“你确定吗”式追问、交了结果不接茬直接转话题（原话+高置信）。成功标准（先写好）：
+--     ① evolve.reviewed 两周内有 self_made ≥ 1 且 made ≤ 5（出题上限没被带爆；本机 cases.jsonl 里 problem 含
+--        “走了弯路”的题出现过、skipped 没有它的“检查没抓住”刷屏——本机对，不上云端）；
+--     ② 队列变长是预期（pending/candidates 有数、出题照旧 ≤5/天），不是放水；
+--     ③ 第 3 类（没做完/出错）上线前先看本查询 ①：前两类的题在 studied 里有练习、有通过，再做下一类。
+select e.ts, e.data->>'version' v, e.data->>'found' found, e.data->>'self_made' self_made, e.data->>'made' made,
+       e.data->>'retested' retested, e.data->>'passed' passed, left(e.data->>'regressed', 200) regressed
+from pi.task_events e
+where e.type = 'evolve.reviewed' and e.ts > now() - interval '14 days'
+order by e.ts desc limit 20;
