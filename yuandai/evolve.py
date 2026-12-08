@@ -318,6 +318,8 @@ class Evolver:
                     continue
                 rec = {"t": t.get("t") or time.time(), "task_id": t.get("task_id", ""), "signal": sig,
                        "status": t.get("status", ""), "verdict": t.get("verdict", ""), "model": t.get("model", ""),
+                       # 这一轮带没带工具：按模型分“纯聊天 / 带工具的活”（进化④推荐的“哪几类任务”）
+                       "tools": int(t.get("tool_calls") or 0),
                        "user": str(t.get("user") or "")[:200], "answer": str(t.get("assistant") or "")[:300],
                        "lessons": [str(x) for x in t.get("lessons") or []][:10],
                        "skills": [str(x) for x in t.get("skills") or []][:10]}
@@ -534,6 +536,60 @@ class Evolver:
                 # 说话像真人：没有程序看得出的 AI 腔的比例（humanlike.py）
                 "ai_tells": ai, "humanlike": round(1 - ai / valid, 3) if valid else None}
 
+    def model_stats(self, days: int = 30, now: float | None = None) -> dict:
+        """按模型看成绩（进化④，12-08）：
+        real —— 最近 N 天真实对话，按“答话的模型”分开：做好几成、AI 腔，纯聊天 / 带工具的活分开；
+        study —— 她自己的题，按“平时用的模型”分开：练过几道、直接做对几道（st.studied 最近 50 条）。
+        数据每条本来就记了，只是从来没汇总过（docs/EVOLVE_ROADMAP ④ 验收第 1 条）。"""
+        now = now or time.time()
+        latest: dict[tuple, dict] = {}
+        for o in self._read_jsonl(self.outcomes_path):
+            if now - float(o.get("t") or 0) <= days * 86400:
+                latest[(o.get("t"), o.get("user"))] = o
+        rows: dict[str, dict] = {}
+        for o in latest.values():
+            if o.get("signal") == MODEL_ERROR:
+                continue
+            m = str(o.get("model") or "")
+            r = rows.setdefault(m, {"model": m, "n": 0, "ok": 0, "corrected": 0, "unfinished": 0, "ai": 0,
+                                    "chat_n": 0, "chat_ok": 0, "tools_n": 0, "tools_ok": 0, "last_at": 0.0})
+            sig = o.get("signal", OK) if o.get("signal") in SIGNAL_TEXT else OK
+            r["n"] += 1
+            r["ok"] += int(sig == OK)
+            r["corrected"] += int(sig == CORRECTED)
+            r["unfinished"] += int(sig in (UNFINISHED, FAILED, STOPPED_))
+            r["ai"] += int(bool(o.get("tells")))
+            r["last_at"] = max(r["last_at"], float(o.get("t") or 0))
+            if "tools" in o:                       # 旧记录没这个字段：只进总数，不进分类
+                k = "tools" if int(o.get("tools") or 0) > 0 else "chat"
+                r[f"{k}_n"] += 1
+                r[f"{k}_ok"] += int(sig == OK)
+        real = []
+        for r in rows.values():
+            n = r["n"]
+            real.append({"model": r["model"], "n": n, "rate": round(r["ok"] / n, 3) if n else None,
+                         "corrected": r["corrected"], "unfinished": r["unfinished"],
+                         "humanlike": round(1 - r["ai"] / n, 3) if n else None,
+                         "chat_n": r["chat_n"],
+                         "chat_rate": round(r["chat_ok"] / r["chat_n"], 3) if r["chat_n"] else None,
+                         "tools_n": r["tools_n"],
+                         "tools_rate": round(r["tools_ok"] / r["tools_n"], 3) if r["tools_n"] else None,
+                         "last_at": r["last_at"]})
+        real.sort(key=lambda x: -x["n"])
+        st = self._state()
+        study: dict[str, dict] = {}
+        for s in st.get("studied") or []:
+            if now - float(s.get("at") or 0) > days * 86400:
+                continue
+            m = str(s.get("model") or "")
+            r = study.setdefault(m, {"model": m, "n": 0, "passed": 0})
+            r["n"] += 1
+            r["passed"] += int(s.get("result") == "already")   # 直接做对 = 平时模型自己会了
+        rows_s = sorted(study.values(), key=lambda x: -x["n"])
+        for r in rows_s:
+            r["rate"] = round(r["passed"] / r["n"], 3) if r["n"] else None
+        return {"real": real, "study": rows_s}
+
     # ---------- 2. 自己出的题 ----------
     def cases(self, active_only: bool = True) -> list[dict]:
         cs = self._read_jsonl(self.cases_path)
@@ -684,6 +740,7 @@ class Evolver:
         # 每道题练成什么样（云端 evolve.studied 带上：12-06 查到 14 次里 13 次“0 条”，却看不出是本来就会、没学成还是中途停了）
         self.last_outcomes: list[dict] = []
         self.last_error = ""
+        self._study_weak_model = ""
         try:
             now = now or time.time()
             room = MAX_STUDY_PER_DAY - self.studied_today(now)
@@ -703,8 +760,9 @@ class Evolver:
                     return changed
                 except Exception as e:  # noqa: BLE001 — 一道题出错不影响别的
                     outcome = {"result": "error", "note": _explain(e)}
+                outcome.setdefault("model", str(self._study_weak_model or ""))   # learned / not_learned 也带上
                 self.last_outcomes.append({"case": case["task"]["title"][:60], "result": outcome.get("result", ""),
-                                           "note": str(outcome.get("note") or "")[:160],
+                                           "note": str(outcome.get("note") or "")[:160], "model": outcome.get("model", ""),
                                            "strong_passed": outcome.get("strong_passed")})
                 self._record_study(case, outcome, now)
                 if outcome.get("change"):
@@ -753,8 +811,10 @@ class Evolver:
             return r
 
         weak = go(runner, task, cur_l, cur_s)
+        self._study_weak_model = str(weak.get("model") or "")   # 这道题平时用的模型是谁（进化④按模型看通过率）
         if weak["passed"]:
-            return {"result": "already", "note": "带着现在学到的方法，平时用的模型已经能做对"}
+            return {"result": "already", "note": "带着现在学到的方法，平时用的模型已经能做对",
+                    "model": self._study_weak_model}
 
         # 1) 先看是不是以前学的方法 / 自己写的技能带偏了：拿掉再做一遍（一样一样试，最后全拿掉试一次）
         sus = [("l", x) for x in (self._suspects(case, cur_l) if retire is not None else [])] \
@@ -993,12 +1053,14 @@ class Evolver:
                     c["study"] = {"result": outcome["result"], "note": str(outcome.get("note") or "")[:200],
                                   "lesson": outcome.get("lesson", ""), "at": time.time(),
                                   "tries": int(prev.get("tries") or 0) + 1,
+                                  "model": str(outcome.get("model") or ""),
                                   "strong_passed": outcome.get("strong_passed",
                                                                (outcome.get("change") or {}).get("strong_passed"))}
             self._write_jsonl(self.cases_path, cs)
             st = self._state()
             st["studied"] = ((st.get("studied") or []) + [{"case": case["id"], "at": now,
-                                                          "result": outcome["result"]}])[-50:]
+                                                          "result": outcome["result"],
+                                                          "model": str(outcome.get("model") or "")}])[-50:]
             self._save_state(st)
 
     def _set_progress(self, text: str) -> None:
@@ -1184,6 +1246,9 @@ class Evolver:
         rec = {"at": now, "rate": card["rate"], "humanlike": card.get("humanlike"), "turns": card["valid"],
                "found": len(picked), "made": len(made), "self_made": len(self_made),
                "self_titles": [c["task"]["title"] for c in self_made],
+               # 按模型的简表（进化④：云端也能看哪类模型差几成）
+               "models": [{k: r.get(k) for k in ("model", "n", "rate")} for r in
+                          self.model_stats(now=now)["real"][:4]],
                "retested": retested, "passed": passed, "regressed": regressed}
         parts = []
         if self_made:
@@ -1214,6 +1279,65 @@ class Evolver:
                 "last_study": st.get("last_study"), "study_error": st.get("study_error", ""),
                 "last_review": st.get("last_review"), "found_by_self": len(st.get("candidates") or []),
                 "review": (st.get("reviews") or [None])[-1]}
+
+
+TIP_MIN_N = 8          # 每格至少这么多次，才够格给推荐（进化④：推荐必须有依据）
+TIP_DIFF = 0.2         # “明显更好”：至少差两成
+
+
+def tips(by_model: dict, roles: dict[str, str] | None = None) -> list[str]:
+    """按证据给模型推荐——**只提醒，不自动换**（模型选择和花钱是他的权限，EVOLVE_ROADMAP ④ / TOP_AGENT 红线）。
+    roles：模型 → main（日常）/ strong（复杂）/ background（后台），server 按现在的配置传。
+    依据必须写清“哪几类任务、差几成”（验收第 2 条）：
+    - 纯聊天难度相当：任两个够次数的模型差 ≥ 两成 → “X 明显更好”；
+    - 带工具的活：复杂模型接的活通常更难，只有复杂模型反过来赢日常 ≥ 两成才敢说“更好”；
+    - 聊天里日常不比复杂差 → “日常就够”（只敢在聊天上说：带工具的活两边难度不可比）。"""
+    roles = roles or {}
+    out: list[str] = []
+    real = [r for r in (by_model or {}).get("real") or []
+            if (r.get("n") or 0) >= TIP_MIN_N and r.get("rate") is not None]
+    main = next((r for r in real if roles.get(r["model"]) == "main"), None)
+    strong = next((r for r in real if roles.get(r["model"]) == "strong"), None)
+
+    def pct(x: float) -> str:
+        return f"{round(x * 100)}%"
+
+    def cheng(d: float) -> str:
+        return (f"{d * 10:.1f}".rstrip("0").rstrip(".")) or "0"
+
+    # 1) 纯聊天：任两个够次数的模型，差距最大的那对（差 ≥ 两成才说）
+    chat = [r for r in real if (r.get("chat_n") or 0) >= TIP_MIN_N and r.get("chat_rate") is not None]
+    best = None
+    for i, a in enumerate(chat):
+        for b in chat[i + 1:]:
+            d = abs(a["chat_rate"] - b["chat_rate"])
+            if best is None or d > best[0]:
+                best = (d, a, b)
+    covered_pair: set = set()
+    if best and best[0] >= TIP_DIFF:
+        d, a, b = best
+        hi, lo = (a, b) if a["chat_rate"] >= b["chat_rate"] else (b, a)
+        covered_pair = {hi["model"], lo["model"]}
+        out.append(f"「聊天」这类 {hi['model']} 明显做得更好：{pct(hi['chat_rate'])}（{hi['chat_n']} 次）"
+                   f"vs {pct(lo['chat_rate'])}（{lo['chat_n']} 次），差 {cheng(d)} 成——换不换你定")
+    # 2) 带工具的活：只有“复杂赢日常 ≥ 两成”才说（复杂接的活更难，赢了才算数）
+    if (main and strong and (main.get("tools_n") or 0) >= TIP_MIN_N
+            and (strong.get("tools_n") or 0) >= TIP_MIN_N
+            and main.get("tools_rate") is not None and strong.get("tools_rate") is not None):
+        d = strong["tools_rate"] - main["tools_rate"]
+        if d >= TIP_DIFF:
+            out.append(f"「带工具的活」复杂模型（{strong['model']}）明显做得更好：{pct(strong['tools_rate'])}"
+                       f"（{strong['tools_n']} 次）vs 日常（{main['model']}）{pct(main['tools_rate'])}"
+                       f"（{main['tools_n']} 次），差 {cheng(d)} 成——要不要多交给它，你定")
+    # 3) 聊天里日常不比复杂差 → 日常就够（聊天难度相当才敢说；上面那对已经说过就不重复）
+    if (main and strong and main["model"] not in covered_pair
+            and (main.get("chat_n") or 0) >= TIP_MIN_N and (strong.get("chat_n") or 0) >= TIP_MIN_N
+            and main.get("chat_rate") is not None and strong.get("chat_rate") is not None
+            and strong["chat_rate"] - main["chat_rate"] <= 0.1):
+        out.append(f"「聊天」这类日常模型（{main['model']}）就够：{pct(main['chat_rate'])}"
+                   f"（{main['chat_n']} 次）vs 复杂（{strong['model']}）{pct(strong['chat_rate'])}"
+                   f"（{strong['chat_n']} 次）——复杂模型可以少派活，换不换你定")
+    return out[:3]
 
 
 def check_case(data: dict, item: dict, existing: list[dict], now: float) -> tuple[dict | None, str]:

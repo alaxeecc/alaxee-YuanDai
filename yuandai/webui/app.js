@@ -4030,6 +4030,19 @@ function renderEvolve(ev) {
     if (bits.length) score.append(el("div", "hint", bits.join(" · ")));
     if (c.model_error) { const t = el("div", "hint", `另外模型连不上 ${c.model_error} 次，不算她的`); score.append(t); }
   }
+  // 按模型看成绩 + 有依据的推荐（进化④：只提醒，换不换他定）
+  const bm = ev.by_model;
+  if (bm && (bm.real || []).length) {
+    const line = bm.real.slice(0, 4)
+      .map(r => `${r.model || "（没记下）"} ${Math.round((r.rate || 0) * 100)}% · ${r.n} 次`).join("；");
+    score.append(el("div", "hint", `按模型（最近 30 天）：${line}`));
+    const sm = (bm.study || []).filter(r => r.model && r.n);
+    if (sm.length) {
+      score.append(el("div", "hint", "她自己的题：" + sm.slice(0, 3)
+        .map(r => `${r.model} 练过 ${r.n} 道、直接做对 ${r.passed} 道`).join("；")));
+    }
+  }
+  for (const tip of (ev.model_tips || [])) score.append(el("div", "hint", "💡 " + tip));
   const stt = ev.status || {};
   $("#eval-own").disabled = !ev.count;
   $("#evolve-actions").hidden = !ev.count;

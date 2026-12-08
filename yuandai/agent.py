@@ -2564,8 +2564,11 @@ class Agent:
         if self._turn_files:                        # 他发的文件：叫什么、是什么（自动整理时也知道）
             rec["files"] = [f"{f['name']}（{f.get('summary') or f.get('kind') or '文件'}）" for f in self._turn_files]
         if result is not None:
+            # 用的哪个模型：答话那一步实际路由到的（升级 / 换模型以后 settings.model 不作数，进化④按模型看成绩靠它）
+            route = getattr(self, "_last_route", None) or {}
             rec.update(task_id=result.task_id, status=result.status, tool_calls=result.tool_calls,
-                       verdict=(result.verification or {}).get("verdict", ""), model=self.settings.model or "",
+                       verdict=(result.verification or {}).get("verdict", ""),
+                       model=str(route.get("used") or route.get("model") or self.settings.model or ""),
                        lessons=list(getattr(self, "last_lessons", []) or []), skills=list(result.skills or []))
             if getattr(self, "last_reply_limit", 0):
                 rec["limit"] = int(self.last_reply_limit)
