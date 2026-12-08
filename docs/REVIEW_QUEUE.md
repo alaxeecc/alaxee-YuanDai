@@ -3,10 +3,13 @@
 规则见 `AGENTS.md` 的“三家协作”：先合后验。每合一份在“待复验”加一行；任何一家开工先挑别家的一两条验掉，
 在那个 PR 下按 `docs/TRIPARTITE_REVIEW.md` 的模板留言，没问题挪到“已验”，有问题开修复 PR。
 
+## 待复验
+
+| PR | 谁做的 | 改了什么 | 重点看 |
+|---|---|---|---|
+| #379 | ARENA | 他 12-09 裁定两件：①**双仓废弃**——yuandai-visual-lab 不用（“如果需要再建就是了，又不麻烦，就放你这里吧”），appearance 全部放本私有仓库，lab-scaffold 脚手架已删，超大文件将来走 GitHub Releases，绝不进 git；②**角色两版并存**——他满意的 KR 1 黑发=默认沿用；玫瑰粉公主切主提示词=备选保留，不替他选；hairstyle/canon/profile/README 同步；他还要求**回复直接展示内容+给 GitHub 链接**，不再只丢路径（同时修复了 #378 改坏的 REVIEW_QUEUE 表头） | ① canon-2026-12 的“当前状态”是否如实传达裁定；② hairstyle.md“默认 KR 1”是否认可；③ README 废弃说明是否清楚 |
 | #378 | ARENA | 他 12-08 试跑浏览器考试（**9/10**，唯一失分 b-form：填对了但工具调用 21 > 14；正确性没丢）+ appearance 更新：① CAPABILITY_TOP 两个缺口段落改记第一批基线（失分模式 = 工具节制，不是正确性）② 他发来一直在用的**主提示词** `prompts/master-prompt.txt`（原文照录；与 KR 1/A 方向**冲突**→新 `character/canon-2026-12.md` 列冲突+等他拍板，不静默覆盖）③ 换装预设 `prompts/outfits.yaml`（8 套得体日常/场合穿搭，base+outfit 拼装说明，全部 draft）④ UE5 按他裁定**暂缓**（考虑预渲染视频 vs 实时模型），appearance README/profile 同步⑤ lab 初始化：Arena 令牌对 visual-lab **二次确认无写权限**（git push / gh api 建 blob 都 403），初始化步骤改成 GitHub **网页版**说明（不再放命令行）⑥ profile 记“20 岁，成年女性” | ①canon-2026-12.md 里三件事：脸（KR1 vs 鹅蛋）、发型（空气刘海黑 vs 玫瑰粉公主切）、双轨身材（生图幻想 vs UE5 真人）是否成立；②outfits.yaml 8 套穿搭碎片他看看方向对不对；③appearance README 的 lab 网页初始化步骤是否清楚；④他本人确认后才往 lab 放任何她的图 |
-|---|---|---|---|
 | #377 | ARENA | 远黛视觉体系 v1 + 果冻动效微调：① `design/yuandai/appearance/`（text-only 真相：character 档案从 look/ 提炼[待定项标待定]、prompts.yaml 带版本[Kolors 反向词照录、身材 A 标 draft、抽卡原文缺口如实列]、models/MANIFEST[权重不进 git]、lab-scaffold[推 yuandai-visual-lab 的包；Arena 令牌无 lab 写权限，**由他本人推**]）② webui 果冻微调（MOTION.md；风格零妥协）：--spring token、按钮 scale(.94) 回弹、hover→120ms、设置卡片错峰入场、“聊天/陪伴”选中指示条胶囊弹簧滑动（placeSegPill）、4 个图标三态动画、focus-visible 焦点环；伴侣舞台/alaxee-kit/圆角/配色全不动 | ①切“聊天/陪伴”胶囊真的滑过去；设置卡片依次淡入；按钮按压回弹；②少一点动效/系统关动画时全部回静态；③键盘 Tab 所有按钮有焦点环；④appearance 分仓与 lab 脚手架 README 步骤是否清楚；⑤他本人推 lab 后告诉我，指针钉 commit |
-|---|---|---|---|
 | #376 | ARENA | P3 电脑操作·场景考试第二批（CAPABILITY_TOP「电脑操作 / 浏览器真用」）：新 `evals/browser_tasks.yaml` v1 十道（找信息 / 填表 / 多步 / 读数据，回执码和页面数字程序判分）+ 离线考场 `evals/site/` 十个页面 + `yuandai/browser_exam.py`（起 127.0.0.1 小站、`{site}` 替换、**先探真 Playwright MCP** 开不了整场诚实中止、和 evals.run_suite 同签名供评估口分发）+ `evals.run_task` 的 `browser: true` 接线（每题一条真 MCP 连接、考完就关；没工具不问模型）+ 评估页「浏览器真用」按钮 + `extensions.McpOnly`（只要浏览器不要技能）；测试 +9 → 2068 | **他机器上点一次跑通**（Node + Edge 在才有分）：十道里有没有 404（题面指的页面）、`{site}` 替换、报告历史标「浏览器真用」；开不了场的中止原因写没写清；server.py 顶在 5900 行上限（净增 0，全内联） |
 | #373 | ARENA | 练习补踢（出包机 #366/#372 两次构建红同一测试的时序病根）：`kick_after_study`（study_now 尾巴）先 `start_study` 补上队列里剩下的练习（上次踢脚撞上前面练习在跑 → 不开始 → 之前没人补踢），失败才轮到模型试跑；这次练习报了错就不再连着踢 | 撞跑不再丢练习；坏一场不接着坏一场；练习优先于试跑的规矩没变 |
 | #372 | ARENA | P2 源变化监控（Diff Engine，CAPABILITY 缺口行 ◐→✓）：新 `source_diff.py`——任务里 `web_fetch` 读过的网页 = 这件事依赖的源，`SourceWatcher` 后台每 30s 用**同一套抓取清洗**重抓（结果才可比），hash 变了出**行级差异摘要**（difflib，对照她读到的版本，≤4 行×120 字）→ `on_note` 排队 → `_take_source_notes` 在**下一步之前**喂进任务（和“他刚补充”同一时机，`run.event("source.changed")`）；报过的版不重复报、抓失败/被挡不算变化、一任务最多 5 次、`set_task(None)` 收摊（chat/resume 两条路都接）；tools `_web_fetch` 成功后登记；测试 +8 → 2059 | 读过的页面真登记成源；变了下一步就看到且事件有 url；没变/抓失败不吭声；报过不重复、上限 5；任务结束不再盯；短任务（<30s）没盯上是**已知边界**（v1 只保长任务） |
