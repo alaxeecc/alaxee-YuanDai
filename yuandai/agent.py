@@ -225,6 +225,14 @@ def origin_hint(tb: str | None = None) -> str:
     m = re.search(r'File "([^"]+)", line (\d+)', tb or "")
     return f"（出在 {Path(m.group(1)).name}:{m.group(2)}）" if m else ""
 
+
+def fail_text(e: BaseException, where: str) -> str:
+    """出错给人看的那句话：`异常名: 消息（出在 文件:行）`，完整堆栈上报云端。
+    12-09 他截图的对话 TypeError 走的出口以前既不带位置也不上报（云端一条记录都没有，查不下去）。"""
+    from . import diagnostics
+    diagnostics.report_exc(where)
+    return f"{type(e).__name__}: {e}" + origin_hint()
+
 # 任务本身不限时、不限步数（2026-11-25 起）：只要她还在做事——模型在想、在写，工具在跑、有结果——就一直做下去。
 # 卡住才停：模型连续 stall_timeout 秒（设置 → 权限，默认 10 分钟，至少 3 分钟）没有任何动静；
 # 或者原地打转：用完全一样的参数调用同一个工具、结果也一模一样，累计 SPIN_AT 次。
@@ -2443,8 +2451,8 @@ class Agent:
                                   **({"stats": result.stats} if result.stats else {}),
                                   **({"worked": True} if self._used_real_tools(messages) else {}),
                                   **({"media": result.media} if result.media else {}),
-                                  **({"files": list(result.files)} if result.files else {}),
-                                  **({"checks": result.checks} if result.checks else {})})
+                **({"files": list(result.files)} if result.files else {}),   # 路径字符串：界面 cardOf、attach_block 都按路径处理
+                **({"checks": result.checks} if result.checks else {})})
             emit(StepRecord("answer", {"content": answer}))
             break
 

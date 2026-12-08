@@ -60,7 +60,7 @@ from . import skill_evals as se
 from . import skills_install as si
 from . import world as wd
 from .chats import ChatStore
-from .agent import Agent, StepRecord, origin_hint
+from .agent import Agent, StepRecord, fail_text, origin_hint
 from .extensions import Extensions
 from .mcp_client import validate_config_text
 from .memory import FileMemoryService
@@ -3757,8 +3757,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     st.taking_added = False
                     unread = list(getattr(result, "unread", None) or []) + agent._left_unread()
                 q.put({**_done_event(result, t0), "unread": unread})
-            except Exception as e:  # noqa: BLE001
-                q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
+            except Exception as e:  # noqa: BLE001 — 12-09：出错位置（origin_hint）给他看、堆栈上云（这条出口以前什么都不记）
+                q.put({"type": "done", "ok": False, "answer": "", "error": fail_text(e, "聊天")})
             finally:
                 with st.lock:
                     st.taking_added = False
