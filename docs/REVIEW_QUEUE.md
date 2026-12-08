@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #372 | ARENA | P2 源变化监控（Diff Engine，CAPABILITY 缺口行 ◐→✓）：新 `source_diff.py`——任务里 `web_fetch` 读过的网页 = 这件事依赖的源，`SourceWatcher` 后台每 30s 用**同一套抓取清洗**重抓（结果才可比），hash 变了出**行级差异摘要**（difflib，对照她读到的版本，≤4 行×120 字）→ `on_note` 排队 → `_take_source_notes` 在**下一步之前**喂进任务（和“他刚补充”同一时机，`run.event("source.changed")`）；报过的版不重复报、抓失败/被挡不算变化、一任务最多 5 次、`set_task(None)` 收摊（chat/resume 两条路都接）；tools `_web_fetch` 成功后登记；测试 +8 → 2059 | 读过的页面真登记成源；变了下一步就看到且事件有 url；没变/抓失败不吭声；报过不重复、上限 5；任务结束不再盯；短任务（<30s）没盯上是**已知边界**（v1 只保长任务） |
 | #371 | ARENA | P2 记忆预取（BM25 prefetch，CAPABILITY 缺口表那行）：① `keyword_scores` 换 **BM25**——词频+IDF+长度归一（旧裸词频让“什么/一个”压住稀有信息词、长记忆靠堆字数），`select_knowledge` 阈值随量纲改 0.5；② `Agent.prefetch_memory`：`chat()` 入口后台热查询向量+缺的记忆向量（meaning 的锁=单飞，RECALL 来了现成、同问句只 embed 一次；没开向量服务跳过）；测试 +7 → 2051；evolve 一条 lesson 排序测试的 fixture 补强（a 真比 c 贴，BM25 长度归一后平局不再靠输入顺序） | 关键词-only 时稀有词排前（`test_rare_informational_word…`）；预取后同问句 embed 只 1 次；没开向量服务不预取不报错；聊天链路（记忆注入、knowledge、挑方法）行为不回退 |
 | #370 | ARENA | 修他 12-08 截图：文件卡片/路径链接「在文件夹里显示」带空格路径开出来是「文档」——`launch_default` 以前把 `["explorer", "/select,C:\a b\c"]` 交给 list2cmdline，整 token 连引号包起来（`"/select,C:\a b\c"`）explorer 解析不了就退回默认文件夹；改成拼 `explorer /select,"C:\a b\c"`（引号紧跟逗号，文档写法）；全量 2044 | 带空格的项目文件夹（`2026-12-08 股票小资金门槛`）卡片点「在文件夹里显示」真打开并选中该文件；正文里带空格的路径链接同修；不带空格的老路径照常 |
 | #368 | ARENA | 出包机时序加固：`_wait_study` 两段等——先等练习「开始」（后台线程刚拉起时 `running` 还没置上，慢机器一查就漏过 → changes 空着就断言，12-08 v1.6.9 首次出包构建红过、12-05/12-06 同款）再等「结束」；tests-only 不发版 | 无需重点看（测试辅助函数）；下次出包构建 `test_she_practices_learns_a_lesson_and_it_can_be_undone` 不再偶发红 |

@@ -686,6 +686,14 @@ class Agent:
         from . import memory_cues
         self.cues = getattr(self.memory, "cues", None) or memory_cues.CueIndex(settings.data_dir / "memory" / "cues.json")
         memory_cues.attach(self.memory, self.cues)
+        # 源变化监控（source_diff.py）：任务里 web_fetch 读过的网页 = 这件事依赖的源，跑着的时候后台盯着，
+        # 变了在下一步之前喂进去（_take_source_notes）。fetch 复用 web_fetch 的同一套抓取和清洗，结果才可比
+        from .source_diff import SourceWatcher
+        self.source_watch = SourceWatcher(fetch=lambda url: self.tools._web_fetch(url))
+        self.tools.source_watch = self.source_watch
+        self._source_notes: list[tuple[str, str]] = []
+        self._source_lock = threading.Lock()
+        self.source_watch.on_note = self._queue_source_note
         if hasattr(self.memory, "add_checked"):
             register_memory_tools(self.tools, self.memory, lambda: self.meaning, chat_log=settings.chat_log,
                                   on_found=lambda ids: self.core.note_found(ids) if self.core is not None else None,
@@ -837,6 +845,26 @@ class Agent:
             self._added_heard.append((text, at))
             run.event("task.added", text=text[:500])
             emit(StepRecord("added", {"text": text}))
+        if got:
+            run.checkpoint(messages)
+        return len(got)
+
+    def _queue_source_note(self, url: str, note: str) -> None:
+        """盯源的后台线程发现变化：排进队，下一步之前交给她（_take_source_notes）。"""
+        with self._source_lock:
+            self._source_notes.append((url, note))
+
+    def _take_source_notes(self, messages: list[dict], run) -> int:
+        """源变化的 note：和“他刚补充”同一时机（每步问模型之前）交给她，事件记 source.changed。
+        文字里写明是程序重新抓的，不冒充他说的话。"""
+        with self._source_lock:
+            got, self._source_notes = self._source_notes, []
+        for url, note in got:
+            if messages and messages[-1].get("role") == "user":
+                messages[-1] = {**messages[-1], "content": str(messages[-1].get("content") or "") + "\n\n" + note}
+            else:
+                messages.append({"role": "user", "content": note})
+            run.event("source.changed", url=url, text=note[:300])
         if got:
             run.checkpoint(messages)
         return len(got)
@@ -1226,6 +1254,7 @@ class Agent:
             + context + [{"role": "user", "content": said}]
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
+        self.source_watch.set_task(run.task_id)      # 这个任务读过的源开始盯（source_diff.py）
         self._plan, self._watch = Plan(), LoopWatch()
         self._obstacles, self._held = ObstacleLog(), set()
         self._moments = Moments(goal=user_input, shown={m.id for m in related})   # 做着做着该想起的（moments.py）
@@ -1248,6 +1277,7 @@ class Agent:
         try:
             return self._run(run, messages, user_input, emit, should_stop or (lambda: False))
         finally:
+            self.source_watch.set_task(None)         # 任务收摊：源监控跟着停（source_diff.py）
             self.note_earlier()
 
     def _ledger_recall(self, cap: dict, picked: int) -> None:
@@ -1460,6 +1490,7 @@ class Agent:
         只读的直接重做；可能有副作用的不重做，告诉模型“结果不明，先检查再决定”。
         """
         self.last_lessons = []           # 接着做的任务：这一轮没有重新挑方法
+        self.source_watch.set_task(task_id)          # 接着盯这个任务读过的源（source_diff.py）
         led = self._ledger = Ledger(resumed=True)
         led.skip(RECALL, "接着做：用的是当初挑好的记忆")
         # 接着做的：他这句话的时间用当初说的时候（没做成的那条记录里有）
@@ -1554,6 +1585,7 @@ class Agent:
         try:
             return self._run(run, messages, meta.get("goal", ""), emit, stopped, result, history_goal=history_goal)
         finally:
+            self.source_watch.set_task(None)         # 任务收摊：源监控跟着停（source_diff.py）
             self.note_earlier()        # 和 chat() 一样：刚滑出窗口的话，后台并进这次聊天的笔记（conversation.py）
 
     # ---------- 循环 ----------
@@ -2292,6 +2324,7 @@ class Agent:
                 # 他刚补充的话：这一步就看到。第一步之前补充的（她还没问模型）不并进这一问——
                 # 这句本来就是回他刚才那句的，补充的话答完由网页接着发（unread），不然两句混成一个问题。
                 self._take_added(messages, run, emit)
+                self._take_source_notes(messages, run)   # 盯源线程发现的变化：这一步就看到（source_diff.py）
             t0 = time.time()
             llm = self._current_llm()
             try:
