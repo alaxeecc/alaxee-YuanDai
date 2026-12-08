@@ -1,0 +1,47 @@
+# 远黛 · 提示词库（带版本，只加不覆盖）
+#
+# 规矩：
+# - 每个条目必带 id / version / purpose / negative（可空）/ params / status / source
+# - 改一个提示词 = 加新版本（v2、v3…），旧版本留在文件里，别删
+# - status: draft（草稿，未实测） / tested（实测可用） / approved（定稿）
+# - 出处必标：gen_chat（抽卡时他选中的方向） / painter_default（painter.py 默认） / his_words（他原话） / inferred（我的推断，必须他确认后才升 tested）
+# - 空库不丢人：没有实测依据的提示词宁可不写，不编
+
+prompts:
+  - id: default-negative
+    version: 1
+    purpose: 所有画全身/半身/头像的默认反向词（painter.py 的 NEGATIVE 原样）
+    positive: ""
+    negative: "低质量，模糊，变形，多余的手指，畸形的手，文字水印，丑陋"
+    params: { steps: 25, guidance_scale: 7.5, seed: null }
+    size: ""
+    status: tested        # 已被 painter.py 线上用了大半年，Kolors/Qwen-Image 都走这条
+    source: painter_default (yuandai/painter.py: NEGATIVE)
+    notes: 内容审核拦下不换模型；图片地址一小时过期，画完即落盘 data/media/
+
+  - id: modeling-head-front
+    version: 1
+    purpose: 建模底图·正面（KR 1 → 中性表情 → 扎低发髻白底 → 修下巴）的统一约束
+    positive: "白底，平光，头发扎成低发髻，露出额头和耳朵，表情放松，双眼平视，双肩水平，843×1264，正面半身"
+    negative: "低质量，模糊，变形，多余的手指，畸形的手，文字水印，丑陋，刘海，笑容，浓妆"
+    params: { steps: 25, guidance_scale: 7.5, seed: null }
+    size: "960×1280（竖图）"
+    status: approved      # 他确认“第 3 步的下巴过关了”
+    source: his_words + look/MODELING.md 第 1 节（实际出图走 Kolors/Qwen-Image + 一步只改一处的修法）
+    notes: 一步只改一处：先去笑 → 再扎发换白底 → 再修下巴下颌线。直接出“最终版”会脸型漂
+
+  - id: body-description-a
+    version: 1
+    purpose: 身材的文字描述（他原话，A 方向建模目标）
+    positive: "极致沙漏型，S 型曲线，真人能达到的极致比例，约 8 头身，腿很长很直没有肌肉感，胸大而饱满，腰很细，臀圆而饱满，薄背、直角肩，冷白皮，手臂极细修长"
+    negative: "游戏比例，CG 比例，9 头身，腰臀比 1:2，夸张夸张夸张"
+    params: { steps: 25, guidance_scale: 7.5, seed: null }
+    size: ""
+    status: draft          # 他确认了 A 方向（compare_body.jpg 选 A），但这条组合 verbatim 未生图实测
+    source: his_words（原话见 character/body.md）
+    notes: MetaHuman 会把身体拉回真人范围——这条只用于生图/出参考，不给 UE 当参数用
+
+  # TODO(他给我之后才能补)：
+  # - 抽卡各风格（韩系/国风/日系/生活照）的实际正向提示词原文——PREFERENCES 只记录了选择结果，没存原 prompt
+  # - KR 1 原图出处的模型（Kolors vs Qwen-Image）——对比时用了两种模型，哪张属于哪家没记
+  # - UE5 渲染场景的灯光/材质提示词（如果走 ComfyUI 重绘定型的话）

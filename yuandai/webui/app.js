@@ -6024,6 +6024,17 @@ function roomImage(room) {
 }
 const NEED_LABEL = { plant_water: "花的水分", desk_tidy: "书桌整洁" };
 const ROOM_NAMES = { bedroom: "卧室", living: "客厅", kitchen: "厨房", hall: "玄关", closet: "衣帽间", bath: "浴室" };
+// 果冻指示条：选中按钮下面的“胶囊”滑过去（rect 量位置写进 CSS 变量，::before 负责画；位置相对 padding 框，所以要减掉左框线）
+function placeSegPill() {
+  const seg = document.querySelector(".seg"); if (!seg) return;
+  const btn = seg.querySelector(".seg-btn.active") || seg.querySelector(".seg-btn");
+  if (!btn) return;
+  const r = btn.getBoundingClientRect(), pr = seg.getBoundingClientRect();
+  const bw = parseFloat(getComputedStyle(seg).borderLeftWidth) || 0;
+  seg.style.setProperty("--pill-x", (r.left - pr.left - bw) + "px");
+  seg.style.setProperty("--pill-w", r.width + "px");
+  seg.classList.add("has-pill");
+}
 function setMode(m) {
   mode = m === "her" ? "her" : "chat";
   document.body.classList.toggle("mode-her", mode === "her");
@@ -6031,6 +6042,7 @@ function setMode(m) {
     b.classList.toggle("active", b.dataset.mode === mode); b.setAttribute("aria-selected", b.dataset.mode === mode);
   });
   lsSet(MODE_KEY, mode);
+  placeSegPill();
   if (mode === "chat") scrollDown(true);
   if (presenceInfo) renderPresence(presenceInfo);
   else if (!$("#stage-img").dataset.src) {
@@ -6048,6 +6060,9 @@ $("#now-pic").addEventListener("click", () => setMode("her"));
   setMode(asked === "her" || asked === "chat" ? asked : home === "last" ? lsGet(MODE_KEY, "her") : home);
 }
 window.yuandaiOpen = (m) => { showView("chat"); setMode(m === "chat" ? "chat" : "her"); };
+// 字体晚于首帧加载会改变按钮宽度：加载完再量一次指示条；窗口变大变小也量
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(placeSegPill);
+window.addEventListener("resize", placeSegPill);
 
 // 房间里的字幕：像电影字幕一样只放一两句。长回答（有标题、列表、表格、代码）只放第一段，
 // 下面一个“看完整的”打开对话；不再把整篇压成一行带着 | --- 1. 的乱码。
