@@ -4026,6 +4026,7 @@ function renderEvolve(ev) {
     score.append(big);
     const m = ev.month;
     const bits = [c.corrected ? `你指出没做好 ${c.corrected} 件` : "", c.unfinished ? `没做完 ${c.unfinished} 件` : "",
+      w.doubt ? `检查员说没对上 ${w.doubt} 件（她会自己修；不算没做完）` : "",
       c.failed ? `出错 ${c.failed} 件` : "", c.stopped ? `被你停下 ${c.stopped} 件` : "",
       w.ai_tells ? `${w.ai_tells} 次说得像客服，她会自己改` : "",
       m && m.valid > w.valid ? `30 天：做好 ${Math.round((m.rate || 0) * 100)}%` : ""].filter(Boolean);

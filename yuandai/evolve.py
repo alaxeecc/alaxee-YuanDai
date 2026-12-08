@@ -549,12 +549,20 @@ class Evolver:
             if now - float(o.get("t") or 0) <= days * 86400:
                 latest[(o.get("t"), o.get("user"))] = o
         counts = {k: 0 for k in SIGNAL_TEXT}
+        # 12-08 他定（四层验证）：检查员也是 AI，它的“没对上”不冒充成绩——单独算“存疑”，
+        # 不进“没做完”、不进 rate 分子，但还留在分母里（做没做成不因为它改写）
+        doubt = 0
         ai = 0
         for o in latest.values():
-            counts[o.get("signal", OK) if o.get("signal") in counts else OK] += 1
+            sig = o.get("signal", OK) if o.get("signal") in counts else OK
+            if sig == UNFINISHED and o.get("verdict") == "fail" and str(o.get("status") or "") == "completed":
+                doubt += 1
+            else:
+                counts[sig] += 1
             ai += int(bool(o.get("tells")) and o.get("signal") != MODEL_ERROR)
-        valid = sum(counts.values()) - counts[MODEL_ERROR]
-        return {"days": days, "total": sum(counts.values()), "valid": valid, "counts": counts,
+        valid = sum(counts.values()) - counts[MODEL_ERROR] + doubt
+        return {"days": days, "total": sum(counts.values()) + doubt, "valid": valid, "counts": counts,
+                "doubt": doubt,
                 "rate": round(counts[OK] / valid, 3) if valid else None,
                 # 说话像真人：没有程序看得出的 AI 腔的比例（humanlike.py）
                 "ai_tells": ai, "humanlike": round(1 - ai / valid, 3) if valid else None}
