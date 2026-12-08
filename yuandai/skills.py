@@ -441,9 +441,8 @@ class SkillLibrary:
         shutil.rmtree(stage, ignore_errors=True)        # 过了：清掉暂存（正式份马上写进技能文件夹）
         return out
 
-    def save_new(self, name: str, description: str, instructions: str, files: dict | None = None) -> Skill:
-        """远黛写一个新技能，或改进她自己以前写的（旧版本存进历史）。写好就生效。
-        带附带文件（scripts/evals/…）的先过 _admit_files 沙箱自测——检查在归档之前，没过旧版原样不动。"""
+    @staticmethod
+    def _valid_args(name: str, description: str, instructions: str) -> str:
         name = name.strip()
         if not NAME_RE.fullmatch(name) or len(name) > 64:
             raise ValueError("技能名只能用小写英文字母、数字和连字符（如 weekly-report），最长 64 个字符")
@@ -452,6 +451,41 @@ class SkillLibrary:
             raise ValueError("描述必填，最长 1024 个字符；要写清楚“做什么、什么时候用”")
         if not instructions.strip():
             raise ValueError("说明内容不能为空")
+        return name
+
+    def stage_new(self, name: str, description: str, instructions: str, files: dict) -> Path:
+        """带脚本的技能：不直接进库，暂存 + 后台真跑自测（⑥-2 第 2 层，skill_admit.tick 负责跑和入库）。
+        layer1 检查（_admit_files）先过；带脚本必须自带 evals/evals.json（她自己的题）——没题不收。
+        暂存 = 完整技能（能直接跑）+ admit.json（outcome=pending，里面是入库时要用的 payload）。"""
+        name = self._valid_args(name, description, instructions)
+        files = self._admit_files(name, files)
+        if not any(k.startswith("scripts/") for k in files):
+            raise ValueError("只有带脚本的技能走暂存自测：files 里要有 scripts/ 下的脚本")
+        if "evals/evals.json" not in files:
+            raise ValueError("带脚本的技能要先给自己出题：files 里要有 evals/evals.json"
+                             "（prompt + assertions；跑通了才准入库）")
+        stage = self.user_dir.parent / "sandbox" / "skill-admit" / name
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+        stage.mkdir(parents=True, exist_ok=True)
+        head = yaml.safe_dump({"name": name, "description": description,
+                               "metadata": {"created-by": "yuandai", "version": "staged"}},
+                              allow_unicode=True, sort_keys=False)
+        (stage / "SKILL.md").write_text(f"---\n{head}---\n\n{instructions.strip()}\n", encoding="utf-8")
+        for key, text in files.items():
+            p = stage / key
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+        (stage / "admit.json").write_text(json.dumps(
+            {"outcome": "pending", "name": name, "description": description,
+             "instructions": instructions, "files": files, "at": round(time.time(), 3)},
+            ensure_ascii=False), encoding="utf-8")
+        return stage
+
+    def save_new(self, name: str, description: str, instructions: str, files: dict | None = None) -> Skill:
+        """远黛写一个新技能，或改进她自己以前写的（旧版本存进历史）。写好就生效。
+        带附带文件（scripts/evals/…）的先过 _admit_files 沙箱自测——检查在归档之前，没过旧版原样不动。"""
+        name = self._valid_args(name, description, instructions)
         files = self._admit_files(name, files or {})    # 沙箱自测：这步没过，下面一步都不走
         existing = self.get(name)
         folder = self.user_dir / name
@@ -604,6 +638,12 @@ def register_skill_tools(registry, library: SkillLibrary, allow_shell=lambda: Tr
 
     def save_skill(name: str, description: str, instructions: str, files: dict | None = None) -> str:
         try:
+            if isinstance(files, dict) and any(str(k).replace("\\", "/").startswith("scripts/")
+                                               for k in files if str(k or "").strip()):
+                stage = library.stage_new(name, description, instructions, files)
+                return (f"已暂存 {str(name).strip()}：带脚本的技能要先真跑一遍自测（用你出的题、和上一版比不退步），"
+                        f"过了才进技能库、会在这里告诉你；没过会说清哪个用例失败。现在别在回答里依赖它。"
+                        f"暂存处：{stage}")
             before = library.get(name.strip())
             s = library.save_new(name, description, instructions, files=files)
         except ValueError as e:
