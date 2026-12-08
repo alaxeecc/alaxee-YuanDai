@@ -523,6 +523,48 @@ def test_when_a_lesson_is_not_enough_she_writes_a_checked_skill(tmp_path):
     assert lib.get("meal-suggestions").status == "disabled"
 
 
+def test_when_several_questions_are_alike_she_induces_one_skill(tmp_path):
+    """⑥-3 多题归纳：候选同类题给老师挑；技能不只救这一道——顺带在同类题上冒烟，结果报给用户。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
+    _put_case(ev, now=time.time())                      # 显式错开：同一毫秒会撞出相同的 case id
+    _put_case(ev, data={**GOOD_CASE, "title": "挑一份送人的零食礼盒", "prompt": "帮我挑一份送人的零食礼盒",
+                        "reference": "曲奇礼盒。"},
+              item={**ITEM, "task_id": "t2", "user": "帮我挑一份送人的零食礼盒",
+                    "answer": "花生酥礼盒。", "problem": "礼盒里全是花生，收礼的人对花生过敏",
+                    "evidence": "我对花生过敏啊", "attempts": 1}, now=time.time() + 5)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    lib, skills, save, disable = _lib(tmp_path)
+    calls, notices = [], []
+
+    def run(task, lessons_, skills=()):
+        calls.append((task["title"], list(lessons_), [Path(p).name for p in skills]))
+        body = " ".join((Path(p) / "SKILL.md").read_text(encoding="utf-8") for p in skills)
+        ok = "先列出忌口" in body and "乱推荐" not in body
+        if task["title"] == "推荐晚饭避开花生":
+            return _result(task, "番茄炒蛋。" if ok else "宫保鸡丁，多放花生。", tmp_path)
+        if task["title"] == "挑一份送人的零食礼盒":
+            return _result(task, "曲奇礼盒。" if ok else "花生酥礼盒。", tmp_path)
+        return _result(task, "好的，三句话说完。", tmp_path)
+
+    teacher = Scripted({"lesson": "推荐之前想一想用户的口味", "why": "x"},
+                       {"lesson": "推荐时尽量选家常菜，做法简单", "why": "x"},
+                       {**SKILL, "related": ["挑一份送人的零食礼盒"]})
+    out = ev.study(run, teacher, lessons, adopt, skills_getter=skills, save_skill=save,
+                   disable_skill=disable, notify=notices.append)
+    # 出技能前，老师先看到了候选同类题
+    assert "其她最近没做对的题" in teacher.prompts[2] and "挑一份送人的零食礼盒" in teacher.prompts[2]
+    # 技能照原链路验证（本题 + 回归），归纳的同类题带技能冒烟也做对了 → 进记录、进通知
+    skill_changes = [c for c in out if c["kind"] == "skill"]
+    assert len(skill_changes) == 1
+    assert skill_changes[0]["related"] == ["挑一份送人的零食礼盒"]
+    assert skill_changes[0]["covered"] == ["挑一份送人的零食礼盒"]
+    assert any("顺带把 1 道同类题也做对了" in n for n in notices)
+    assert ("挑一份送人的零食礼盒", [], ["meal-suggestions"]) in [
+        (t, ls, sk) for t, ls, sk in calls if t == "挑一份送人的零食礼盒" and sk]
+    assert lib.get("meal-suggestions") is not None
+    assert lessons() == []
+
+
 def test_she_turns_off_her_own_skill_that_led_her_astray(tmp_path):
     ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
     lib, skills, save, disable = _lib(tmp_path)

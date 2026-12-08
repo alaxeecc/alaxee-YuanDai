@@ -167,8 +167,9 @@ SKILL_PROMPT = """你在教远黛。远黛平时用的模型在下面这道题�
 - instructions：Markdown，{max_chars} 字以内：具体步骤、容易出错的地方、一个简短的例子，最后一节“## 验收标准”列出做完要满足的条件。
 - 要通用：写这类任务的做法，**不要写这道题的答案、人名、数字和具体的词**（程序会拒绝）。
 - 不要让她变得啰嗦或过分保守。这类事根本写不成固定做法的，只输出 {{"skip": "原因"}}。
+- 下面“其她最近没做对的题”是候选同类：确实同类的，把标题列进 related（最多 {max_related} 个，没有就 []），技能步骤要覆盖**这一类**；列进 related 的题，程序会带着新技能另外做一遍，结果给用户看。
 只输出一个 JSON 对象，不要输出其他文字：
-{{"name": "...", "description": "...", "instructions": "...", "why": "她错在哪（一句话，给用户看）"}}
+{{"name": "...", "description": "...", "instructions": "...", "why": "她错在哪（一句话，给用户看）", "related": []}}
 
 ## 题目（用户对她说的话）
 {prompt}
@@ -189,11 +190,27 @@ SKILL_PROMPT = """你在教远黛。远黛平时用的模型在下面这道题�
 {tried}
 原因：{last}
 
+## 其她最近没做对的题（{n} 道，候选同类——你自己判断哪些真同类）
+{sibling_list}
+
 ## 她自己写过的技能
 {mine}
 
 ## 用户装的和自带的技能（不能重名）
 {others}"""
+
+
+def _sibling_text(siblings: list[dict]) -> str:
+    """给老师看的候选同类题：标题 + 题目（压成一行，截断）。"""
+    if not siblings:
+        return "（没有）"
+    lines = []
+    for c in siblings:
+        t = c.get("task") or {}
+        title = str(t.get("title") or "").strip() or "没标题"
+        prompt = " ".join(str(t.get("prompt") or "").split())[:160]
+        lines.append(f"- {title}：{prompt}")
+    return "\n".join(lines)
 
 
 def _draft_folder(root: Path, draft: dict) -> Path:
@@ -938,8 +955,9 @@ class Evolver:
         # 3) 一句话的方法不够用：把这类任务的做法写成一个技能（步骤、注意事项、验收标准），同样要验证
         if save_skill is not None and not stop():
             self._set_progress(f"在练：{task['title']}（写成一个技能）")
+            siblings = self._siblings_for_skill(case)
             draft, why, problem = self._write_skill(teacher_llm, case, weak, example, example_from, tried,
-                                                    last_problem, specifics, leaks, cur_s)
+                                                    last_problem, specifics, leaks, cur_s, siblings)
             if problem:
                 last_problem = problem
             else:
@@ -957,12 +975,16 @@ class Evolver:
                         if broke:
                             last_problem = f"这个技能让以前做对的“{broke}”变差了"
                         else:
+                            covered = self._skill_smoke(siblings, draft, cur_l, new_s, runner, go)
                             name = save_skill(draft["name"], draft["description"], draft["instructions"])
                             if name:
+                                notice = f"我练了“{task['title']}”那道题，把这类事的做法写成了技能 {name}：{draft['description']}"
+                                if covered:
+                                    notice += f"；顺带把 {len(covered)} 道同类题也做对了：{'、'.join(covered)}"
                                 change = self._log_change(
                                     "skill", case, why=why, content=draft["description"], skill=name,
                                     teacher=teacher, strong_passed=strong_ok, checked=checked,
-                                    notice=f"我练了“{task['title']}”那道题，把这类事的做法写成了技能 {name}：{draft['description']}")
+                                    related=draft.get("related") or [], covered=covered, notice=notice)
                                 return {"result": "learned", "note": why, "change": change}
                             last_problem = "技能没能保存（可能和别的技能重名）"
                 finally:
@@ -1013,8 +1035,34 @@ class Evolver:
                 return len(tasks), name if kind == "own" else f"一道{HUMAN_TAG}"
         return len(tasks), ""
 
+    def _siblings_for_skill(self, case: dict, limit: int = 5) -> list[dict]:
+        """写技能时给老师归纳用的候选：她最近没做对的别的题（哪些真同类由老师判断）。"""
+        out = [c for c in self.cases()
+               if not (c["id"] == case["id"] and c["task"]["prompt"] == case["task"]["prompt"])
+               and _passing(c) is not True]
+        out.sort(key=lambda c: -max(float(c.get("last_run") or 0), float((c.get("study") or {}).get("at") or 0)))
+        return out[:limit]
+
+    def _skill_smoke(self, siblings: list[dict], draft: dict, lessons: list, skills: list,
+                     runner, go) -> list[str]:
+        """技能顺带在它归纳的同类题上再做一遍（最多 2 道）：做对几道报给用户看，不挡入库。"""
+        by_title = {str((c.get("task") or {}).get("title") or ""): c for c in siblings}
+        covered: list[str] = []
+        for title in [str(x) for x in draft.get("related") or []][:2]:
+            c = by_title.get(title)
+            if c is None:
+                continue
+            try:
+                if go(runner, c["task"], lessons, skills)["passed"]:
+                    covered.append(title)
+            except _Abort:
+                break          # 用户在说话：冒烟是附带的，技能本身已验证过，照常入库
+            except Exception:  # noqa: BLE001 — 冒烟只是汇报材料，坏了不挡入库
+                break
+        return covered
+
     def _write_skill(self, llm, case, weak, example, example_from, tried, last_problem, specifics, leaks,
-                     skills) -> tuple[dict, str, str]:
+                     skills, siblings: list[dict] | None = None) -> tuple[dict, str, str]:
         """→ (技能草稿 {name, description, instructions}, 错在哪, 不合格的原因)。"""
         from .memory_keeper import _parse_json
         from .skills import NAME_RE
@@ -1026,6 +1074,7 @@ class Evolver:
             tried="\n".join(f"- {t}" for t in tried) or "（没有）", last=last_problem or "（没有）",
             mine="\n".join(f"- {s['name']}" for s in skills if s.get("mine")) or "（还没有）",
             others="\n".join(f"- {s['name']}" for s in skills if not s.get("mine")) or "（没有）",
+            sibling_list=_sibling_text(siblings or []), n=len(siblings or []), max_related=5,
             max_chars=SKILL_MAX_CHARS)
         resp = as_purpose("自己练习", lambda: llm.chat([{"role": "user", "content": prompt}], None))
         data = _parse_json(resp.get("content") or "")
@@ -1042,6 +1091,8 @@ class Evolver:
             return {}, "", "技能缺了描述或做法"
         if len(draft["instructions"]) > SKILL_MAX_CHARS:
             return {}, "", "技能写得太长了"
+        rel = data.get("related")
+        draft["related"] = [str(x).strip() for x in rel if str(x).strip()][:5] if isinstance(rel, list) else []
         bad = leaks(draft["description"] + "\n" + draft["instructions"], specifics)
         if bad:
             return {}, "", "技能里写进了这道题的答案：" + "、".join(bad[:3])
