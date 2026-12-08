@@ -6024,13 +6024,15 @@ function roomImage(room) {
 }
 const NEED_LABEL = { plant_water: "花的水分", desk_tidy: "书桌整洁" };
 const ROOM_NAMES = { bedroom: "卧室", living: "客厅", kitchen: "厨房", hall: "玄关", closet: "衣帽间", bath: "浴室" };
-// 果冻指示条：选中按钮下面的“胶囊”滑过去（测位置写进 CSS 变量，::before 负责画）
+// 果冻指示条：选中按钮下面的“胶囊”滑过去（rect 量位置写进 CSS 变量，::before 负责画；位置相对 padding 框，所以要减掉左框线）
 function placeSegPill() {
   const seg = document.querySelector(".seg"); if (!seg) return;
   const btn = seg.querySelector(".seg-btn.active") || seg.querySelector(".seg-btn");
   if (!btn) return;
-  seg.style.setProperty("--pill-x", btn.offsetLeft + "px");
-  seg.style.setProperty("--pill-w", btn.offsetWidth + "px");
+  const r = btn.getBoundingClientRect(), pr = seg.getBoundingClientRect();
+  const bw = parseFloat(getComputedStyle(seg).borderLeftWidth) || 0;
+  seg.style.setProperty("--pill-x", (r.left - pr.left - bw) + "px");
+  seg.style.setProperty("--pill-w", r.width + "px");
   seg.classList.add("has-pill");
 }
 function setMode(m) {
