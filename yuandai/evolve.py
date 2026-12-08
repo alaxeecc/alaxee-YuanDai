@@ -341,6 +341,16 @@ class Evolver:
                             "t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:500],
                             "tools": fixed, "trace": detours.trace_text(events),
                             "errors": [x for x in rec["stumbles"] if x["tool"] in fixed][:5]})
+                        # 同样的轮次也排一道“下次一次做对”的题（进化缺口②-1，12-07）：正确答案是这次最终做对的
+                        # 做法（trace 原样附上），程序照旧把关（check_case：这次的回答必须过不了检查）——不是模型编的。
+                        # 一天出几道的上限不变：信号多了是排队变长，不是放水。
+                        st.setdefault("candidates", []).append({
+                            "t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:1500],
+                            "answer": str(t.get("assistant") or "")[:1500], "attempts": 0,
+                            "lessons": rec["lessons"], "skills": rec["skills"], "source": "self",
+                            "evidence": "（她自己回看时发现的，用户没说什么）",
+                            "problem": f"上次这个任务做成了，但中间走了弯路（{'、'.join(fixed)} 出错重试才成功）：下次遇到要一次做对",
+                            "trace": detours.trace_text(events)})
                 ai = tells(str(t.get("assistant") or ""), str(t.get("user") or ""), tool_calls=int(t.get("tool_calls") or 0))
                 if ai and sig != MODEL_ERROR:
                     rec["tells"] = ai
@@ -579,11 +589,17 @@ class Evolver:
     def _make_one(self, item: dict, now: float) -> tuple[dict | None, str]:
         from .memory_keeper import _parse_json
         mine = item.get("source") == "self"
+        if mine:
+            # 自己发现的：有 trace（做成了但走了弯路的那种）就附上上次最终做对的做法，出题员照着写正确回答
+            evidence_line = (f"上次是怎么最终做成的（把正确的做法写进 reference / checks，要程序核得动）：{item['trace']}"
+                             if item.get("trace") else "")
+        else:
+            evidence_line = f"用户的原话：{item['evidence']}"
         prompt = CASE_PROMPT.format(
             who="是她自己回看时发现的（用户没说什么）" if mine else "用户指出了问题",
             user=item["user"], answer=item["answer"] or "（没有回答）", problem=item["problem"],
             problem_head="她自己发现的问题" if mine else "用户指出的问题",
-            evidence_line="" if mine else f"用户的原话：{item['evidence']}", memories=self._memories_text())
+            evidence_line=evidence_line, memories=self._memories_text())
         llm = self.llm_getter()
         resp = as_purpose("自己出题", lambda: llm.chat([{"role": "user", "content": prompt}], None))
         data = _parse_json(resp.get("content") or "")

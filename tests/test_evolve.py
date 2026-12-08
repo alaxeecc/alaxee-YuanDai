@@ -694,3 +694,50 @@ def test_regression_is_never_zero_tasks(tmp_path):
     teacher3 = Scripted({"lesson": PEANUT_LESSON, "why": "x"}, {"lesson": "推荐前逐条对照他说过的忌口再给建议", "why": "x"})
     assert ev3.study(weak, teacher3, lessons3, adopt3) == []
     assert "一道留出题" in teacher3.prompts[1] and "说短点" not in teacher3.prompts[1]
+
+
+# ---------------------------------------------------------------- 进化缺口②：信号太稀（12-07）
+def test_a_turn_that_succeeded_after_stumbles_queues_a_next_time_question(tmp_path):
+    """做成了但走了弯路的轮次也排队出题：正确答案是这次最终做对的做法（trace 原样附在出题提示里），
+    程序照旧把关（这次的回答必须过不了检查）——不是模型编的。出题上限不变，信号多了只是排队变长。"""
+    now = time.time()
+    events = [
+        {"type": "tool.called", "data": {"name": "run_command", "call_id": "c0", "arguments": {"command": "ls -la D:/"}}},
+        {"type": "tool.finished", "data": {"name": "run_command", "call_id": "c0", "ok": False, "unknown": False,
+                                           "result_preview": "[exit=1] 找不到与参数名称“la”匹配"}},
+        {"type": "tool.called", "data": {"name": "run_command", "call_id": "c1", "arguments": {"command": "Get-ChildItem D:/"}}},
+        {"type": "tool.finished", "data": {"name": "run_command", "call_id": "c1", "ok": True, "unknown": False,
+                                           "result_preview": "[exit=0] 目录"}},
+    ]
+    maker = Scripted({"title": "看D盘用对命令", "prompt": "看看 D 盘根目录有什么",
+                      "checks": [{"answer_contains": ["Get-ChildItem"]}],
+                      "reference": "用 Get-ChildItem 看了下，根目录里有……"})
+    ev = Evolver(tmp_path, llm_getter=lambda: maker, trace_getter=lambda tid: events)
+    t = {"t": now - 10, "user": "看看 D 盘根目录有什么", "assistant": "D 盘里有……", "task_id": "t1",
+         "status": "completed", "tool_calls": 2}
+    rec = ev.observe([t], [])
+    assert rec[0]["stumbles"][0]["tool"] == "run_command"                 # 弯路经验照旧（learn_detours 的料）
+    st = json.loads((tmp_path / "evolve" / "state.json").read_text(encoding="utf-8"))
+    cands = st.get("candidates") or []
+    assert len(cands) == 1 and "弯路" in cands[0]["problem"] and "Get-ChildItem" in cands[0]["trace"]
+    assert ev._pick_candidates(now) and ev.make_cases(now)
+    assert "上次是怎么最终做成的" in maker.prompts[0] and "Get-ChildItem" in maker.prompts[0]
+    case = ev.cases()[0]
+    assert case["source"] == "self" and case["problem"] == cands[0]["problem"]
+    # 这次的回答（“D 盘里有……”）过不了检查——check_case 的“错的回答必须不通过”在上面已经把过关
+
+
+def test_keeper_prompt_asks_for_hinted_dissatisfaction_too(tmp_path):
+    """整理提示词要往 feedback 里收两类“没明说”的不满：追问怀疑刚给的答案（“你确定吗”）、交了结果却只字不接
+    直接转话题（后来重做 / 再冒同一处不对才算）；只有把握高才写，原话必须出现在那一轮之后的把关不变。"""
+    s = _settings(tmp_path)
+    seen = []
+    llm = Scripted({"memories": [], "feedback": [{"turn": 1, "problem": "交了结果他不接茬、后来又自己重做",
+                                                  "evidence": "你确定吗？我这边看着没改"}]})
+    keeper = MemoryKeeper(FileMemoryService(s.memory_file), s.chat_log, s.data_dir / "memory" / "keeper.json",
+                          llm_getter=lambda: llm, on_batch=lambda turns, fb: seen.append((turns, fb)))
+    write(s.chat_log, ("文件我改好了", "改好了呀"), ("你确定吗？我这边看着没改", "我再检查一下"))
+    assert keeper.process_pending()["ok"]
+    assert "追问怀疑她刚给的答案" in llm.prompts[0] and "只字不接" in llm.prompts[0]
+    turns, fb = seen[0]
+    assert len(fb) == 1 and fb[0]["turn"]["user"] == "文件我改好了"     # #1 是这批的第一轮；原话把关：话在那一轮之后
