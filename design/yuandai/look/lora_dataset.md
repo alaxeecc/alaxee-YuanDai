@@ -102,6 +102,7 @@ ydchr, 1girl, black wavy hair, air bangs, peach-blossom eyes, soft smile,
 | `lora_candidates/cand_07_side_reading.jpg` | 侧脸看书 | LoRA 角度 |
 | `lora_candidates/cand_08_turn_back.jpg` | 回头看你·白针织·办公窗边 | P4 回头 2s 首帧候选 / LoRA |
 | `lora_candidates/cand_10_grey_knit.jpg` | 浅灰针织·对镜头平静 | LoRA 穿搭 |
+| `lora_candidates/cand_11_beige_trench.jpg` | 米色风衣·白内搭·捧书·窗边 | LoRA 穿搭（干净背身半身、站姿，可兼做壁纸素材） |
 
-本轮生成额度满（10 张），**米色风衣 / 藏青开衫 / 书桌对话** 三个方向下轮补。
+本轮生成额度满（10 张），**藏青开衫 / 书桌对话** 两个方向下轮补。
 若他确认候选里有足够多“像她”的，训练集 = A 档（4）+ B 档（≤3）+ 他选中的候选，轻松过 20 张。
