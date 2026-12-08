@@ -35,6 +35,13 @@
 - **落地**：\`evolve.run_model_trial\`（A/B、错题在前、valid≥2 严格多对才 switched、model_error 两边剔除）+ \`model_trial.apply_switch/undo_switch\`（写 local 那栏、原值留一次）+ \`/api/evolve/undo {id:"trial-switch"}\` + UI 比分/撤回按钮。
 - **测试** +3（全量 1910 通过，基线 f09904c 实测 1907）。
 
+## 2026-12-08 · P1 Proposal 规矩：拒绝过的不再提（#362）
+
+- **他定**（能力清单第 3 条）：主动建议要有历史和去重——拒绝过的不再提（除非情况真变了，并说清变了什么）；省得打扰他。
+- **落地**：`yuandai/propose.py` 单工具双模式（提议 / what+outcome 记答复）；程序按归一化“一字不差”认同一件（correction.same 教义）：被拒过没写 `changed` → 不收并回带原因；回执附最近拒绝几件（她对 paraphrase）；7 天内 open 不重复记；`data/proposals.jsonl` **入 SYNCED**（换台电脑也别再问）。
+- **位置**：懒组「提议和建议」（常发仍 ≤20）；子代理不给（助手不替她提）；和 improve.py 的工作心得提议是两回事。
+- **测试** +7（全量 1925 =1918 +7；cloud_settings 防漏清单当场抓到没表态，已入 SYNCED）。
+
 ## 2026-12-08 · P0 并行子代理：delegate 分头干活（#362）
 
 - **缺口**（CAPABILITY_TOP 最大结构缺口）：她严格串行；Hermes/nanobot/Deep Agents 都有拆任务分头干。

@@ -28,8 +28,8 @@ REPORT_MAX = 2500     # 一份报告最多多少字（交回给她的）
 KEEP_FULL = 3         # 助手眼前保留最近 3 条工具结果的全文；更早的剪短（记录里是全文）
 OLD_CLIP = 600
 
-# 共享主任务状态的只读工具：助手写了会污染她的计划 / 验收单，排除（其余 read_only 都能用）
-SHARED_STATE = frozenset({"update_plan", "record_check", "task_note", "open_tools", TOOL_NAME})
+# 不给助手的只读工具：共享主任务状态的（写了会污染她的计划 / 验收单）+ 提议（“要不要我”是她对他说的话，助手不替她提）
+SHARED_STATE = frozenset({"update_plan", "record_check", "task_note", "open_tools", "propose", TOOL_NAME})
 
 PROMPT = """你是远黛派出去分头干活的助手：只有你和给你的工具，看不到她和主人的对话。
 要做的事在下面。做完写一份简短的报告交回给她（不要寒暄、不要说你用了什么工具）。
