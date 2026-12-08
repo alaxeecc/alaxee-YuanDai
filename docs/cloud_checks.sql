@@ -746,7 +746,7 @@ order by e.ts desc limit 20;
 --     第 2 类：feedback 收“你确定吗”式追问、交了结果不接茬直接转话题（原话+高置信）。成功标准（先写好）：
 --     ① evolve.reviewed 两周内有 self_made ≥ 1 且 made ≤ 5（出题上限没被带爆；本机 cases.jsonl 里 problem 含
 --        “走了弯路”的题出现过、skipped 没有它的“检查没抓住”刷屏——本机对，不上云端）；
---     ② 队列变长是预期（pending/candidates 有数、出题照旧 ≤5/天），不是放水；
+--     ② 队列变长是预期（pending/candidates 有数、出题照旧 ≤5/天、同类信号每天最多挑 2 条），不是放水；
 --     ③ 第 3 类（没做完/出错）上线前先看本查询 ①：前两类的题在 studied 里有练习、有通过，再做下一类。
 select e.ts, e.data->>'version' v, e.data->>'found' found, e.data->>'self_made' self_made, e.data->>'made' made,
        e.data->>'retested' retested, e.data->>'passed' passed, left(e.data->>'regressed', 200) regressed

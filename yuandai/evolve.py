@@ -63,6 +63,7 @@ LESSON_MAX_CHARS = 100
 OVER_LIMIT = 1.3              # 写到他要的字数的这么多倍，才算“没做到他要的长短”（差一点不算）
 MAX_CANDIDATES = 30           # 她自己发现、等着每天复盘时练的（用户没说什么的）
 REVIEW_PICK = 3               # 每天复盘最多挑几次自己发现的毛病出题
+PICK_PER_KIND = 2             # 同一类信号每天最多挑几条出题（走弯路的别把 AI 腔 / 超字数的挤掉，12-08 最优解）
 REVIEW_EVERY = 20 * 3600      # 每天复盘：离上次至少这么久
 REVIEW_IDLE = 30 * 60         # 你这么久没说话，才算她空闲下来
 REVIEW_SUITE_MAX = 20         # 复盘时用自己的题考一遍，最多考几道（最近出的）
@@ -348,6 +349,7 @@ class Evolver:
                             "t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:1500],
                             "answer": str(t.get("assistant") or "")[:1500], "attempts": 0,
                             "lessons": rec["lessons"], "skills": rec["skills"], "source": "self",
+                            "kind": "detour",
                             "evidence": "（她自己回看时发现的，用户没说什么）",
                             "problem": f"上次这个任务做成了，但中间走了弯路（{'、'.join(fixed)} 出错重试才成功）：下次遇到要一次做对",
                             "trace": detours.trace_text(events)})
@@ -1118,10 +1120,15 @@ class Evolver:
         with self._lock:
             st = self._state()
             fresh = [c for c in st.get("candidates") or [] if now - float(c.get("t") or 0) <= 7 * 86400]
-            picked, rest = [], []
+            picked, rest, kinds = [], [], {}
             for c in reversed(fresh):
+                kind = str(c.get("kind") or "self")
                 dup = any(c["problem"] == p["problem"] or similar(c["user"], p["user"]) >= SIMILAR for p in picked)
-                (rest if dup or len(picked) >= REVIEW_PICK else picked).append(c)
+                if dup or len(picked) >= REVIEW_PICK or kinds.get(kind, 0) >= PICK_PER_KIND:
+                    rest.append(c)          # 同类挑够了：留着明天（出了题、练会了自然不再犯，别的留着下次）
+                else:
+                    picked.append(c)
+                    kinds[kind] = kinds.get(kind, 0) + 1
             # 挑剩下的：同一种问题已经挑过的就不留了（出了题、练会了，自然就不再犯），别的留着下次
             probs = {p["problem"] for p in picked}
             st["candidates"] = [c for c in reversed(rest) if c["problem"] not in probs][-MAX_CANDIDATES:]
