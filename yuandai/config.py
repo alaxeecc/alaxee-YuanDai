@@ -46,6 +46,7 @@ class Settings:
     tool_timeout: int = 120
     stall_timeout: int = STALL_DEFAULT    # 她连续多久没有任何动静（没在想、没在写）就算卡住、停下来（秒）；任务本身不限时、不限步数
     allow_shell: bool = False             # 执行系统命令：默认关闭，需要在 config.yaml 明确开启
+    allow_skill_scripts: bool = False     # 带脚本的技能（会执行代码）：默认关；开了跑在 data/sandbox 沙箱（⑥，12-09）
     allow_read_outside_root: bool = False # 读取/列出/搜索工作目录以外的文件：默认关闭
     allow_write_outside_root: bool = False
     # 工作文件夹里每件事一个文件夹（workspace.py）：往最外层直接写新文件会被拦下来。装好的程序默认开（load_settings），
@@ -287,6 +288,7 @@ def load_settings(
         tool_timeout=int(b.get("tool_timeout", 120)),
         stall_timeout=clamp_stall(b.get("stall_timeout")),
         allow_shell=bool(p.get("allow_shell", False)),
+        allow_skill_scripts=bool(p.get("allow_skill_scripts", False)),
         allow_read_outside_root=bool(p.get("allow_read_outside_root", False)),
         allow_write_outside_root=bool(p.get("allow_write_outside_root", False)),
         # 每件事一个文件夹：装好的程序默认开（他的工作文件夹）；git 拿下来的（开发用、测试）没设就不管

@@ -2433,7 +2433,7 @@ class CatalogAddIn(BaseModel):
 
 
 class Permissions(BaseModel):
-    allow_shell: bool = False
+    allow_shell: bool = False; allow_skill_scripts: bool = False   # 带脚本的技能：默认关（⑥ 沙箱）
     allow_read_outside_root: bool = False
     allow_write_outside_root: bool = False
 
@@ -2998,7 +2998,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "stall_minutes": round(s.stall_timeout / 60),
                 "evolve_rate": s.evolve_rate,
                 "permissions": {
-                    "allow_shell": s.allow_shell,
+                    "allow_shell": s.allow_shell, "allow_skill_scripts": s.allow_skill_scripts,
                     "allow_read_outside_root": s.allow_read_outside_root,
                     "allow_write_outside_root": s.allow_write_outside_root,
                 },
@@ -3069,7 +3069,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if (base_url.rstrip("/"), model) != (st.settings.base_url.rstrip("/"), st.settings.model):
             local.pop("main_group", None)              # 在设置页换了单个模型：不再用组（只改权限、温度时不动）
         old = st.settings      # 现在实际生效的权限
-        looser = [label for key, label in (("allow_shell", "允许运行命令"),
+        looser = [label for key, label in (("allow_shell", "允许运行命令"), ("allow_skill_scripts", "带脚本的技能"),
                                            ("allow_read_outside_root", "允许读工作目录以外的文件"),
                                            ("allow_write_outside_root", "允许写工作目录以外的文件"))
                   if getattr(body.permissions, key) and not getattr(old, key)]

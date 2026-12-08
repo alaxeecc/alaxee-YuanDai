@@ -65,6 +65,84 @@ def _paths_in(text: str, depth: int = 0):
             yield from _paths_in(quoted, depth + 1)
 
 
+# ── 带脚本的技能（⑥ 沙箱，12-09）────────────────────────────────────────
+# 技能能带脚本（skills.py: has_scripts），但“会执行代码”一直没有沙箱，EVOLVE.md 记着“还没做”。三层：
+# ① 权限开关 allow_skill_scripts 默认关（设置 → 权限；打开算“放宽权限”，走 Windows Hello 确认那条现成的路）；
+# ② 开了以后这条命令在 data/sandbox 里跑（相对的技能路径先换成绝对——cwd 换去了沙箱，不然找不到脚本）；
+# ③ 命令里有写法（del/copy/重定向/…）指向沙箱外面的，报出路径、不执行（读不拦）。
+# 拦不全（python -c 里能绕开路径分析）——真正的边界还是①这个开关，和 allow_shell 同一个哲学。
+SKILL_SCRIPT_OFF = ("错误：带脚本的技能（会执行代码）默认关，没有执行。要开：设置 → 权限 →「带脚本的技能」"
+                    "（他开着重要操作确认的话会先弹 Windows Hello）。"
+                    "如果你要跑的不是技能脚本，把脚本放在技能文件夹外面再跑。")
+
+
+def _skill_script_token(raw: str) -> bool:
+    """命令里这个路径片段像不像“技能文件夹下的脚本”（skills/<技能>/… + 脚本后缀，或 skills/…/scripts/ 下的任何文件）。"""
+    from .skills import SCRIPT_SUFFIXES
+    t = str(raw or "").strip().strip("\"'").replace("\\", "/")
+    parts = [x for x in t.split("/") if x]
+    if len(parts) < 2 or "skills" not in parts:
+        return False
+    rest = parts[parts.index("skills") + 1:]
+    if not rest:
+        return False                                   # 就一个 “skills” 文件夹名，不算
+    return "scripts" in rest or Path(parts[-1]).suffix.lower() in SCRIPT_SUFFIXES
+
+
+def _is_skill_script(command: str) -> bool:
+    return any(_skill_script_token(m.group(1) or m.group(2) or m.group(3) or "")
+               for m in _PATHLIKE.finditer(str(command or "")))
+
+
+def _sandbox_dir(data_dir) -> Path:
+    d = Path(data_dir) / "sandbox"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return d
+
+
+def _absolutize_skill_paths(command: str, base: Path) -> str:
+    """cwd 要换成沙箱：命令里相对的技能路径先换成绝对的（从 data/sandbox 里按相对路径找不到脚本）。"""
+    hits = [m for m in _PATHLIKE.finditer(command)
+            if _skill_script_token(m.group(1) or m.group(2) or m.group(3) or "")]
+    for m in reversed(hits):                            # 从后往前替换，前面的偏移不变
+        raw = (m.group(1) or m.group(2) or m.group(3) or "").strip().strip("\"'")
+        p = Path(raw)
+        if not raw or p.is_absolute():
+            continue
+        abs_t = str(base / p)
+        rep = f'"{abs_t}"' if m.group(1) is not None else (f"'{abs_t}'" if m.group(2) is not None else abs_t)
+        command = command[:m.start()] + rep + command[m.end():]
+    return command
+
+
+def _skill_script_writes_outside(command: str, sandbox: Path) -> str:
+    """技能脚本的命令里，写法（del/copy/重定向/…）指向沙箱外面：报出那个路径（读不拦）。没有就返回空。"""
+    text = str(command or "")
+    if not (_WRITE_VERBS.search(text) or _REDIRECT.search(text)):
+        return ""
+    try:
+        sb = sandbox.resolve()
+    except OSError:
+        return ""
+    for raw in _paths_in(text):
+        t = raw.strip().strip("\"'")
+        if not t or t in (".", "..") or t.startswith("-") or t.startswith("%") or t.startswith("!"):
+            continue
+        if _skill_script_token(t):
+            continue                                   # 脚本本身住在技能文件夹里：代码在沙箱外面是应该的
+        try:
+            p = Path(t.replace("\\", "/"))
+            q = (p if p.is_absolute() else sb / p).resolve()
+        except (OSError, ValueError):
+            continue
+        if q != sb and sb not in q.parents:
+            return t
+    return ""
+
+
 @dataclass
 class Tool:
     name: str
@@ -1135,13 +1213,27 @@ class ToolRegistry:
     def _run_command(self, command: str, timeout: int | None = None, cwd: str = "", shell: str = "cmd") -> str:
         if not self.settings.allow_shell:
             return "错误：配置中已关闭 shell 命令执行（permissions.allow_shell=false）"
+        skill = _is_skill_script(command)
+        if skill and not getattr(self.settings, "allow_skill_scripts", False):
+            return SKILL_SCRIPT_OFF
         timeout = min(int(timeout or self.settings.tool_timeout), 600)
-        where = self._resolve(cwd) if cwd else self.settings.working_dir
+        here = self._resolve(cwd) if cwd else self.settings.working_dir
+        if skill:
+            command = _absolutize_skill_paths(command, Path(here))
+            where = _sandbox_dir(self.settings.data_dir)     # 跑在单独受限目录（⑥ 沙箱）
+        else:
+            where = here
         if not Path(where).is_dir():
             return f"错误：目录不存在 {cwd}" + _missing_dir_note(Path(where), Path(self.settings.working_dir))
         what = self._command_touches_own(command, Path(where))
         if what:
             return "错误：这条命令会改远黛程序自己的东西，没有执行。" + OWN_FILES_HINT.format(what=what)
+        if skill:
+            outside = _skill_script_writes_outside(command, Path(where))
+            if outside:
+                return (f"错误：这条技能脚本的命令要动沙箱外面的东西（{outside}），没有执行。"
+                        f"沙箱里跑的只该动 {where} 里自己的文件；要动外面，用普通 run_command 说明用途"
+                        f"（受 allow_shell 和程序守卫管）。")
         command, where = self._bench_command(command, Path(where))
         # 这里有意交给系统 shell 执行（shell=True）：这个工具的用途就是让模型跑命令，
         # 管道、重定向、&& 都是正常需求。改成 shlex 切分并不会更安全——模型照样能
@@ -1300,12 +1392,26 @@ class ToolRegistry:
             return "错误：配置中已关闭 shell 命令执行（permissions.allow_shell=false）"
         if not str(command or "").strip():
             return "错误：命令是空的"
-        where = self._resolve(cwd) if cwd else self.settings.working_dir
+        skill = _is_skill_script(command)
+        if skill and not getattr(self.settings, "allow_skill_scripts", False):
+            return SKILL_SCRIPT_OFF
+        here = self._resolve(cwd) if cwd else self.settings.working_dir
+        if skill:
+            command = _absolutize_skill_paths(command, Path(here))
+            where = _sandbox_dir(self.settings.data_dir)
+        else:
+            where = here
         if not Path(where).is_dir():
             return f"错误：目录不存在 {cwd}" + _missing_dir_note(Path(where), Path(self.settings.working_dir))
         what = self._command_touches_own(command, Path(where))
         if what:
             return "错误：这条命令会改远黛程序自己的东西，没有执行。" + OWN_FILES_HINT.format(what=what)
+        if skill:
+            outside = _skill_script_writes_outside(command, Path(where))
+            if outside:
+                return (f"错误：这条技能脚本的命令要动沙箱外面的东西（{outside}），没有执行。"
+                        f"沙箱里跑的只该动 {where} 里自己的文件；要动外面，用普通 run_command 说明用途"
+                        f"（受 allow_shell 和程序守卫管）。")
         command, where = self._bench_command(command, Path(where))
         try:
             job = JOBS.start(command, Path(where), self.settings.data_dir / "jobs", name=name, shell=shell,
