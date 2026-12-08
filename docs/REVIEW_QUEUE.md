@@ -7,6 +7,7 @@
 
 | PR | 谁做的 | 改了什么 | 重点看 |
 |---|---|---|---|
+| #367 | ARENA | ⑥-3 多题归纳：写技能前 `_siblings_for_skill` 把其他没做对的题（≤5）摆给老师挑真同类（`SKILL_PROMPT` 新增候选段 + JSON `related` 字段），技能按一类写；入库前 `_skill_smoke` 带新技能在 related 题上再做 ≤2 道，做对几道进 change 记录和通知（冒烟只报数不挡入库，本题+回归仍是门槛）；同毫秒 case id 撞车用 prompt 兜底；全量 2043 | 技能 prompt 里真出现候选段且列了同类题；change 里 related/covered 对；通知带“顺带把 N 道同类题也做对了”；没 related 的老路零额外开销；主课+回归验证链不变 |
 | #366 | ARENA | ⑥-2 第 2 层：带脚本的 `save_skill` 改**暂存 + 真跑**——`stage_new`（必须自带 evals/evals.json，没题不收）→ `skill_admit.tick` 挂 mind 心跳后台跑 `run_skill_evals`（状态/停止按钮共用、和手动评估互不并发）→ 判定（100%、用过、不退步、不更差）过了才进库并主动说一声，没过说清哪个用例、暂存留着改；网络抖动静默重试 3 次；`_decide` 先比上次报告再说跑不通；全量 2042 | 暂存的不会被 load_skill 扫到；pass 流真进库+暂存清掉；fail 流 marker=failed+通知；flaky 重试不冤枉；tick 不重入（busy）；手动评估 409 闸不冲突 |
 | #365 | ARENA | ⑥-2 准入闸第 1 层：`save_skill` 新增 `files`（scripts/evals/references/assets），入库前沙箱自测（路径/大小/后缀、`.py` 编译、`evals/evals.json` 结构）；**检查在归档前**（没过旧版原样、历史不留痕），没过的留 `data/sandbox/skill-admit/` 对着改；更新=整套替换；全量 1942 | 坏脚本保存被拒且旧版完好；evals 引用文件必须同批给；纯文字技能行为不变；工具回执带“过了沙箱自测/去哪开开关”提示 |
 | #363 | ARENA | ⑥ 沙箱第 1 步（带脚本的技能）：`allow_skill_scripts` 默认关（设置 → 权限新开关，打开算放宽权限走 Windows Hello 确认）、开了命令跑在 `data/sandbox`（相对技能路径先变绝对）、命令里写法指向沙箱外的报出路径不执行（读不拦）；`sandbox` 入 NOT_SYNCED；全量 1935 | 默认关着时 `run_command`/`start_command` 遇技能脚本被拒且提示去哪开；开了后真跑起来且 cwd=沙箱（子进程测试）；`copy`/重定向到沙箱外被拦；拦不全是已知边界（python -c 能绕，靠开关本身） |
