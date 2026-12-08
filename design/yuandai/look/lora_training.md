@@ -22,17 +22,18 @@ RX 9060 XT 16GB，**Windows 下没有 CUDA**，Kolors/diffusers 的训练是靠 
 
 1. 注册 AutoDL（autodl.com）或恒源云，实名认证（10 分钟内搞定）；
 2. 租 **按量计费 · RTX 4090 · PyTorch 2.x CUDA 12.x** 实例（约 1~2 元/小时，总共几块钱）；
-3. 把封闭集打包成 zip 上传（Windows 直接右键压缩 `lora_dataset/` 文件夹即可），
-   然后把 `train_yuandai_lora.sh` 的内容复制到实例终端里**整段粘贴回车**；
-4. 贴报错给我（如果有）。
+3. 下载仓库里的 **`design/yuandai/look/lora_dataset.zip`**（img/ 结构，1.6MB，含 9 张图 + 同名字幕），
+   上传到实例（AutoDL 控制台 → 文件 → 上传）；
+4. 打开 `design/yuandai/look/train_yuandai_lora.sh` 的 Raw 链接，**整段复制、粘贴到实例终端、回车**；
+   贴报错给我（如果有）。
 
 ——下面的“第 0~6 步”是脚本自动做的事，保留给想知道细节/脚本失败时的手动对照。
 
 ### 第 0 步：准备训练集（两天内做完 P0 收尾即可）
 
-1. 训练集目录结构（Windows 上 `D:\lora\yuandai\`）：
+1. 训练集目录结构（上传解压后就是这样）：
    ```
-   D:\lora\yuandai\img/          # 实例图（先把 lora_dataset/ 里 9 张拷过来，他挑满后会到 15~20 张）
+   /root/instance_data/img/      # lora_dataset.zip 解压后自带 img/ 前缀
    D:\lora\yuandai\img\yd_01.jpg  # 每张图配同名 .txt 字幕文件
    D:\lora\yuandai\img\yd_01.txt
    ...
