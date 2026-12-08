@@ -1995,6 +1995,9 @@ class Agent:
             if used:
                 said.append(used)
             run.event("model.fallback", reason=switched, model=used, silent=not note)
+            if not note:
+                # 12-08 他定（small_line）：静默换的也在回答底下加一行小字——不弹窗、不打断，同一次换只说一次
+                note = f"这次换成 {used} 答的"
         told = run.__dict__.setdefault("fallback_told", [])
         if note and note not in told:
             told.append(note)

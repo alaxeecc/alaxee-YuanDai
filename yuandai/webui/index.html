@@ -923,6 +923,15 @@
             <span><b>多久没有进展就停下（分钟）</b><small>只在模型和工具都没有动静时计时，正常运行不受限制。3–60，默认 10。</small></span>
             <input type="number" id="p-stall" min="3" max="60" step="1" aria-label="多久没有进展就停下（分钟）">
           </div>
+          <div class="field-line">
+            <span><b>她自己进化的频率</b><small>出题、练习、试新模型每天最多几次（12-08 你定：前期快、以后想少进化就调低）。停 = 只等你手动。</small></span>
+            <select id="p-evolve" aria-label="她自己进化的频率">
+              <option value="fast">快（出题 10、练习 8、试用 4）</option>
+              <option value="normal">正常（5 / 3 / 2）</option>
+              <option value="slow">慢（2 / 1 / 1）</option>
+              <option value="off">停（只等你手动）</option>
+            </select>
+          </div>
           <label class="switch-line">
             <input type="checkbox" id="p-verify">
             <span><b>做完后自动检查结果</b><small>用过工具的任务完成后，再用一次模型对照证据核对，发现问题会自行修正。关闭后只做基本核对。</small></span>

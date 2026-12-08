@@ -73,6 +73,9 @@ class Settings:
     network: dict = field(default_factory=lambda: {"mode": "auto", "proxy": ""})
     # 复杂 / 要紧的事自动换更强的模型（router/grade.py）。12-06 他：“要不要换应该可以自己选择”：顶栏小面板里的开关
     auto_stronger: bool = True
+    # 她自己进化的频率（12-08 他定：前期要快、后期自己调低——无上限和死限制都不合理，频率他控制）：
+    # fast 快（出题 10/练 8/试用 4 每天）、normal 正常（5/3/2）、slow 慢（2/1/1）、off 停（只等他手动）
+    evolve_rate: str = "fast"
     memory_auto: bool = True              # 对话停下来以后，自动从聊天里整理出要记住的事（多一次模型调用）
     # 花费与省钱（usage.resolve 的结果）：每月预算、UE 开着时本机模型让出显卡、复杂任务什么时候换强模型、用户填的价
     cost: dict = field(default_factory=lambda: cost_resolve({}))
@@ -294,6 +297,8 @@ def load_settings(
         repair_rounds=max(0, min(3, int(b.get("repair_rounds", 1)))),
         memory_auto=str((raw.get("memory") or {}).get("auto", True)).lower() not in ("off", "false", "0", "no"),
         auto_stronger=str(raw.get("auto_stronger", True)).lower() not in ("off", "false", "0", "no"),
+        evolve_rate=(lambda v: v if v in ("fast", "normal", "slow", "off") else "fast")(
+            str(b.get("evolve_rate") or "fast")),
         brain=BrainConf.load(raw.get("brain")),
         network=net_resolve(raw.get("network")),
         thinking=(str(raw.get("thinking") or "auto").lower() if str(raw.get("thinking") or "auto").lower()
