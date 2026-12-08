@@ -34,7 +34,7 @@ RX 9060 XT 16GB，**Windows 下没有 CUDA**，Kolors/diffusers 的训练是靠 
 
 1. 注册 AutoDL（autodl.com）或恒源云，实名认证（10 分钟内搞定）；
 2. 租 **按量计费 · RTX 4090 · PyTorch 2.x CUDA 12.x** 实例（约 1~2 元/小时，总共几块钱）；
-3. 下载仓库里的 **`design/yuandai/look/lora_dataset.zip`**（img/ 结构，3.2MB，现为 **18 张图 + 18 个同名字幕**），
+3. 下载仓库里的 **`design/yuandai/look/lora_dataset.zip`**（img/ 结构，3.2MB，现为 **21 张图 + 21 个同名字幕**），
    上传到实例（AutoDL 控制台 → 文件 → 上传）；
 4. 打开 `design/yuandai/look/train_yuandai_lora.sh` 的 Raw 链接，**整段复制、粘贴到实例终端、回车**；
    贴报错给我（如果有）。
@@ -111,7 +111,7 @@ accelerate launch --config_file default_config.yaml train_dreambooth_lora.py \
 
 说明与默认值来源：命令来自 Kolors 官方 `dreambooth/README.md`（8×V100、27GB 的默认配置之上做了缩减）；
 与他数据对应的改动：rank 8（数据少别开大）、lr 2e-5（官方值，不要乱调）、去掉 `--train_text_encoder`
-（18 张图先别训文本编码器）、去掉 `--with_prior_preservation`（`num_class_images=10` 仅备着，先不喂先验集；
+（21 张图先别训文本编码器）、去掉 `--with_prior_preservation`（`num_class_images=10` 仅备着，先不喂先验集；
 如果 1500 步后出图开始“崩”成同一张脸，再加回先验 preservation 重训）。
 **这条命令没在他机器上实测过**——平台、底模、数据三样哪样报错都整段发我。
 
