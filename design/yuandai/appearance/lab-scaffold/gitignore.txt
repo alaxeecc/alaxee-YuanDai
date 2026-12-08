@@ -1,0 +1,11 @@
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+node_modules/
+ComfyUI/output/
+*.ckpt
+*.safetensors
+*.gguf
+*.pt
+*.bin
