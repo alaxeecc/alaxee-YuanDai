@@ -2440,6 +2440,14 @@ function skyShow(m) {
   $("#sky-card").hidden = false;
   skyNav();
 }
+// 12-09 他反馈记忆页点开卡一会儿：来回切视图、搜星星、刷新列表时，renderSky 每次都把整片星海重算一遍（bigrams+布局+突触）。
+// 只有“在用的记忆集合”或搜索词真的变了才重算（id 列表拼一个签名比对），否则只更新计数和卡片，星星原地不动。
+let skySig = null;
+function skySignature(active, q) {
+  let d = "";
+  for (const m of active) d += m.id + ",";
+  return active.length + "|" + q + "|" + d;
+}
 // 卡片上那一行：“关于你 · 3 / 31”，到头了按钮变灰
 function skyNav() {
   const w = window.MemSky && MemSky.where ? MemSky.where() : null;
@@ -2468,7 +2476,9 @@ function renderSky() {
     try { if (localStorage.getItem("yuandai-sky-open") === "1") skyOpen(true); } catch (_) { /* 无痕模式 */ }
   }
   const active = memAll.filter((m) => memState_(m) === "active");
-  MemSky.set(active, $("#sky-search").value);
+  const q = $("#sky-search").value;
+  const sig = skySignature(active, q);
+  if (sig !== skySig) { skySig = sig; MemSky.set(active, q); }   // 集合/搜索没变就别重算星海
   $("#sky-count").textContent = active.length ? `${active.length} 颗星` : "还没有星星";
   // 12-05 修：只刷新开着的那张卡。原来回到星海以后卡片的内容还留着，记忆一刷新又把卡片弹出来——
   // 星海是全景、哪颗都没点开，卡片却挂在那里，上一颗 / 下一颗都是灰的（他的截图就是这样）
@@ -2479,7 +2489,9 @@ function renderSky() {
 $("#sky-open").addEventListener("click", () => skyOpen(true));
 $("#sky-close").addEventListener("click", () => skyOpen(false));
 $("#sky-back").addEventListener("click", () => skyHide());
-$("#sky-search").addEventListener("input", () => renderSky());
+// 搜星星同样加防抖（原来每敲一个字就重算整片星海）
+let skySearchTimer = 0;
+$("#sky-search").addEventListener("input", () => { clearTimeout(skySearchTimer); skySearchTimer = setTimeout(renderSky, 180); });
 document.addEventListener("keydown", (e) => {
   if (skyRoot.dataset.open !== "1" || !skyRoot.offsetParent) return;
   if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !$("#sky-card").hidden && !e.target.closest("input, textarea, [contenteditable]")) {
