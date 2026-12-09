@@ -183,4 +183,5 @@ class Propose:
 def register(registry, propose: Propose) -> None:
     from .tools import Tool
     registry.register(Tool(name=TOOL_NAME, description=DESCRIPTION, parameters=PARAMETERS, fn=propose,
+                           when_to_use="他该来决定、你想给方案时；拒绝过的别重提，除非真变了",
                            read_only=True, bookkeeping=True))

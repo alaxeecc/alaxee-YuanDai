@@ -100,6 +100,7 @@ def register_address_tools(registry, book: AddressBook) -> None:
     from .tools import Tool
     registry.register(Tool(
         name="call_him",
+        when_to_use="他让你换个叫法时（“以后叫我××”）",
         description=("他让你换个叫法时用（“以后叫我××”“别叫我主人了”）：改你跟他说话时怎么叫他（call），"
                      "和你自己心里、思考时怎么叫他（mind）。改好以后每次聊天都按新的叫。他没说要改就别用。"),
         parameters={"type": "object", "properties": {

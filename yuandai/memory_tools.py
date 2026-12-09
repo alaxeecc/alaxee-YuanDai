@@ -242,6 +242,7 @@ def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, mea
     if chat_log is not None:
         registry.register(Tool(
             name="search_chats",
+            when_to_use="想起以前聊过什么、核对他说过什么时",
             description=(
                 "在你和用户以前的聊天原文里找（跨对话，带日期）。用户问起以前聊过的内容——你说过什么、推荐过什么、"
                 "他当时怎么说、哪天聊的——而长期记忆和“以前聊过的事”里没有或不够具体时，用这个查原话再回答。"
@@ -259,6 +260,7 @@ def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, mea
         ))
     registry.register(Tool(
         name="search_memory",
+        when_to_use="关于他本人的事系统提示里没有时",
         description=(
             "在全部长期记忆里找（按意思和关键词）。提示里只放了和他这句话最相关的一部分，做到一半用得上的常常不在里面。"
             "该找：他问以前说过的事而提示里没有；要替他填表、注册、发出去、花钱、换平台之前，找他的资料和立过的规矩"
@@ -276,6 +278,7 @@ def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, mea
     ))
     registry.register(Tool(
         name="remember",
+        when_to_use="他说了以后用得上的事（忘掉/变更用 correct_memory）",
         description=(
             "把关于用户的一件事记进长期记忆（换了新对话、重启以后也记得）。在这些时候用："
             "用户明确让你记住；或者用户说出以后还用得上的个人信息——喜好和习惯、身份背景、"
@@ -309,6 +312,7 @@ def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, mea
     ))
     registry.register(Tool(
         name="correct_memory",
+        when_to_use="记忆不对、变了、或他说忘掉时",
         description=(
             "用户说某条记忆不对、已经变了、或者让你忘掉它时用：把那条记忆标为“已否定”"
             "（原文保留，不再作为依据，用户可以撤回），如果用户给了正确的说法，同时记下新的。"

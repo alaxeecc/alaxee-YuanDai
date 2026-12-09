@@ -394,6 +394,7 @@ def register_plan_tool(registry: ToolRegistry, get_plan, media_dir=lambda: None)
     """get_plan() 返回当前任务的 Plan（每个任务一份）；media_dir() 是截图存的地方（验收单里附截图用）。"""
     registry.register(Tool(
         name=TOOL_NAME,
+        when_to_use="多步骤任务列要求/步骤/验收条件；发现情况不对就改路",
         description=(
             "多步骤任务用的计划：列出用户的要求清单和你打算怎么做，做的过程中随时更新。"
             "简单问题、闲聊不要用。第一次调用写 requirements 和 steps；之后每完成一步、"
@@ -446,6 +447,7 @@ def register_plan_tool(registry: ToolRegistry, get_plan, media_dir=lambda: None)
     ))
     registry.register(Tool(
         name=CHECK_TOOL,
+        when_to_use="每条验收条件真用工具看完后记结果",
         description=(
             "记一条验收的结果（验收条件写在 update_plan 的 checks 里）。先用工具真去看现在的样子"
             "（读文件、看页面 / 截图、跑测试或命令），再记：pass 过了 / fail 没过 / cant 验不了。"
@@ -466,6 +468,7 @@ def register_plan_tool(registry: ToolRegistry, get_plan, media_dir=lambda: None)
     # 以后要用的东西她先记下来——收的时候笔记原文保留。笔记就在任务记录里（这次调用的参数），不另外存。
     registry.register(Tool(
         name=NOTE_TOOL,
+        when_to_use="长任务里查到的、以后还要用的记一句（确认的/挡路的/接下来）",
         description=(
             "长任务的笔记：查到以后还要用的东西记一句。做得久了，较早的步骤只剩一行摘要、原始结果不再给你看，"
             "这里记的会按类原样留着。kind：confirmed 已经确认的（网址、数字、名单、结论，带出处）/ blocker 挡路的"

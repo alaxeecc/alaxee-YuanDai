@@ -162,3 +162,27 @@ def test_system_prompt_says_which_group_whenever_it_names_a_put_away_tool(she):
         for n in tools:
             for m in re.finditer(rf"(?<![A-Za-z_]){n}(?![A-Za-z_])", text):
                 assert f"“{g}”" in text[m.end():m.end() + 40], (n, text[m.start() - 20:m.end() + 40])
+
+
+# ---------- when_to_use（B 线，12-09）：常用内置工具都有“什么时候用”；打开组时列给她看 ----------
+
+BUILTIN_WITH_WHEN = {
+    "open_tools", "read_file", "write_file", "make_document", "edit_file", "find_files", "list_files",
+    "search_files", "run_command", "start_command", "check_command", "stop_command", "web_search", "web_fetch",
+    "search_chats", "search_memory", "remember", "correct_memory",
+    "update_plan", "record_check", "task_note",
+    "set_reminder", "list_reminders", "cancel_reminder", "promise_later", "cancel_later",
+    "call_him", "research", "propose",
+}
+
+
+def test_builtin_tools_have_when_to_use(full):
+    tools = full.all_tools()
+    missing = [n for n in sorted(BUILTIN_WITH_WHEN) if n not in tools or not tools[n].when_to_use]
+    assert not missing, f"这些常用工具还没写“什么时候用”：{missing}"
+
+
+def test_open_tools_lists_when_to_use(full):
+    out = full._open_group("后台命令")                  # start_command / check_command / stop_command
+    assert out.startswith("已打开 后台命令")
+    assert "每个工具什么时候用" in out and "start_command：" in out and "check_command：" in out
