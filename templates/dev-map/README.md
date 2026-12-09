@@ -1,56 +1,48 @@
-# dev-map · 开发树模板（怎么套到任何仓库）
+# alaxee-dev-map-template · 开发树（可独立成仓的模板目录）
 
-> 出处：远黛仓库 `docs/DEV_MAP.md`（2026-12-09 落地，从 git log + 文档回填）。这个目录是它的**可复用骨架**。
-> 适用：任何用 git + 一些文档的仓库，想有一份长期有效的「开发进度主干」，一眼看到什么做完了、什么卡在等决定、什么废弃了。
+> 出处：远黛仓库 `docs/DEV_MAP.md` 长出来的可复用形态（2026-12-09）。**本目录就是模板仓的完整内容**——想开成 GitHub 上的模板仓，原样复制 + `git init + push` 即可（步骤见下）。
+> 适用：任何用 git 的仓库，想要一份长期有效的「开发进度主干」：一层一层看什么做完了、什么卡在等决定、什么废弃了。
 
-## 三个文件
+## 目录内容
 
-| 文件 | 干嘛 |
+| 路径 | 干嘛 |
 |---|---|
-| `DEV_MAP.md` | 目标仓库里 `docs/DEV_MAP.md` 的起始内容（图例 + mermaid 主干骨架 + 六种状态 + 更新契约 + 归档说明） |
-| `AGENTS.snippet.md` | 粘贴进目标仓库的 `AGENTS.md`（或 `CLAUDE.md`/`CONTRIBUTING.md`）的更新纪律，一段话 |
-| `README.md` | 本文件：套用步骤和维护规则 |
+| `docs/DEV_MAP.md` | 开发树骨架（图例 ✅🔄⬜⏸🌱🪓 + mermaid 主干 + 表格 + 更新契约） |
+| `docs/DEV_MAP.html` | 单文件查看器（滚轮缩放、拖拽平移、双击复位、搜索过滤、锚点目录；mermaid 走 CDN，断网时图不显示但表格完整） |
+| `scripts/build_dev_map_html.py` | md→html 生成器（仅标准库）：改 md 后 `python scripts/build_dev_map_html.py` 重生成 |
+| `AGENTS.snippet.md` | 贴进目标仓库 `AGENTS.md` 的「开发树纪律」（同提交更新 + 废弃必须写三样） |
+| `README.md` | 本文件 |
 
-## 套用步骤（约 15 分钟）
+## 在其他项目里用（15 分钟）
 
-1. 把本目录的 `DEV_MAP.md` 复制到目标仓库 `docs/DEV_MAP.md`。
-2. 把 `AGENTS.snippet.md` 的内容粘贴进目标仓库的 `AGENTS.md`（没有就用 `CLAUDE.md`）。
-3. **回填**：`git log --format='%h %ad %s' --date=short | tac`，按「主干分支」认一遍，每个重要节点挂进树里：
-   - 分不出分支没关系，先按 3–6 条主线切（比如 主线功能 / 基础设施 / 界面 / 文档与清理），每条挂 3–8 个节点；
-   - 证据列写 commit hash / PR 号，不写「可能做了」。
-4. 后面每条改动同提交更新树（AGENTS 纪律已经写死）。
+1. **新项目（有 Template 仓了之后）**：GitHub 上点 “Use this template”，树和纪律直接带过来。
+2. **老项目套用**：
+   - 拷 `docs/DEV_MAP.md` 到你的 `docs/`；想要单文件查看器，连 `docs/DEV_MAP.html` + `scripts/build_dev_map_html.py` 一起拷；
+   - 把 `AGENTS.snippet.md` 的内容粘进你的 `AGENTS.md`；
+   - **回填一次**：`git log --format='%h %ad %s' --date=short | tac`，认一遍主线，每个重要里程碑挂一个节点（证据写 commit hash / PR 号）；
+   - 之后每条改动**同提交更新树**。
+3. 只要 markdown：只拷 `docs/DEV_MAP.md` 就够了，GitHub 直接渲染 mermaid。
 
-## 什么样的节点不该进树
+## 现在就靠它开模板仓（你本地操作，不需要任何授权给我）
 
-- 流水账（✅「改了个 typo」）。树是**主干**，不是日志——细节去 `git log` 和 `PROJECT_STATE.md`。
-- 还没有影子的半个想法。先放脑子里或者 issue；要动才挂 ⬜。
-- 依赖别人仓库的外部状态（比如线上服务挂没挂）——写 ⏸ + 等谁。
-
-## 废弃一条路线的标准动作
-
-1. 零引用的原型/草图/候选图：直接删（git 历史可找回）。
-2. 文档：`git mv` 进 `docs/archive/<年月>/` + 在该仓 archive 索引加一行（原位置/原因/被谁取代）。
-3. 树：节点标 🪓 + 日期 + 一句原因 + 复活方式（`git revert` 哪个提交）。
-4. `git grep` 旧路径，链接改成新路径或「见 git 历史」。
-
-## 现在就能用的：直接从 GitHub 拷这个目录（不用新建仓库）
-
-2026-12-09 核验：Arena 的 GitHub 授权无法**新建**仓库，但对现有仓库都有 push/admin 权限。所以模板就放在本仓库里（main 分支），其他项目一条命令套用：
+模板仓还没建在 GitHub 上；你想建就这样（全在你本地，约 2 分钟）：
 
 ```bash
-# 只拿模板文件到你的仓库（推荐）
-git clone --depth 1 https://github.com/alaxeecc/alaxee-YuanDai.git /tmp/alaxee-yuan
-mkdir -p 你的仓库/docs 你的仓库/scripts
-cp /tmp/alaxee-yuan/templates/dev-map/DEV_MAP.md 你的仓库/docs/DEV_MAP.md
-cp /tmp/alaxee-yuan/scripts/build_dev_map_html.py 你的仓库/scripts/
-cd 你的仓库 && mkdir -p docs && python scripts/build_dev_map_html.py   # 生成 docs/DEV_MAP.html
-# 或者一键拉模板目录：npx -y degit alaxeecc/alaxee-YuanDai/templates/dev-map dev-map
+# 1) 从远黛仓库复制模板目录到一个新位置（别在原仓库里 git init）
+cp -r 你的远黛仓库/templates/dev-map ~/alaxee-dev-map-template && cd ~/alaxee-dev-map-template
+
+# 2) 初始化并推送到你建好的空仓（alaxeecc/alaxee-dev-map-template，公开或私有都行）
+git init -b main && git add -A && git commit -m "init: dev-map template"
+git remote add origin https://github.com/alaxeecc/alaxee-dev-map-template.git
+git push -u origin main
+
+# 3) 浏览器打开该仓库 → Settings → General → 勾上「Template repository」
 ```
 
-然后在目标仓库里按上面的「套用步骤」回填、贴 AGENTS 纪律、改主干即可。
+之后任何新项目开仓都能 “Use this template”。模板仓和远黛仓库互不影响；远黛这边要改进模板时，改这里（或一并推到模板仓）。
 
-## 将来再抽独立模板仓库（可选）
+## 纪律（和远黛一致）
 
-如果哪天 Arena 的 GitHub 授权扩大到所有仓库（或你建好空仓并授权），把这里的文件抽成独立仓库 `alaxee-dev-map-template` 设为 GitHub Template Repository，“Use this template” 一键开。抽取不依赖新决策，文件本来就在这儿。
-
-抽取前至少验证三件：(1) 图例够不够用；(2) 60 节点上限怎么收割；(3) AGENTS 纪律在别家 agent 会话里是否真被遵守。
+- 同提交更新树；废弃写日期+原因+复活方式；图例只有六种；
+- 树只放主干（节点 ≤ ~60），多了收「已完成·历史」或移 archive；
+- 别手改 `docs/DEV_MAP.html`（生成物）。

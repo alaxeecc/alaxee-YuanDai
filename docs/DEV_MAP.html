@@ -214,7 +214,7 @@ footer { color:var(--muted); font-size:12.5px; padding:0 22px 26px; max-width:12
 <p>1. <strong>同提交更新</strong>：完工 / 搁置 / 改方案 / 裁废，必须和改动在<strong>同一个提交</strong>里改对应节点的状态（AGENTS.md 已挂这条）。</p>
 <p>2. <strong>新开主线先挂节点</strong>：分支还没开工，就先在树里占位（⬜），免得做完再打捞。</p>
 <p>3. <strong>废弃必须写三样</strong>：日期 + 一句原因 + 复活方式（<code>git revert</code> 哪个提交 / 去哪翻历史）。不写就不算废弃，只是没记进来。</p>
-<p>4. <strong>图例只有六种</strong>：✅ 🔄 ⬜ ⏸ 🌱 🪓；想要新图例先改本文件和 <code>templates/dev-map/DEV_MAP.md</code>，两处一起改。</p>
+<p>4. <strong>图例只有六种</strong>：✅ 🔄 ⬜ ⏸ 🌱 🪓；想要新图例先改本文件和 <code>templates/dev-map/docs/DEV_MAP.md</code>，两处一起改。</p>
 <p>5. <strong>树只放主干</strong>：节点名 ≤ 一行、证据写 commit/PR；细节进文档。节点超过 ~60 个就把已完成的叶子收进「已完成·历史」一节或 docs/archive，不堆主干。</p>
 <p>6. <strong>回填（一次性）</strong>：2026-12-09 从 git log 回填到本文件；之后只增量。</p>
 <h2 id="-">归档一条废弃路线（操作说明）</h2>
@@ -224,7 +224,7 @@ footer { color:var(--muted); font-size:12.5px; padding:0 22px 26px; max-width:12
 <p>4. 全仓链接：<code>git grep</code> 旧路径，改成新路径或「见 git 历史」。</p>
 <p>5. <code>docs/DECISIONS_AND_OPEN_QUESTIONS.md</code> / <code>docs/REVIEW_QUEUE.md</code> 里相关行顺手标注，不留幽灵待办。</p>
 </main>
-<footer>本页由 scripts/build_dev_map_html.py 于 2026-12-09 17:34 从 docs/DEV_MAP.md 生成，请改 md 后重跑脚本；mermaid 走 CDN，断网时图不显示但表格完整。</footer>
+<footer>本页由 scripts/build_dev_map_html.py 于 2026-12-09 17:57 从 docs/DEV_MAP.md 生成，请改 md 后重跑脚本；mermaid 走 CDN，断网时图不显示但表格完整。</footer>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
 <script>
 mermaid.initialize({ startOnLoad: true, theme: "dark", securityLevel: "loose", flowchart: { htmlLabels: true } });
