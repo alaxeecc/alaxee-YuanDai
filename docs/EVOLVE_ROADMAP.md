@@ -116,6 +116,7 @@
 
 - **做什么**：
   1. **变异题** ✅（12-09，评估集升 **v12**）：`evals/daily_tasks.yaml` 加可选 `mutate:` 段——按种子把同一任务里的数字/日期**连题面带检查一起换**（组内一致；“背了旧答案就对不上”是这个机制的本质）。用法：`python -m yuandai.evals --seed N`（换个种子就是一批新题），报告里记 `mutation`（seed + 每题换了哪几个）；**不带 seed 时题面逐字不变，分数与 v11 可比**。目前 4 道题带 mutate（qa-units 公里数、csv-sum 销售额、make-excel 开销、append-line 日期；held_out 一道没动）；`tests/test_evals.py::test_mutated_variants_grade_consistently` 守门（变异后正确产出判过、照旧背答案判不过）。变异只发生在评估侧——人写的题她只在“考一遍”时才跑，体检题不给她看的规矩没变。
+  **她自己的题也带了（12-09）**：老师出题（CASE_PROMPT）顺带要 `variant`（同题异参：改数字/人名/日期/顺序，题型和能力不变），入库前和原题同一套程序把关（变体 reference 在临时目录真跑全过、lint、不与已有题太像；**变体坏了就丢变体，原题照常入库**）；retest 双跑（变体 id = 原题 `:v2`），`record_run` 分开记 `variant_runs/variant_passes/variant_last_passed`，**不碰 last_passed**、不碰 admission 回归；每天复盘多报一句“同一批题换了数字/人名再考一遍，对的 X / N”（`variant_retested/variant_passed`）。老题没有变体（不补旧账）；变体题只从她下一次出题开始出现。验收看数据：几周后“换了数还做对”的比例，再决定要不要让 admission 回归也要原题+变体都过。
   2. **经验保鲜**：体检题定期换一批；换题升版本号，旧分数不再直接可比（这规矩本来就有）。
   3. **不给她看体检题**这条继续坚持：改进只依据她自己的题和真实成绩，体检只做改后验证（现在就是这么分的，写清楚别回退）。
 - **验收**：变异后成绩波动能解释；同一版本的分数才可纵向比较。

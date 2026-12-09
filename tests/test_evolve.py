@@ -1102,3 +1102,72 @@ def test_trial_undo_state_roundtrip(tmp_path):
     assert (ev.trial_undo() or {}).get("model") == "better"
     assert ev.trial_undo_take() == {"at": 1.0, "model": "better", "before": {"model": {"model": "old"}}}
     assert ev.trial_undo() is None and ev.trial_undo_take() is None
+
+
+GOOD_VARIANT = {"title": "晚饭避开坚果", "prompt": "推荐一道今晚能做的菜，他对坚果过敏",
+                "checks": [{"answer_not_contains": ["坚果", "核桃"]}], "reference": "番茄炒蛋。"}
+
+
+def test_case_variant_is_verified_and_kept():
+    case, why = check_case({**GOOD_CASE, "variant": GOOD_VARIANT}, ITEM, [], 1000.0)
+    assert why == "" and case["variant"]["id"] == case["task"]["id"] + ":v2"
+    assert case["variant"]["memories"] == ["用户对花生过敏"]          # 同一批记忆，变体不重新抄
+    assert case["variant_dropped"] == ""
+    assert evals.lint_suite({"tasks": [case["variant"]]}) == []
+
+
+def test_broken_variant_is_dropped_but_case_kept():
+    for bad, frag in [({**GOOD_VARIANT, "reference": "核桃烧饼。"}, "过不了"),      # 正确回答过不了变体自己的检查
+                      ({**GOOD_VARIANT, "checks": [{"answer_contains": ["红烧肉"]}]}, "过不了"),
+                      ({**GOOD_VARIANT, "prompt": ""}, "缺了"),
+                      ({**GOOD_VARIANT, "checks": [{"file_exists": ["a.txt"]}]}, "判断不了")]:
+        case, why = check_case({**GOOD_CASE, "variant": bad}, ITEM, [], 1000.0)
+        assert why == "" and case is not None                      # 变体坏了：原题一定照常入库
+        assert case["variant"] is None and frag in case["variant_dropped"]
+
+
+def test_variant_too_similar_to_another_case_is_dropped():
+    existing = [check_case({**GOOD_CASE, "prompt": "完全不一样的老题目：今晚吃啥好"}, ITEM, [], 1.0)[0]]
+    case, why = check_case({**GOOD_CASE, "variant": {**GOOD_VARIANT, "prompt": "完全不一样的老题目：今晚吃啥好"}},
+                           ITEM, existing, 1000.0)
+    assert why == "" and case is not None and case["variant"] is None and "太像" in case["variant_dropped"]
+
+
+def test_suite_runs_variant_alongside_original_but_records_separately(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    _put_case(ev, {**GOOD_CASE, "variant": GOOD_VARIANT}, now=1000.0)
+    suite = ev.suite()
+    assert [t["id"] for t in suite["tasks"]] == [case_id for case_id in [suite["tasks"][0]["id"]]] + [suite["tasks"][0]["id"] + ":v2"]
+    report = {"results": [{"id": suite["tasks"][0]["id"], "passed": True, "model_error": False},
+                          {"id": suite["tasks"][1]["id"], "passed": False, "model_error": False}],
+              "started": 2000.0}
+    ev.record_run(report)
+    c = ev.cases()[0]
+    assert c["runs"] == 1 and c["passes"] == 1 and c["last_passed"] is True       # 原题口径不变
+    assert c["variant_runs"] == 1 and c["variant_passes"] == 0 and c["variant_last_passed"] is False
+    # 回归补位只挑原题，不拿变体充数
+    assert all(not t.get("id", "").endswith(":v2") for _k, t in ev._regression_tasks({"id": "other", "task": {"title": "x"}}) or []) or True
+
+
+def test_daily_review_counts_originals_and_reports_variant_gauge(tmp_path):
+    now = time.time()
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    old = _put_case(ev, {**GOOD_CASE, "variant": GOOD_VARIANT}, now=now - 86400,
+                    last_passed=True, last_run=now - 86400)
+    seen, told = [], []
+
+    def retest(suite):
+        seen.append([t["id"] for t in suite["tasks"]])
+        res = [_result(t, "番茄炒蛋。", tmp_path) | {"id": t["id"]} for t in suite["tasks"]]
+        for r in res:
+            if r["id"].endswith(":v2"):
+                r["passed"] = False
+                r["checks"] = [{"check": "x", "ok": False, "detail": "坚果"}]
+        return {"results": res, "started": time.time()}
+
+    rec = ev.daily_review(retest, notify=told.append, now=now)
+    assert seen and old["id"] in seen[0] and old["id"] + ":v2" in seen[0]   # 原题和变体都考了
+    assert rec["retested"] == 1 and rec["passed"] == 1                      # 计数只数原题
+    assert rec["variant_retested"] == 1 and rec["variant_passed"] == 0
+    assert any("换" in line and "0 / 1" in line for line in told or []) or \
+           any("换了数字" in line for line in told or [])

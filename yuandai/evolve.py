@@ -80,6 +80,12 @@ BAD_SHARE = 0.5               # ……并且占用上次数的这么多，就当
 
 # 每一轮的结果
 OK, CORRECTED, UNFINISHED, FAILED, STOPPED_, MODEL_ERROR = "ok", "corrected", "unfinished", "failed", "stopped", "model_error"
+def _case_of(task_id) -> str:
+    """变体 id 形如 own-xxx:v2，去掉 :v2 换回原题 id（原题本身不带 :v2）。"""
+    tid = str(task_id or "")
+    return tid[:-3] if tid.endswith(":v2") else tid
+
+
 SIGNAL_TEXT = {OK: "做好了", CORRECTED: "你指出没做好", UNFINISHED: "没做完", FAILED: "出错了", STOPPED_: "被停下",
                MODEL_ERROR: "模型连不上"}
 
@@ -104,9 +110,14 @@ CASE_PROMPT = """你是远黛的出题员。远黛在下面这次真实对话里
 - title：十个字以内的题目名。
 - reference 要像远黛平时那样说话：像一个真实的人在聊天，自然、口语，长短跟着用户走。
 - 这次的问题程序判断不了（例如文件改得好不好、要看图），就只输出 {{"skip": "原因"}}。
+- variant：同一道题的**同题异参**变体——改数字、人名、日期或顺序，考查的能力和题型一个字不变，
+  自带 checks（只能从上面那几种里选）和 reference，用来防止她把“这道题”背下来而没学会这类情况。
+  变体的检查要和原题同构：所有“正确答案必须包含什么”全部跟着换一套；reference 换个说法也要能全通过。
+  没有可以换的（例如原题本来就没有数字、人名、日期可换，硬换就不像同一道题），就不要输出 variant 这个字段。
 
 只输出一个 JSON 对象，不要输出其他文字：
-{{"title": "...", "prompt": "...", "memories": [], "checks": [{{"answer_contains": ["..."]}}], "reference": "..."}}
+{{"title": "...", "prompt": "...", "memories": [], "checks": [{{"answer_contains": ["..."]}}], "reference": "...",
+  "variant": {{"title": "...", "prompt": "...", "checks": [{{"answer_contains": ["..."]}}], "reference": "..."}}}}
 
 ## 这次的对话
 用户：{user}
@@ -725,12 +736,17 @@ class Evolver:
 
     # ---------- 用自己的题考一遍 ----------
     def suite(self) -> dict:
-        tasks = [c["task"] for c in self.cases()]
+        tasks = []
+        for c in self.cases():
+            tasks.append(c["task"])
+            if c.get("variant"):
+                tasks.append(c["variant"])          # 变体一起考：防“记住了这道题”；记录分开记，不碰 last_passed
         h = hashlib.sha256(json.dumps(tasks, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:8]
         return {"version": f"own-{len(tasks)}-{h}", "tasks": tasks, "path": str(self.cases_path)}
 
     def record_run(self, report: dict) -> None:
-        """一次“用自己的题考一遍”的结果记到每道题上：考过几次、过了几次、最近一次过没过。"""
+        """一次“用自己的题考一遍”的结果记到每道题上：考过几次、过了几次、最近一次过没过。
+        变体分开记（variant_runs/passes/variant_last_passed），不影响 last_passed 和回归验证。"""
         res = {r["id"]: r for r in report.get("results") or [] if not r.get("model_error")}
         if not res:
             return
@@ -738,12 +754,18 @@ class Evolver:
             cs = self.cases(active_only=False)
             for c in cs:
                 r = res.get(c["task"]["id"])
-                if r is None:
-                    continue
-                c["runs"] = int(c.get("runs") or 0) + 1
-                c["passes"] = int(c.get("passes") or 0) + int(bool(r["passed"]))
-                c["last_passed"] = bool(r["passed"])
-                c["last_run"] = report.get("started") or time.time()
+                if r is not None:
+                    c["runs"] = int(c.get("runs") or 0) + 1
+                    c["passes"] = int(c.get("passes") or 0) + int(bool(r["passed"]))
+                    c["last_passed"] = bool(r["passed"])
+                    c["last_run"] = report.get("started") or time.time()
+                v = (c.get("variant") or {}).get("id") if c.get("variant") else None
+                r = res.get(v) if v else None
+                if r is not None:
+                    c["variant_runs"] = int(c.get("variant_runs") or 0) + 1
+                    c["variant_passes"] = int(c.get("variant_passes") or 0) + int(bool(r["passed"]))
+                    c["variant_last_passed"] = bool(r["passed"])
+                    c["variant_last_run"] = report.get("started") or time.time()
             self._write_jsonl(self.cases_path, cs)
 
     # ---------- 3. 自己练习：强的教弱的 ----------
@@ -1310,13 +1332,14 @@ class Evolver:
         self_made = [c for c in made if c.get("source") == "self"]
         retested = passed = 0
         regressed: list[str] = []
+        report = None
         cases = sorted(self.cases(), key=lambda c: float(c.get("created") or 0))[-REVIEW_SUITE_MAX:]
         if retest is not None and cases:
             before = {c["task"]["id"]: _passing(c) for c in cases}
             suite = self.suite()
             ids = set(before)
-            suite["tasks"] = [t for t in suite["tasks"] if t["id"] in ids]
-            report = None
+            # 原题都要考，变体也一起跑（记录走 record_run 分开记）；计数的口径不变，只数原题
+            suite["tasks"] = [t for t in suite["tasks"] if t["id"] in ids or _case_of(t["id"]) in ids]
             try:
                 report = retest(suite)
             except Exception as e:  # noqa: BLE001 — 模型连不上：今天先不考了
@@ -1335,7 +1358,10 @@ class Evolver:
                         regressed.append(titles[r["id"]])
         if lessons is not None and retire is not None:
             self.review_usage(lessons, retire, notify=notify, skills=skills, disable_skill=disable_skill)
+        variant_results = [r for r in (report.get("results") if report else []) or []
+                          if str(r.get("id") or "").endswith(":v2") and not r.get("model_error")]
         rec = {"at": now, "rate": card["rate"], "humanlike": card.get("humanlike"), "turns": card["valid"],
+               "variant_retested": len(variant_results), "variant_passed": sum(1 for r in variant_results if r.get("passed")),
                "found": len(picked), "made": len(made), "self_made": len(self_made),
                "self_titles": [c["task"]["title"] for c in self_made],
                # 按模型的简表（进化④：云端也能看哪类模型差几成）
@@ -1343,6 +1369,9 @@ class Evolver:
                           self.model_stats(now=now)["real"][:4]],
                "retested": retested, "passed": passed, "regressed": regressed}
         parts = []
+        if rec.get("variant_retested"):
+            vok, vtot = rec["variant_passed"], rec["variant_retested"]
+            parts.append(f"同一批题换了数字/人名再考一遍，{vok} / {vtot} 做对了" + ("——有的题换个数就不会了，说明记的是题不是本事" if vok < vtot else ""))
         if self_made:
             long_ = [c for c in self_made if str(c.get("problem") or "").startswith("没做到他对回答长短的要求")]
             what = "有几次说得太长了，没照你说的简短" if len(long_) == len(self_made) else \
@@ -1370,6 +1399,7 @@ class Evolver:
                 "studied_today": self.studied_today(), "max_study_per_day": self.cap("study"),
                 "last_study": st.get("last_study"), "study_error": st.get("study_error", ""),
                 "last_review": st.get("last_review"), "found_by_self": len(st.get("candidates") or []),
+                "variant_cases": sum(1 for c in self.cases() if c.get("variant")),
                 "review": (st.get("reviews") or [None])[-1],
                 # 新模型试用（进化④b）：排队几个、今天试了几个
                 "trial_pending": len(st.get("trial_pending") or []), "trial_today": self.trial_today(),
@@ -1578,6 +1608,58 @@ def tips(by_model: dict, roles: dict[str, str] | None = None) -> list[str]:
     return out[:3]
 
 
+def _validate_checks(checks) -> str:
+    """检查项种类和写法；合格返回空串。"""
+    if not isinstance(checks, list) or not checks:
+        return "缺了检查"
+    if any(not isinstance(c, dict) or len(c) != 1 or next(iter(c)) not in CASE_CHECKS for c in checks):
+        return "用了程序判断不了的检查"
+    for c in checks:
+        kind, arg = next(iter(c.items()))
+        if kind == "answer_max_chars":
+            if not isinstance(arg, int) or arg <= 0:
+                return "字数检查写得不对"
+        elif kind == "answer_humanlike":
+            if arg is not True:
+                return "说话像真人的检查要写成 true"
+        elif not isinstance(arg, list) or not arg or not all(isinstance(x, (str, int, float)) and str(x) for x in arg):
+            return "检查项要写成列表"
+    return ""
+
+
+def _variant_task(variant, cid: str, title_hint: str, memories: list[str], existing: list[dict]) -> tuple[dict | None, str]:
+    """变体（同题异参）：和原题同一套把关——格式、检查种类、lint、正确回答全过；和已有题太像也拒（这是新题，不是复制）。
+    坏了就丢掉变体、原题照常入库（变体永远不该卡住原题）。"""
+    if not isinstance(variant, dict):
+        return None, "变体不是 JSON 对象"
+    vtitle = " ".join(str(variant.get("title") or title_hint).split())[:20]
+    vprompt = str(variant.get("prompt") or "").strip()
+    vreference = str(variant.get("reference") or "").strip()
+    vchecks = variant.get("checks")
+    if not vprompt or not vreference:
+        return None, "变体缺了题目或正确回答"
+    why_checks = _validate_checks(vchecks)
+    if why_checks:
+        return None, "变体：" + why_checks
+    from . import evals
+    task = {"id": f"{cid}:v2", "category": CATEGORY, "title": vtitle or title_hint, "prompt": vprompt, "checks": vchecks}
+    if memories:
+        task["memories"] = memories      # 同一批关于她的记忆，变体不重新抄
+    problems = evals.lint_suite({"tasks": [task]})
+    if problems:
+        return None, "变体题目格式不对：" + "；".join(problems)
+    if looks_secret(vprompt + vreference + json.dumps(memories, ensure_ascii=False)):
+        return None, "变体里像有密码或密钥"
+    with tempfile.TemporaryDirectory() as tmp:
+        good = evals.grade(task, Path(tmp), vreference, [], "completed", {})
+    if not all(c["ok"] for c in good):
+        return None, "变体的正确回答过不了变体自己的检查：" + "；".join(c["detail"] for c in good if not c["ok"])[:100]
+    for c in existing:
+        if similar(vprompt, c["task"]["prompt"]) >= SIMILAR:
+            return None, f"变体和已有的题“{c['task']['title']}”太像"
+    return task, ""
+
+
 def check_case(data: dict, item: dict, existing: list[dict], now: float) -> tuple[dict | None, str]:
     """程序把关：格式、检查项种类、不泄露答案、错误回答不通过、正确回答全通过、不重复、不含密钥。
     合格返回 (题, "")，不合格返回 (None, 原因)。"""
@@ -1589,18 +1671,9 @@ def check_case(data: dict, item: dict, existing: list[dict], now: float) -> tupl
     memories = [str(m).strip() for m in data.get("memories") or [] if str(m).strip()][:10]
     if not prompt or not reference or not isinstance(checks, list) or not checks:
         return None, "出的题缺了题目、检查或正确回答"
-    if any(not isinstance(c, dict) or len(c) != 1 or next(iter(c)) not in CASE_CHECKS for c in checks):
-        return None, "用了程序判断不了的检查"
-    for c in checks:
-        kind, arg = next(iter(c.items()))
-        if kind == "answer_max_chars":
-            if not isinstance(arg, int) or arg <= 0:
-                return None, "字数检查写得不对"
-        elif kind == "answer_humanlike":
-            if arg is not True:
-                return None, "说话像真人的检查要写成 true"
-        elif not isinstance(arg, list) or not arg or not all(isinstance(x, (str, int, float)) and str(x) for x in arg):
-            return None, "检查项要写成列表"
+    why_checks = _validate_checks(checks)
+    if why_checks:
+        return None, why_checks
     cid = f"own-{int(now * 1000)}"
     task = {"id": cid, "category": CATEGORY, "title": title or "没做好的那次", "prompt": prompt, "checks": checks}
     if memories:
@@ -1624,12 +1697,17 @@ def check_case(data: dict, item: dict, existing: list[dict], now: float) -> tupl
     for c in existing:
         if similar(prompt, c["task"]["prompt"]) >= SIMILAR:
             return None, f"和已有的题“{c['task']['title']}”太像"
-    return {"id": cid, "created": now, "status": ACTIVE, "task": task, "reference": reference[:1500],
+    variant_task, variant_dropped = None, ""
+    if data.get("variant") not in (None, "", {}):
+        variant_task, variant_dropped = _variant_task(data.get("variant"), cid, title or "没做好的那次", memories, existing)
+    case_out = {"id": cid, "created": now, "status": ACTIVE, "task": task, "reference": reference[:1500],
+            "variant": variant_task, "variant_dropped": variant_dropped,
             "from": {"t": item.get("t"), "task_id": item.get("task_id", "")}, "problem": item["problem"],
             "evidence": item["evidence"], "bad_answer": (item.get("answer") or "")[:800],
             "source": item.get("source") or "user",      # user：用户指出的；self：她自己复盘时发现的
             "runs": 0, "passes": 0, "last_passed": None, "lessons_in_play": list(item.get("lessons") or []),
-            "skills_in_play": list(item.get("skills") or [])}, ""
+            "skills_in_play": list(item.get("skills") or [])}
+    return case_out, ""
 
 
 def _passing(c: dict) -> bool | None:
