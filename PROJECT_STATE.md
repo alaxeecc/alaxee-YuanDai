@@ -5,6 +5,18 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 独立查看器新增“脑图（可缩放）”
+
+- **主人截图说：同步好了，但没有脑图那种随意缩放、展开用起来舒服的视图**：在 `tools/dev-map-viewer.html`（模板副本同步）新增标签页 **“脑图（可缩放）”**：
+  - 根节点 → 开发线 A–H → 节点，同一份解析数据；
+  - **滚轮缩放（以鼠标位置为中心）、拖拽平移**；
+  - “放大 / 缩小 / 适应屏幕 / 全部展开 / 全部折叠”；
+  - 点开发线节点折叠/展开；点叶子节点切到“证据总表”并定位到对应行；
+  - 单文件、无 CDN/框架/外部图片；SVG 曲线连接父子节点。
+- 默认首次进脑图是折叠的开发线视图（清爽），要全看用“全部展开”；“开发线折叠图”仍保留，偏清单式。
+- 守门 needles 增加 `view-mind` / `mindCanvas` / `mindFit` / `mindZoomAt` / `data-mind-toggle`；`tests/test_guards.py` **16 通过**。
+- 固定链接要看到此页，公开模板仓 `alaxeecc/alaxee-dev-map-template` 仍需同步本仓 `templates/dev-map/`（此会话对模板仓写 API 403）。
+
 ## 2026-12-09 · 独立查看器：拖入不是实时，记住本仓 md 才是
 
 - **主人骂“拖入 md 没用，又不会自动更新，要能链接到仓库里的那个 md”**：这个批评对——拖入只是静态副本。已改 `tools/dev-map-viewer.html`（模板副本同步）：
