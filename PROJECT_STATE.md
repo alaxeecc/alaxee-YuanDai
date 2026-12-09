@@ -28,6 +28,7 @@
   - 云同步：真把记忆改动推出去时记 `used`（带 applied 条数）；每 15 秒醒一次的空转不进账本；失败照旧 `fell_back`；
   - 体检表 `check_caps` 自动汇总全部 `cap.*`（无需新体检项）；云端查询 `docs/cloud_checks.sql` 第 41 条补齐三个新 cap；`PLAN_AGENT_CORE.md` 该行标注完成。
   - 8 个新测试（`tests/test_ledger_batch2.py`）：假网络 / 假模型替换，只验“什么时候记、带什么字段”；语音相关在没装语音组件时自动跳过。
+- **TOP_AGENT 进度表对账（12-09，只动文档）**：A 线/B 线四行「在做」其实已经做完或被否——决策记录/PR 模板、复盘模板/信任边界清单（#350 已进 main，文件已核）、内置工具懒加载（12-06，`open_tools`）均标「已上线」并写证据；「venture_* / flip_* 合并成大工具」按 12-06 他的裁定标「不做」并写明理由；剩余两行如实留着「在做」：周统计（复验队列超 7 天标红，还没动手）、`Tool.when_to_use` 逐工具元数据（还没加进 tools.Tool）。
 - **文档守门：README 测试数**（TOP_AGENT A 线挂着的最后一项）：新守门测试 `tests/test_guards.py::test_readme_test_count_matches_reality`——README「测试约 N 个」与 tests/ 静态统计差超过 15% 就变红（静态数 `grep -rnoE '^\s*def test_' tests/ --include='test_*.py' | wc -l`，不跑 pytest 本体，合并前关卡也能守）。README 原来写 1620、实测 1919（少报 18%），已改为 1900；顺手把 `TOP_AGENT.md` 两处过时记法改实（「文档守门」在做→已上线、「自动换 待做」→已做 #362）。
 - **H3 视频先放放**：他说“现在还没有成熟方案”。锚图 op_04 已在仓（`design/yuandai/look/outpaint_test_2026-12/op_04_beige_curve.jpg`），视频那条线等他定路子（本地 ncnn-Vulkan / 租 4090 跑 H3-Base / 海螺网页）。
 - 完整对齐与备份动作的细节见当日对话（本条目是事实记录，不是待办）。
