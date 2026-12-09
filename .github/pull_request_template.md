@@ -17,4 +17,3 @@
 - [ ] 修的是让他吃亏的事：写了复盘（docs/postmortems/）
 - [ ] 后台新加的会失败的地方记了运行账本（checkup.mark / fell_back）
 - [ ] 没把 Key / Token 放进仓库；没改 docs/TOP_AGENT_PLAN.md
-- [ ] 合完在 docs/REVIEW_QUEUE.md 待复验里加一行

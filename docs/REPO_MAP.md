@@ -27,7 +27,7 @@
 ## 2. 顶层目录速查
 
 ```
-AGENTS.md                全仓协作规则（合并授权、三家协作、提交范围、秘密红线）——所有 AI 代理开工先读
+AGENTS.md                全仓协作规则（合并授权、提交范围、秘密红线）——所有 AI 代理开工先读
 PROJECT_STATE.md         项目日记（最新的在最上面）；长条目持续移到 docs/archive/
 README.md                给人看的产品介绍（含少量技术栈说明 / 截图入口）
 config.yaml              非敏感配置模板（provider 预设；真 API Key 在本机 .env，不入库）
@@ -151,8 +151,8 @@ PI 迁入后原仓库根目录就是 `memory/`（`memory/AGENTS.md`、`memory/CL
 
 ## 6. 远黛的日常工作流（操作者 #000 必知）
 
-1. **开工体检**：`docs/cloud_checks.sql` 第 0 条（`checkup.py`）+ `docs/REVIEW_QUEUE.md` 待复验（三方协作：先合后验；RED=先查）——这是 AGENTS.md 的硬性开工顺序。
-2. **三方分工**：Arena（竞技场会话）/ 豆包 / Cline 三个互不依赖的 AI 编码会话并行；她们只在文档/PR/锁定的 `docs/REVIEW_QUEUE.md` 协同，**不直接推别人分支**。
+1. **开工体检**：`docs/cloud_checks.sql` 第 0 条（`checkup.py`）——这是 AGENTS.md 的硬性开工顺序。（2026-12-09 起不再有“三家互验”规则；red=先查。）
+2. **多会话分工**：Arena（竞技场会话）/ 豆包 / Cline 等互不依赖的 AI 编码会话并行；**不直接推别人分支**；协作写进 PR 评论和 `docs/`。
 3. **分支纪律**：功能/修复都走 `arena/…`（或各自会话）分支 + PR；Arena 会话绑定固定分支就不切分支、不换名；不要直接 push main（紧急 exception=用户明确授权）。
 4. **测试**：`.venv\Scripts\python -m pytest tests/`；`test_architecture.py` 守 `server.py` 只能越来越短；PR 快测关卡在 ubuntu；全量测试在打包发版那一步（公共仓库 `alaxeecc/yuandai-releases`，公开仓库免费分钟）。
 5. **发版**：merge 进 main → 触发 release → 出包 → 用户机器上的远黛闲置十分钟后自动装上（“检查更新”也不用他操心）。版本号规则看 `packaging/version.py`；`packaging/VERSION` 已启用；仓库内 `packaging/installer/` 有安装包 scaffold。
@@ -164,7 +164,7 @@ PI 迁入后原仓库根目录就是 `memory/`（`memory/AGENTS.md`、`memory/CL
 
 ## 7. 文档索引（哪份管什么，先读哪几份）
 
-**先读（任何会话开工）：** `AGENTS.md` → `README.md` → `PROJECT_STATE.md` 最新几条 → `docs/REVIEW_QUEUE.md` → `docs/cloud_checks.sql` 第 0 条
+**先读（任何会话开工）：** `AGENTS.md` → `README.md` → `PROJECT_STATE.md` 最新几条 → `docs/cloud_checks.sql` 第 0 条
 
 **架构与边界：** `docs/ARCHITECTURE_OVERVIEW.md`（分层：交互/运行时/认知/记忆/工具/验证）→ `docs/architecture/CORE_COGNITIVE_ARCHITECTURE.md`（深）→ `docs/architecture/AGENT_HARNESS_AND_EVOLUTION.md` → `docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`（远黛↔PI 契约）
 
@@ -172,7 +172,7 @@ PI 迁入后原仓库根目录就是 `memory/`（`memory/AGENTS.md`、`memory/CL
 
 **领域专项：** `docs/DRAWING.md`（画图 #107）→ `docs/MEMORY.md`（记忆）→ `docs/EVOLVE.md` → `docs/MODELS.md`（模型线）→ `docs/DESKTOP.md` → `docs/VOICE.md` → `docs/CAMERA.md` → `docs/UE5.md` → `./docs/architecture/`… 按需读不要通读
 
-**过程与裁决：** `docs/decisions/*.md`（规矩变更的五段理由）→ `docs/postmortems/*.md`（事故复盘、防再发）→ `docs/REVIEW_QUEUE.md`（待验单）→ 流程/根因类 `./postmortems/`
+**过程与裁决：** `docs/decisions/*.md`（规矩变更的五段理由）→ `docs/postmortems/*.md`（事故复盘、防再发）→ 流程/根因类 `./postmortems/`
 
 **永续记账：** `PROJECT_STATE.md`（日记本，顶新底旧）→ `docs/archive/PROJECT_STATE_2026-11.md` / `PROJECT_STATE_2026-12-early.md` → `memory/PROJECT_STATE.md`（PI 的）
 
@@ -207,4 +207,4 @@ PI 迁入后原仓库根目录就是 `memory/`（`memory/AGENTS.md`、`memory/CL
 - UE5 那边的资产/工程本体（仓库内仅包装/脚本/JSON，不是 UE 工程仓库）；
 - `design/yuandai/look/` 素材挑选过程的裁剪争议（几轮讨论后的 25 张终版见 lora_dataset/）。
 
-有新功能落到远黛里，按现有规律放：模块放 `yuandai/`、API 路由放 `yuandai/api/`（或 `model_trial.py` 类新模块，server.py 不变长）、测试放 `tests/`、产品文档加 `docs/<TOPIC>.md`、状态更新 `PROJECT_STATE.md` 顶部、待验单更新 `docs/REVIEW_QUEUE.md`。
+有新功能落到远黛里，按现有规律放：模块放 `yuandai/`、API 路由放 `yuandai/api/`（或 `model_trial.py` 类新模块，server.py 不变长）、测试放 `tests/`、产品文档加 `docs/<TOPIC>.md`、状态更新 `PROJECT_STATE.md` 顶部。

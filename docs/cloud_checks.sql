@@ -3,7 +3,7 @@
 -- 所以：毛病先从云端记录里自己找，修完再从云端记录里确认没再出现；不让他一条一条报、一项一项验。
 -- 结果太长会被截断：用 left()、count、distinct on。
 
--- 0. 每日体检（12-05，yuandai/checkup.py；三家开工第一件事）。
+-- 0. 每日体检（12-05，yuandai/checkup.py；开工第一件事）。
 -- 0a. 她自己算的那份（新版每天发一条 checkup.daily）：overall 不是 ok 的先看 items。
 --     最近一条超过 26 小时 = 她没开、没登录，或者同步坏了（再看第 1 条）。
 select ts, data->>'version' version, data->>'overall' overall, left(data->>'summary', 300) summary
