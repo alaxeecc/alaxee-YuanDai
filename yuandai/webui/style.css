@@ -1039,7 +1039,7 @@ html.calm *, html.calm *::before, html.calm *::after { animation: none !importan
 html.calm button:not(:disabled):active, html.calm .nav:active .ico { transform: none; }
 
 /* =====================================================================
-   场景外壳 v3（design/ui/mockups/v2）：林离那种感觉，但用我们自己的家。
+   场景外壳 v3：设计草图曾为 design/ui/mockups/v2（2026-12-09 清理删去，见 git 历史 `03a65f7`），林离那种感觉，但用我们自己的家。
    她的房间一直铺满窗口；右边几个圆形磨砂按钮；点开的页面是一块深色磨砂玻璃面板，背后的房间变暗变虚。
    界面本身几乎不带颜色（象牙白字 + 深色玻璃），颜色来自房间；粉色只留给她的呼吸光点和需要注意的字。
    她说的话用宋体（Noto Serif SC，OFL，随程序带在 fonts/）。
