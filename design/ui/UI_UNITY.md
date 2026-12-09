@@ -106,7 +106,7 @@
 
 **主人 12-09 已定**：① 删暮粉 B ✅；② 焦点环跟着天色（--x-accent）✅；③ 设置第一排 `.set-group` 换弹簧胶囊 ✅（粉色渐变填充 + 白字，`.set-groups::after`，和 `.seg` 同一套 --spring）；④ README 顶部没有 logo（纯文字标题+引言句）——要不要放一枚（远山 C／不放）待他定；⑤ 空状态要不要做待他定。
 **已做进程序（待他复验）**：
-- **批 6 · Logo 与品牌位矩阵（12-09 完成）**：定稿 `docs/BRAND_MATRIX.md`——两副图标分工（软件内=无框 V13、Windows 位/README=远山 C 带框、README day/night 自动切）、12 个位逐行列出源文件/尺寸/状态（含启动画面 splash、安装向导、exe 固定破晓）、6 条禁用规则（软件禁带框 / README 禁光球 / alaxee-kit 大 logo 不进软件与 README 等）、3 条待主人裁定（要不要加“关于远黛”卡、README 是否补破晓/晨曦两态、开屏留 V13 现状）。矩阵没替他拍的二致点都列在裁定清单里。
+- **批 6 · Logo 与品牌位矩阵（12-09 完成）**：定稿 `docs/BRAND_MATRIX.md`——两副图标分工（软件内=无框 V13、Windows 位/README=远山 C 带框、README day/night 自动切）、12 个位逐行列出源文件/尺寸/状态（含启动画面 splash、安装向导、exe 固定破晓）、6 条禁用规则（软件禁带框 / README 禁光球 / alaxee-kit 大 logo 不进软件与 README 等）、3 条待主人裁定（要不要加“关于远黛”卡、README 是否补破晓/晨曦两态、开屏留 V13 现状）。12-09 晚上他又定：**裁定项三条全不采用**——不要“关于远黛”卡（程序保持克制，无用卡片没意义）、README 维持 day/night（GitHub 门面无所谓，没公开；公开的 yuandai-releases 只是方便发包，或许不一直沿用）、开屏维持无框 V13 破晓不改。矩阵已随同更新为裁定结果。
 **已做进程序（待他复验）**：
 - 批 1（删暮粉死代码 11 处含两段重复定义；`--focus-ring` 单一定义 + 全站替换旧的 4 种焦点环颜色 + 删浅色玻璃里多余的 outline-color 覆盖）。
 - 批 2 的 set-group 换胶囊＋JS `placeSetGroupPill`（showSettingsTab / resize / fonts.ready 都量）——已推送 41929c4。
