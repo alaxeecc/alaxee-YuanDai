@@ -370,3 +370,20 @@ def test_every_important_in_style_css_is_explained():
             continue
         window = "\n".join(lines[max(0, i - 6):i + 1])
         assert "/*" in window, f"style.css 第 {i + 1} 行的 !important 没有说明为什么：{line.strip()}"
+
+
+# ---------------- 记忆页：来回切视图/搜星星不再每次重算整片星海（2026-12-09 他反馈点开卡一会儿）
+
+def test_sky_recomputes_only_when_active_set_or_query_changes():
+    """renderSky 里每敲一个字、每次刷新、每次切视图都 MemSky.set 全量重排（bigrams+布局+突触 O(n²)）。
+    现在用签名（集合 id 拼接 + 搜索词）比对，没变就不重算，只更新计数与卡片。"""
+    assert "function skySignature(" in JS, "缺少星海重算签名函数"
+    assert "if (sig !== skySig)" in JS and "skySig = sig" in JS, "MemSky.set 前没有签名守卫"
+    guard = JS.index("if (sig !== skySig)")
+    set_call = JS.index("MemSky.set(active, q)", guard)
+    assert set_call > guard
+    # 搜索框的星图 input 必须走防抖，不能直接同步 renderSky
+    import re as _re
+    m = _re.search(r"sky-search\"\)\.addEventListener\(\"input\",[^}]*\}\);", JS, _re.S)
+    assert m, "找不到 sky-search 的 input 监听"
+    assert "setTimeout(" in m.group(0) and "renderSky, " in m.group(0), "搜星星没有防抖"
