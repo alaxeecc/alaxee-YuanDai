@@ -11,7 +11,8 @@
 - 新增 `docs/DEV_MAP.md`：mermaid 主干开发树（A Agent 主线 / B 赚钱 / C UI / D 进化 / E 形象 / F 本机模型 / G 记忆 / H 仓库文档），✅🔄⬜⏸🌱🪓 六种状态，从 git log 一次性回填；AGENTS.md 加"同提交更新"纪律；`templates/dev-map/` 是套用到任何仓库的骨架（先本仓验证，顺手后再抽 `alaxee-dev-map-template`，等主人点头）。
 - `docs/REPO_MAP.md` 加指引；`docs/archive/README.md` 归档总索引（新增）。
 - 右轨“她此刻/她的家”（孤儿 UI）主人 12-09 晚裁定不留 → 整块移除（index.html/app.js/style.css）。
-- DEV_MAP 另生成 `docs/DEV_MAP.html` 单文件查看器（`scripts/build_dev_map_html.py`，含平移/缩放/搜索）；模板仓库已抽：见下条。
+- DEV_MAP 另生成 `docs/DEV_MAP.html` 单文件查看器（`scripts/build_dev_map_html.py`，含平移/缩放/搜索）。
+- 模板做成独立文件夹 `templates/dev-map/`（骨架 + 查看器 + 生成脚本 + 纪律，自包含）：主人本地复制 → `git init + push` 到自己建的 `alaxee-dev-map-template` → 勾 Template；Arena 授权圈不到该仓库，因此由主人本地推送（2026-12-09）。
 
 ## 现在（2026-12-05）
 
