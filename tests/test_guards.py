@@ -2,8 +2,8 @@
 
 1. 云端迁移里有删除 / 删表 / 清空：文件开头必须写着他的原话授权（“用户：…”加上“做 / 继续 / 批准”）。
    AGENTS.md 早就这么要求，但从来只靠自觉。
-2. AGENTS.md / 待复验清单里点名的文件必须真的存在：规矩指向一个不存在的文件，等于没有规矩
-   （第一次跑就抓到 `docs/TRIPARTITE_REVIEW.md`——它还在 #272 里没合）。
+2. AGENTS.md / 规矩里点名的文件必须真的存在：规矩指向一个不存在的文件，等于没有规矩。
+   （2026-12-09 主人裁定整体移除“三家协作 / 先合后验”，`docs/REVIEW_QUEUE.md` 同日删除，检查同步。）
 3. 系统提示和内置工具说明的字数有基线：每次问模型都要发一遍，悄悄涨上去就是悄悄多花钱、挤掉记忆。
    要涨可以，改这里的基线，在 PR 里说清楚为什么。
 """
@@ -61,13 +61,11 @@ def test_guard_actually_catches_an_unapproved_delete(tmp_path):
 NOT_HERE = {
     "build.yml": "在公开仓库 alaxeecc/yuandai-releases 里",
 }
-PENDING = {
-    "docs/TRIPARTITE_REVIEW.md": "#272 还没合；合了以后从这里删掉",
-}
+PENDING: dict[str, str] = {}
 REF = re.compile(r"`([A-Za-z0-9_./-]+\.(?:md|py|sql|yml|yaml|ps1|sh|js|css|html|json|toml|txt))`")
 
 
-@pytest.mark.parametrize("doc", ["AGENTS.md", "docs/REVIEW_QUEUE.md", "docs/TRUST_BOUNDARIES.md"])
+@pytest.mark.parametrize("doc", ["AGENTS.md", "docs/TRUST_BOUNDARIES.md"])
 def test_files_named_in_the_rules_exist(doc):
     text = (ROOT / doc).read_text(encoding="utf-8")
     missing = []
@@ -148,9 +146,9 @@ def test_doc_links_inside_records_resolve():
 def test_pr_template_keeps_the_checks():
     text = (ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8")
     for must in ("docs/TRUST_BOUNDARIES.md", "docs/decisions/", "docs/postmortems/", "checkup.mark",
-                 "docs/REVIEW_QUEUE.md", "docs/TOP_AGENT_PLAN.md", "功能：", "大版本："):
+                 "docs/TOP_AGENT_PLAN.md", "功能：", "大版本："):
         assert must in text, f"PR 模板里少了“{must}”这一条"
-    for path in ("docs/TRUST_BOUNDARIES.md", "docs/decisions", "docs/postmortems", "docs/REVIEW_QUEUE.md"):
+    for path in ("docs/TRUST_BOUNDARIES.md", "docs/decisions", "docs/postmortems"):
         assert (ROOT / path).exists(), path
 
 

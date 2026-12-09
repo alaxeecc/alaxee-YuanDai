@@ -15,6 +15,16 @@
 - **✎ 归位**：`.mm-note-btn{margin-left:auto}`，铅笔按钮和状态靠右成组，不再孤零零居中。
 - 验证：JSDOM 实测焦点取景 transform≈`scale(.97)`（原 .95）；守门 **16 passed**；模板副本已同步。
 
+## 2026-12-09 · AGENTS.md 三家协作 / 先合后验整体移除（主人两个裁定：待复验老账“没用就整体入档”→“改”=整体移除）
+
+主人 12-09 说：“我怎么知道怎么能通，不是你说的吗”（批评 Release 没建成；已由 `.github/workflows/release-home-glb.yml` 在 GitHub runner 上建成并校验，run 48418631934、资产 22,898,524 字节 MATCH）；“待复验老账大概看一下什么东西，没用就**整体入档**”（已读完全部 96 行：12-05→12-09 老账，星海五版互斥迭代、本地模型/进化线连续多批被后续 PR 取代，整体挪入 `docs/archive/REVIEW_QUEUE_2026-12.md`）；随后裁定“改”= **三家协作 / 先合后验整体移除**。
+
+改法（不是延期，是删）：
+- AGENTS.md 的“三家协作：ARENA · 豆包 · 远黛（2026-12-05 定）”小节重写为“**合并与开工纪律（2026-12-05 定；2026-12-09 主人裁定整体移除三家互验 / 先合后验）**”：删“等一家点头才合 / 合完记账 / 开工先验别家”三条；高风险改动（云端迁移、记忆写入口、Key/账号、出包、删东西）改为只等他一句“做”；`docs/REVIEW_QUEUE.md` 删除（原仅剩的 #272＝远黛 Draft，移记于此：**#272 等远黛她改完再验， Draft 里的三个缺口 .gitignore/A33 测试/最小权限**）；`docs/TRIPARTITE_REVIEW.md` 从未合入，无需清。
+- `.github/pull_request_template.md` 删“合完在 REVIEW_QUEUE 加一行”勾选项；`tests/test_guards.py` 同步（删 docs/REVIEW_QUEUE.md 检查及 PENDING 里的 TRIPARTITE_REVIEW 条目；不算放宽——引用的规矩没了，检查同步）。
+- 同步引用：`docs/REPO_MAP.md`（开工体检/多会话分工/先读/过程裁决/新功能落盘 5 处）、`docs/PLAN_AGENT_CORE.md`、`docs/cloud_checks.sql`、`yuandai/checkup.py`、`.github/workflows/pre-merge-gate.yml`、`docs/DEV_MAP.md`（归档纪律条）六处改成现行表述。
+- 守门的真实约束不变：“AGENTS.md / TRUST_BOUNDARIES.md 点名的文件必须存在”仍在跑。
+
 ## 2026-12-09 · 仓库梳理（主人点的“整个仓库梳理一遍同步到开发树”）
 
 **盘点结论（先说好的）**：仓库并不烂——`.gitignore` 已覆盖凭据/模型/构建产物/缓存；12-06 #305 清过一轮（163 文件≈55MB）；守门齐全。跟踪文件≈2200 个、≈135MB；工作树 188MB（tests/e2e 107MB 几乎全是 node_modules，已忽略）。真正的问题：
