@@ -120,7 +120,8 @@ def test_memory_and_settings_are_the_same_glass_light_by_day():
     assert "--ivory: var(--x-ink); --on-ivory: var(--x-solid);" in CSS
     assert ":is(.primary, .primary.small, .primary.big, #update-now) {\n    background: var(--x-ink); color: var(--x-solid);" in CSS
     assert "select option { background: var(--x-solid); color: var(--x-ink); }" in CSS
-    assert ":focus-visible { outline-color: var(--x-accent); }" in CSS
+    # 12-09 焦点环单一化：跟着天色（--focus-ring = var(--x-accent, var(--accent))），浅色玻璃自动换
+    assert "--focus-ring: var(--x-accent, var(--accent))" in CSS
     assert "面板一直是深色磨砂玻璃" not in HTML                                         # 说明跟着改
 
 
@@ -247,7 +248,7 @@ def test_settings_tabs_use_sliding_pill_not_border():
         assert "border-bottom-color" not in block
     # 胶囊：showSettingsTab 里量一次、窗口变化和字体加载好各再量一次
     assert "function placeSetTabPill()" in JS
-    assert "  placeSetTabPill();\n}" in JS               # showSettingsTab 尾巴
+    assert "  placeSetTabPill();\n" in JS             # showSettingsTab 里量
     assert 'addEventListener("resize", placeSetTabPill)' in JS and "then(placeSetTabPill)" in JS
 
 
@@ -265,3 +266,24 @@ def test_details_toggle_slides_siblings_with_spring():
     assert "flipSnapshot" in flip and "translateY(" in flip
     # 他点 summary 之前就没记下位置（程序自动开合）→ 不播动画
     assert "if (!before" in flip
+
+
+def test_dead_night_theme_and_focus_ring_unified():
+    """12-09 主人定：暮粉死代码删光（html 从不设 data-theme=b）；焦点环只有一种，跟着天色 --x-accent。"""
+    assert "[data-theme=b]" not in CSS
+    assert CSS.count("--focus-ring:") == 1                       # :root 唯一定义
+    # 所有焦点环用同一只变量
+    for line in CSS.splitlines():
+        if ":focus-visible" in line and ("outline" in line or "box-shadow" in line):
+            assert "var(--focus-ring" in line or "--focus-ring" in line or line.strip().startswith(".update-pill") or line.strip().startswith(".vl-hang") or "outline: none" in line, line
+
+
+def test_set_group_uses_spring_pill():
+    """12-09 主人定：设置第一排（.set-group 大类）也换弹簧胶囊（粉色渐变 + 白字），和聊天/陪伴 .seg 同一套。"""
+    assert ".set-groups::after" in CSS and "var(--sgrp-x" in CSS and "var(--sgrp-w" in CSS
+    assert "transition: left 240ms var(--spring)" in CSS
+    assert "placeSetGroupPill" in JS and 'addEventListener("resize", placeSetGroupPill)' in JS
+    assert "placeSetGroupPill();" in JS                          # showSettingsTab 里量
+    # 旧的四层“选中样式”盖章都不许再回来
+    assert ".set-group.active { background: var(--grad-cta)" not in CSS
+    assert "body[data-view=settings] .set-group.active" not in CSS

@@ -144,6 +144,7 @@ function showSettingsTab(tab) {
   if (TAB_LOADERS[tab]) TAB_LOADERS[tab]();
   if (tab === "appearance") fillAppearance();
   placeSetTabPill();
+  placeSetGroupPill();
 }
 document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click", () => showSettingsTab(b.dataset.tab)));
 // 点大类：打开这一类上次看的那页（没看过就第一页）
@@ -6077,6 +6078,19 @@ function placeSetTabPill() {
 }
 window.addEventListener("resize", placeSetTabPill);
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(placeSetTabPill);
+
+// 设置第一排（.set-group 大类）：同一只弹簧滑动胶囊（粉色渐变 + 白字，样式在 style.css 的 .set-groups::after）
+function placeSetGroupPill() {
+  const bar = document.querySelector(".set-groups");
+  if (!bar) return;
+  const active = bar.querySelector(".set-group.active:not([hidden])");
+  if (!active) { bar.classList.remove("has-pill"); return; }
+  bar.style.setProperty("--sgrp-x", active.offsetLeft + "px");
+  bar.style.setProperty("--sgrp-w", active.offsetWidth + "px");
+  bar.classList.add("has-pill");
+}
+window.addEventListener("resize", placeSetGroupPill);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(placeSetGroupPill);
 
 // 详情展开：兄弟元素让位（Magpie 的 RepositionThemeTransition 语法）——
 // details 展开 / 收起时，同一父级的兄弟不瞬移：展开前先记位置，开合后按差值补偿，再让它弹回去。
