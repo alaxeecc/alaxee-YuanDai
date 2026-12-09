@@ -4,7 +4,7 @@
 
 ## 怎么用（设置一次，以后不用每次保存）
 
-1. 可以收藏固定链接：<https://alaxeecc.github.io/alaxee-dev-map-template/> —— 模板仓 Pages 开启后会自动跳到查看器。
+1. 可以直接收藏固定链接：<https://alaxeecc.github.io/alaxee-dev-map-template/> —— GitHub Pages 已开启，打开会自动跳到查看器。
 2. 或下载本仓库后，双击 `tools/dev-map-viewer.html`。
 3. 任选一种连接方式：
    - **GitHub 仓库（推荐）**：粘 `owner/repo` 或仓库网址，点“连接并打开”。下次打开时，页面会自动读取 `docs/DEV_MAP.md` 的**最新内容**；
