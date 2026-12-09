@@ -707,11 +707,13 @@ from pi.task_events e, jsonb_array_elements(e.data->'items') i
 where e.type = 'checkup.daily' and i->>'key' in ('core_stages', 'core_exam', 'exam') and e.ts > now() - interval '7 days'
 order by e.ts desc limit 15;
 
--- 41. 第 8 项收尾（12-07，1.1.0）：回归不能是 0 道 + 运行账本第二批（cap.cloud_sync / self_repair / voice_prepare / skills）。
+-- 41. 第 8 项收尾（12-07，1.1.0）：回归不能是 0 道 + 运行账本第二批（cap.cloud_sync / self_repair / voice_prepare / skills；12-09 补齐：cap.voice_read / voice_listen / web）。
 --     基线 12-06：14 次 evolve.studied 里 13 次 0 条改动；回归验了几道、来自哪查不到；后台这四样坏了云端看不到。成功标准（先写好）：
 --     ① 1.1.0 起每条 evolve.studied 的改动都带 checked ≥ 1 和 checked_from；验不了的那次 results 里写“回归不能是 0 道”，不再悄悄收下；
 --     ② checked_from.human 占比逐渐下降（她自己通过的题够用了）；留出题的通过率不明显高于日常题（没被背下来）；
---     ③ 四个新 cap.* 都出现过（至少 voice_prepare 或 cloud_sync 会有），cloud_sync failed 同一种错一小时最多一条。
+--     ③ 四个新 cap.* 都出现过（至少 voice_prepare 或 cloud_sync 会有；12-09 补的三个：语音通话每次记一笔
+--        voice_read / voice_listen（used，带 engine）+ 朗读 / 识别 / 联网出错记 failed；联网每搜一次、每个网页读一次记 cap.web；
+--        skills 成功加载技能也记 used），cloud_sync failed 同一种错一小时最多一条。
 select e.ts, e.data->>'version' v, c->>'kind' kind, (c->>'checked')::int checked, c->'checked_from' from_,
        left(c->>'content', 120) content
 from pi.task_events e, jsonb_array_elements(e.data->'changes') c
@@ -726,5 +728,60 @@ order by e.ts desc limit 10;
 select type, data->>'outcome' outcome, coalesce(data->>'which', data->>'result', data->>'name', '') sub, count(*) n,
        (array_agg(left(data->>'why', 160) order by ts desc))[1] last_why
 from pi.task_events
-where type in ('cap.cloud_sync', 'cap.self_repair', 'cap.voice_prepare', 'cap.skills') and ts > now() - interval '7 days'
+where type in ('cap.cloud_sync', 'cap.self_repair', 'cap.voice_prepare', 'cap.skills', 'cap.voice_read', 'cap.voice_listen', 'cap.web') and ts > now() - interval '7 days'
 group by 1, 2, 3 order by 1, 4 desc;
+
+-- 42. 引擎选择按证据（12-07，local_brain.engine_path：这一轮快筛完的、别的模型比出来的，都算数）。12-07 他电脑上的实情：
+--     27B 快筛出 b13030 最快（每秒写 2.0 vs 最新 b13035 的 1.74）、14B 实测 b13030 最快（22.7 每秒 vs 最新 b13034 的 7.8），
+--     可没 engine_for 的模型全默认落到最新版——新的不一定快（同一个 27B 实聊 b12927 每秒 18.6、b13030 11.7）。成功标准（先写好）：
+--     ① 他更新后，没实测过的模型开起来用的引擎（data->>'engine'）是有证据的那个：14B / 27B 开 b13030，不是最新的 b13034 / b13035；
+--     ② engines.for 里快筛换的带 screen: true、细测赢的带按聊天长度的 write / turn；不再有“默认最新版、可它在别的模型上都输着”；
+--     ③ 快筛一轮没筛完时不按半截成绩换引擎（“先换成它”的 away 只在整轮筛完的判定里出现），筛完后 engine_screen_target 归 0。
+select e.ts, e.data->>'version' v, e.data->>'model' model, e.data->>'engine' engine,
+       e.data->'engines'->'for' engine_for, e.data->'engines'->'screen' screen, e.data->'plan' plan
+from pi.task_events e join pi.tasks t using (owner, task_id)
+where t.meta->>'source' = 'program' and e.type = 'machine.brain' and e.ts > now() - interval '14 days'
+order by e.ts desc limit 20;
+
+-- 43. 进化缺口②的两类新信号（12-07，evolve.observe 排“走了弯路”的题 + memory_keeper 提示词收“他没明说的不满”）。
+--     第 1 类：做成了但出错重试才走通的轮次，出“下次一次做对”的题（trace 附原做法，check_case 照旧把关）；
+--     第 2 类：feedback 收“你确定吗”式追问、交了结果不接茬直接转话题（原话+高置信）。成功标准（先写好）：
+--     ① evolve.reviewed 两周内有 self_made ≥ 1 且 made ≤ 5（出题上限没被带爆；本机 cases.jsonl 里 problem 含
+--        “走了弯路”的题出现过、skipped 没有它的“检查没抓住”刷屏——本机对，不上云端）；
+--     ② 队列变长是预期（pending/candidates 有数、出题照旧 ≤5/天、同类信号每天最多挑 2 条），不是放水；
+--     ③ 第 3 类（没做完/出错）上线前先看本查询 ①：前两类的题在 studied 里有练习、有通过，再做下一类。
+select e.ts, e.data->>'version' v, e.data->>'found' found, e.data->>'self_made' self_made, e.data->>'made' made,
+       e.data->>'retested' retested, e.data->>'passed' passed, left(e.data->>'regressed', 200) regressed
+from pi.task_events e
+where e.type = 'evolve.reviewed' and e.ts > now() - interval '14 days'
+order by e.ts desc limit 20;
+
+-- 44. 方法挑得准、看得见（12-07，进化缺口③第一批：usage_stats 带 last_used、能力页“多久没用上”、
+--     select_lessons 放不下时近期管用的整组优先）。成功标准（先写好）：
+--     ① 题库重考成绩不降：evolve.studied 的 results 里 not_learned / 回退不因排序改动变多（挑得准是加权不是换心）；
+--     ② 能力页每条方法显示“平时用上 X 次……N 天前用上过 / 还没用上过”（本机看，不上云端）；
+--     ③ 提示里“学到的”一节仍 ≤1500 字（LESSON_BUDGET，本来就有上限，本机）；
+--     ④ 会退休 / 会合并 / 防打架是③下一批：等 last_used 攒出“谁长期没用上”的数据再定冷宫门槛。
+select e.ts, e.data->>'version' v, count(*) studied,
+       count(*) filter (where left(r::text, 40) like '%not_learned%') not_learned
+from pi.task_events e, jsonb_array_elements(e.data->'results') r
+where e.type = 'evolve.studied' and e.ts > now() - interval '14 days'
+group by 1, 2 order by 1 desc limit 20;
+
+-- 45. 进化④：按模型的成绩进了每日复盘（12-08，能力页“按模型看成绩”+ 有依据的推荐只提醒不换）。
+--     成功标准（先写好）：evolve.reviewed 的 data 里 models 是长度 1–4 的数组、每项有 model / n / rate；
+--     同一条复盘里 rate、turns、found 等原有数字不变；推荐文本只在本机能力页展示（不进云端）。
+select e.ts, jsonb_array_length(coalesce(e.data->'models', '[]'::jsonb)) models,
+       e.data->'models' models_text
+from pi.task_events e
+where e.type = 'evolve.reviewed' and e.ts > now() - interval '7 days'
+order by e.ts desc limit 5;
+
+-- 46. 进化④b：新模型试用（12-08，先过她的旧题、差了直说、不自动换）。
+--     成功标准（先写好）：evolve.model_trial 有记录、n ≤5、同一天不超过 2 条；
+--     试完配置没被改（events 里不出现改模型 / 换路由类事件——换不换他定）。
+select e.ts, e.data->>'model' model, (e.data->>'n')::int n, (e.data->>'passed')::int passed,
+       e.data->>'worse' worse
+from pi.task_events e
+where e.type = 'evolve.model_trial' and e.ts > now() - interval '30 days'
+order by e.ts desc limit 20;

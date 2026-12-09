@@ -4,7 +4,7 @@
 >
 > 远黛是一个面向长期个人使用的、模型无关、记忆驱动、能够规划与执行任务的个人 AI 智能体。它既能与用户持续交流，也能在授权范围内研究问题、使用工具、完成任务并验证结果。
 
-**项目状态：** 桌面版日常在用，每次合并自动出 Windows 安装包、装好的远黛自己更新。本月主线和冻结范围见 [`docs/PLAN_2026-12.md`](docs/PLAN_2026-12.md)，最新进展在 [`PROJECT_STATE.md`](PROJECT_STATE.md) 最上面。让她成为顶级 Agent 的方案和落实进度见 [`docs/TOP_AGENT.md`](docs/TOP_AGENT.md)。测试约 1620 个（`pytest tests`；没装语音、摄像头组件时，依赖它们的测试自动跳过）。  
+**项目状态：** 桌面版日常在用，每次合并自动出 Windows 安装包、装好的远黛自己更新。本月主线和冻结范围见 [`docs/PLAN_2026-12.md`](docs/PLAN_2026-12.md)，最新进展在 [`PROJECT_STATE.md`](PROJECT_STATE.md) 最上面。让她成为顶级 Agent 的方案和落实进度见 [`docs/TOP_AGENT.md`](docs/TOP_AGENT.md)。测试约 1900 个（`pytest tests`；没装语音、摄像头组件时，依赖它们的测试自动跳过）。  
 **仓库：** 本仓库同时包含远黛（根目录）和它的长期记忆模块 ALAXEE Personal Intelligence（[`memory/`](memory/README.md)）。见下方“仓库结构”。
 
 ## 仓库结构
@@ -105,7 +105,7 @@
 - [产品愿景与身份定义](docs/PRODUCT_VISION.md)
 - [总体架构大纲](docs/ARCHITECTURE_OVERVIEW.md)
 - [认知、决策与任务工作流](docs/COGNITION_AND_WORKFLOW.md)
-- [开发路线图](docs/DEVELOPMENT_ROADMAP.md)
+- [开发路线图](docs/archive/DEVELOPMENT_ROADMAP.md)
 - [质量与评估框架](docs/EVALUATION_FRAMEWORK.md)
 - [已确认方向与待研究问题](docs/DECISIONS_AND_OPEN_QUESTIONS.md)
 - [P1 技术设计](docs/P1_TECHNICAL_DESIGN.md)

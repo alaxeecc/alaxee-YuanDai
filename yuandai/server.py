@@ -46,7 +46,7 @@ from . import life
 from . import local_brain as lb
 from . import net as netmod
 from .net import NET
-from . import exam_auto, memory_exam
+from . import browser_exam, exam_auto, memory_exam, skill_admit
 from . import pi_cloud as pc
 from . import checkup
 from . import diagnostics as diag
@@ -60,7 +60,7 @@ from . import skill_evals as se
 from . import skills_install as si
 from . import world as wd
 from .chats import ChatStore
-from .agent import Agent, StepRecord
+from .agent import Agent, StepRecord, fail_text, origin_hint
 from .extensions import Extensions
 from .mcp_client import validate_config_text
 from .memory import FileMemoryService
@@ -87,6 +87,7 @@ from .api import workspace as workspace_api
 from .api import files as files_api
 from .api import model_groups as model_groups_api
 from .api.common import LOCAL_HOSTS, check_base_url as _check_base_url, host_name as _host_name, mask as _mask
+from .model_trial import TRIAL_UNDO_ID, TrialHooks, undo_switch   # 试用/A-B 自动换/撤回：方法本体在 model_trial.py（server.py 只许变短）
 
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
 
@@ -210,7 +211,7 @@ def _dropped_text(d) -> str:
 _DIGITS_RE = re.compile(r"\d+")   # 出错记录里同一个接口算一种（路径里的编号换掉）
 
 
-class AppState:
+class AppState(TrialHooks):
     """进程内唯一的远黛实例。改设置时重建模型与工具，保留会话和记忆。"""
 
     MIND_EVERY: float | None = 2.0   # mind 线程多久看一次“该不该想想了 / 要不要说”（秒）；None 表示不自动看（测试用）
@@ -502,6 +503,8 @@ class AppState:
         self.agent = Agent(settings, llms["main"], memory=self.memory,
                            extensions=self.extensions, tasks=self.tasks)
         self.agent.strong_llm, self.agent.verify_llm = llms["strong"], llms["verify"]
+        # 挑“学到的做事方法”时看战绩（进化缺口③“挑得准”）：用 lambda 读当前 evolver，reload 重建也不脱节
+        self.agent.lesson_stats = lambda: (self.evolver.lesson_stats() if self.evolver is not None else {})
         # 在 UE 编辑器里运行 Python（ue_body.py）：打开了 UE5 形象才有这个工具
         ue_py = ue_body.python_tool(lambda: self.settings,
                                     lambda: self.avatar_settings(cfg.read_local_settings(self.local_path)))
@@ -567,6 +570,8 @@ class AppState:
         self.agent.world_prompt = self.world_prompt
         self.agent.world_parts = self.world_parts
         self.settings = settings
+        if self.evolver is not None:               # 进化频率旋钮（12-08 他定）：每次 reload 都对一遍
+            self.evolver.set_rate(getattr(settings, "evolve_rate", "normal"))
         if self.brain is None or self.brain.root != settings.data_dir / "brain":
             if self.brain is not None:
                 self.brain.stop()
@@ -990,7 +995,7 @@ class AppState:
                 "jobs": self.jobs_once(), "core": self.core_once(), "reminders": self.reminders_once(),
                 "later": self.later_once(), "ventures": self.ventures_once(), "flipwatch": self.flipwatch_once(),
                 "repair": self.repair_once(), "browser": self.browser_once(), "outing": self.browse_once(),
-                "updates": self.updates_once(), "pool": self.pool_once(), "exam": exam_auto.tick(self)}
+                "updates": self.updates_once(), "pool": self.pool_once(), "exam": exam_auto.tick(self), "admit": skill_admit.tick(self)}
 
     # ---------- 她自己上网（outing.py） ----------
 
@@ -1485,8 +1490,7 @@ class AppState:
             return {"outcome": "idle"}
         recent = getattr(mcp, "recent", None)
         uses = [t for t, _ in list((recent or {}).get(name) or ())] if isinstance(recent, dict) else []
-        # 他刚说过话也不收：12-03 云端，他在窗口里填好 Apify 的表、问她“填成这样行不行”，
-        # 窗口离打开刚满 3 分钟就被收回后台重开——他没存的表没了，她再看只剩空白页。
+        # 他刚说过话也不收：12-03 云端，他在窗口里填好 Apify 的表、问她“填成这样行不行”，窗口离打开刚满 3 分钟就被收回后台重开——他没存的表没了，她再看只剩空白页。
         heard = float(getattr(self.sharer, "last_user_at", 0) or 0)
         if time.time() - max(uses + [self._browser_shown_at, heard]) < self.BROWSER_HIDE_AFTER:
             return {"outcome": "idle"}
@@ -1655,8 +1659,8 @@ class AppState:
         try:
             r = usage.as_purpose("接着做答应他的事", lambda: a.chat(store.brief(item, job_note), should_stop=stop))
             status, answer, gesture, error = r.status, (r.answer or "").strip(), r.gesture, r.error or ""
-        except Exception as e:  # noqa: BLE001
-            status, answer, gesture, error = "failed", "", "", f"{type(e).__name__}: {e}"
+        except Exception as e:  # noqa: BLE001 — 出错位置（origin_hint）写进文案给他/她看，完整堆栈上云（12-08 TypeError 查不下去）
+            status, answer, gesture, error = "failed", "", "", f"{type(e).__name__}: {e}" + origin_hint(); diag.report_exc("答应的事")
         about = {"by": PROMISE, "what": item["what"], "created_at": item.get("created_at")}
         if status in ANSWERED and answer:
             if item.get("repeat") and lt.CANCEL_MARK in answer:     # 定时去做的：他说过不用再做了
@@ -1729,8 +1733,7 @@ class AppState:
                                 allow_read_outside_root=False, allow_write_outside_root=False)
         llm = self.venture_llm_factory(s) if getattr(self, "venture_llm_factory", None) else self.background_llm()
         a = Agent(s, llm, memory=self.memory, extensions=self.extensions)
-        # 浏览器是和平时共用的那一个，它存的文件在远黛的 data/mcp-files（不在项目的 data 里）：项目里也能读
-        # （云端 12-02：项目里读浏览器存的页面、截图，被当成“工作目录以外”拒绝）
+        # 浏览器是和平时共用的那一个，它存的文件在远黛的 data/mcp-files（不在项目的 data 里）：项目里也能读（云端 12-02：项目里读浏览器存的页面、截图，被当成“工作目录以外”拒绝）
         a.tools.read_also = [self.settings.data_dir / "mcp-files"]
         a.tools.add_provider(self._login_tools)       # 做项目时登录网站也从密码本取
         main = self.agent
@@ -1797,7 +1800,8 @@ class AppState:
         finally:
             self.reviewing = False
         if isinstance(rec, dict):
-            diag.event("evolve.reviewed", **{k: (v if isinstance(v, (int, float, bool)) else str(v)[:300])
+            # 数组 / 对象（models、self_titles）直通成 JSON；其余太长的截断（进化④：云端要能按 models 查）
+            diag.event("evolve.reviewed", **{k: (v if isinstance(v, (int, float, bool, list, dict)) else str(v)[:300])
                                              for k, v in list(rec.items())[:20]})
         if self.study_auto and not self.busy:
             self.start_study()           # 复盘出了新题、或发现有题退步了：照常趁空闲练（一天最多几道）
@@ -1962,6 +1966,7 @@ class AppState:
         # 实践里发现学错了：某条方法常出现在你指出没做好的那几轮里，就自己改掉（不用模型，也不用你插手）
         ev.review_usage(self.lessons_now(), self._retire_lesson, notify=self._evolve_notify,
                         skills=[s["name"] for s in self.skills_now() if s["mine"]], disable_skill=self._disable_own_skill)
+        self._sync_models()              # 设置里出现没见过的模型就登记排队（进化④b）
         if self.study_auto and not self.busy:
             self.start_study()           # 有该练的题就趁空闲练一练（一天最多几道，你一说话就停）
 
@@ -2100,14 +2105,6 @@ class AppState:
                 if self.gate else base
         return make
 
-    def start_study(self) -> bool:
-        ev = self.evolver
-        if ev is None or ev.running or self.agent is None or not ev.to_study() \
-                or ev.studied_today() >= ev.status()["max_study_per_day"]:
-            return False
-        threading.Thread(target=self.study_now, daemon=True, name="evolve-study").start()
-        return True
-
     def study_now(self) -> list[dict]:
         ev, settings = self.evolver, self.settings
         weak, strong = self._practice_factory("main"), self._practice_factory("strong")
@@ -2137,6 +2134,8 @@ class AppState:
                              "case": str(c.get("case_title") or "")[:100], "checked": c.get("checked"),
                              "checked_from": c.get("checked_from")} for c in (changes or [])[:10]],
                    results=list(getattr(ev, "last_outcomes", []))[:10], error=getattr(ev, "last_error", ""))
+        from . import model_trial
+        model_trial.kick_after_study(self)          # 练完了：排队的新模型接着试（进化④b）
         return changes
 
     # 技能（skills.py）：练习时带上她现在能用的；她可以把一类事的做法写成技能，写错了的也会自己停用
@@ -2434,7 +2433,7 @@ class CatalogAddIn(BaseModel):
 
 
 class Permissions(BaseModel):
-    allow_shell: bool = False
+    allow_shell: bool = False; allow_skill_scripts: bool = False   # 带脚本的技能：默认关（⑥ 沙箱）
     allow_read_outside_root: bool = False
     allow_write_outside_root: bool = False
 
@@ -2453,6 +2452,7 @@ class SettingsIn(BaseModel):
     verify: bool | None = None  # 完成检查是否请检查员；None 表示不改（兼容旧网页）
     # 她连续多久没有任何动静就算卡住、停下来（分钟，3–60）；None = 不改（兼容旧网页）。任务本身不限时、不限步数
     stall_minutes: int | None = Field(None, ge=cfg.STALL_MIN // 60, le=cfg.STALL_MAX // 60)
+    evolve_rate: str | None = None   # 进化频率 fast/normal/slow/off（12-08 他定：前期快、后期自己调；None = 不改）
 
 
 class ProbeIn(BaseModel):
@@ -2507,7 +2507,7 @@ class EvalRunIn(BaseModel):
     planning: bool = True     # False：关掉任务计划和自我提醒，和 P2 之前的做法对比
     self_check: bool = True   # False：关掉回答前的自查（答应以后 / 没做说成做了 / 叫错人 / 编他的话），看这些规则能不能删
     suite: str = "daily"      # daily 能力评估 / memory 记忆考试（evals/memory_exam.yaml）/ memory_big 记忆大考 / own
-    #                           / talk 说话违和检查（evals/talk_checks.yaml）
+    #                           / talk 说话违和检查（evals/talk_checks.yaml）/ browser 浏览器真用（evals/browser_tasks.yaml）
 
 
 class ClientLogIn(BaseModel):
@@ -2996,8 +2996,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "key_masked": _mask(s.api_key),
                 "verify": s.verify != "off",
                 "stall_minutes": round(s.stall_timeout / 60),
+                "evolve_rate": s.evolve_rate,
                 "permissions": {
-                    "allow_shell": s.allow_shell,
+                    "allow_shell": s.allow_shell, "allow_skill_scripts": s.allow_skill_scripts,
                     "allow_read_outside_root": s.allow_read_outside_root,
                     "allow_write_outside_root": s.allow_write_outside_root,
                 },
@@ -3068,7 +3069,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if (base_url.rstrip("/"), model) != (st.settings.base_url.rstrip("/"), st.settings.model):
             local.pop("main_group", None)              # 在设置页换了单个模型：不再用组（只改权限、温度时不动）
         old = st.settings      # 现在实际生效的权限
-        looser = [label for key, label in (("allow_shell", "允许运行命令"),
+        looser = [label for key, label in (("allow_shell", "允许运行命令"), ("allow_skill_scripts", "带脚本的技能"),
                                            ("allow_read_outside_root", "允许读工作目录以外的文件"),
                                            ("allow_write_outside_root", "允许写工作目录以外的文件"))
                   if getattr(body.permissions, key) and not getattr(old, key)]
@@ -3081,6 +3082,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                   if k not in ("max_steps", "task_time_limit")}           # 以前网页存的步数 / 时间上限：取消了
         if body.stall_minutes is not None:
             budget["stall_timeout"] = body.stall_minutes * 60
+        if body.evolve_rate in ("fast", "normal", "slow", "off"):
+            budget["evolve_rate"] = body.evolve_rate
         if budget:
             local["budget"] = budget
         else:
@@ -3754,8 +3757,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     st.taking_added = False
                     unread = list(getattr(result, "unread", None) or []) + agent._left_unread()
                 q.put({**_done_event(result, t0), "unread": unread})
-            except Exception as e:  # noqa: BLE001
-                q.put({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
+            except Exception as e:  # noqa: BLE001 — 12-09：出错位置（origin_hint）给他看、堆栈上云（这条出口以前什么都不记）
+                q.put({"type": "done", "ok": False, "answer": "", "error": fail_text(e, "聊天")})
             finally:
                 with st.lock:
                     st.taking_added = False
@@ -4750,9 +4753,25 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         on = {s["name"] for s in st.skills_now()}
         changes = [brief_change(c, status_of.get(c.get("memory_id"), ""), stats, skill_on=c.get("skill") in on,
                                 skill_stats=sstats) for c in ev.changes()[-20:]]
+        st._sync_models()              # 设置里出现没见过的模型就登记排队（进化④b）
+        # 进化④：按模型看成绩 + 有依据的推荐（只提醒，不自动换——模型选择是他的权限）
+        by_model = ev.model_stats()
+        roles: dict[str, str] = {}
+        s = st.settings
+        if s is not None:
+            rs = getattr(s, "routes", None) or {}
+            for key, role in (("main", "main"), ("strong", "strong"), ("background", "background")):
+                m = (rs.get(key) or {}).get("model")
+                if m:
+                    roles[str(m)] = role
+            if s.model:
+                roles.setdefault(str(s.model), "main")
+        from .evolve import tips as model_tips
         return {"week": ev.scorecard(7), "month": ev.scorecard(30), "count": len(cases),
                 "cases": [brief_case(c) for c in cases[-30:]], "status": ev.status(), "changes": changes,
-                "strong": bool(st._practice_factory("strong")) if st.settings else False}
+                "strong": bool(st._practice_factory("strong")) if st.settings else False,
+                "by_model": by_model, "model_tips": model_tips(by_model, roles),
+                "trials": ev.trials(), "trial_pending": ev.trial_queue(), "trial_undo": st.trial_undo()}
 
     @app.post("/api/evolve/study")
     def evolve_study():
@@ -4763,6 +4782,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             raise HTTPException(409, "她正在练习")
         if not ev.to_study():
             raise HTTPException(400, "现在没有要练的题：她自己的题都会了，或者没学会的过几天再练")
+        if ev.status().get("rate") == "off":
+            raise HTTPException(400, "进化频率现在是“停”：设置里调回 快 / 正常 / 慢 才能练")
         if ev.studied_today() >= ev.status()["max_study_per_day"]:
             raise HTTPException(400, "今天已经练够了，明天再练")
         st.start_study()
@@ -4770,6 +4791,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     @app.post("/api/evolve/undo")
     def evolve_undo(body: EvolveUndoIn):
+        if body.id == TRIAL_UNDO_ID:              # 撤回自动换的模型（进化④ auto_any：一键撤回）
+            return {"ok": True, "switch": undo_switch(st) or {}}
         try:
             c = st.evolver.undo(body.id, lambda mid, why: st.memory.negate(mid, why), st.memory.restore,
                                 st._set_own_skill)
@@ -4879,7 +4902,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     def evals_run(body: EvalRunIn | None = None):
         planning = True if body is None else body.planning
         self_check = True if body is None else body.self_check
-        which = body.suite if body is not None and body.suite in ("memory", "memory_big", "own", "talk") else "daily"
+        which = body.suite if body is not None and body.suite in ("memory", "memory_big", "own", "talk", "browser") else "daily"
         crowd = memory_exam.CROWD if which == "memory_big" else 0      # 大考：混进几百条别的记忆再考
         which = "memory" if crowd else which
         with st.lock:
@@ -4891,11 +4914,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 suite = (memory_exam.load_exam(st.memory_exam) if which == "memory"
                          else st.evolver.suite() if which == "own"
                          else evals.load_suite(st.talk_suite or evals.TALK_SUITE) if which == "talk"
-                         else evals.load_suite(st.eval_suite))
+                         else browser_exam.load_browser_suite() if which == "browser" else evals.load_suite(st.eval_suite))
             except Exception as e:  # noqa: BLE001 — 任务集缺失或写错：给出明确提示，不报 500
-                raise HTTPException(400, f"{'记忆考试题目' if which == 'memory' else '评估任务集'}读不出来：{e}") from e
+                raise HTTPException(400, f"{'记忆考试题目' if which == 'memory' else '浏览器真用题' if which == 'browser' else '评估任务集'}读不出来：{e}") from e
             if not suite["tasks"]:
-                raise HTTPException(400, "她还没有自己出的题：你指出她哪里做错以后，她会自己把那次变成题")
+                raise HTTPException(400, "浏览器真用题是空的（evals/browser_tasks.yaml）" if which == "browser" else "她还没有自己出的题：你指出她哪里做错以后，她会自己把那次变成题")
             st.eval_stop.clear()
             st.eval_status = {"running": True, "planning": planning, "self_check": self_check, "suite": which, "crowd": crowd, "index": 0,
                               "total": len(suite["tasks"]),
@@ -4915,8 +4938,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     report = memory_exam.run_exam(settings, suite, llm_factory=factory, keeper_llm_getter=keeper,
                                                   on_progress=progress, should_stop=st.eval_stop.is_set,
                                                   check_first=True, crowd=crowd)
-                else:
-                    report = evals.run_suite(settings, suite, llm_factory=factory, on_progress=progress,
+                else:    # 浏览器真用（场景考试第二批）which=="browser" 走 run_browser_suite：探 Playwright MCP、起离线小站、替 {site} 再真跑
+                    report = (browser_exam.run_browser_suite if which == "browser" else evals.run_suite)(settings, suite, llm_factory=factory, on_progress=progress,
                                              should_stop=st.eval_stop.is_set, check_first=True, planning=planning,
                                              self_check=self_check,
                                              lessons=[c for _i, c in st.lessons_now()] if which == "own" else None,

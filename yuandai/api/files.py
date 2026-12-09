@@ -24,6 +24,17 @@ class OpenPathIn(BaseModel):
 def launch_default(argv_or_path, folder: bool = False) -> None:
     """打开文件 / 文件夹（Windows 用默认程序；访达 / 桌面环境同理）。测试里换掉。"""
     if isinstance(argv_or_path, list):
+        if (sys.platform == "win32" and len(argv_or_path) == 2
+                and str(argv_or_path[0]).lower().startswith("explorer")
+                and str(argv_or_path[1]).lower().startswith("/select,")):
+            # explorer 的 /select 必须引号紧跟逗号：/select,"C:\带空格的\文件"。
+            # list2cmdline 会把整个 /select,… token 连引号包起来（"/select,C:\a b\c"），
+            # explorer 解析不了 → 退回打开“文档”（12-08 他截图：项目文件夹
+            # “2026-12-08 股票小资金门槛”点“在文件夹里显示”开出来是文档）。
+            target = str(argv_or_path[1])[len("/select,"):]
+            subprocess.Popen(f'explorer /select,"{target}"',
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # noqa: S603
+            return
         subprocess.Popen(argv_or_path, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # noqa: S603
         return
     if sys.platform == "win32":

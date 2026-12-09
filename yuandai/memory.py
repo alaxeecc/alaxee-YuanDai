@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import os
 import re
 import tempfile
@@ -771,15 +772,46 @@ def _search_text(m: Memory) -> str:
     return (m.content + " " + " ".join(m.tags) + " " + str(getattr(m, "_cue", "") or "")).lower()
 
 
-def keyword_scores(memories: list[Memory], query: str) -> dict[str, int]:
-    """关键词相关程度：这句话的词（中文二元组、英文整词）在记忆里出现几次。只返回大于 0 的。"""
+BM25_K1 = 1.2
+BM25_B = 0.75
+
+
+def keyword_scores(memories: list[Memory], query: str) -> dict[str, float]:
+    """关键词相关程度（BM25）：这句话的词（中文二元组、英文整词）在记忆里出现多少（tf）、
+    这个词有多稀有（IDF：到处都有的“什么 / 一个”不值钱）、记忆有多长（长度归一，长记忆不靠堆字数取胜）。
+    以前是裸词频——高频但烂大街的词把真正带信息的稀有词压住（12-08 CAPABILITY 缺口“BM25 prefetch”的排名部分）。
+    只返回大于 0 的。"""
     words = _tokenize(query)
-    out = {}
+    if not words or not memories:
+        return {}
+    n = len(memories)
+    # 一遍把每条记忆里各查询词的出现次数数出来（和以前一样的开销），IDF 从这里面算
+    tfs: dict[str, dict[str, int]] = {}
     for m in memories:
         text = _search_text(m)
-        rel = sum(text.count(w) for w in words)
-        if rel:
-            out[m.id] = rel
+        counts = {}
+        for w in words:
+            tf = text.count(w)
+            if tf:
+                counts[w] = tf
+        if counts:
+            tfs[m.id] = counts
+    if not tfs:
+        return {}
+    df = {w: sum(1 for counts in tfs.values() if w in counts) for w in words}
+    avgdl = (sum(len(_search_text(m)) for m in memories) / n) or 1.0
+    out: dict[str, float] = {}
+    for m in memories:
+        counts = tfs.get(m.id)
+        if not counts:
+            continue
+        dl = len(_search_text(m))
+        score = 0.0
+        for w, tf in counts.items():
+            idf = math.log(1.0 + (n - df[w] + 0.5) / (df[w] + 0.5))
+            score += idf * tf * (BM25_K1 + 1.0) / (tf + BM25_K1 * (1.0 - BM25_B + BM25_B * dl / avgdl))
+        if score > 0:
+            out[m.id] = score
     return out
 
 
@@ -847,12 +879,20 @@ def negation_reason(m: Memory) -> str:
 LESSON_BUDGET = 1500        # 系统提示里给“学到的做事方法”的字数上限
 
 
-def select_lessons(memories: list[Memory], query: str, budget: int = LESSON_BUDGET, meaning=None) -> list[Memory]:
-    """有效的“学到的”：放得下全放；放不下按和这句话的相关程度挑（关键词 + 意思）。"""
+def select_lessons(memories: list[Memory], query: str, budget: int = LESSON_BUDGET, meaning=None,
+                   stats: dict[str, dict] | None = None) -> list[Memory]:
+    """有效的“学到的”：放得下全放；放不下按和这句话的相关程度挑（关键词 + 意思）。
+    stats（进化 usage_stats，按记忆编号）给了时：放不下的里面，近期用上过、也没被指出没做好的排前面
+    （进化缺口③“挑得准”，12-07）——战绩说明它管用，别因为她换个说法就挑不中；组内仍按相关程度。"""
     lessons = [m for m in memories if m.kind == LESSON and m.status == ACTIVE]
     if sum(len(m.content) + 30 for m in lessons) <= budget:
         return sorted(lessons, key=lambda m: m.created_at)
     ranked, _ = rank_memories(lessons, query, meaning)
+    if stats:
+        def proven(m: Memory) -> int:
+            s = stats.get(m.id) or {}
+            return 0 if int(s.get("uses") or 0) > 0 and not int(s.get("corrected") or 0) else 1
+        ranked = sorted(ranked, key=lambda p: proven(p[0]))     # 稳定排序：管用的整组提前，组内相关度顺序不变
     chosen, used = [], 0
     for m, _score in ranked:
         cost = len(m.content) + 30
@@ -1004,6 +1044,7 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
 
 
 KNOWLEDGE_LIMIT = 5
+KNOWLEDGE_MIN = 0.5     # BM25 分数下限：对齐以前“出现 ≥2 次”的手紧程度（单条知识库时一次像样的稀有词命中 ≈0.3、两次 ≈0.65）
 
 
 def select_knowledge(memories: list[Memory], query: str, limit: int = KNOWLEDGE_LIMIT) -> list[Memory]:
@@ -1012,7 +1053,7 @@ def select_knowledge(memories: list[Memory], query: str, limit: int = KNOWLEDGE_
     if not known or not query:
         return []
     scores = keyword_scores(known, query)
-    picked = sorted((m for m in known if scores.get(m.id, 0) >= 2), key=lambda m: (-scores[m.id], -m.created_at))
+    picked = sorted((m for m in known if scores.get(m.id, 0) >= KNOWLEDGE_MIN), key=lambda m: (-scores[m.id], -m.created_at))
     return picked[:limit]
 
 

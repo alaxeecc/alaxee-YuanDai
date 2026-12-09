@@ -221,16 +221,18 @@ def test_no_strong_model_is_the_old_behaviour(settings):
 
 
 def test_fallback_is_silent_in_chat(settings):
-    """12-07 路由第 2 次：换模型不打扰。限流换了一个：对话里不冒提示（回答下面那行本来就写着谁答的），任务记录里照记。"""
+    """换模型：12-07 是完全不打扰；12-08 他改主意了（small_line）——回答底下加一行小字“这次换成 X 答的”，
+    不弹窗、不打断，任务记录里照记（model.fallback）。"""
     llm = routing.RoutedLLM([("flash", Broken()), ("glm", MockLLM([answer("我在")]))])
     agent = make_agent(settings, llm)
     steps = []
     r = agent.chat("在吗", on_step=steps.append)
     assert r.ok and r.answer == "我在"
-    assert not [s for s in steps if s.kind == "model"]
+    # 12-08 他定（small_line）：静默换的也在回答底下加一行小字（不弹窗、不打断）
+    line = [s.data for s in steps if s.kind == "model"][0]
+    assert line["kind"] == "fallback" and line["text"] == "这次换成 glm 答的"
     ev = [e for e in agent.tasks.events(r.task_id) if e["type"] == "model.fallback"]
     assert ev and ev[0]["data"]["silent"] is True and "flash（限流）" in ev[0]["data"]["reason"]
-    assert not (r.stats or {}).get("swap")
 
 
 def test_fallback_that_needs_him_is_said(settings):
@@ -258,7 +260,8 @@ def test_same_fallback_is_said_once_per_task(settings):
     steps = []
     r = agent.chat("读两个文件", on_step=steps.append)
     assert r.ok
-    assert len([s for s in steps if s.kind == "model" and s.data["kind"] == "fallback"]) == 0   # 限流：不说
+    # 12-08 他定：静默换也要一行小字，但同一次换只说一次（10 步也只 1 条）
+    assert len([s for s in steps if s.kind == "model" and s.data["kind"] == "fallback"]) == 1
     assert len([e for e in agent.tasks.events(r.task_id) if e["type"] == "model.fallback"]) == 1
 
 

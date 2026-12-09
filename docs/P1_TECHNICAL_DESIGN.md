@@ -1,6 +1,6 @@
 # P1 技术设计说明（Yuandai Agent Runtime v0.1）
 
-> 本文档对应 docs/DEVELOPMENT_ROADMAP.md 的 P1 阶段实施结果，
+> 本文档对应 docs/archive/DEVELOPMENT_ROADMAP.md 的 P1 阶段实施结果，
 > 并回答 docs/DECISIONS_AND_OPEN_QUESTIONS.md 中部分待研究问题（标注【已决策】）。
 
 ## 1. 技术选型【已决策】

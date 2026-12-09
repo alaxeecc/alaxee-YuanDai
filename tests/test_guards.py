@@ -152,3 +152,29 @@ def test_pr_template_keeps_the_checks():
         assert must in text, f"PR 模板里少了“{must}”这一条"
     for path in ("docs/TRUST_BOUNDARIES.md", "docs/decisions", "docs/postmortems", "docs/REVIEW_QUEUE.md"):
         assert (ROOT / path).exists(), path
+
+
+# ---------------------------------------------------------------- README 测试数守门（12-09）
+
+README = ROOT / "README.md"
+TESTS = ROOT / "tests"
+
+
+def _static_test_count() -> int:
+    """仓库里实际有多少个 test_ 函数（静态数，不含参数化展开；不跑 pytest，合并前关卡也能跑）。"""
+    n = 0
+    for f in TESTS.rglob("test_*.py"):
+        n += len(re.findall(r"^\s*def test_", f.read_text(encoding="utf-8"), re.M))
+    return n
+
+
+def test_readme_test_count_matches_reality():
+    """README 说的测试数不能跟实际脱节（A 线“在做”里挂着的最后一项）。"""
+    text = README.read_text(encoding="utf-8")
+    m = re.search(r"测试约?\s*([\d,，]+)\s*个", text)
+    assert m, "README 里没找到“测试约 N 个”这句话——改写法就得跟着改这个守门（别让门白白开着）"
+    declared = int(re.sub(r"[,，]", "", m.group(1)))
+    actual = _static_test_count()
+    drift = abs(actual - declared) / max(actual, declared)
+    assert drift <= 0.15, (f"README 写了约 {declared} 个测试，代码里静态统计是 {actual} 个（差 {drift:.0%}，超过 15%）。"
+                           f"顺手把 README 那句话改准（静态统计用 `grep -rnoE '^\\s*def test_' tests/ --include='test_*.py' | wc -l`）")

@@ -16,6 +16,33 @@ function pathLink(p, inner) {
     `<button type="button" class="path-reveal" data-path="${p}" title="在文件夹里显示" aria-label="在文件夹里显示"></button>`;
 }
 
+// 裁掉路径后面跟着的句子部分（返回值一定是原文的前缀，剩下的留在外面显示）。
+// 12-08：带空格的路径以前截断在第一个空格；现在整条算，再把尾巴上的句子裁掉——
+// “…b.txt 试试”（中文尾巴）、“…b.txt.”（句号）、“(…b.txt)”（括号配平）、
+// “C:\a\b.txt 和 D:\c\d.log”（后面还有另一条路径）都只留前一条；
+// 而 `C:\Program Files\app`（空格后还有分隔符）、`C:\Program Files`（句尾）整条保留。
+function trimPathLink(p) {
+  const rstrip = (s) => s.replace(/[.,:;']+$/, "");
+  for (let i = 0; i < 40; i++) {
+    const before = p;
+    p = rstrip(p);
+    if ((p.match(/\)/g) || []).length > (p.match(/\(/g) || []).length) p = rstrip(p.replace(/\)$/, ""));
+    const sp = p.lastIndexOf(" ");
+    if (sp > 3) {
+      const tail = p.slice(sp + 1), head = p.slice(0, sp);
+      const noSep = !/[\\/]/.test(tail);
+      const newPage = /(?:[A-Za-z]:[\\/]|\\\\)/.test(tail);           // 空格后是另一条路径
+      const cjkJunk = noSep && /[\u4e00-\u9fff]/.test(tail) && !/\.[A-Za-z0-9]{1,8}$/.test(tail);
+      const afterFile = noSep && /\.[A-Za-z0-9]{1,8}$/.test(head);
+      if (newPage || cjkJunk || afterFile) { p = head; continue; }
+    }
+    const glue = /\.[A-Za-z0-9]{1,8}(?=[\u4e00-\u9fff])/.exec(p);         // b.txt然后：扩展名后贴中文
+    if (glue) { p = p.slice(0, glue.index + glue[0].length); continue; }
+    if (p === before) break;
+  }
+  return rstrip(p);
+}
+
 // 行内：`代码`、**粗**、*斜*、~~删~~、[链接](http…)、裸链接、电脑上的路径。输入已经转义过
 function inlineMd(s) {
   const keep = [];
@@ -31,9 +58,14 @@ function inlineMd(s) {
     hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${t}</a>`));
   s = s.replace(/(^|[\s（(：:，,])(https?:\/\/[^\s<）)，。、；]+)/g, (_, pre, url) =>
     pre + hold(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`));
-  // 不在 `` 里的路径：到空白或中文标点为止（带空格的路径她一般会放在 `` 里）
-  s = s.replace(/(^|[^A-Za-z0-9_\\/])((?:[A-Za-z]:[\\/]|\\\\[^\\\s]+\\)[^\s<>"|?*，。；、！？）)】」\u0000]*[^\s<>"|?*，。；、！？）)】」\u0000.,:;'])/g,
-    (_, pre, p) => pre + hold(pathLink(p, p)));
+  // 不在 `` 里的路径：整条都链上（含空格），句子尾巴裁掉留在原文。
+  // 12-08 他：“她对话里提供的路径打开是错的”——以前到第一个空格就停：
+  // `C:\Program Files\app\config.json` 被截成 `C:\Program`，点开就去了别的地方。
+  s = s.replace(/(^|[^A-Za-z0-9_\\/])((?:[A-Za-z]:[\\/]|\\\\[^\s]+\\)[^\n<>"|?*，。；、！？：（））】」\u0000]+)/g,
+    (_, pre, p) => {
+      const cut = trimPathLink(p);
+      return pre + (cut.length > 3 ? hold(pathLink(cut, cut)) + p.slice(cut.length) : p);
+    });
   s = s.replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, "<strong><em>$1</em></strong>");
   s = s.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?!\w)/g, "$1<strong>$2</strong>");

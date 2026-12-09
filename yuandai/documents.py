@@ -445,6 +445,8 @@ def attach_block(files: list[dict], full: bool = True) -> str:
         return ""
     lines = ["〔他随这句话发来的文件（已经存好了，路径可以直接给 read_file / search_files 用）〕"]
     for f in files:
+        if isinstance(f, str):   # 对话记录里她那句带的是路径字符串（agent 往历史写 list(result.files)）；他发来的那句是 dict
+            f = {"name": Path(f).name, "path": f}
         head = f"- {f['name']}（{f.get('summary') or f.get('kind') or '文件'}，{size_text(int(f.get('size') or 0))}）：{f['path']}"
         lines.append(head)
         if f.get("error"):

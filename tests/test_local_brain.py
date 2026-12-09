@@ -3669,6 +3669,44 @@ def test_results_from_an_engine_that_could_not_open_the_model_do_not_count(env):
     assert b.measured(path, raw=True) is None and b._measured_engine(path) is None
 
 
+def test_a_model_with_quick_screens_but_no_measurement_opens_on_the_fastest_screened(env):
+    """12-07 他：27B 快筛过（b13030 最快），却没有 engine_for、也没实测——新版本一来就落到最新版。
+    没实测时按快筛的选（同一个模型、同一种设置，快测在引擎之间比是准的）；引擎换过版本的旧成绩不认。"""
+    eng = several_engines(env)
+    b, h, _ = make(env)
+    b._scan()
+    path = str(env["model"])
+    newest = env["engine"] / lb.exe_name()
+    assert str(b.engine_path(path)) == str(newest)                     # 一个数都没有时：最新的 b12833
+    screens = b._state.setdefault("engine_screen", {})
+    for e, turn in ((newest, 14.0), (eng["b12800"], 8.0), (eng["b12700"], 30.0), (eng["b12900"], 40.0)):
+        screens[f"{path}|{e}"] = {"v": lb.SCREEN_V, "mtime": lb._mtime(e), "at": time.time(), "turn": turn}
+    assert str(b.engine_path(path)) == str(eng["b12800"])              # 快筛 b12800 最快：按证据选，不按最新版
+    for k in list(screens):                                            # 四个成绩都是旧版本的：一律不认，回到最新版
+        screens[k] = dict(screens[k], mtime=1.0)
+    assert str(b.engine_path(path)) == str(newest)
+
+
+def test_a_model_never_measured_opens_on_the_engine_that_won_on_other_models(env):
+    """没测过的模型（从没当过“现在这个”的）以前默认最新版。12-07 云端：b13030 在 14B / 27B 上都最快、
+    b13034 / b13035 都输着，可没 engine_for 的模型全默认落到最新版——现在用这台电脑上别的模型比出来最快的。"""
+    eng = several_engines(env)
+    b, h, _ = make(env)
+    b._scan()
+    screens = b._state.setdefault("engine_screen", {})
+    other = str(env["tmp"] / "models" / "Other-Model.gguf")
+    for e, turn in ((env["engine"] / lb.exe_name(), 12.0), (eng["b12800"], 8.0), (eng["b12700"], 30.0),
+                    (eng["b12900"], 40.0)):                          # 四个候选都筛过：这一轮才算完整
+        screens[f"{other}|{e}"] = {"v": lb.SCREEN_V, "mtime": lb._mtime(e), "at": time.time(), "turn": turn}
+    assert str(b.engine_path(other)) == str(eng["b12800"])             # 那个模型自己：快筛最快的
+    assert str(b.engine_path(str(env["model"]))) == str(eng["b12800"])  # 没测过的：别的模型比出来 b12800 最快
+    # 只有一个引擎有数的模型（别的引擎都没跑过/没跑通）：比不出来，不算证据——
+    # b12700 在这里孤零零一个 3.0（全场最快），若被误算进分数它会反超 b12800
+    lone = str(env["tmp"] / "models" / "Lone-Model.gguf")
+    screens[f"{lone}|{eng['b12700']}"] = {"v": lb.SCREEN_V, "mtime": lb._mtime(eng["b12700"]), "at": time.time(), "turn": 3.0}
+    assert str(b.engine_path(str(env["model"]))) == str(eng["b12800"])
+
+
 def test_tuning_stops_counting_when_the_model_was_swapped_mid_way(env):
     b, h, _ = make(env)
     b.tick()
@@ -4217,3 +4255,21 @@ def test_her_own_magnitude_service_is_not_taken_for_another_app(env, fake_mag):
     assert b.foreign(force=True) == []
     b.stop()
     assert b.foreign(force=True) and b.foreign()[0]["app"] == "Magnitude"     # 不是她开的（他自己开的）：照常让着
+
+
+def test_proven_engine_compares_only_the_same_kind_of_measurement(env):
+    """12-08 自查最优解：快筛是短基准、实测是聊天长度，两种数放进同一个名次里——只被快筛测过的会虚高、
+    只被实测测过的被冤枉。同一个模型优先用实测（≥2 个引擎），实测不够才用筛完整的快筛（≥2 个）。"""
+    eng = several_engines(env)
+    b, h, _ = make(env)
+    b._scan()
+    other = str(env["tmp"] / "models" / "Other-Model.gguf")
+    now = time.time()
+    trials = b._state.setdefault("engine_trials", {})
+    for e, turn in ((env["engine"] / lb.exe_name(), 100.0), (eng["b12800"], 90.0)):   # 实测这一对：b12800 快
+        trials[f"{other}|{e}"] = {"v": lb.BENCH_V, "mtime": lb._mtime(e), "at": now, "turn": turn, "done": True}
+    screens = b._state.setdefault("engine_screen", {})
+    screens[f"{other}|{eng['b12700']}"] = {"v": lb.SCREEN_V, "mtime": lb._mtime(eng["b12700"]),
+                                           "at": now, "turn": 10.0}                   # b12700 只有快筛：短基准显得虚快
+    # 没测过的模型按实测这一对选 b12800；混着比的话 b12700 的 10 会把它顶成第一
+    assert str(b.engine_path(str(env["model"]))) == str(eng["b12800"])

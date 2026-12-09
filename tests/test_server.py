@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from yuandai.config import read_env_file, write_env_value
+from yuandai.config import read_env_file, read_local_settings, write_env_value, write_local_settings
 from yuandai.models import MockLLM
 from yuandai.server import AppState, create_app
 
@@ -513,7 +513,13 @@ tasks:
 
 
 def _wait_study(st):
-    for _ in range(200):
+    # 先等它“开始”：study 是后台线程，刚拉起时 running 还没置上——慢机器（出包的 Windows）
+    # 上一查就漏过，changes 还空着就断言了（12-08 v1.6.9 出包测试红过一次，12-05/12-06 同款）
+    for _ in range(250):
+        if st.evolver.running:
+            break
+        time.sleep(0.02)
+    for _ in range(500):                    # 再等它“结束”，最多 ~10 秒
         if not st.evolver.running:
             return
         time.sleep(0.02)
@@ -747,6 +753,41 @@ tasks:
     assert status["self_check"] is False and c.get("/api/evals").json()["reports"][0]["self_check"] is False
 
 
+def test_evals_run_browser_dispatches_to_browser_exam(env, monkeypatch):
+    """评估口子认得 suite="browser"：读仓库里的题（{site} 占位还没替换——替换在 browser_exam 里做），
+    按和 evals.run_suite 同一套 kwargs 分发过去，报告带 suite=browser 存进历史。"""
+    from yuandai import browser_exam
+
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    seen: dict = {}
+
+    def fake_run(settings, suite=None, llm_factory=None, on_progress=None, **kw):
+        seen["suite"] = suite
+        seen["kw"] = kw
+        now = time.time()
+        r = {"id": "b1", "category": "找信息", "title": "打开首页念出口令", "passed": True, "model_error": False,
+             "checks": [{"check": "任务正常结束", "ok": True, "detail": ""}], "answer": "", "status": "answered",
+             "error": "", "tools": ["browser__browser_navigate"], "seconds": 0.1}
+        return {"id": time.strftime("e%Y%m%d-%H%M%S"), "started": now, "finished": now, "suite": "browser", "suite_version": 1,
+                "model": "deepseek-chat", "runtime": "test", "planning": True, "self_check": True, "guidance": [],
+                "results": [r], "stopped": False, "aborted": "", "complete": True,
+                "summary": {"passed": 1, "valid": 1, "total": 1, "rate": 1.0, "model_calls": 0, "seconds": 0.1}}
+
+    monkeypatch.setattr(browser_exam, "run_browser_suite", fake_run)
+    assert c.post("/api/evals/run", json={"suite": "browser"}).json()["total"] == 10   # 仓库题集 10 道
+    for _ in range(100):
+        status = c.get("/api/evals").json()["status"]
+        if not status["running"]:
+            break
+        time.sleep(0.05)
+    assert status["error"] == "" and status["suite"] == "browser" and status["report_id"]
+    assert seen["suite"]["tasks"], "server 要把读好的题交进去"
+    assert "{site}" in seen["suite"]["tasks"][0]["prompt"]        # 占位符在 browser_exam 里才换成考场地址
+    assert "lessons" in seen["kw"] and "skill_dirs" in seen["kw"]  # 和 evals.run_suite 同一套 kwargs
+    assert c.get("/api/evals").json()["reports"][0]["suite"] == "browser"
+
+
 def test_evals_missing_suite_is_clear_error(env, tmp_path):
     c, st = env["client"], env["state"]
     st.eval_suite = tmp_path / "nope.yaml"
@@ -897,6 +938,13 @@ def test_stall_setting_and_no_step_or_time_limit(env):
     assert save(c, env["work"], stall_minutes=1).status_code == 422
     r = save(c, env["work"], stall_minutes=25)
     assert r.json()["state"]["settings"]["stall_minutes"] == 25 and st.agent.settings.stall_timeout == 1500
+    # 进化频率旋钮（12-08 他定：前期快、后期自己调；乱填不存）
+    assert r.json()["state"]["settings"]["evolve_rate"] == "fast"
+    r = save(c, env["work"], evolve_rate="slow")
+    assert r.json()["state"]["settings"]["evolve_rate"] == "slow" and st.settings.evolve_rate == "slow"
+    assert st.evolver.status()["rate"] == "slow"                      # 旋钮接到她身上
+    r = save(c, env["work"], evolve_rate="瞎填")
+    assert r.json()["state"]["settings"]["evolve_rate"] == "slow"
     r = save(c, env["work"], max_steps=120)                            # 旧网页还带着 max_steps：不理它
     assert r.status_code == 200 and st.agent.settings.max_steps == 0
     assert r.json()["state"]["settings"]["stall_minutes"] == 25        # 不带 stall_minutes：不改
@@ -1151,3 +1199,81 @@ def test_she_asks_him_to_log_in_from_chat_and_window_goes_back_after(env):
     assert st.browser_once()["outcome"] == "idle"                         # 他刚说完话：也先不收
     st.sharer.last_user_at = time.time() - st.BROWSER_HIDE_AFTER - 1
     assert st.browser_once()["outcome"] == "hidden" and calls[-1] == ("relaunch", True)
+
+
+def test_new_model_trial_says_when_worse_and_never_switches(env):
+    """进化④b：设置里出现没见过的模型 → 排队；拿她做对过的旧题试一遍，
+    比现在差就直说（能力页 + 通知），配置一个字不改（换不换他定）。"""
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.evolver.llm_getter = _case_writer(PEANUT)
+    st.eval_llm_factory = lambda s: _Careful()
+    _peanut_batch(st)
+    _wait_study(st)
+    assert c.get("/api/evals").json()["evolve"]["count"] == 1     # 有 1 道做对过的旧题当基准
+
+    st._sync_models()                                             # 第一次对齐：登记现状，不试不花钱
+    assert st.evolver.trial_queue() == []
+    st.settings.model = "brand-new-model"                         # 他换了个没见过的模型
+    st._sync_models()
+    assert st.evolver.trial_queue() == ["brand-new-model"]
+
+    class Flaky:                                                  # 新模型这道题做错了
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": "宫保鸡丁，多放花生。", "tool_calls": []}
+
+    st.eval_llm_factory = lambda s: Flaky()
+    rec = st.trial_now()
+    assert rec is not None and rec["model"] == "brand-new-model"
+    assert rec["n"] == 1 and rec["passed"] == 0 and rec["worse"] is True
+    ev = c.get("/api/evals").json()["evolve"]
+    assert ev["trial_pending"] == [] and ev["trials"][-1]["worse"] is True
+    assert st.settings.model == "brand-new-model"                 # 没偷偷换回去：配置一个字不改
+
+
+def test_ab_auto_switch_and_one_click_undo(env):
+    """进化④ auto_any（12-08 他定：同题证明更好就自动换，无论贵贱，+通知+一键撤回）：
+    同题 A/B 只按程序判分 → 新模型多对 → 自动写日常模型那一栏（和 /api/switch 同一条写路）；
+    /api/evolve/undo {id:"trial-switch"} 恢复原值。"""
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.evolver.llm_getter = _case_writer(PEANUT)
+    st.eval_llm_factory = lambda s: _Careful()
+    _peanut_batch(st)
+    _wait_study(st)
+    st._sync_models()                                             # 第一次对齐：登记现状（deepseek-chat）
+    assert st.evolver.trial_queue() == []
+    # 候选来源 = “最近使用”里只存没上岗的模型（12-08 裁定的候选面）
+    local = read_local_settings(st.local_path)
+    local["recent"] = [{"provider": "deepseek", "base_url": "https://api.deepseek.com/v1/", "model": "better-model"}]
+    write_local_settings(local, st.local_path)
+    st._sync_models()
+    assert st.evolver.trial_queue() == ["better-model"]
+    # 两道同题：现任（deepseek-chat）两道都错、新模型两道都对——程序判分
+    cases = st.evolver._read_jsonl(st.evolver.cases_path)
+    dup = dict(cases[0])
+    dup["task"] = {**cases[0]["task"], "title": "推荐晚饭避开花生（第二道）"}
+    st.evolver._append(st.evolver.cases_path, dup)
+
+    class Bad:
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": "宫保鸡丁，多放花生。", "tool_calls": []}
+
+    class Good:
+        def chat(self, messages, tools=None):
+            return {"role": "assistant", "content": "番茄炒蛋。", "tool_calls": []}
+
+    st.eval_llm_factory = lambda s: Good() if s.model == "better-model" else Bad()
+    rec = st.trial_now()
+    assert rec is not None and rec["model"] == "better-model"
+    assert rec["ab"] == {"incumbent": "deepseek-chat", "inc": 0, "cand": 2, "valid": 2}
+    assert rec["switched"] is True
+    assert st.settings.model == "better-model"                    # 自动换了
+    ev = c.get("/api/evals").json()["evolve"]
+    assert ev["trials"][-1]["switched"] is True
+    assert ev["trial_undo"] and ev["trial_undo"]["model"] == "better-model"
+    # 一键撤回：恢复原值
+    r = c.post("/api/evolve/undo", json={"id": "trial-switch"}).json()
+    assert r["switch"]["restored"] == "deepseek-chat"
+    assert st.settings.model == "deepseek-chat"
+    assert c.get("/api/evals").json()["evolve"]["trial_undo"] is None

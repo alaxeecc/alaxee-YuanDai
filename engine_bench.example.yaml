@@ -1,0 +1,37 @@
+# 引擎 × 模型 搭配实测（远黛自己攒证据太慢，他想一次性压一遍）
+# 用法：python -m yuandai.engine_bench --file engine_bench.example.yaml
+#       python -m yuandai.engine_bench --file combos.yaml -n 3 --max-tokens 256
+#       python -m yuandai.engine_bench --list http://127.0.0.1:1234/v1
+#
+# 下次真跑前，先 `cp engine_bench.example.yaml combos.yaml`，按他电脑上实际开着的引擎改。
+# 关心的东西：每种搭配跑 N 轮取平均，看写速度（tok/s）和首字延迟（s）。不判模型聪明不聪明
+# （那个是 brain_exam 的事），只回答“同样这台电脑上，哪种引擎带这种模型最快”。
+# 本机的引擎都是 OpenAI 兼容接口：LM Studio（1234）、Ollama（11434）、llama.cpp（8080）、
+# vLLM、远黛的 MagProc（10100）。云端 QwenCloud 也能填，但默认别用（收费）。
+
+combos:
+  - name: lm-studio-当前加载的模型
+    base_url: http://127.0.0.1:1234/v1
+    model: your-model-id-here          # 先 --list http://127.0.0.1:1234/v1 看看有哪些
+
+  - name: ollama-同模型同量化
+    base_url: http://127.0.0.1:11434/v1
+    model: qwen3:14b
+
+  - name: llama.cpp-b13030-本机
+    base_url: http://127.0.0.1:8080/v1
+    model: your-llama-server-model
+
+  - name: magnitude-本机（Flash-Next，先在远黛里把 Magnitude 评估/加载好，端口固定 10100）
+    base_url: http://127.0.0.1:10100/inference/v1
+    model: local:qwen4-35b-a3b:xxxxxxxxxxxx   # 远黛日志里报的那个 local: 开头 ID
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: false
+
+  - name: magnitude-换成大上下文（比如 256K，只是改 extra_body，不用重装）
+    base_url: http://127.0.0.1:10100/inference/v1
+    model: local:qwen4-35b-a3b:xxxxxxxxxxxx
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: false

@@ -45,8 +45,12 @@ const AFTER_TURN = "她正在回答，说完这句就换上";
 const laterNote = (r) => (r && r.applied === false ? `（${AFTER_TURN}）` : "");
 
 let toastTimer;
-function toast(text, isErr = false) {
-  if (isErr) reportProblem("提示框", text, new Error().stack);
+function toast(text, isErr = false) { toastShow(text, isErr, isErr); }
+// 写给他的说明和拦一下的话（“先选一个模型吧”“手上有别的事”）：红着显示，但不算程序出错、不上报——
+// 12-07 每日体检把这类提示框算成“新的程序出错”，天天误报（详见 docs/decisions/0003）
+function hintToast(text) { toastShow(text, true, false); }
+function toastShow(text, isErr, report) {
+  if (report) reportProblem("提示框", text, new Error().stack);
   const t = $("#toast");
   t.textContent = text;
   t.className = "toast" + (isErr ? " err" : "");
@@ -365,8 +369,10 @@ function fillSettings() {
   $("#f-temperature").value = s.temperature;
   $("#temp-value").textContent = s.temperature;
   $("#p-shell").checked = s.permissions.allow_shell;
+  $("#p-skill-scripts").checked = !!s.permissions.allow_skill_scripts;
   $("#p-verify").checked = s.verify !== false;
   $("#p-stall").value = s.stall_minutes || 10;
+  $("#p-evolve").value = s.evolve_rate || "fast";
   $("#p-read-out").checked = s.permissions.allow_read_outside_root;
   $("#p-write-out").checked = s.permissions.allow_write_outside_root;
   selectProvider(s.provider, false);
@@ -821,15 +827,17 @@ async function saveSettings(stay = false, use = true) {
     temperature: parseFloat($("#f-temperature").value),
     verify: $("#p-verify").checked,
     stall_minutes: Math.max(3, Math.min(60, parseInt($("#p-stall").value, 10) || 10)),
+    evolve_rate: ["fast", "normal", "slow", "off"].includes($("#p-evolve").value) ? $("#p-evolve").value : "fast",
     permissions: {
       allow_shell: $("#p-shell").checked,
+      allow_skill_scripts: $("#p-skill-scripts").checked,
       allow_read_outside_root: $("#p-read-out").checked,
       allow_write_outside_root: $("#p-write-out").checked,
     },
   };
-  if (!body.base_url) return toast("请先填写接口地址", true);
-  if (use && !body.model) return toast("请先选择或填写模型名", true);
-  if (p.needs_key && !body.api_key && !p.key_saved) return toast(`${p.name} 需要 API Key，请先粘贴 Key`, true);
+  if (!body.base_url) return hintToast("请先填写接口地址");
+  if (use && !body.model) return hintToast("请先选择或填写模型名");
+  if (p.needs_key && !body.api_key && !p.key_saved) return hintToast(`${p.name} 需要 API Key，请先粘贴 Key`);
   body.use = use;
   $("#save-btn").disabled = $("#perm-save").disabled = $("#save-only-btn").disabled = true;
   try {
@@ -934,7 +942,7 @@ async function wsPick() {
     if (path === null) {
       const r = await api("/api/workspace/pick", { start });
       if (r.why) {
-        toast(r.why, true);
+        hintToast(r.why);
         $("#ws-path").focus();
         return;
       }
@@ -973,7 +981,7 @@ $("#ws-tidy-now").addEventListener("click", async () => {
   try {
     const r = await api("/api/workspace/tidy", {});
     wsShow(r.state);
-    if (r.why) toast(r.why, true);
+    if (r.why) hintToast(r.why);
     else toast(`收好了 ${r.moved} 个文件` + (r.skipped ? `；${r.skipped} 个正在用、没动（${(r.skipped_names || []).join("、")}）` : ""));
   } catch (e) { toast(e.message, true); }
   finally { btn.disabled = false; }
@@ -1001,7 +1009,7 @@ function showPaint(p) {
     input.setAttribute("aria-label", s.name + " 的 Key");
     const save = el("button", "ghost small"); save.type = "button"; save.textContent = "保存";
     save.addEventListener("click", async () => {
-      if (!input.value.trim()) { toast("先粘贴 Key", true); return; }
+      if (!input.value.trim()) { hintToast("先粘贴 Key"); return; }
       save.disabled = true;
       try { showPaint(await api("/api/paint/key", { service: s.id, api_key: input.value.trim() })); toast("保存好了"); }
       catch (e) { toast(e.message, true); } finally { save.disabled = false; }
@@ -2028,7 +2036,7 @@ function markAdded(text, how) {
   if (how === "她看到了") a.done = true;
 }
 async function sendAdded(text) {
-  if (pendingImages.length || pendingFiles.length) return toast("图片和文件等她答完再发", true);
+  if (pendingImages.length || pendingFiles.length) return hintToast("图片和文件等她答完再发");
   addUser(text, false);
   const rows = document.querySelectorAll("#messages .msg.user");
   const note = el("div", "added-note", "补充 · 不打断她，她会接着看到");
@@ -2106,11 +2114,11 @@ async function streamTurn(url, body, turn) {
 async function send(text) {
   text = text.trim();
   if (running) { if (text) sendAdded(text); return; }
-  if (pendingImages.some((p) => !p.name) || pendingFiles.some((p) => !p.path)) return toast("还在传，稍等一下", true);
+  if (pendingImages.some((p) => !p.name) || pendingFiles.some((p) => !p.path)) return hintToast("还在传，稍等一下");
   const images = pendingImages.map((p) => p.name);
   const files = pendingFiles.map((p) => p.path);
   if (!text && !images.length && !files.length) return;
-  if (!state.configured) { toast("先选一个模型吧", true); showView("settings"); return; }
+  if (!state.configured) { hintToast("先选一个模型吧"); showView("settings"); return; }
   const shown = text || (images.length ? (images.length > 1 ? `（发来 ${images.length} 张图片）` : "（发来一张图片）")
     : `（发来文件：${pendingFiles.map((p) => p.name).join("、")}）`);
   addUser(shown, false, images, pendingFiles.map((p) => ({ name: p.name, rel: p.path, size_text: p.size_text })));
@@ -2159,8 +2167,8 @@ async function addAnyFiles(files) {
   const isImg = (f) => /^image\/(png|jpe?g|webp|gif)$/.test(f.type);
   if (files.some(isImg)) await addImageFiles(files.filter(isImg));
   for (const f of files.filter((f) => !isImg(f))) {
-    if (pendingFiles.length >= MAX_FILES) { toast(`一次最多发 ${MAX_FILES} 个文件`, true); break; }
-    if (f.size > 50 * 1024 * 1024) { toast(`${f.name} 太大了（最大 50 MB）`, true); continue; }
+    if (pendingFiles.length >= MAX_FILES) { hintToast(`一次最多发 ${MAX_FILES} 个文件`); break; }
+    if (f.size > 50 * 1024 * 1024) { hintToast(`${f.name} 太大了（最大 50 MB）`); continue; }
     const p = { name: f.name, path: "", size_text: "上传中…" };
     pendingFiles.push(p);
     renderPendingImages();
@@ -2186,8 +2194,8 @@ async function addImageFiles(files) {
   const imgs = [...files].filter((f) => /^image\/(png|jpe?g|webp|gif)$/.test(f.type));
   if (!imgs.length) return false;
   for (const f of imgs) {
-    if (pendingImages.length >= MAX_IMAGES) { toast(`一次最多发 ${MAX_IMAGES} 张`, true); break; }
-    if (f.size > 15 * 1024 * 1024) { toast("这张图片太大了（最大 15 MB）", true); continue; }
+    if (pendingImages.length >= MAX_IMAGES) { hintToast(`一次最多发 ${MAX_IMAGES} 张`); break; }
+    if (f.size > 15 * 1024 * 1024) { hintToast("这张图片太大了（最大 15 MB）"); continue; }
     const p = { name: "", url: URL.createObjectURL(f) };
     pendingImages.push(p);
     renderPendingImages();
@@ -2227,7 +2235,7 @@ async function stopFirst() {
   try { await api("/api/stop", {}); } catch (_) { /* 停不了就等她自己答完 */ }
   const end = Date.now() + 15000;
   while (running && Date.now() < end) await new Promise((r) => setTimeout(r, 150));
-  if (running) { toast("她还没停下来，稍等再点一次", true); return false; }
+  if (running) { hintToast("她还没停下来，稍等再点一次"); return false; }
   return true;
 }
 
@@ -2997,7 +3005,7 @@ function renderCatalog(c) {
         save = el("button", "primary small", "保存");
         save.type = "button";
         save.addEventListener("click", () => {
-          if (!secretInput.value.trim()) { secretInput.focus(); toast(`先粘贴${it.secret.label}`, true); return; }
+          if (!secretInput.value.trim()) { secretInput.focus(); hintToast(`先粘贴${it.secret.label}`); return; }
           catalogCall(`/api/ext/catalog/${it.id}/add`, save, "正在核对…", { secret: secretInput.value });
         });
         row.append(save);
@@ -3039,7 +3047,7 @@ function renderCatalog(c) {
       if (!it.added && it.secret && !it.secret.saved && !secretInput.value.trim()) {
         setOpen(true);
         secretInput.focus();
-        toast(`先粘贴${it.secret.label}（展开的地方有怎么拿的步骤）`, true);
+        hintToast(`先粘贴${it.secret.label}（展开的地方有怎么拿的步骤）`);
         return;
       }
       if (it.added && it.secret && !confirm(`移除 ${it.name} 及其 ${it.secret.label}？`)) return;
@@ -3102,7 +3110,7 @@ function renderPlatforms(p) {
     yes.type = "button";
     yes.addEventListener("click", () => {
       const missing = a.secrets.find((s) => !s.saved && !inputs[s.env].value.trim());
-      if (missing) { inputs[missing.env].focus(); return toast(`先粘贴 ${missing.label}`, true); }
+      if (missing) { inputs[missing.env].focus(); return hintToast(`先粘贴 ${missing.label}`); }
       const secrets = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value.trim()]).filter(([, v]) => v));
       platformCall(`/api/platforms/${a.id}/approve`, { secrets }, yes, a.oauth ? "正在准备登录…" : "正在接入…", a.title);
     });
@@ -3278,7 +3286,7 @@ async function skillAction(path, body, button, doneText) {
 
 $("#skill-install").addEventListener("click", async () => {
   const url = $("#skill-url").value.trim();
-  if (!url) return toast("先粘贴 GitHub 上 Skill 的网页地址", true);
+  if (!url) return hintToast("先粘贴 GitHub 上 Skill 的网页地址");
   const b = $("#skill-install");
   b.textContent = "下载中…";
   await skillAction("/api/skills-install", { url }, b);
@@ -3815,6 +3823,7 @@ function renderEvalStatus(st) {
   $("#eval-memory").hidden = running;
   $("#eval-memory-big").hidden = running;
   $("#eval-talk").hidden = running;
+  $("#eval-browser").hidden = running;
   $("#eval-own").hidden = running;
   $("#eval-stop").hidden = !running;
   const box = $("#eval-results");
@@ -3825,7 +3834,7 @@ function renderEvalStatus(st) {
   const passed = (st.results || []).filter((r) => r.passed).length;
   const modelErrors = (st.results || []).filter((r) => r.model_error).length;
   if (running) {
-    const label = st.suite === "memory" ? (st.crowd ? "记忆大考：" : st.auto ? "记忆考试（新版本自己考，你一说话就停）：" : "记忆考试：") : st.suite === "own" ? "她自己的题：" : st.suite === "talk" ? "说话违和检查：" : st.planning === false ? "（关掉计划对比）" : "";
+    const label = st.suite === "memory" ? (st.crowd ? "记忆大考：" : st.auto ? "记忆考试（新版本自己考，你一说话就停）：" : "记忆考试：") : st.suite === "own" ? "她自己的题：" : st.suite === "talk" ? "说话违和检查：" : st.suite === "browser" ? "浏览器真用：" : st.planning === false ? "（关掉计划对比）" : "";
     const noSelf = st.self_check === false ? "（关掉回答前自查）" : "";
     $("#eval-progress").textContent = label + noSelf + (st.current === "检查模型连接" ? "正在检查模型连接…"
       : (st.current || "").startsWith("整理聊天") ? `先把聊天交给她整理：${st.current.replace(/^整理聊天/, "")}`
@@ -3974,7 +3983,7 @@ async function loadEvals() {
     const s = rep.summary || {};
     const row = el("div", "memory");
     const body = el("div", "m-body");
-    body.append(el("div", "m-content", (rep.suite === "memory" ? (rep.crowd ? "记忆大考 · " : rep.auto ? "记忆考试（自己考的）· " : "记忆考试 · ") : rep.suite === "own" ? "她自己的题 · " : rep.suite === "talk" ? "说话违和检查 · " : "")
+    body.append(el("div", "m-content", (rep.suite === "memory" ? (rep.crowd ? "记忆大考 · " : rep.auto ? "记忆考试（自己考的）· " : "记忆考试 · ") : rep.suite === "own" ? "她自己的题 · " : rep.suite === "talk" ? "说话违和检查 · " : rep.suite === "browser" ? "浏览器真用 · " : "")
       + `通过 ${s.passed}/${s.valid ?? s.total}（${Math.round((s.rate || 0) * 100)}%）· ${rep.model}`
       + (rep.suite === "memory" && rep.keeper_model && rep.keeper_model !== rep.model ? `（整理：${rep.keeper_model}）` : "")
       + (s.model_errors ? ` · ${s.model_errors} 个模型调用出错` : "")));
@@ -3999,7 +4008,7 @@ async function loadEvals() {
 $("#eval-run").addEventListener("click", async () => {
   $("#eval-run").disabled = true;
   try {
-    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
     await api("/api/evals/run", { planning: !$("#eval-noplan").checked });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-run").disabled = false; }
@@ -4020,11 +4029,51 @@ function renderEvolve(ev) {
     score.append(big);
     const m = ev.month;
     const bits = [c.corrected ? `你指出没做好 ${c.corrected} 件` : "", c.unfinished ? `没做完 ${c.unfinished} 件` : "",
+      w.doubt ? `检查员说没对上 ${w.doubt} 件（她会自己修；不算没做完）` : "",
       c.failed ? `出错 ${c.failed} 件` : "", c.stopped ? `被你停下 ${c.stopped} 件` : "",
       w.ai_tells ? `${w.ai_tells} 次说得像客服，她会自己改` : "",
       m && m.valid > w.valid ? `30 天：做好 ${Math.round((m.rate || 0) * 100)}%` : ""].filter(Boolean);
     if (bits.length) score.append(el("div", "hint", bits.join(" · ")));
     if (c.model_error) { const t = el("div", "hint", `另外模型连不上 ${c.model_error} 次，不算她的`); score.append(t); }
+  }
+  // 按模型看成绩 + 有依据的推荐（进化④：只提醒，换不换他定）
+  const bm = ev.by_model;
+  if (bm && (bm.real || []).length) {
+    const line = bm.real.slice(0, 4)
+      .map(r => `${r.model || "（没记下）"} ${Math.round((r.rate || 0) * 100)}% · ${r.n} 次`).join("；");
+    score.append(el("div", "hint", `按模型（最近 30 天）：${line}`));
+    const sm = (bm.study || []).filter(r => r.model && r.n);
+    if (sm.length) {
+      score.append(el("div", "hint", "她自己的题：" + sm.slice(0, 3)
+        .map(r => `${r.model} 练过 ${r.n} 道、直接做对 ${r.passed} 道`).join("；")));
+    }
+  }
+  for (const tip of (ev.model_tips || [])) score.append(el("div", "hint", "💡 " + tip));
+  // 新模型试用 → 同题 A/B 自动换（进化④ auto_any）：证明更好就换（程序判分）、通知、可一键撤回
+  for (const tr of (ev.trials || [])) {
+    const ab = tr.ab;
+    const head = `🧪 ${memDate(tr.at)}${ab ? "同题 A/B" : "新模型试用"}：${tr.model} `
+      + (ab ? `和现任 ${ab.incumbent} 各跑 ${tr.n} 道同题（只按程序判分）：它对 ${ab.cand} 道、现任对 ${ab.inc} 道`
+        : `试了她的 ${tr.n} 道旧题（现在模型都做对过）过了 ${tr.passed} 道`);
+    const tail = tr.switched ? "——更好，已自动换到日常模型" : tr.worse ? "——比现在差，直说；配置没动" : "——不比现在差；换不换你定";
+    score.append(el("div", "hint", head + tail));
+  }
+  if (ev.trial_undo) {
+    const row = el("div", "hint", `↩️ 刚自动换过模型：${ev.trial_undo.model}（${memDate(ev.trial_undo.at)}）`);
+    const undo = el("button", "ghost small", "撤回这次换模型");
+    undo.type = "button";
+    undo.onclick = async () => {
+      try {
+        const r = await api("/api/evolve/undo", { id: "trial-switch" });
+        toast(r && r.switch && "restored" in r.switch ? `已恢复成 ${r.switch.restored || "原来的设置"}` : "没有可撤回的");
+        await loadEvals();
+      } catch (e) { toast(String(e && e.message || e)); }
+    };
+    row.append(undo);
+    score.append(row);
+  }
+  if ((ev.trial_pending || []).length) {
+    score.append(el("div", "hint", `⏳ 待试的新模型：${ev.trial_pending.join("、")}（趁她空闲考她的旧题）`));
   }
   const stt = ev.status || {};
   $("#eval-own").disabled = !ev.count;
@@ -4099,7 +4148,9 @@ function renderLearned(changes) {
     const meta = el("div", "m-meta");
     meta.append(el("span", "", memDate(c.at)));
     if (c.case_title) meta.append(el("span", "", `从“${c.case_title}”${c.kind === "retire" ? "发现的" : "学的"}`));
-    if (c.uses) meta.append(el("span", "", `平时用上 ${c.uses} 次` + (c.corrected ? `，其中你指出没做好 ${c.corrected} 次` : "")));
+    if (c.uses) meta.append(el("span", "", `平时用上 ${c.uses} 次` + (c.corrected ? `，其中你指出没做好 ${c.corrected} 次` : "")
+      + `，${memDate(c.last_used)}用上过`));                          // 多久没被用上（进化缺口③）
+    else if (c.kind !== "retire") meta.append(el("span", "", "还没用上过"));
     if (c.undone) meta.append(el("span", "badge neg", "你撤回了"));
     else if (c.retired) meta.append(el("span", "badge neg", c.kind === "skill" ? "已停用" : "后来她自己改掉了"));
     body.append(meta);
@@ -4121,7 +4172,7 @@ function renderLearned(changes) {
 $("#eval-own").addEventListener("click", async () => {
   $("#eval-own").disabled = true;
   try {
-    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
     await api("/api/evals/run", { suite: "own" });
   } catch (e) { toast(e.message, true); }
   await loadEvals();        // 按钮能不能点由题目数决定（renderEvolve）
@@ -4129,7 +4180,7 @@ $("#eval-own").addEventListener("click", async () => {
 $("#eval-memory").addEventListener("click", async () => {
   $("#eval-memory").disabled = true;
   try {
-    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
     await api("/api/evals/run", { suite: "memory" });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-memory").disabled = false; }
@@ -4137,15 +4188,23 @@ $("#eval-memory").addEventListener("click", async () => {
 $("#eval-talk").addEventListener("click", async () => {
   $("#eval-talk").disabled = true;
   try {
-    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
     await api("/api/evals/run", { suite: "talk" });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-talk").disabled = false; }
 });
+$("#eval-browser").addEventListener("click", async () => {
+  $("#eval-browser").disabled = true;
+  try {
+    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
+    await api("/api/evals/run", { suite: "browser" });
+    await loadEvals();
+  } catch (e) { toast(e.message, true); } finally { $("#eval-browser").disabled = false; }
+});
 $("#eval-memory-big").addEventListener("click", async () => {
   $("#eval-memory-big").disabled = true;
   try {
-    if (!state.configured) { toast("先选一个模型吧", true); return showView("settings"); }
+    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
     await api("/api/evals/run", { suite: "memory_big" });
     await loadEvals();
   } catch (e) { toast(e.message, true); } finally { $("#eval-memory-big").disabled = false; }
@@ -4542,12 +4601,12 @@ async function startVoice(first = "", how = "button", t0 = performance.now()) {
   if (voice.on) return;
   voice.timing = { how, first: !!first, t0, ms: {}, sent: false };
   stopWake();                                       // 通话时麦克风给通话用
-  if (!state || !state.configured) { toast("先选一个模型吧", true); showView("settings"); return; }
+  if (!state || !state.configured) { hintToast("先选一个模型吧"); showView("settings"); return; }
   let info;
   try { info = voiceInfo = await api("/api/voice"); } catch (e) { toast(e.message, true); return; }
   callMark("info");
   if (!info.installed) {
-    toast("语音组件还没装好，请在“设置 → 语音对话”里点“安装语音组件”。", true);
+    hintToast("语音组件还没装好，请在“设置 → 语音对话”里点“安装语音组件”。");
     showView("settings", "voice"); return;
   }
   if (info.problems.length) {
@@ -4556,7 +4615,7 @@ async function startVoice(first = "", how = "button", t0 = performance.now()) {
   }
   const unsupported = voiceSupportProblem();
   if (unsupported) {
-    toast("语音用不了：浏览器的麦克风或通话功能被关掉了，原因和解决办法见对话框里的说明。", true);
+    hintToast("语音用不了：浏览器的麦克风或通话功能被关掉了，原因和解决办法见对话框里的说明。");
     addAssistant(unsupported, true);
     return;
   }
@@ -4567,7 +4626,7 @@ async function startVoice(first = "", how = "button", t0 = performance.now()) {
     });
   } catch (e) {
     stopVoice(false);
-    toast("没有拿到麦克风：请点浏览器地址栏左边的图标，把“麦克风”改成“允许”，然后再点一次“语音”。（" + e.name + "）", true);
+    hintToast("没有拿到麦克风：请点浏览器地址栏左边的图标，把“麦克风”改成“允许”，然后再点一次“语音”。（" + e.name + "）");
     return;
   }
   callMark("mic");
@@ -5965,6 +6024,17 @@ function roomImage(room) {
 }
 const NEED_LABEL = { plant_water: "花的水分", desk_tidy: "书桌整洁" };
 const ROOM_NAMES = { bedroom: "卧室", living: "客厅", kitchen: "厨房", hall: "玄关", closet: "衣帽间", bath: "浴室" };
+// 果冻指示条：选中按钮下面的“胶囊”滑过去（rect 量位置写进 CSS 变量，::before 负责画；位置相对 padding 框，所以要减掉左框线）
+function placeSegPill() {
+  const seg = document.querySelector(".seg"); if (!seg) return;
+  const btn = seg.querySelector(".seg-btn.active") || seg.querySelector(".seg-btn");
+  if (!btn) return;
+  const r = btn.getBoundingClientRect(), pr = seg.getBoundingClientRect();
+  const bw = parseFloat(getComputedStyle(seg).borderLeftWidth) || 0;
+  seg.style.setProperty("--pill-x", (r.left - pr.left - bw) + "px");
+  seg.style.setProperty("--pill-w", r.width + "px");
+  seg.classList.add("has-pill");
+}
 function setMode(m) {
   mode = m === "her" ? "her" : "chat";
   document.body.classList.toggle("mode-her", mode === "her");
@@ -5972,6 +6042,7 @@ function setMode(m) {
     b.classList.toggle("active", b.dataset.mode === mode); b.setAttribute("aria-selected", b.dataset.mode === mode);
   });
   lsSet(MODE_KEY, mode);
+  placeSegPill();
   if (mode === "chat") scrollDown(true);
   if (presenceInfo) renderPresence(presenceInfo);
   else if (!$("#stage-img").dataset.src) {
@@ -5989,6 +6060,9 @@ $("#now-pic").addEventListener("click", () => setMode("her"));
   setMode(asked === "her" || asked === "chat" ? asked : home === "last" ? lsGet(MODE_KEY, "her") : home);
 }
 window.yuandaiOpen = (m) => { showView("chat"); setMode(m === "chat" ? "chat" : "her"); };
+// 字体晚于首帧加载会改变按钮宽度：加载完再量一次指示条；窗口变大变小也量
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(placeSegPill);
+window.addEventListener("resize", placeSegPill);
 
 // 房间里的字幕：像电影字幕一样只放一两句。长回答（有标题、列表、表格、代码）只放第一段，
 // 下面一个“看完整的”打开对话；不再把整篇压成一行带着 | --- 1. 的乱码。
@@ -6375,7 +6449,7 @@ $("#needs-list").addEventListener("click", async (e) => {
       await postJson("/api/ventures/needs/open", body);
       toast("已打开她的浏览器。请完成注册、登录或验证码，然后点“做好了”。");
     } else {
-      if (!box.querySelector(".need-go") && !body.text) { toast("先写一句回复", true); return; }
+      if (!box.querySelector(".need-go") && !body.text) { hintToast("先写一句回复"); return; }
       const r = await postJson("/api/ventures/needs/done", body);
       toast(r.message || "记下了");
       box.remove();
@@ -7574,7 +7648,7 @@ $("#outing-on").addEventListener("change", async (e) => {
 $("#outing-go").addEventListener("click", async (e) => {
   e.currentTarget.disabled = true;
   try { await postJson("/api/outings/go", {}); toast("她去上网了，看完会回来"); }
-  catch (err) { toast(err.message, true); }
+  catch (err) { hintToast(err.message); }   // 服务器拦下来的原话（“手上有别的事”这类）是说明，不是程序出错
   setTimeout(loadOutings, 800);
 });
 

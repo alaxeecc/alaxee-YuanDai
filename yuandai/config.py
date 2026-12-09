@@ -46,6 +46,7 @@ class Settings:
     tool_timeout: int = 120
     stall_timeout: int = STALL_DEFAULT    # 她连续多久没有任何动静（没在想、没在写）就算卡住、停下来（秒）；任务本身不限时、不限步数
     allow_shell: bool = False             # 执行系统命令：默认关闭，需要在 config.yaml 明确开启
+    allow_skill_scripts: bool = False     # 带脚本的技能（会执行代码）：默认关；开了跑在 data/sandbox 沙箱（⑥，12-09）
     allow_read_outside_root: bool = False # 读取/列出/搜索工作目录以外的文件：默认关闭
     allow_write_outside_root: bool = False
     # 工作文件夹里每件事一个文件夹（workspace.py）：往最外层直接写新文件会被拦下来。装好的程序默认开（load_settings），
@@ -73,6 +74,9 @@ class Settings:
     network: dict = field(default_factory=lambda: {"mode": "auto", "proxy": ""})
     # 复杂 / 要紧的事自动换更强的模型（router/grade.py）。12-06 他：“要不要换应该可以自己选择”：顶栏小面板里的开关
     auto_stronger: bool = True
+    # 她自己进化的频率（12-08 他定：前期要快、后期自己调低——无上限和死限制都不合理，频率他控制）：
+    # fast 快（出题 10/练 8/试用 4 每天）、normal 正常（5/3/2）、slow 慢（2/1/1）、off 停（只等他手动）
+    evolve_rate: str = "fast"
     memory_auto: bool = True              # 对话停下来以后，自动从聊天里整理出要记住的事（多一次模型调用）
     # 花费与省钱（usage.resolve 的结果）：每月预算、UE 开着时本机模型让出显卡、复杂任务什么时候换强模型、用户填的价
     cost: dict = field(default_factory=lambda: cost_resolve({}))
@@ -284,6 +288,7 @@ def load_settings(
         tool_timeout=int(b.get("tool_timeout", 120)),
         stall_timeout=clamp_stall(b.get("stall_timeout")),
         allow_shell=bool(p.get("allow_shell", False)),
+        allow_skill_scripts=bool(p.get("allow_skill_scripts", False)),
         allow_read_outside_root=bool(p.get("allow_read_outside_root", False)),
         allow_write_outside_root=bool(p.get("allow_write_outside_root", False)),
         # 每件事一个文件夹：装好的程序默认开（他的工作文件夹）；git 拿下来的（开发用、测试）没设就不管
@@ -294,6 +299,8 @@ def load_settings(
         repair_rounds=max(0, min(3, int(b.get("repair_rounds", 1)))),
         memory_auto=str((raw.get("memory") or {}).get("auto", True)).lower() not in ("off", "false", "0", "no"),
         auto_stronger=str(raw.get("auto_stronger", True)).lower() not in ("off", "false", "0", "no"),
+        evolve_rate=(lambda v: v if v in ("fast", "normal", "slow", "off") else "fast")(
+            str(b.get("evolve_rate") or "fast")),
         brain=BrainConf.load(raw.get("brain")),
         network=net_resolve(raw.get("network")),
         thinking=(str(raw.get("thinking") or "auto").lower() if str(raw.get("thinking") or "auto").lower()

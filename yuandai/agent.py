@@ -11,6 +11,7 @@ import json
 import re
 import threading
 import time
+import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -213,6 +214,24 @@ class RunResult:
 
 
 MODEL_ERROR_PREFIX = "模型调用失败："
+
+
+def origin_hint(tb: str | None = None) -> str:
+    """模型失败时带上出错的文件:行（12-08 他报的 “TypeError: string indices must be integers, not 'str'”
+    只有一句消息、没有位置，查不下去）。取堆栈第一层 File 行——真正抛出的地方；拿不到就不加。
+    不传 tb 就取“当前正在处理的这个异常”（在 except 里直接调）。出错位置她下一轮看得到
+    （照着读代码自己修），完整堆栈走 diag.report_exc 上云。"""
+    tb = traceback.format_exc() if tb is None else tb
+    m = re.search(r'File "([^"]+)", line (\d+)', tb or "")
+    return f"（出在 {Path(m.group(1)).name}:{m.group(2)}）" if m else ""
+
+
+def fail_text(e: BaseException, where: str) -> str:
+    """出错给人看的那句话：`异常名: 消息（出在 文件:行）`，完整堆栈上报云端。
+    12-09 他截图的对话 TypeError 走的出口以前既不带位置也不上报（云端一条记录都没有，查不下去）。"""
+    from . import diagnostics
+    diagnostics.report_exc(where)
+    return f"{type(e).__name__}: {e}" + origin_hint()
 
 # 任务本身不限时、不限步数（2026-11-25 起）：只要她还在做事——模型在想、在写，工具在跑、有结果——就一直做下去。
 # 卡住才停：模型连续 stall_timeout 秒（设置 → 权限，默认 10 分钟，至少 3 分钟）没有任何动静；
@@ -659,11 +678,22 @@ class Agent:
         # 常记着的事（memory_core.py）：不管聊什么都放进提示；后台的模型判断 + 她自己在实践里发现
         from .memory_core import CoreIndex
         self.core: CoreIndex | None = CoreIndex(settings.data_dir / "memory" / "core.json")
+        # 挑“学到的做事方法”时的战绩（evolve.usage_stats：放进提示几次、最近什么时候、有没有被指出没做好）。
+        # server 接上（进化缺口③“挑得准”）；接不上就只按相关程度挑，不影响对话
+        self.lesson_stats: Callable[[], dict] | None = None
         # 什么时候该想起它（memory_cues.py）：后台模型给每条记忆补的一句，找记忆时关键词也在这句里找
         # 索引跟着记忆服务走：同一份记忆的几个 Agent（聊天、后台）共用一个；练习用的临时记忆有自己的
         from . import memory_cues
         self.cues = getattr(self.memory, "cues", None) or memory_cues.CueIndex(settings.data_dir / "memory" / "cues.json")
         memory_cues.attach(self.memory, self.cues)
+        # 源变化监控（source_diff.py）：任务里 web_fetch 读过的网页 = 这件事依赖的源，跑着的时候后台盯着，
+        # 变了在下一步之前喂进去（_take_source_notes）。fetch 复用 web_fetch 的同一套抓取和清洗，结果才可比
+        from .source_diff import SourceWatcher
+        self.source_watch = SourceWatcher(fetch=lambda url: self.tools._web_fetch(url))
+        self.tools.source_watch = self.source_watch
+        self._source_notes: list[tuple[str, str]] = []
+        self._source_lock = threading.Lock()
+        self.source_watch.on_note = self._queue_source_note
         if hasattr(self.memory, "add_checked"):
             register_memory_tools(self.tools, self.memory, lambda: self.meaning, chat_log=settings.chat_log,
                                   on_found=lambda ids: self.core.note_found(ids) if self.core is not None else None,
@@ -727,6 +757,16 @@ class Agent:
         register_research(self.tools, Research(
             self.tools, lambda: self._current_llm(), self.tasks, lambda: getattr(self.tools, "task_id", "") or "",
             purpose_getter=lambda: getattr(self, "purpose", "") or "", local_getter=_research_local, events=_research_event))
+        # 分头干活（subagents.py，P0 并行子代理 12-08）：1–3 个只读助手独立上下文并行跑、各交回短报告；
+        # research 是它的“只查网页”特例（带原文核对）。助手不给动手工具，一个任务最多派 2 轮。
+        from .subagents import Delegate, register as register_delegate
+        register_delegate(self.tools, Delegate(
+            self.tools, lambda: self._current_llm(), self.tasks, lambda: getattr(self.tools, "task_id", "") or "",
+            purpose_getter=lambda: getattr(self, "purpose", "") or "", local_getter=_research_local,
+            events=_research_event))
+        # 主动提议的历史和去重（propose.py，P1 Proposal 规矩 12-08）：拒绝过的不再提，除非说清变了什么
+        from .propose import ProposalStore, Propose, register as register_propose
+        register_propose(self.tools, Propose(ProposalStore(settings.data_dir)))
         self._history: list[dict] = []
         self.check_claims = True         # 说自己刚做过的事、却没用工具：回答前提醒一次（honesty.py；12-06 他同意加回；做项目的她关掉）
         self.self_check = True           # 回答前那一次提醒（答应以后的事没安排好）；评估时可关掉对比
@@ -809,6 +849,26 @@ class Agent:
             run.checkpoint(messages)
         return len(got)
 
+    def _queue_source_note(self, url: str, note: str) -> None:
+        """盯源的后台线程发现变化：排进队，下一步之前交给她（_take_source_notes）。"""
+        with self._source_lock:
+            self._source_notes.append((url, note))
+
+    def _take_source_notes(self, messages: list[dict], run) -> int:
+        """源变化的 note：和“他刚补充”同一时机（每步问模型之前）交给她，事件记 source.changed。
+        文字里写明是程序重新抓的，不冒充他说的话。"""
+        with self._source_lock:
+            got, self._source_notes = self._source_notes, []
+        for url, note in got:
+            if messages and messages[-1].get("role") == "user":
+                messages[-1] = {**messages[-1], "content": str(messages[-1].get("content") or "") + "\n\n" + note}
+            else:
+                messages.append({"role": "user", "content": note})
+            run.event("source.changed", url=url, text=note[:300])
+        if got:
+            run.checkpoint(messages)
+        return len(got)
+
     def _left_unread(self) -> list[str]:
         with self._added_lock:
             got, self._added = self._added, []
@@ -830,6 +890,29 @@ class Agent:
             from .checkup import fell_back
             fell_back("guidance", e)
             return []
+
+    def prefetch_memory(self, query: str) -> "threading.Thread | None":
+        """这句话要用的记忆在后台先算着（12-08 CAPABILITY 缺口“后台并行预取记忆 BM25 prefetch”）：
+        查询向量 + 缺的记忆向量提前打进 meaning 缓存，取记忆那段（RECALL）来了基本是现成的——
+        和回答前的前置（开任务、看图、读文件）并行，不占回答的串行时间。关键词排名（BM25）是本地的，不用预热。
+        没开向量服务就跳过；线程里出错不影响聊天（meaning 自己会冷却退回关键词）。返回线程（测试里 join 用），没预取返回 None。"""
+        q = " ".join(str(query or "").split())
+        meaning = getattr(self, "meaning", None)
+        if not q or meaning is None or not getattr(meaning, "enabled", False):
+            return None
+
+        def warm() -> None:
+            try:
+                meaning.query(q)
+                items = [(m.id, m.content) for m in self.memory.list_all() if m.status == "active"]
+                if items:
+                    meaning.vectors(items)     # 新记忆缺向量时在这里一次补齐（存 vectors.json，以后都免费）
+            except Exception:  # noqa: BLE001 — 预取只是抢跑，坏了照常走 RECALL 的正常路径
+                pass
+
+        t = threading.Thread(target=warm, daemon=True, name="memory-prefetch")
+        t.start()
+        return t
 
     def memory_prompt(self, query: str) -> tuple[str, list[Memory]]:
         """系统提示里的长期记忆一节，以及放进去的记忆。
@@ -855,7 +938,11 @@ class Agent:
             core_index.last_prompt = {m.id for m in chosen}
         # 工具经验（detours.py）写在工具说明里，每次都看得到，不占这里的字数
         from .detours import tool_of
-        lessons = select_lessons([m for m in memories if not tool_of(m)], query, meaning=self.meaning)
+        try:
+            lstats = self.lesson_stats() if self.lesson_stats is not None else None
+        except Exception:  # noqa: BLE001 — 战绩读不出来：只按相关程度挑，不能影响这一句对话
+            lstats = None
+        lessons = select_lessons([m for m in memories if not tool_of(m)], query, meaning=self.meaning, stats=lstats)
         episodes = select_episodes(memories, query, meaning=self.meaning, now=self.now())
         denied_lessons = [m for m in memories if m.kind == LESSON and is_denied(m)][-3:]
         total = sum(1 for m in facts if m.status == "active")
@@ -1086,6 +1173,7 @@ class Agent:
              images: list[str] | None = None, files: list[str] | None = None, heard: str = "") -> RunResult:
         """她在回答他：这一轮里远黛自己的本机大脑先紧着她用，后台的事等她答完（models.foreground_turn）。
         heard：电话里这句识别原样转出来的字（hearing.py 按上下文听懂后和 user_input 不一样时才给）。"""
+        self.prefetch_memory(user_input)      # 记忆向量后台先热着：RECALL 那段来了是现成的（BM25 prefetch）
         return foreground_turn(lambda: self._chat_turn(user_input, on_step, should_stop, voice, images, files, heard))
 
     def _chat_turn(
@@ -1166,6 +1254,7 @@ class Agent:
             + context + [{"role": "user", "content": said}]
 
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
+        self.source_watch.set_task(run.task_id)      # 这个任务读过的源开始盯（source_diff.py）
         self._plan, self._watch = Plan(), LoopWatch()
         self._obstacles, self._held = ObstacleLog(), set()
         self._moments = Moments(goal=user_input, shown={m.id for m in related})   # 做着做着该想起的（moments.py）
@@ -1188,6 +1277,7 @@ class Agent:
         try:
             return self._run(run, messages, user_input, emit, should_stop or (lambda: False))
         finally:
+            self.source_watch.set_task(None)         # 任务收摊：源监控跟着停（source_diff.py）
             self.note_earlier()
 
     def _ledger_recall(self, cap: dict, picked: int) -> None:
@@ -1400,6 +1490,7 @@ class Agent:
         只读的直接重做；可能有副作用的不重做，告诉模型“结果不明，先检查再决定”。
         """
         self.last_lessons = []           # 接着做的任务：这一轮没有重新挑方法
+        self.source_watch.set_task(task_id)          # 接着盯这个任务读过的源（source_diff.py）
         led = self._ledger = Ledger(resumed=True)
         led.skip(RECALL, "接着做：用的是当初挑好的记忆")
         # 接着做的：他这句话的时间用当初说的时候（没做成的那条记录里有）
@@ -1494,6 +1585,7 @@ class Agent:
         try:
             return self._run(run, messages, meta.get("goal", ""), emit, stopped, result, history_goal=history_goal)
         finally:
+            self.source_watch.set_task(None)         # 任务收摊：源监控跟着停（source_diff.py）
             self.note_earlier()        # 和 chat() 一样：刚滑出窗口的话，后台并进这次聊天的笔记（conversation.py）
 
     # ---------- 循环 ----------
@@ -1844,6 +1936,11 @@ class Agent:
         """记下用了哪个技能的哪个版本；技能要求用复杂任务的模型时换过去。"""
         run.event("skill.loaded", name=skill.name, version=skill.version, fingerprint=skill.fingerprint(),
                   source=skill.source)
+        try:
+            from .checkup import mark
+            mark(run, "skills", "used", name=str(skill.name)[:80], version=str(skill.version)[:40])   # 运行账本第二批：用了哪个技能
+        except Exception:  # noqa: BLE001 — 账本不影响正事
+            pass
         if skill.model == "strong":
             self._escalate(run, emit, f"技能 {skill.name} 要用复杂任务的模型")
 
@@ -1988,6 +2085,9 @@ class Agent:
             if used:
                 said.append(used)
             run.event("model.fallback", reason=switched, model=used, silent=not note)
+            if not note:
+                # 12-08 他定（small_line）：静默换的也在回答底下加一行小字——不弹窗、不打断，同一次换只说一次
+                note = f"这次换成 {used} 答的"
         told = run.__dict__.setdefault("fallback_told", [])
         if note and note not in told:
             told.append(note)
@@ -2229,6 +2329,7 @@ class Agent:
                 # 他刚补充的话：这一步就看到。第一步之前补充的（她还没问模型）不并进这一问——
                 # 这句本来就是回他刚才那句的，补充的话答完由网页接着发（unread），不然两句混成一个问题。
                 self._take_added(messages, run, emit)
+                self._take_source_notes(messages, run)   # 盯源线程发现的变化：这一步就看到（source_diff.py）
             t0 = time.time()
             llm = self._current_llm()
             try:
@@ -2253,8 +2354,9 @@ class Agent:
                     break
             except Exception as e:
                 status = FAILED
-                result.error = MODEL_ERROR_PREFIX + explain_error(f"{type(e).__name__}: {e}")
-                run.event("model.failed", error=result.error[:1000])
+                tb = traceback.format_exc()
+                result.error = MODEL_ERROR_PREFIX + explain_error(f"{type(e).__name__}: {e}") + origin_hint(tb)
+                run.event("model.failed", error=(result.error + "\n" + tb).strip()[:1000])
                 break
             steps += 1
             result.model_calls += 1
@@ -2411,8 +2513,8 @@ class Agent:
                                   **({"stats": result.stats} if result.stats else {}),
                                   **({"worked": True} if self._used_real_tools(messages) else {}),
                                   **({"media": result.media} if result.media else {}),
-                                  **({"files": list(result.files)} if result.files else {}),
-                                  **({"checks": result.checks} if result.checks else {})})
+                **({"files": list(result.files)} if result.files else {}),   # 路径字符串：界面 cardOf、attach_block 都按路径处理
+                **({"checks": result.checks} if result.checks else {})})
             emit(StepRecord("answer", {"content": answer}))
             break
 
@@ -2557,8 +2659,13 @@ class Agent:
         if self._turn_files:                        # 他发的文件：叫什么、是什么（自动整理时也知道）
             rec["files"] = [f"{f['name']}（{f.get('summary') or f.get('kind') or '文件'}）" for f in self._turn_files]
         if result is not None:
+            # 用的哪个模型：答话那一步实际路由到的（升级 / 换模型以后 settings.model 不作数，进化④按模型看成绩靠它）
+            route = getattr(self, "_last_route", None) or {}
             rec.update(task_id=result.task_id, status=result.status, tool_calls=result.tool_calls,
-                       verdict=(result.verification or {}).get("verdict", ""), model=self.settings.model or "",
+                       verdict=(result.verification or {}).get("verdict", ""),
+                       model=str(route.get("used") or route.get("model") or self.settings.model or ""),
+                       # 这件事几档（router/grade.py，问模型前按任务定的，和谁答无关：按模型比成绩要分档看）
+                       grade=str(getattr(self, "_grade", "") or ""),
                        lessons=list(getattr(self, "last_lessons", []) or []), skills=list(result.skills or []))
             if getattr(self, "last_reply_limit", 0):
                 rec["limit"] = int(self.last_reply_limit)

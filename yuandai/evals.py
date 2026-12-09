@@ -332,8 +332,19 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
     llm = (llm_factory or _default_llm)(s)
     if on_wait is not None and hasattr(llm, "on_wait"):
         llm.on_wait = on_wait
+    # 浏览器真用（browser: true，evals/browser_tasks.yaml）：真连 Playwright MCP——和她平时同一条链路，
+    # browser__ 工具、快照、点击、填表都是真的；考场地址题面里已经替好 {site}（browser_exam.py）
+    browser_ext, browser_error = None, ""
+    if task.get("browser"):
+        from .browser_exam import mcp_for_eval
+        try:
+            browser_ext = mcp_for_eval(data, work)
+        except Exception as e:  # noqa: BLE001 — 没装 Node / 起不来：这道题照失败，原因写清楚
+            browser_error = f"浏览器考场起不来：{e}"
     extensions = None
-    if skill_dirs is not None:
+    if browser_ext is not None:
+        extensions = browser_ext
+    elif skill_dirs is not None:
         from .extensions import SkillsOnly
         from .skills import SkillLibrary
         lib_root = tmp / "skills"
@@ -344,6 +355,15 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
                 shutil.copytree(d, lib_root / d.name, ignore=shutil.ignore_patterns("evals", ".git", "__pycache__"))
         extensions = SkillsOnly(SkillLibrary(None, lib_root, data / "skills-state.json", external_dirs=[]))
     agent = Agent(s, llm, memory=memory, guidance=list(guidance or []), extensions=extensions)
+    if browser_ext is not None and not browser_error:
+        try:
+            browser_ext.start(wait=True)               # 真连 Playwright MCP（每个任务一条独立连接，考完就关）
+            if not any(n.endswith("browser_navigate") for n in agent.tools.all_tools()):
+                import json as _json
+                browser_error = "浏览器服务连上了，但 browser_navigate 没出现：" \
+                                + _json.dumps(browser_ext.mcp.status(), ensure_ascii=False)[:300]
+        except Exception as e:  # noqa: BLE001
+            browser_error = f"浏览器服务没连上：{e}"
     if not needs_web(task):
         agent.tools.drop(*WEB_TOOLS, "research")
     agent.progress = lambda _l: None
@@ -364,13 +384,23 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
 
     t0 = time.time()
     try:
-        r = agent.chat(str(task["prompt"]), on_step=on_step, should_stop=should_stop)
-        answer, status, error = r.answer, r.status, r.error
-        model_calls, verify_calls, verification = r.model_calls, r.verify_calls, r.verification
-        skills_used = list(r.skills or [])
+        if browser_error:
+            # 浏览器环境起不来：不问模型（没有 browser__ 工具问了也是白问），照失败并写明原因
+            answer, status, error = "", "failed", browser_error
+            model_calls, verify_calls, verification = 0, 0, None
+        else:
+            r = agent.chat(str(task["prompt"]), on_step=on_step, should_stop=should_stop)
+            answer, status, error = r.answer, r.status, r.error
+            model_calls, verify_calls, verification = r.model_calls, r.verify_calls, r.verification
+            skills_used = list(r.skills or [])
     except Exception as e:  # noqa: BLE001 — 一个任务出错不能中断整套评估
         answer, status, error = "", "failed", f"远黛内部出错：{type(e).__name__}: {e}"
         model_calls, verify_calls, verification = 0, 0, None
+    if browser_ext is not None:
+        try:
+            browser_ext.close()             # 一个任务一条连接，考完就关（下一道题重开）
+        except Exception:  # noqa: BLE001
+            pass
     seconds = round(time.time() - t0, 1)
     checks = grade(task, work, answer, tools, status, original, error, memory.list_all())
     shutil.rmtree(tmp, ignore_errors=True)
@@ -378,6 +408,8 @@ def run_task(task: dict, settings: Settings, llm_factory: Callable[[Settings], A
     return {
         "id": task["id"], "category": task["category"], "title": task["title"], "prompt": task["prompt"],
         "held_out": bool(task.get("held_out")),
+        # 这道题是谁答的：答话那一步实际路由到的（组模板 / 换模型后 settings.model 不作数；进化④）
+        "model": str((getattr(agent, "_last_route", None) or {}).get("used") or settings.model or ""),
         "passed": passed, "checks": checks,
         # 模型调用出错（连不上、限流、Key 不对）：说明不了远黛的能力，单独统计
         "model_error": status not in ANSWERED and (error or "").startswith(MODEL_ERROR_PREFIX), "answer": (answer or "")[:1500], "status": status,

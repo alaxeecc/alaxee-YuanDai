@@ -20,6 +20,16 @@ from pathlib import Path
 from typing import Callable
 
 
+def _web_mark(outcome: str, why: str = "", **data) -> None:
+    """运行账本第二批：自己上网（搜索 / 读网页）什么时候成了、什么时候没成——
+    任务里的记进任务（暂时没有 run 对象，统一记程序记录，失败原因跟着记上）。"""
+    try:
+        from .checkup import mark
+        mark(None, "web", outcome, why, **data)
+    except Exception:  # noqa: BLE001 — 账本不影响正事
+        pass
+
+
 class OutsideRootError(Exception):
     """路径超出工作目录，且配置不允许。消息会原样回传给模型。"""
 
@@ -63,6 +73,85 @@ def _paths_in(text: str, depth: int = 0):
         yield raw
         if quoted is not None and depth < 3:
             yield from _paths_in(quoted, depth + 1)
+
+
+# ── 带脚本的技能（⑥ 沙箱，12-09）────────────────────────────────────────
+# 技能能带脚本（skills.py: has_scripts），但“会执行代码”一直没有沙箱，EVOLVE.md 记着“还没做”。三层：
+# ① 权限开关 allow_skill_scripts 默认关（设置 → 权限；打开算“放宽权限”，走 Windows Hello 确认那条现成的路）；
+# ② 开了以后这条命令在 data/sandbox 里跑（相对的技能路径先换成绝对——cwd 换去了沙箱，不然找不到脚本）；
+# ③ 命令里有写法（del/copy/重定向/…）指向沙箱外面的，报出路径、不执行（读不拦）。
+# 拦不全（python -c 里能绕开路径分析）——真正的边界还是①这个开关，和 allow_shell 同一个哲学。
+SKILL_SCRIPT_OFF = ("错误：带脚本的技能（会执行代码）默认关，没有执行。要开：设置 → 权限 →「带脚本的技能」"
+                    "（他开着重要操作确认的话会先弹 Windows Hello）。"
+                    "如果你要跑的不是技能脚本，把脚本放在技能文件夹外面再跑。")
+
+
+def _skill_script_token(raw: str) -> bool:
+    """命令里这个路径片段像不像“技能文件夹下的脚本”（skills/<技能>/… + 脚本后缀，或 skills/…/scripts/ 下的任何文件）。"""
+    from .skills import SCRIPT_SUFFIXES
+    t = str(raw or "").strip().strip("\"'").replace("\\", "/")
+    parts = [x for x in t.split("/") if x]
+    if len(parts) < 2 or "skills" not in parts:
+        return False
+    rest = parts[parts.index("skills") + 1:]
+    if not rest:
+        return False                                   # 就一个 “skills” 文件夹名，不算
+    return "scripts" in rest or Path(parts[-1]).suffix.lower() in SCRIPT_SUFFIXES
+
+
+def _is_skill_script(command: str) -> bool:
+    return any(_skill_script_token(m.group(1) or m.group(2) or m.group(3) or "")
+               for m in _PATHLIKE.finditer(str(command or "")))
+
+
+def _sandbox_dir(data_dir) -> Path:
+    d = Path(data_dir) / "sandbox"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return d
+
+
+def _absolutize_skill_paths(command: str, base: Path) -> str:
+    """cwd 要换成沙箱：命令里相对的技能路径先换成绝对的（从 data/sandbox 里按相对路径找不到脚本）。"""
+    hits = [m for m in _PATHLIKE.finditer(command)
+            if _skill_script_token(m.group(1) or m.group(2) or m.group(3) or "")]
+    for m in reversed(hits):                            # 从后往前替换，前面的偏移不变
+        raw = (m.group(1) or m.group(2) or m.group(3) or "").strip().strip("\"'")
+        p = Path(raw)
+        # 有根的不改写：Windows 上 "/x" 有根但 is_absolute() 是 False（没盘符）——只认 anchor 才两边平台一致
+        if not raw or p.anchor:
+            continue
+        abs_t = str(base / p)
+        rep = f'"{abs_t}"' if m.group(1) is not None else (f"'{abs_t}'" if m.group(2) is not None else abs_t)
+        command = command[:m.start()] + rep + command[m.end():]
+    return command
+
+
+def _skill_script_writes_outside(command: str, sandbox: Path) -> str:
+    """技能脚本的命令里，写法（del/copy/重定向/…）指向沙箱外面：报出那个路径（读不拦）。没有就返回空。"""
+    text = str(command or "")
+    if not (_WRITE_VERBS.search(text) or _REDIRECT.search(text)):
+        return ""
+    try:
+        sb = sandbox.resolve()
+    except OSError:
+        return ""
+    for raw in _paths_in(text):
+        t = raw.strip().strip("\"'")
+        if not t or t in (".", "..") or t.startswith("-") or t.startswith("%") or t.startswith("!"):
+            continue
+        if _skill_script_token(t):
+            continue                                   # 脚本本身住在技能文件夹里：代码在沙箱外面是应该的
+        try:
+            p = Path(t.replace("\\", "/"))
+            q = (p if p.is_absolute() else sb / p).resolve()
+        except (OSError, ValueError):
+            continue
+        if q != sb and sb not in q.parents:
+            return t
+    return ""
 
 
 @dataclass
@@ -284,6 +373,7 @@ class ToolRegistry:
         # 工作台（workbench.py）：改他的 git 项目先拿副本、改别的文件先留底。Agent 每个任务开始时设 task_id
         self.workbench = None
         self.task_id = ""
+        self.source_watch = None    # 源变化监控（source_diff.py）：web_fetch 成功后登记快照，agent 挂上
         self._bench_notes: list[str] = []
         self._register_defaults()
         self._add(Tool(
@@ -1135,13 +1225,27 @@ class ToolRegistry:
     def _run_command(self, command: str, timeout: int | None = None, cwd: str = "", shell: str = "cmd") -> str:
         if not self.settings.allow_shell:
             return "错误：配置中已关闭 shell 命令执行（permissions.allow_shell=false）"
+        skill = _is_skill_script(command)
+        if skill and not getattr(self.settings, "allow_skill_scripts", False):
+            return SKILL_SCRIPT_OFF
         timeout = min(int(timeout or self.settings.tool_timeout), 600)
-        where = self._resolve(cwd) if cwd else self.settings.working_dir
+        here = self._resolve(cwd) if cwd else self.settings.working_dir
+        if skill:
+            command = _absolutize_skill_paths(command, Path(here))
+            where = _sandbox_dir(self.settings.data_dir)     # 跑在单独受限目录（⑥ 沙箱）
+        else:
+            where = here
         if not Path(where).is_dir():
             return f"错误：目录不存在 {cwd}" + _missing_dir_note(Path(where), Path(self.settings.working_dir))
         what = self._command_touches_own(command, Path(where))
         if what:
             return "错误：这条命令会改远黛程序自己的东西，没有执行。" + OWN_FILES_HINT.format(what=what)
+        if skill:
+            outside = _skill_script_writes_outside(command, Path(where))
+            if outside:
+                return (f"错误：这条技能脚本的命令要动沙箱外面的东西（{outside}），没有执行。"
+                        f"沙箱里跑的只该动 {where} 里自己的文件；要动外面，用普通 run_command 说明用途"
+                        f"（受 allow_shell 和程序守卫管）。")
         command, where = self._bench_command(command, Path(where))
         # 这里有意交给系统 shell 执行（shell=True）：这个工具的用途就是让模型跑命令，
         # 管道、重定向、&& 都是正常需求。改成 shlex 切分并不会更安全——模型照样能
@@ -1300,12 +1404,26 @@ class ToolRegistry:
             return "错误：配置中已关闭 shell 命令执行（permissions.allow_shell=false）"
         if not str(command or "").strip():
             return "错误：命令是空的"
-        where = self._resolve(cwd) if cwd else self.settings.working_dir
+        skill = _is_skill_script(command)
+        if skill and not getattr(self.settings, "allow_skill_scripts", False):
+            return SKILL_SCRIPT_OFF
+        here = self._resolve(cwd) if cwd else self.settings.working_dir
+        if skill:
+            command = _absolutize_skill_paths(command, Path(here))
+            where = _sandbox_dir(self.settings.data_dir)
+        else:
+            where = here
         if not Path(where).is_dir():
             return f"错误：目录不存在 {cwd}" + _missing_dir_note(Path(where), Path(self.settings.working_dir))
         what = self._command_touches_own(command, Path(where))
         if what:
             return "错误：这条命令会改远黛程序自己的东西，没有执行。" + OWN_FILES_HINT.format(what=what)
+        if skill:
+            outside = _skill_script_writes_outside(command, Path(where))
+            if outside:
+                return (f"错误：这条技能脚本的命令要动沙箱外面的东西（{outside}），没有执行。"
+                        f"沙箱里跑的只该动 {where} 里自己的文件；要动外面，用普通 run_command 说明用途"
+                        f"（受 allow_shell 和程序守卫管）。")
         command, where = self._bench_command(command, Path(where))
         try:
             job = JOBS.start(command, Path(where), self.settings.data_dir / "jobs", name=name, shell=shell,
@@ -1372,18 +1490,24 @@ class ToolRegistry:
         s = self.settings
         if s.search_provider == "tavily" and s.tavily_api_key:
             from .net import NET
-            r = NET.post(
-                "https://api.tavily.com/search",
-                json={"api_key": s.tavily_api_key, "query": query, "max_results": 6},
-                timeout=30,
-            )
+            try:
+                r = NET.post(
+                    "https://api.tavily.com/search",
+                    json={"api_key": s.tavily_api_key, "query": query, "max_results": 6},
+                    timeout=30,
+                )
+            except Exception as e:  # noqa: BLE001
+                _web_mark("failed", f"tavily: {e}", which="search", provider="tavily")
+                return f"错误：Tavily 搜索失败：{e}"
             if r.status_code == 200:
                 items = r.json().get("results", [])
+                _web_mark("used", which="search", provider="tavily", hits=len(items))
                 lines = [
                     f"{i+1}. {it.get('title')}\n   {it.get('url')}\n   {(it.get('content') or '')[:300]}"
                     for i, it in enumerate(items)
                 ]
                 return "\n".join(lines) or "无结果"
+            _web_mark("failed", f"tavily http {r.status_code}", which="search", provider="tavily")
             return f"错误：Tavily 返回 {r.status_code}"
         # DuckDuckGo 免费接口（HTML 版）。国内没代理时连不上：改用必应国内版（net.py 记着通不通，不每次干等）
         from .net import NET
@@ -1399,6 +1523,7 @@ class ToolRegistry:
                 r.raise_for_status()
                 out = _ddg_results(r.text)
                 if out:
+                    _web_mark("used", which="search", provider="duckduckgo")
                     return out
             except Exception as e:  # noqa: BLE001
                 ddg_error = f"DuckDuckGo 搜索失败：{e}"
@@ -1410,9 +1535,13 @@ class ToolRegistry:
             r.raise_for_status()
             out = _bing_results(r.text)
             if out:
+                _web_mark("used", which="search", provider="bing")
                 return out
         except Exception as e:  # noqa: BLE001
+            _web_mark("failed", f"{ddg_error + '；' if ddg_error else ''}必应: {e}"[:200],
+                      which="search", provider="bing")
             return f"错误：{ddg_error + '；' if ddg_error else ''}必应搜索也失败：{e}"
+        _web_mark("used", which="search", provider="bing", empty=True)
         return "没有找到搜索结果（可换关键词再试）"
 
     def _blocked_hint(self) -> str:
@@ -1429,6 +1558,8 @@ class ToolRegistry:
     def _web_fetch(self, url: str) -> str:
         import re
         from .net import NET
+        from urllib.parse import urlsplit
+        host = (urlsplit(url).netloc or "")[:80]
         try:
             r = NET.get(
                 url,
@@ -1440,6 +1571,7 @@ class ToolRegistry:
             html = r.text
         except Exception as e:
             code = getattr(getattr(e, "response", None), "status_code", 0)
+            _web_mark("failed", f"http {code}" if code else str(e)[:160], which="fetch", host=host)
             if code in BLOCKED_STATUS:
                 return f"错误：无法访问 {url}：{code}，{self._blocked_hint()}"
             return f"错误：无法访问 {url}：{e}"
@@ -1447,7 +1579,13 @@ class ToolRegistry:
         text = re.sub(r"(?s)<[^>]+>", "\n", html)
         text = re.sub(r"[ \t]+", " ", text)
         text = re.sub(r"\n\s*\n+", "\n", text).strip()
-        return text[:8000] or "（页面没有可读文本，可能是纯图片/JS 渲染页面）"
+        out = text[:8000] or "（页面没有可读文本，可能是纯图片/JS 渲染页面）"
+        _web_mark("used", which="fetch", host=host, chars=len(out))
+        # 源变化监控（source_diff.py）：这次任务读到的页面 = 这件事依赖的源，跑着的时候后台盯着变没变
+        sw = getattr(self, "source_watch", None)
+        if sw is not None and self.task_id and not out.startswith("（页面没有"):
+            sw.watch(self.task_id, url, out)
+        return out
 
 
 def _size(n: int) -> str:

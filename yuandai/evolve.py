@@ -51,6 +51,12 @@ CASE_CHECKS = {"answer_contains", "answer_contains_any", "answer_not_contains", 
                "answer_max_chars", "answer_humanlike"}
 SIMILAR = 0.8                 # 和已有的题这么像就不重复出
 MAX_STUDY_PER_DAY = 3         # 一天最多练几道题（练一道要让模型做好几遍，花钱）
+TRIAL_PER_MODEL = 5           # 新模型试用：最多拿 5 道旧题（进化④b，省钱）
+TRIAL_MAX_PER_DAY = 2         # 新模型试用：一天最多试 2 个模型
+AB_MIN_VALID = 2              # 同题 A/B 自动换的最低有效题数（进化④ auto_any：一题定生死不叫“证明更好”）
+# 进化频率（12-08 他定：前期快、后期自己调低；无上限和死限制都不合理——频率是他的旋钮）。
+# (出题/天, 练习/天, 试用模型/天)；没 set_rate 的（单测直连 Evolver）按 normal 常量走
+RATES = {"fast": (10, 8, 4), "normal": (5, 3, 2), "slow": (2, 1, 1), "off": (0, 0, 0)}
 LESSON_TRIES = 2              # 一道题最多试几条方法
 REGRESSION_CHECKS = 5         # 学到一条方法后，拿以前做对的几道题验证没变差
 # 她自己的题不够 5 道时，从人写的留出题（evals/daily_tasks.yaml 里 held_out: true 的）补够（12-07 第 8 条“回归不能是 0 道”：
@@ -63,6 +69,7 @@ LESSON_MAX_CHARS = 100
 OVER_LIMIT = 1.3              # 写到他要的字数的这么多倍，才算“没做到他要的长短”（差一点不算）
 MAX_CANDIDATES = 30           # 她自己发现、等着每天复盘时练的（用户没说什么的）
 REVIEW_PICK = 3               # 每天复盘最多挑几次自己发现的毛病出题
+PICK_PER_KIND = 2             # 同一类信号每天最多挑几条出题（走弯路的别把 AI 腔 / 超字数的挤掉，12-08 最优解）
 REVIEW_EVERY = 20 * 3600      # 每天复盘：离上次至少这么久
 REVIEW_IDLE = 30 * 60         # 你这么久没说话，才算她空闲下来
 REVIEW_SUITE_MAX = 20         # 复盘时用自己的题考一遍，最多考几道（最近出的）
@@ -160,8 +167,9 @@ SKILL_PROMPT = """你在教远黛。远黛平时用的模型在下面这道题�
 - instructions：Markdown，{max_chars} 字以内：具体步骤、容易出错的地方、一个简短的例子，最后一节“## 验收标准”列出做完要满足的条件。
 - 要通用：写这类任务的做法，**不要写这道题的答案、人名、数字和具体的词**（程序会拒绝）。
 - 不要让她变得啰嗦或过分保守。这类事根本写不成固定做法的，只输出 {{"skip": "原因"}}。
+- 下面“其她最近没做对的题”是候选同类：确实同类的，把标题列进 related（最多 {max_related} 个，没有就 []），技能步骤要覆盖**这一类**；列进 related 的题，程序会带着新技能另外做一遍，结果给用户看。
 只输出一个 JSON 对象，不要输出其他文字：
-{{"name": "...", "description": "...", "instructions": "...", "why": "她错在哪（一句话，给用户看）"}}
+{{"name": "...", "description": "...", "instructions": "...", "why": "她错在哪（一句话，给用户看）", "related": []}}
 
 ## 题目（用户对她说的话）
 {prompt}
@@ -182,11 +190,27 @@ SKILL_PROMPT = """你在教远黛。远黛平时用的模型在下面这道题�
 {tried}
 原因：{last}
 
+## 其她最近没做对的题（{n} 道，候选同类——你自己判断哪些真同类）
+{sibling_list}
+
 ## 她自己写过的技能
 {mine}
 
 ## 用户装的和自带的技能（不能重名）
 {others}"""
+
+
+def _sibling_text(siblings: list[dict]) -> str:
+    """给老师看的候选同类题：标题 + 题目（压成一行，截断）。"""
+    if not siblings:
+        return "（没有）"
+    lines = []
+    for c in siblings:
+        t = c.get("task") or {}
+        title = str(t.get("title") or "").strip() or "没标题"
+        prompt = " ".join(str(t.get("prompt") or "").split())[:160]
+        lines.append(f"- {title}：{prompt}")
+    return "\n".join(lines)
 
 
 def _draft_folder(root: Path, draft: dict) -> Path:
@@ -241,6 +265,8 @@ class Evolver:
         self.memory_getter = memory_getter
         self.trace_getter = trace_getter
         self._lock = threading.RLock()
+        self.rate: tuple[int, int, int] | None = None   # 进化频率档（None = normal 常量）
+        self.rate_level = ""
         self.running = False
         self.progress = ""
 
@@ -317,6 +343,10 @@ class Evolver:
                     continue
                 rec = {"t": t.get("t") or time.time(), "task_id": t.get("task_id", ""), "signal": sig,
                        "status": t.get("status", ""), "verdict": t.get("verdict", ""), "model": t.get("model", ""),
+                       # 这一轮带没带工具：按模型分“纯聊天 / 带工具的活”（进化④推荐的“哪几类任务”）
+                       "tools": int(t.get("tool_calls") or 0),
+                       # 这件事几档（grade：要紧 / 复杂 / 一般 / 简单）——按任务定的，同档比才公平
+                       "grade": str(t.get("grade") or ""),
                        "user": str(t.get("user") or "")[:200], "answer": str(t.get("assistant") or "")[:300],
                        "lessons": [str(x) for x in t.get("lessons") or []][:10],
                        "skills": [str(x) for x in t.get("skills") or []][:10]}
@@ -341,6 +371,17 @@ class Evolver:
                             "t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:500],
                             "tools": fixed, "trace": detours.trace_text(events),
                             "errors": [x for x in rec["stumbles"] if x["tool"] in fixed][:5]})
+                        # 同样的轮次也排一道“下次一次做对”的题（进化缺口②-1，12-07）：正确答案是这次最终做对的
+                        # 做法（trace 原样附上），程序照旧把关（check_case：这次的回答必须过不了检查）——不是模型编的。
+                        # 一天出几道的上限不变：信号多了是排队变长，不是放水。
+                        st.setdefault("candidates", []).append({
+                            "t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:1500],
+                            "answer": str(t.get("assistant") or "")[:1500], "attempts": 0,
+                            "lessons": rec["lessons"], "skills": rec["skills"], "source": "self",
+                            "kind": "detour",
+                            "evidence": "（她自己回看时发现的，用户没说什么）",
+                            "problem": f"上次这个任务做成了，但中间走了弯路（{'、'.join(fixed)} 出错重试才成功）：下次遇到要一次做对",
+                            "trace": detours.trace_text(events)})
                 ai = tells(str(t.get("assistant") or ""), str(t.get("user") or ""), tool_calls=int(t.get("tool_calls") or 0))
                 if ai and sig != MODEL_ERROR:
                     rec["tells"] = ai
@@ -504,6 +545,20 @@ class Evolver:
                                 dropped=[(c["memory_id"], c["content"])],
                                 notice=f"上次猜的“{_short(c['content'])}”管用了，记牢了")
 
+    def set_rate(self, level: str) -> None:
+        """进化频率（fast / normal / slow / off）：12-08 他定，前期快、后期自己调低。"""
+        lvl = str(level or "").strip()
+        if lvl not in RATES:
+            lvl = "normal"
+        self.rate_level = lvl
+        self.rate = RATES[lvl]
+
+    def cap(self, kind: str) -> int:
+        """这一档下某类每天最多几个（cases 出题 / study 练习 / trial 试用）。"""
+        if self.rate is None:
+            return {"cases": MAX_PER_DAY, "study": MAX_STUDY_PER_DAY, "trial": TRIAL_MAX_PER_DAY}[kind]
+        return self.rate[{"cases": 0, "study": 1, "trial": 2}[kind]]
+
     def scorecard(self, days: int = 7, now: float | None = None) -> dict:
         """最近 days 天的真实成绩。同一轮先记了“做好了”、后来又被指出做错的，以后来的为准。"""
         now = now or time.time()
@@ -512,15 +567,86 @@ class Evolver:
             if now - float(o.get("t") or 0) <= days * 86400:
                 latest[(o.get("t"), o.get("user"))] = o
         counts = {k: 0 for k in SIGNAL_TEXT}
+        # 12-08 他定（四层验证）：检查员也是 AI，它的“没对上”不冒充成绩——单独算“存疑”，
+        # 不进“没做完”、不进 rate 分子，但还留在分母里（做没做成不因为它改写）
+        doubt = 0
         ai = 0
         for o in latest.values():
-            counts[o.get("signal", OK) if o.get("signal") in counts else OK] += 1
+            sig = o.get("signal", OK) if o.get("signal") in counts else OK
+            if sig == UNFINISHED and o.get("verdict") == "fail" and str(o.get("status") or "") == "completed":
+                doubt += 1
+            else:
+                counts[sig] += 1
             ai += int(bool(o.get("tells")) and o.get("signal") != MODEL_ERROR)
-        valid = sum(counts.values()) - counts[MODEL_ERROR]
-        return {"days": days, "total": sum(counts.values()), "valid": valid, "counts": counts,
+        valid = sum(counts.values()) - counts[MODEL_ERROR] + doubt
+        return {"days": days, "total": sum(counts.values()) + doubt, "valid": valid, "counts": counts,
+                "doubt": doubt,
                 "rate": round(counts[OK] / valid, 3) if valid else None,
                 # 说话像真人：没有程序看得出的 AI 腔的比例（humanlike.py）
                 "ai_tells": ai, "humanlike": round(1 - ai / valid, 3) if valid else None}
+
+    def model_stats(self, days: int = 30, now: float | None = None) -> dict:
+        """按模型看成绩（进化④，12-08）：
+        real —— 最近 N 天真实对话，按“答话的模型”分开：做好几成、AI 腔，纯聊天 / 带工具的活分开；
+        study —— 她自己的题，按“平时用的模型”分开：练过几道、直接做对几道（st.studied 最近 50 条）。
+        数据每条本来就记了，只是从来没汇总过（docs/EVOLVE_ROADMAP ④ 验收第 1 条）。"""
+        from .router.grade import WORD      # 要紧 / 复杂 / 一般 / 简单（按任务定的档）
+        now = now or time.time()
+        latest: dict[tuple, dict] = {}
+        for o in self._read_jsonl(self.outcomes_path):
+            if now - float(o.get("t") or 0) <= days * 86400:
+                latest[(o.get("t"), o.get("user"))] = o
+        rows: dict[str, dict] = {}
+        for o in latest.values():
+            if o.get("signal") == MODEL_ERROR:
+                continue
+            m = str(o.get("model") or "")
+            r = rows.setdefault(m, {"model": m, "n": 0, "ok": 0, "corrected": 0, "unfinished": 0, "ai": 0,
+                                    "chat_n": 0, "chat_ok": 0, "tools_n": 0, "tools_ok": 0, "grades": {},
+                                    "last_at": 0.0})
+            sig = o.get("signal", OK) if o.get("signal") in SIGNAL_TEXT else OK
+            r["n"] += 1
+            r["ok"] += int(sig == OK)
+            r["corrected"] += int(sig == CORRECTED)
+            r["unfinished"] += int(sig in (UNFINISHED, FAILED, STOPPED_))
+            r["ai"] += int(bool(o.get("tells")))
+            r["last_at"] = max(r["last_at"], float(o.get("t") or 0))
+            if "tools" in o:                       # 旧记录没这个字段：只进总数，不进分类
+                k = "tools" if int(o.get("tools") or 0) > 0 else "chat"
+                r[f"{k}_n"] += 1
+                r[f"{k}_ok"] += int(sig == OK)
+            g = str(o.get("grade") or "")
+            if g:                                  # 档（旧记录没有就只进总数）
+                cell = r["grades"].setdefault(WORD.get(g, g), {"n": 0, "ok": 0})
+                cell["n"] += 1
+                cell["ok"] += int(sig == OK)
+        real = []
+        for r in rows.values():
+            n = r["n"]
+            real.append({"model": r["model"], "n": n, "rate": round(r["ok"] / n, 3) if n else None,
+                         "corrected": r["corrected"], "unfinished": r["unfinished"],
+                         "humanlike": round(1 - r["ai"] / n, 3) if n else None,
+                         "chat_n": r["chat_n"],
+                         "chat_rate": round(r["chat_ok"] / r["chat_n"], 3) if r["chat_n"] else None,
+                         "tools_n": r["tools_n"],
+                         "tools_rate": round(r["tools_ok"] / r["tools_n"], 3) if r["tools_n"] else None,
+                         "grades": {w: {"n": c["n"], "rate": round(c["ok"] / c["n"], 3) if c["n"] else None}
+                                    for w, c in r["grades"].items()},
+                         "last_at": r["last_at"]})
+        real.sort(key=lambda x: -x["n"])
+        st = self._state()
+        study: dict[str, dict] = {}
+        for s in st.get("studied") or []:
+            if now - float(s.get("at") or 0) > days * 86400:
+                continue
+            m = str(s.get("model") or "")
+            r = study.setdefault(m, {"model": m, "n": 0, "passed": 0})
+            r["n"] += 1
+            r["passed"] += int(s.get("result") == "already")   # 直接做对 = 平时模型自己会了
+        rows_s = sorted(study.values(), key=lambda x: -x["n"])
+        for r in rows_s:
+            r["rate"] = round(r["passed"] / r["n"], 3) if r["n"] else None
+        return {"real": real, "study": rows_s}
 
     # ---------- 2. 自己出的题 ----------
     def cases(self, active_only: bool = True) -> list[dict]:
@@ -539,7 +665,7 @@ class Evolver:
             made_today = sum(1 for c in self.cases(active_only=False)
                              if _now_day(float(c.get("created") or 0)) == _now_day(now))
             for item in pending:
-                if made_today >= MAX_PER_DAY:
+                if made_today >= self.cap("cases"):
                     keep.append(item)        # 今天出够了：明天再出
                     continue
                 try:
@@ -579,11 +705,17 @@ class Evolver:
     def _make_one(self, item: dict, now: float) -> tuple[dict | None, str]:
         from .memory_keeper import _parse_json
         mine = item.get("source") == "self"
+        if mine:
+            # 自己发现的：有 trace（做成了但走了弯路的那种）就附上上次最终做对的做法，出题员照着写正确回答
+            evidence_line = (f"上次是怎么最终做成的（把正确的做法写进 reference / checks，要程序核得动）：{item['trace']}"
+                             if item.get("trace") else "")
+        else:
+            evidence_line = f"用户的原话：{item['evidence']}"
         prompt = CASE_PROMPT.format(
             who="是她自己回看时发现的（用户没说什么）" if mine else "用户指出了问题",
             user=item["user"], answer=item["answer"] or "（没有回答）", problem=item["problem"],
             problem_head="她自己发现的问题" if mine else "用户指出的问题",
-            evidence_line="" if mine else f"用户的原话：{item['evidence']}", memories=self._memories_text())
+            evidence_line=evidence_line, memories=self._memories_text())
         llm = self.llm_getter()
         resp = as_purpose("自己出题", lambda: llm.chat([{"role": "user", "content": prompt}], None))
         data = _parse_json(resp.get("content") or "")
@@ -666,9 +798,10 @@ class Evolver:
         # 每道题练成什么样（云端 evolve.studied 带上：12-06 查到 14 次里 13 次“0 条”，却看不出是本来就会、没学成还是中途停了）
         self.last_outcomes: list[dict] = []
         self.last_error = ""
+        self._study_weak_model = ""
         try:
             now = now or time.time()
-            room = MAX_STUDY_PER_DAY - self.studied_today(now)
+            room = self.cap("study") - self.studied_today(now)
             todo = self.to_study(now)[:max(0, min(room, limit if limit is not None else room))]
             for case in todo:
                 if stop():
@@ -685,8 +818,9 @@ class Evolver:
                     return changed
                 except Exception as e:  # noqa: BLE001 — 一道题出错不影响别的
                     outcome = {"result": "error", "note": _explain(e)}
+                outcome.setdefault("model", str(self._study_weak_model or ""))   # learned / not_learned 也带上
                 self.last_outcomes.append({"case": case["task"]["title"][:60], "result": outcome.get("result", ""),
-                                           "note": str(outcome.get("note") or "")[:160],
+                                           "note": str(outcome.get("note") or "")[:160], "model": outcome.get("model", ""),
                                            "strong_passed": outcome.get("strong_passed")})
                 self._record_study(case, outcome, now)
                 if outcome.get("change"):
@@ -735,8 +869,10 @@ class Evolver:
             return r
 
         weak = go(runner, task, cur_l, cur_s)
+        self._study_weak_model = str(weak.get("model") or "")   # 这道题平时用的模型是谁（进化④按模型看通过率）
         if weak["passed"]:
-            return {"result": "already", "note": "带着现在学到的方法，平时用的模型已经能做对"}
+            return {"result": "already", "note": "带着现在学到的方法，平时用的模型已经能做对",
+                    "model": self._study_weak_model}
 
         # 1) 先看是不是以前学的方法 / 自己写的技能带偏了：拿掉再做一遍（一样一样试，最后全拿掉试一次）
         sus = [("l", x) for x in (self._suspects(case, cur_l) if retire is not None else [])] \
@@ -819,8 +955,9 @@ class Evolver:
         # 3) 一句话的方法不够用：把这类任务的做法写成一个技能（步骤、注意事项、验收标准），同样要验证
         if save_skill is not None and not stop():
             self._set_progress(f"在练：{task['title']}（写成一个技能）")
+            siblings = self._siblings_for_skill(case)
             draft, why, problem = self._write_skill(teacher_llm, case, weak, example, example_from, tried,
-                                                    last_problem, specifics, leaks, cur_s)
+                                                    last_problem, specifics, leaks, cur_s, siblings)
             if problem:
                 last_problem = problem
             else:
@@ -838,12 +975,16 @@ class Evolver:
                         if broke:
                             last_problem = f"这个技能让以前做对的“{broke}”变差了"
                         else:
+                            covered = self._skill_smoke(siblings, draft, cur_l, new_s, runner, go)
                             name = save_skill(draft["name"], draft["description"], draft["instructions"])
                             if name:
+                                notice = f"我练了“{task['title']}”那道题，把这类事的做法写成了技能 {name}：{draft['description']}"
+                                if covered:
+                                    notice += f"；顺带把 {len(covered)} 道同类题也做对了：{'、'.join(covered)}"
                                 change = self._log_change(
                                     "skill", case, why=why, content=draft["description"], skill=name,
                                     teacher=teacher, strong_passed=strong_ok, checked=checked,
-                                    notice=f"我练了“{task['title']}”那道题，把这类事的做法写成了技能 {name}：{draft['description']}")
+                                    related=draft.get("related") or [], covered=covered, notice=notice)
                                 return {"result": "learned", "note": why, "change": change}
                             last_problem = "技能没能保存（可能和别的技能重名）"
                 finally:
@@ -894,8 +1035,34 @@ class Evolver:
                 return len(tasks), name if kind == "own" else f"一道{HUMAN_TAG}"
         return len(tasks), ""
 
+    def _siblings_for_skill(self, case: dict, limit: int = 5) -> list[dict]:
+        """写技能时给老师归纳用的候选：她最近没做对的别的题（哪些真同类由老师判断）。"""
+        out = [c for c in self.cases()
+               if not (c["id"] == case["id"] and c["task"]["prompt"] == case["task"]["prompt"])
+               and _passing(c) is not True]
+        out.sort(key=lambda c: -max(float(c.get("last_run") or 0), float((c.get("study") or {}).get("at") or 0)))
+        return out[:limit]
+
+    def _skill_smoke(self, siblings: list[dict], draft: dict, lessons: list, skills: list,
+                     runner, go) -> list[str]:
+        """技能顺带在它归纳的同类题上再做一遍（最多 2 道）：做对几道报给用户看，不挡入库。"""
+        by_title = {str((c.get("task") or {}).get("title") or ""): c for c in siblings}
+        covered: list[str] = []
+        for title in [str(x) for x in draft.get("related") or []][:2]:
+            c = by_title.get(title)
+            if c is None:
+                continue
+            try:
+                if go(runner, c["task"], lessons, skills)["passed"]:
+                    covered.append(title)
+            except _Abort:
+                break          # 用户在说话：冒烟是附带的，技能本身已验证过，照常入库
+            except Exception:  # noqa: BLE001 — 冒烟只是汇报材料，坏了不挡入库
+                break
+        return covered
+
     def _write_skill(self, llm, case, weak, example, example_from, tried, last_problem, specifics, leaks,
-                     skills) -> tuple[dict, str, str]:
+                     skills, siblings: list[dict] | None = None) -> tuple[dict, str, str]:
         """→ (技能草稿 {name, description, instructions}, 错在哪, 不合格的原因)。"""
         from .memory_keeper import _parse_json
         from .skills import NAME_RE
@@ -907,6 +1074,7 @@ class Evolver:
             tried="\n".join(f"- {t}" for t in tried) or "（没有）", last=last_problem or "（没有）",
             mine="\n".join(f"- {s['name']}" for s in skills if s.get("mine")) or "（还没有）",
             others="\n".join(f"- {s['name']}" for s in skills if not s.get("mine")) or "（没有）",
+            sibling_list=_sibling_text(siblings or []), n=len(siblings or []), max_related=5,
             max_chars=SKILL_MAX_CHARS)
         resp = as_purpose("自己练习", lambda: llm.chat([{"role": "user", "content": prompt}], None))
         data = _parse_json(resp.get("content") or "")
@@ -923,6 +1091,8 @@ class Evolver:
             return {}, "", "技能缺了描述或做法"
         if len(draft["instructions"]) > SKILL_MAX_CHARS:
             return {}, "", "技能写得太长了"
+        rel = data.get("related")
+        draft["related"] = [str(x).strip() for x in rel if str(x).strip()][:5] if isinstance(rel, list) else []
         bad = leaks(draft["description"] + "\n" + draft["instructions"], specifics)
         if bad:
             return {}, "", "技能里写进了这道题的答案：" + "、".join(bad[:3])
@@ -975,12 +1145,14 @@ class Evolver:
                     c["study"] = {"result": outcome["result"], "note": str(outcome.get("note") or "")[:200],
                                   "lesson": outcome.get("lesson", ""), "at": time.time(),
                                   "tries": int(prev.get("tries") or 0) + 1,
+                                  "model": str(outcome.get("model") or ""),
                                   "strong_passed": outcome.get("strong_passed",
                                                                (outcome.get("change") or {}).get("strong_passed"))}
             self._write_jsonl(self.cases_path, cs)
             st = self._state()
             st["studied"] = ((st.get("studied") or []) + [{"case": case["id"], "at": now,
-                                                          "result": outcome["result"]}])[-50:]
+                                                          "result": outcome["result"],
+                                                          "model": str(outcome.get("model") or "")}])[-50:]
             self._save_state(st)
 
     def _set_progress(self, text: str) -> None:
@@ -994,20 +1166,31 @@ class Evolver:
     # ---------- 实践里发现学错了：自己改掉 ----------
     def usage_stats(self, field: str = "lessons", days: int = 30, now: float | None = None) -> dict[str, dict]:
         """field="lessons"：每条学到的方法在真实对话里放进提示几次；field="skills"：每个技能被用上几次。
-        以及其中几次被用户指出没做好。"""
+        以及其中几次被用户指出没做好、最近一次是什么时候（last_used，能力页“多久没被用上”、进化缺口③挑得准用）。"""
         now = now or time.time()
         latest: dict[tuple, dict] = {}
+        last_seen: dict[str, float] = {}          # 最近一次：全程算（超窗口的老方法才不会被误说成“还没用上过”）
         for o in self._read_jsonl(self.outcomes_path):
-            if now - float(o.get("t") or 0) <= days * 86400 and o.get(field):
+            if not o.get(field):
+                continue
+            if o.get("signal") != MODEL_ERROR:
+                for key in o[field]:
+                    last_seen[str(key)] = max(last_seen.get(str(key), 0.0), float(o.get("t") or 0))
+            if now - float(o.get("t") or 0) <= days * 86400:
                 latest[(o.get("t"), o.get("user"))] = o
         stats: dict[str, dict] = {}
         for o in latest.values():
             if o.get("signal") == MODEL_ERROR:
                 continue
             for key in o[field]:
-                s = stats.setdefault(key, {"uses": 0, "corrected": 0})
+                s = stats.setdefault(str(key), {"uses": 0, "corrected": 0, "last_used": 0.0})
                 s["uses"] += 1
                 s["corrected"] += int(o.get("signal") == CORRECTED)
+                s["last_used"] = max(float(s.get("last_used") or 0), last_seen.get(str(key), 0.0))
+        # 全程用过、但最近 30 天窗口里一次都没进提示的：只给 last_used（次数是窗口内的 0）
+        for key, t in last_seen.items():
+            if key not in stats:
+                stats[key] = {"uses": 0, "corrected": 0, "last_used": t}
         return stats
 
     def lesson_stats(self, days: int = 30, now: float | None = None) -> dict[str, dict]:
@@ -1091,10 +1274,15 @@ class Evolver:
         with self._lock:
             st = self._state()
             fresh = [c for c in st.get("candidates") or [] if now - float(c.get("t") or 0) <= 7 * 86400]
-            picked, rest = [], []
+            picked, rest, kinds = [], [], {}
             for c in reversed(fresh):
+                kind = str(c.get("kind") or "self")
                 dup = any(c["problem"] == p["problem"] or similar(c["user"], p["user"]) >= SIMILAR for p in picked)
-                (rest if dup or len(picked) >= REVIEW_PICK else picked).append(c)
+                if dup or len(picked) >= REVIEW_PICK or kinds.get(kind, 0) >= PICK_PER_KIND:
+                    rest.append(c)          # 同类挑够了：留着明天（出了题、练会了自然不再犯，别的留着下次）
+                else:
+                    picked.append(c)
+                    kinds[kind] = kinds.get(kind, 0) + 1
             # 挑剩下的：同一种问题已经挑过的就不留了（出了题、练会了，自然就不再犯），别的留着下次
             probs = {p["problem"] for p in picked}
             st["candidates"] = [c for c in reversed(rest) if c["problem"] not in probs][-MAX_CANDIDATES:]
@@ -1150,6 +1338,9 @@ class Evolver:
         rec = {"at": now, "rate": card["rate"], "humanlike": card.get("humanlike"), "turns": card["valid"],
                "found": len(picked), "made": len(made), "self_made": len(self_made),
                "self_titles": [c["task"]["title"] for c in self_made],
+               # 按模型的简表（进化④：云端也能看哪类模型差几成）
+               "models": [{k: r.get(k) for k in ("model", "n", "rate")} for r in
+                          self.model_stats(now=now)["real"][:4]],
                "retested": retested, "passed": passed, "regressed": regressed}
         parts = []
         if self_made:
@@ -1176,10 +1367,215 @@ class Evolver:
         return {"pending": len(st.get("pending") or []), "running": self.running, "last_run": st.get("last_run"),
                 "last_error": st.get("last_error", ""), "skipped": (st.get("skipped") or [])[-10:],
                 "progress": getattr(self, "progress", ""), "to_study": len(self.to_study()),
-                "studied_today": self.studied_today(), "max_study_per_day": MAX_STUDY_PER_DAY,
+                "studied_today": self.studied_today(), "max_study_per_day": self.cap("study"),
                 "last_study": st.get("last_study"), "study_error": st.get("study_error", ""),
                 "last_review": st.get("last_review"), "found_by_self": len(st.get("candidates") or []),
-                "review": (st.get("reviews") or [None])[-1]}
+                "review": (st.get("reviews") or [None])[-1],
+                # 新模型试用（进化④b）：排队几个、今天试了几个
+                "trial_pending": len(st.get("trial_pending") or []), "trial_today": self.trial_today(),
+                "max_trial_per_day": self.cap("trial"), "rate": self.rate_level or "normal"}
+
+    # ---------- 进化④b：新模型试用（先过她自己的题，换不换他定） ----------
+    def sync_models(self, models: list[str], now: float | None = None) -> list[str]:
+        """对一遍配置里的模型（日常 / 复杂 / 后台 + 主模型）：没见过的新模型排队试用。
+        第一次对齐只登记不试——已经在用的模型不花冤枉钱。返回这次新排队的。"""
+        now = now or time.time()
+        clean = sorted({str(m).strip() for m in models if str(m).strip()})
+        with self._lock:
+            st = self._state()
+            known = set(st.get("known_models") or [])
+            pending = list(st.get("trial_pending") or [])
+            tried = {str(x.get("model") or "") for x in st.get("trials") or []}
+            new: list[str] = []
+            changed = False
+            if not known:
+                st["known_models"] = clean          # 第一次：登记现状（要落盘，不然下次又当第一次）
+                changed = True
+            else:
+                for m in clean:
+                    if m not in known and m not in tried and m not in pending:
+                        pending.append(m)
+                        new.append(m)
+                st["known_models"] = sorted(known | set(clean))
+                st["trial_pending"] = pending
+                changed = True
+            if changed:
+                self._save_state(st)
+            return new
+
+    def trial_queue(self) -> list[str]:
+        return list(self._state().get("trial_pending") or [])
+
+    def trials(self) -> list[dict]:
+        return list(self._state().get("trials") or [])
+
+    def trial_today(self, now: float | None = None) -> int:
+        now = now or time.time()
+        start = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, 0))
+        return sum(1 for x in self._state().get("trials") or [] if float(x.get("at") or 0) >= start)
+
+    def run_model_trial(self, trial_run, now: float | None = None, incumbent: str | None = None) -> dict | None:
+        """同题 A/B 试排队里第一个新模型（进化④ auto_any，12-08 他定：同题证明更好就自动换，无论贵贱）。
+        批次 = 她试过**没做对**的题（突破天花板——旧题全对测不出“更好”）+ 做对过的题，最多 TRIAL_PER_MODEL 道；
+        给了 incumbent（现任日常模型）就新旧各跑同一套。**判分只认程序检查**（evals.grade 全是程序检查；
+        检查员 verdict、_judged 那类 AI 评分一律不参与——12-08 他定的验证规矩）。
+        有效题（两边都不是模型出错）≥ AB_MIN_VALID 且新模型严格多对 → rec["switched"]=True；
+        写配置不在这（server 侧 apply_switch：写完记原值，可一键撤回）。
+        incumbent=None 退回旧口径：只跑新模型，基准=历史做对的题。
+        trial_run(model, task) → evals.run_task 的结果（server 侧带工厂、方法、技能，和练习同条件）。"""
+        now = now or time.time()
+        with self._lock:
+            if self.running:
+                return None
+            st = self._state()
+            pending = list(st.get("trial_pending") or [])
+            if not pending or self.trial_today(now) >= self.cap("trial"):
+                return None
+
+            def _done(c: dict) -> bool:
+                return bool(c.get("last_passed")) or (c.get("study") or {}).get("result") == "already"
+
+            cases = self._read_jsonl(self.cases_path)
+            failed = [c for c in cases if not _done(c) and c.get("study")]   # 试过没做对的：突破天花板
+            batch = (failed + [c for c in cases if _done(c)])[:TRIAL_PER_MODEL]
+            if not batch:                           # 没有可比的题：等她有题了再试
+                return None
+            model = pending[0]
+            self.running = True
+
+        def _run(who: str, c: dict) -> dict:
+            try:
+                r = trial_run(who, c.get("task") or {})
+            except Exception:  # noqa: BLE001 — 一道题出错不能中断整个试用
+                r = {}
+            return r if isinstance(r, dict) else {}
+
+        try:
+            cand = [_run(model, c) for c in batch]
+            cand_n = sum(int(bool(r.get("passed"))) for r in cand)
+            rec = {"model": model, "at": now, "n": len(batch), "passed": cand_n,
+                   "worse": cand_n < sum(1 for c in batch if _done(c)),   # 没跑现任的旧口径：做对过的少对了 = 差
+                   "cases": [str((c.get("task") or {}).get("title") or "")[:40] for c in batch],
+                   "switched": False}
+            if incumbent and incumbent != model:   # 他刚把日常模型换成它：和自己比没意义，退回历史基准口径
+                inc = [_run(incumbent, c) for c in batch]
+                # 两边都有效（都不是模型出错）的题才算数；只看 passed（程序判分）
+                valid = [(a, b) for a, b in zip(inc, cand)
+                         if not a.get("model_error") and not b.get("model_error")]
+                if valid:
+                    inc_n = sum(int(bool(a.get("passed"))) for a, _ in valid)
+                    cand_v = sum(int(bool(b.get("passed"))) for _, b in valid)
+                    rec["ab"] = {"incumbent": incumbent, "inc": inc_n, "cand": cand_v, "valid": len(valid)}
+                    rec["worse"] = cand_v < inc_n
+                    rec["switched"] = bool(len(valid) >= AB_MIN_VALID and cand_v > inc_n)
+        finally:
+            with self._lock:
+                self.running = False
+        with self._lock:
+            st = self._state()
+            st["trial_pending"] = [m for m in (st.get("trial_pending") or []) if m != model]
+            st["trials"] = ((st.get("trials") or []) + [rec])[-20:]
+            self._save_state(st)
+        return rec
+
+    # ---------- 自动换模型的撤回（进化④ auto_any：+通知+一键撤回） ----------
+    def trial_undo_set(self, rec: dict) -> None:
+        """自动换写进配置前，把原值存这里（只留最近一次）。"""
+        with self._lock:
+            st = self._state()
+            st["trial_undo"] = rec
+            self._save_state(st)
+
+    def trial_undo(self) -> dict | None:
+        with self._lock:
+            x = self._state().get("trial_undo")
+            return dict(x) if isinstance(x, dict) else None
+
+    def trial_undo_take(self) -> dict | None:
+        with self._lock:
+            st = self._state()
+            x = st.pop("trial_undo", None)
+            if x is not None:
+                self._save_state(st)
+            return x if isinstance(x, dict) else None
+
+
+TIP_MIN_N = 8          # 每格至少这么多次，才够格给推荐（进化④：推荐必须有依据）
+TIP_DIFF = 0.2         # “明显更好”：至少差两成
+
+
+def tips(by_model: dict, roles: dict[str, str] | None = None) -> list[str]:
+    """按证据给模型推荐——**只提醒，不自动换**（模型选择和花钱是他的权限，EVOLVE_ROADMAP ④ / TOP_AGENT 红线）。
+    roles：模型 → main（日常）/ strong（复杂）/ background（后台），server 按现在的配置传。
+    依据必须写清“哪几类任务、差几成”（验收第 2 条）：
+    - 纯聊天难度相当：任两个够次数的模型差 ≥ 两成 → “X 明显更好”；
+    - 带工具的活：复杂模型接的活通常更难，只有复杂模型反过来赢日常 ≥ 两成才敢说“更好”；
+    - 聊天里日常不比复杂差 → “日常就够”（只敢在聊天上说：带工具的活两边难度不可比）。"""
+    roles = roles or {}
+    out: list[str] = []
+    real = [r for r in (by_model or {}).get("real") or []
+            if (r.get("n") or 0) >= TIP_MIN_N and r.get("rate") is not None]
+    main = next((r for r in real if roles.get(r["model"]) == "main"), None)
+    strong = next((r for r in real if roles.get(r["model"]) == "strong"), None)
+
+    def pct(x: float) -> str:
+        return f"{round(x * 100)}%"
+
+    def cheng(d: float) -> str:
+        return (f"{d * 10:.1f}".rstrip("0").rstrip(".")) or "0"
+
+    # 0) 同一档的活里比（档在问模型前按任务定，和谁答无关——同档难度相当，最硬的依据）
+    grade_cells: list[tuple[str, dict, dict]] = []
+    for r in real:
+        for w, cell in (r.get("grades") or {}).items():
+            if (cell.get("n") or 0) >= TIP_MIN_N and cell.get("rate") is not None:
+                grade_cells.append((w, r, cell))
+    best_g = None
+    for w in dict.fromkeys(x[0] for x in grade_cells):
+        cells = [(r, c) for ww, r, c in grade_cells if ww == w]
+        for i, (a, ca) in enumerate(cells):
+            for b, cb in cells[i + 1:]:
+                d = abs(ca["rate"] - cb["rate"])
+                if best_g is None or d > best_g[0]:
+                    best_g = (d, w, a, b, ca, cb)
+    if best_g and best_g[0] >= TIP_DIFF:
+        d, w, a, b, ca, cb = best_g
+        hi, chi, lo, clo = (a, ca, b, cb) if ca["rate"] >= cb["rate"] else (b, cb, a, ca)
+        out.append(f"「{w}」档的活 {hi['model']} 明显做得更好：{pct(chi['rate'])}（{chi['n']} 次）"
+                   f"vs {pct(clo['rate'])}（{clo['n']} 次），差 {cheng(d)} 成——换不换你定")
+    # 1) 纯聊天：任两个够次数的模型，差距最大的那对（差 ≥ 两成才说）
+    chat = [r for r in real if (r.get("chat_n") or 0) >= TIP_MIN_N and r.get("chat_rate") is not None]
+    best = None
+    for i, a in enumerate(chat):
+        for b in chat[i + 1:]:
+            d = abs(a["chat_rate"] - b["chat_rate"])
+            if best is None or d > best[0]:
+                best = (d, a, b)
+    covered_pair: set = set()
+    if best and best[0] >= TIP_DIFF:
+        d, a, b = best
+        hi, lo = (a, b) if a["chat_rate"] >= b["chat_rate"] else (b, a)
+        covered_pair = {hi["model"], lo["model"]}
+        out.append(f"「聊天」这类 {hi['model']} 明显做得更好：{pct(hi['chat_rate'])}（{hi['chat_n']} 次）"
+                   f"vs {pct(lo['chat_rate'])}（{lo['chat_n']} 次），差 {cheng(d)} 成——换不换你定")
+    # 2) 带工具的活：只有“复杂赢日常 ≥ 两成”才说（复杂接的活更难，赢了才算数）
+    if (main and strong and (main.get("tools_n") or 0) >= TIP_MIN_N
+            and (strong.get("tools_n") or 0) >= TIP_MIN_N
+            and main.get("tools_rate") is not None and strong.get("tools_rate") is not None):
+        d = strong["tools_rate"] - main["tools_rate"]
+        if d >= TIP_DIFF:
+            out.append(f"「带工具的活」复杂模型（{strong['model']}）明显做得更好：{pct(strong['tools_rate'])}"
+                       f"（{strong['tools_n']} 次）vs 日常（{main['model']}）{pct(main['tools_rate'])}"
+                       f"（{main['tools_n']} 次），差 {cheng(d)} 成——要不要多交给它，你定")
+    # 3) 聊天里日常不比复杂差 → 日常就够（聊天难度相当才敢说；上面那对已经说过就不重复）
+    if (main and strong and main["model"] not in covered_pair
+            and (main.get("chat_n") or 0) >= TIP_MIN_N and (strong.get("chat_n") or 0) >= TIP_MIN_N
+            and main.get("chat_rate") is not None and strong.get("chat_rate") is not None
+            and strong["chat_rate"] - main["chat_rate"] <= 0.1):
+        out.append(f"「聊天」这类日常模型（{main['model']}）就够：{pct(main['chat_rate'])}"
+                   f"（{main['chat_n']} 次）vs 复杂（{strong['model']}）{pct(strong['chat_rate'])}"
+                   f"（{strong['chat_n']} 次）——复杂模型可以少派活，换不换你定")
+    return out[:3]
 
 
 def check_case(data: dict, item: dict, existing: list[dict], now: float) -> tuple[dict | None, str]:
@@ -1291,7 +1687,8 @@ def brief_change(c: dict, memory_status: str = "", stats: dict | None = None, sk
             "dropped": [d.get("content", "") for d in c.get("dropped") or []]
             + [f"技能 {n}" for n in c.get("dropped_skills") or []], "skill": c.get("skill", ""),
             "undone": bool(c.get("undone")), "retired": gone and not c.get("undone"),
-            "uses": s.get("uses", 0), "corrected": s.get("corrected", 0)}
+            "uses": s.get("uses", 0), "corrected": s.get("corrected", 0),
+            "last_used": float(s.get("last_used") or 0)}      # 能力页“多久没被用上”（进化缺口③）
 
 
 __all__ = ["Evolver", "check_case", "signal_of", "brief_case", "brief_change", "SIGNAL_TEXT", "CATEGORY"]

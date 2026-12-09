@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from yuandai import evals
 from yuandai.agent import Agent, RunResult
 from yuandai.config import Settings
-from yuandai.evolve import CATEGORY, MAX_PER_DAY, Evolver, check_case, signal_of
+from yuandai.evolve import CATEGORY, MAX_PER_DAY, Evolver, brief_change, check_case, signal_of
 from yuandai.memory import FileMemoryService
 from yuandai.memory_keeper import MemoryKeeper
 from yuandai.memory_tools import remember
@@ -130,6 +130,11 @@ def test_scorecard_counts_and_late_corrections(tmp_path):
     assert ev.status()["pending"] == 1
     ev.observe([t4], [])                           # 同一轮不重复记
     assert ev.scorecard(7)["valid"] == 3
+    # 12-08 他定（四层验证）：检查员（也是 AI）说“没对上”不算“没做完”——单独存疑，rate 分子不加、分母不减
+    t5 = {"t": now - 5, "user": "改个配置", "assistant": "改好了", "status": "completed", "verdict": "fail"}
+    ev.observe([t5], [])
+    w = ev.scorecard(7)
+    assert w["doubt"] == 1 and w["counts"]["unfinished"] == 1 and w["valid"] == 4 and w["rate"] == 0.25
     assert ev.scorecard(7, now=now + 30 * 86400)["total"] == 0
 
 
@@ -422,7 +427,8 @@ def test_lesson_that_keeps_showing_up_in_corrected_turns_is_retired(tmp_path):
               "lessons": [bad_id] if k < 4 else [good_id]} for k in range(8)]
     ev.observe(turns, [{"turn": turns[k], "problem": "又推荐了川菜", "evidence": "说了不吃辣"} for k in (0, 1, 2, 5)])
     stats = ev.lesson_stats()
-    assert stats[bad_id] == {"uses": 4, "corrected": 3} and stats[good_id]["corrected"] == 1
+    assert stats[bad_id]["uses"] == 4 and stats[bad_id]["corrected"] == 3 and stats[bad_id]["last_used"] > 0 \
+        and stats[good_id]["corrected"] == 1
     out = ev.review_usage(lessons(), mem.negate)
     assert [c["dropped"][0]["id"] for c in out] == [bad_id] and texts(lessons()) == [PEANUT_LESSON]
     assert ev.review_usage(lessons(), mem.negate) == []                      # 只改一次
@@ -517,6 +523,48 @@ def test_when_a_lesson_is_not_enough_she_writes_a_checked_skill(tmp_path):
     assert lib.get("meal-suggestions").status == "disabled"
 
 
+def test_when_several_questions_are_alike_she_induces_one_skill(tmp_path):
+    """⑥-3 多题归纳：候选同类题给老师挑；技能不只救这一道——顺带在同类题上冒烟，结果报给用户。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
+    _put_case(ev, now=time.time())                      # 显式错开：同一毫秒会撞出相同的 case id
+    _put_case(ev, data={**GOOD_CASE, "title": "挑一份送人的零食礼盒", "prompt": "帮我挑一份送人的零食礼盒",
+                        "reference": "曲奇礼盒。"},
+              item={**ITEM, "task_id": "t2", "user": "帮我挑一份送人的零食礼盒",
+                    "answer": "花生酥礼盒。", "problem": "礼盒里全是花生，收礼的人对花生过敏",
+                    "evidence": "我对花生过敏啊", "attempts": 1}, now=time.time() + 5)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    lib, skills, save, disable = _lib(tmp_path)
+    calls, notices = [], []
+
+    def run(task, lessons_, skills=()):
+        calls.append((task["title"], list(lessons_), [Path(p).name for p in skills]))
+        body = " ".join((Path(p) / "SKILL.md").read_text(encoding="utf-8") for p in skills)
+        ok = "先列出忌口" in body and "乱推荐" not in body
+        if task["title"] == "推荐晚饭避开花生":
+            return _result(task, "番茄炒蛋。" if ok else "宫保鸡丁，多放花生。", tmp_path)
+        if task["title"] == "挑一份送人的零食礼盒":
+            return _result(task, "曲奇礼盒。" if ok else "花生酥礼盒。", tmp_path)
+        return _result(task, "好的，三句话说完。", tmp_path)
+
+    teacher = Scripted({"lesson": "推荐之前想一想用户的口味", "why": "x"},
+                       {"lesson": "推荐时尽量选家常菜，做法简单", "why": "x"},
+                       {**SKILL, "related": ["挑一份送人的零食礼盒"]})
+    out = ev.study(run, teacher, lessons, adopt, skills_getter=skills, save_skill=save,
+                   disable_skill=disable, notify=notices.append)
+    # 出技能前，老师先看到了候选同类题
+    assert "其她最近没做对的题" in teacher.prompts[2] and "挑一份送人的零食礼盒" in teacher.prompts[2]
+    # 技能照原链路验证（本题 + 回归），归纳的同类题带技能冒烟也做对了 → 进记录、进通知
+    skill_changes = [c for c in out if c["kind"] == "skill"]
+    assert len(skill_changes) == 1
+    assert skill_changes[0]["related"] == ["挑一份送人的零食礼盒"]
+    assert skill_changes[0]["covered"] == ["挑一份送人的零食礼盒"]
+    assert any("顺带把 1 道同类题也做对了" in n for n in notices)
+    assert ("挑一份送人的零食礼盒", [], ["meal-suggestions"]) in [
+        (t, ls, sk) for t, ls, sk in calls if t == "挑一份送人的零食礼盒" and sk]
+    assert lib.get("meal-suggestions") is not None
+    assert lessons() == []
+
+
 def test_she_turns_off_her_own_skill_that_led_her_astray(tmp_path):
     ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
     lib, skills, save, disable = _lib(tmp_path)
@@ -550,7 +598,8 @@ def test_her_skill_that_keeps_failing_in_real_use_is_turned_off(tmp_path):
     turns = [{"t": now - 50 + k, "user": f"推荐{k}", "assistant": "…", "status": "completed",
               "skills": ["meal-suggestions"]} for k in range(4)]
     ev.observe(turns, [{"turn": turns[k], "problem": "推荐了不能吃的", "evidence": "我不能吃这个"} for k in (0, 1, 3)])
-    assert ev.usage_stats("skills")["meal-suggestions"] == {"uses": 4, "corrected": 3}
+    sk = ev.usage_stats("skills")["meal-suggestions"]
+    assert sk["uses"] == 4 and sk["corrected"] == 3 and sk["last_used"] > 0
     out = ev.review_usage([], lambda *a: None, skills=["meal-suggestions"], disable_skill=disable)
     assert [c["dropped_skills"] for c in out] == [["meal-suggestions"]]
     assert lib.get("meal-suggestions").status == "disabled"
@@ -694,3 +743,362 @@ def test_regression_is_never_zero_tasks(tmp_path):
     teacher3 = Scripted({"lesson": PEANUT_LESSON, "why": "x"}, {"lesson": "推荐前逐条对照他说过的忌口再给建议", "why": "x"})
     assert ev3.study(weak, teacher3, lessons3, adopt3) == []
     assert "一道留出题" in teacher3.prompts[1] and "说短点" not in teacher3.prompts[1]
+
+
+# ---------------------------------------------------------------- 进化缺口②：信号太稀（12-07）
+def test_a_turn_that_succeeded_after_stumbles_queues_a_next_time_question(tmp_path):
+    """做成了但走了弯路的轮次也排队出题：正确答案是这次最终做对的做法（trace 原样附在出题提示里），
+    程序照旧把关（这次的回答必须过不了检查）——不是模型编的。出题上限不变，信号多了只是排队变长。"""
+    now = time.time()
+    events = [
+        {"type": "tool.called", "data": {"name": "run_command", "call_id": "c0", "arguments": {"command": "ls -la D:/"}}},
+        {"type": "tool.finished", "data": {"name": "run_command", "call_id": "c0", "ok": False, "unknown": False,
+                                           "result_preview": "[exit=1] 找不到与参数名称“la”匹配"}},
+        {"type": "tool.called", "data": {"name": "run_command", "call_id": "c1", "arguments": {"command": "Get-ChildItem D:/"}}},
+        {"type": "tool.finished", "data": {"name": "run_command", "call_id": "c1", "ok": True, "unknown": False,
+                                           "result_preview": "[exit=0] 目录"}},
+    ]
+    maker = Scripted({"title": "看D盘用对命令", "prompt": "看看 D 盘根目录有什么",
+                      "checks": [{"answer_contains": ["Get-ChildItem"]}],
+                      "reference": "用 Get-ChildItem 看了下，根目录里有……"})
+    ev = Evolver(tmp_path, llm_getter=lambda: maker, trace_getter=lambda tid: events)
+    t = {"t": now - 10, "user": "看看 D 盘根目录有什么", "assistant": "D 盘里有……", "task_id": "t1",
+         "status": "completed", "tool_calls": 2}
+    rec = ev.observe([t], [])
+    assert rec[0]["stumbles"][0]["tool"] == "run_command"                 # 弯路经验照旧（learn_detours 的料）
+    st = json.loads((tmp_path / "evolve" / "state.json").read_text(encoding="utf-8"))
+    cands = st.get("candidates") or []
+    assert len(cands) == 1 and "弯路" in cands[0]["problem"] and "Get-ChildItem" in cands[0]["trace"]
+    assert ev._pick_candidates(now) and ev.make_cases(now)
+    assert "上次是怎么最终做成的" in maker.prompts[0] and "Get-ChildItem" in maker.prompts[0]
+    case = ev.cases()[0]
+    assert case["source"] == "self" and case["problem"] == cands[0]["problem"]
+    # 这次的回答（“D 盘里有……”）过不了检查——check_case 的“错的回答必须不通过”在上面已经把过关
+
+
+def test_keeper_prompt_asks_for_hinted_dissatisfaction_too(tmp_path):
+    """整理提示词要往 feedback 里收两类“没明说”的不满：追问怀疑刚给的答案（“你确定吗”）、交了结果却只字不接
+    直接转话题（后来重做 / 再冒同一处不对才算）；只有把握高才写，原话必须出现在那一轮之后的把关不变。"""
+    s = _settings(tmp_path)
+    seen = []
+    llm = Scripted({"memories": [], "feedback": [{"turn": 1, "problem": "交了结果他不接茬、后来又自己重做",
+                                                  "evidence": "你确定吗？我这边看着没改"}]})
+    keeper = MemoryKeeper(FileMemoryService(s.memory_file), s.chat_log, s.data_dir / "memory" / "keeper.json",
+                          llm_getter=lambda: llm, on_batch=lambda turns, fb: seen.append((turns, fb)))
+    write(s.chat_log, ("文件我改好了", "改好了呀"), ("你确定吗？我这边看着没改", "我再检查一下"))
+    assert keeper.process_pending()["ok"]
+    assert "追问怀疑她刚给的答案" in llm.prompts[0] and "只字不接" in llm.prompts[0]
+    turns, fb = seen[0]
+    assert len(fb) == 1 and fb[0]["turn"]["user"] == "文件我改好了"     # #1 是这批的第一轮；原话把关：话在那一轮之后
+
+
+# ---------------------------------------------------------------- 进化缺口③：挑得准、看得见（12-07）
+def test_usage_stats_says_when_each_method_was_last_used(tmp_path):
+    """能力页要显示“多久没被用上”：stats 带 last_used。全程算——超出 30 天统计窗口的老方法，
+    次数是 0、但 last_used 还在，不会被误说成“还没用上过”。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    ev.observe([{"t": now - 100, "user": "a", "assistant": "x", "status": "completed", "lessons": ["m-1"]},
+                {"t": now - 50, "user": "b", "assistant": "x", "status": "completed", "lessons": ["m-1", "m-2"]}], [])
+    s = ev.lesson_stats()
+    assert s["m-1"]["uses"] == 2 and s["m-1"]["last_used"] == now - 50
+    assert s["m-2"]["uses"] == 1 and s["m-2"]["last_used"] == now - 50
+    ev.observe([{"t": now - 60 * 86400, "user": "c", "assistant": "x", "status": "completed", "lessons": ["m-3"]}], [])
+    s = ev.lesson_stats()
+    assert s["m-3"] == {"uses": 0, "corrected": 0, "last_used": now - 60 * 86400}
+    c = brief_change({"id": "ch-1", "kind": "lesson", "content": "x", "at": now, "memory_id": "m-3"}, "", s)
+    assert c["last_used"] == now - 60 * 86400 and c["uses"] == 0
+
+
+def test_lessons_over_the_budget_prefer_recently_proven_ones():
+    """挑得准：放不下的时候，近期用上过、也没被指出没做好的整组排前面（组内仍按相关程度）；
+    没战绩的、被指出过的不占这个便宜。"""
+    from yuandai.memory import ACTIVE, LESSON, Memory, select_lessons
+    now = time.time()
+
+    def les(cid: str, content: str) -> Memory:
+        return Memory(id=cid, content=content, kind=LESSON, status=ACTIVE, created_at=now)
+
+    # BM25（12-08）下长度也归一：a 得真比 c 贴（多命中一次“晚饭”），不然51 字的 c 会以微弱优势反超
+    a = les("a", "推晚饭先避开他说过不能吃的，晚饭别忘了" + "甲" * 40)   # 关键词最贴、没战绩
+    b = les("b", "报销先问清楚发票抬头" + "乙" * 40)            # 没那么贴、战绩好
+    c = les("c", "推晚饭时顺带问要不要辣" + "丙" * 40)          # 贴、但被指出过
+    stats = {"b": {"uses": 6, "corrected": 0, "last_used": now},
+             "c": {"uses": 6, "corrected": 3, "last_used": now}}
+    budget = 120                                                # 每条约 79 字：只装得下一条
+    assert [m.id for m in select_lessons([a, b, c], "推晚饭", budget=budget)] == ["a"]
+    assert [m.id for m in select_lessons([a, b, c], "推晚饭", budget=budget, stats=stats)] == ["b"]
+
+
+def test_ability_page_shows_when_a_method_was_last_used():
+    js = (Path(__file__).resolve().parents[1] / "yuandai" / "webui" / "app.js").read_text(encoding="utf-8")
+    assert "`，${memDate(c.last_used)}用上过`" in js and '"还没用上过"' in js
+
+
+def test_pick_candidates_keeps_a_mix_of_signal_kinds(tmp_path):
+    """12-08 最优解：走弯路的题别把别的信号挤掉——每天挑 3 条，同一类最多 2 条，挑剩的留着明天。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    cands = [{"t": now - 100, "user": "在吗", "answer": "您好！有什么可以帮您的吗？",
+              "problem": "说话有 AI 腔：客服腔", "source": "self", "evidence": "", "attempts": 0}]
+    for i in range(3):                          # 走弯路的三条最新：不设限的话会把名额占满
+        cands.append({"t": now - 10 - i, "user": f"任务{i}", "answer": "x", "kind": "detour", "source": "self",
+                      "problem": f"上次这个任务做成了，但中间走了弯路（run_command）：下次遇到要一次做对{i}",
+                      "evidence": "", "attempts": 0})
+    st_path = tmp_path / "evolve" / "state.json"
+    st_path.parent.mkdir(parents=True, exist_ok=True)
+    st_path.write_text(json.dumps({"pending": [], "candidates": cands}, ensure_ascii=False), encoding="utf-8")
+    picked = ev._pick_candidates(now)
+    kinds = [c.get("kind") or "self" for c in picked]
+    assert len(picked) == 3 and kinds.count("detour") == 2 and kinds.count("self") == 1
+    left = ev._state()["candidates"]
+    assert len(left) == 1 and left[0].get("kind") == "detour"           # 挑剩的走弯路留着明天
+
+
+# ---------- 进化④ 模型路由按证据（2026-12-08）：按模型看成绩 + 有依据的推荐 ----------
+
+def test_model_stats_splits_by_model_and_category(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    # A：聊天 2 次（1 对 1 错）+ 带工具 1 次做对；B：聊天 1 次被纠正
+    ev.observe([{"t": now - 10, "user": "a", "model": "A", "task_id": "a", "status": "completed",
+                 "verdict": "pass", "tool_calls": 0}], [])
+    ev.observe([{"t": now - 20, "user": "b", "model": "A", "task_id": "b", "status": "completed",
+                 "verdict": "pass", "tool_calls": 3}], [])
+    ev.observe([{"t": now - 30, "user": "c", "model": "A", "task_id": "c", "status": "completed",
+                 "verdict": "fail", "tool_calls": 0}], [])
+    tb = {"t": now - 40, "user": "d", "model": "B", "task_id": "d", "status": "completed",
+          "verdict": "pass", "tool_calls": 0}
+    ev.observe([tb], [{"turn": tb, "problem": "没按要求来", "evidence": "我说过要短"}])   # 被指出没做好 → corrected
+    st = ev._state()
+    st["studied"] = [{"case": "k1", "at": now - 5, "result": "already", "model": "A"},
+                     {"case": "k2", "at": now - 6, "result": "already", "model": "A"},
+                     {"case": "k3", "at": now - 7, "result": "not_learned", "model": "B"}]
+    ev._save_state(st)
+    stats = ev.model_stats(now=now)
+    rows = {r["model"]: r for r in stats["real"]}
+    assert rows["A"]["n"] == 3 and abs(rows["A"]["rate"] - 2 / 3) < 0.01
+    assert rows["A"]["chat_n"] == 2 and rows["A"]["chat_rate"] == 0.5
+    assert rows["A"]["tools_n"] == 1 and rows["A"]["tools_rate"] == 1.0
+    assert rows["B"]["n"] == 1 and rows["B"]["rate"] == 0.0 and rows["B"]["corrected"] == 1
+    srows = {r["model"]: r for r in stats["study"]}
+    assert srows["A"]["n"] == 2 and srows["A"]["passed"] == 2 and srows["A"]["rate"] == 1.0
+    assert srows["B"]["n"] == 1 and srows["B"]["passed"] == 0
+
+
+def test_model_tips_cite_category_and_diff_and_never_auto_switch():
+    from yuandai.evolve import tips
+    roles = {"m1": "main", "m2": "strong"}
+    by = {"real": [
+        {"model": "m1", "n": 20, "rate": 0.8, "chat_n": 10, "chat_rate": 0.9, "tools_n": 10, "tools_rate": 0.7},
+        {"model": "m2", "n": 20, "rate": 0.7, "chat_n": 10, "chat_rate": 0.7, "tools_n": 10, "tools_rate": 0.95},
+    ]}
+    out = tips(by, roles)
+    text = " ".join(out)
+    # 验收：写清哪几类任务、差几成
+    assert "「聊天」" in text and "m1" in text and "差 2 成" in text          # 90% vs 70%
+    assert "「带工具的活」" in text and "m2" in text and "差 2.5 成" in text  # 95% vs 70%
+    # 红线：只提醒，换不换他定
+    assert all("你定" in t for t in out)
+
+
+def test_model_tips_daily_enough_on_chat_and_quiet_when_sample_small():
+    from yuandai.evolve import tips
+    roles = {"m1": "main", "m2": "strong"}
+    by = {"real": [
+        {"model": "m1", "n": 20, "rate": 0.85, "chat_n": 12, "chat_rate": 0.85, "tools_n": 8, "tools_rate": 0.85},
+        {"model": "m2", "n": 15, "rate": 0.8, "chat_n": 12, "chat_rate": 0.8, "tools_n": 3, "tools_rate": 1.0},
+    ]}
+    out = tips(by, roles)
+    # 聊天差 5 分（不到两成）不提“更好”；带工具 m2 只有 3 次不够格；日常不比复杂差 → “日常就够”
+    assert len(out) == 1 and "日常模型" in out[0] and "就够" in out[0] and "你定" in out[0]
+    small = {"real": [
+        {"model": "m1", "n": 3, "rate": 1.0, "chat_n": 3, "chat_rate": 1.0, "tools_n": 0, "tools_rate": None},
+        {"model": "m2", "n": 3, "rate": 0.0, "chat_n": 3, "chat_rate": 0.0, "tools_n": 0, "tools_rate": None},
+    ]}
+    assert tips(small, roles) == []          # 样本不够 8 次：一条都不说（推荐必须有依据）
+
+
+def test_study_records_which_model_practiced(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    _put_case(ev)
+    ev._record_study(ev.cases()[0], {"result": "already", "note": "x", "model": "m-weak"}, now=time.time())
+    st = ev._state()
+    assert st["studied"][-1]["model"] == "m-weak"
+    assert ev.cases()[0]["study"]["model"] == "m-weak"
+    assert any(r["model"] == "m-weak" for r in ev.model_stats()["study"])
+
+
+def test_log_turn_records_the_model_that_answered(tmp_path):
+    s = _settings(tmp_path)
+    a = Agent(s, Scripted())
+    a._last_route = {"used": "strong-x"}        # 升级 / 换模型后答话的那个
+    a.log_turn("hi", "答案", RunResult(answer="答案", status="done"))
+    rows = [json.loads(x) for x in s.chat_log.read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["model"] == "strong-x"
+    a._last_route = {}                           # 没有路由记录 → 退回默认
+    a.log_turn("hi2", "答案2", RunResult(answer="答案2", status="done"))
+    rows = [json.loads(x) for x in s.chat_log.read_text(encoding="utf-8").splitlines()]
+    assert rows[-1]["model"] == "fake"
+
+
+def test_model_stats_records_grades(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    ev.observe([{"t": now - 10, "user": "a", "model": "A", "status": "completed", "verdict": "pass",
+                 "tool_calls": 0, "grade": "hard"}], [])
+    ev.observe([{"t": now - 20, "user": "b", "model": "A", "status": "completed", "verdict": "fail",
+                 "tool_calls": 0, "grade": "hard"}], [])
+    ev.observe([{"t": now - 30, "user": "c", "model": "A", "status": "completed", "verdict": "pass",
+                 "tool_calls": 0, "grade": "easy"}], [])
+    ev.observe([{"t": now - 40, "user": "d", "model": "A", "status": "completed", "verdict": "pass",
+                 "tool_calls": 0}], [])          # 旧记录 / 没档：只进总数
+    rows = {r["model"]: r for r in ev.model_stats(now=now)["real"]}
+    g = rows["A"]["grades"]
+    assert g["复杂"]["n"] == 2 and abs(g["复杂"]["rate"] - 0.5) < 0.01
+    assert g["简单"] == {"n": 1, "rate": 1.0}
+    assert "" not in g and rows["A"]["n"] == 4
+
+
+def test_model_tips_same_grade_is_the_first_evidence():
+    from yuandai.evolve import tips
+    by = {"real": [
+        {"model": "m1", "n": 20, "rate": 0.8, "chat_n": 5, "chat_rate": 0.8, "tools_n": 5, "tools_rate": 0.8,
+         "grades": {"复杂": {"n": 10, "rate": 0.9}}},
+        {"model": "m2", "n": 20, "rate": 0.7, "chat_n": 5, "chat_rate": 0.8, "tools_n": 5, "tools_rate": 0.8,
+         "grades": {"复杂": {"n": 12, "rate": 0.6}}},
+    ]}
+    out = tips(by, {"m1": "main", "m2": "strong"})
+    # 同一档难度相当（档按任务定、和谁答无关）：这是最硬的依据，放第一条
+    assert len(out) == 1 and "「复杂」档" in out[0] and "m1" in out[0]
+    assert "差 3 成" in out[0] and "10 次" in out[0] and "12 次" in out[0] and "你定" in out[0]
+
+
+# ---------- 进化④b：新模型试用（先过她自己的题，换不换他定） ----------
+
+def test_sync_models_seeds_once_then_queues_new(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    assert ev.sync_models(["a", "b"]) == []              # 第一次只登记：已在用的不试、不花钱
+    assert ev.trial_queue() == []
+    assert ev.sync_models(["a", "b", "c"]) == ["c"]      # 新出现的排队
+    assert ev.trial_queue() == ["c"]
+    assert ev.sync_models(["a", "b", "c"]) == []         # 不重复排
+    st = ev._state()
+    st["trials"] = [{"model": "c", "at": time.time(), "n": 1, "passed": 1, "worse": False}]
+    st["trial_pending"] = []
+    ev._save_state(st)
+    assert ev.sync_models(["a", "b", "c"]) == []         # 试过的不再排
+
+
+def test_run_model_trial_uses_passed_cases_and_says_when_worse(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    for i in range(3):                                   # 3 道旧题：现在模型都做对过
+        _put_case(ev, data={**GOOD_CASE, "title": f"旧题{i}", "prompt": f"问题 {i}"},
+                  now=now - 100 + i, last_passed=True)
+    _put_case(ev, data={**GOOD_CASE, "title": "没基准", "prompt": "另一个问题"},
+              now=now - 50, last_passed=False)           # 没做对过：不进试用（没有可比的基准）
+    ev.sync_models(["main-x"])
+    ev.sync_models(["main-x", "new-x"])                 # 排队 new-x
+    calls = []
+
+    def trial_run(model, task):
+        calls.append((model, task.get("title")))
+        return {"passed": task.get("title") != "旧题2"}  # 有一道做错
+
+    rec = ev.run_model_trial(trial_run, now=now)
+    assert rec is not None and rec["model"] == "new-x"
+    assert rec["n"] == 3 and rec["passed"] == 2 and rec["worse"] is True   # 少对 = 比现在差，直说
+    assert all(m == "new-x" for m, _ in calls) and len(calls) == 3
+    assert ev.trial_queue() == [] and ev.trial_today(now=now) == 1
+    assert ev.run_model_trial(trial_run, now=now) is None                  # 没排队的：不试
+    # 一天最多两个
+    st = ev._state()
+    st["trials"] = (st.get("trials") or []) + [{"model": "x2", "at": now, "n": 1, "passed": 1, "worse": False}]
+    st["trial_pending"] = ["z"]
+    ev._save_state(st)
+    assert ev.run_model_trial(trial_run, now=now) is None                  # 今天到顶了
+
+
+def test_evolve_rate_knob_changes_caps(tmp_path):
+    """12-08 他定：频率是他的旋钮（前期快、后期调低；无上限和死限制都不合理）。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    st = ev.status()
+    assert st["rate"] == "normal" and st["max_study_per_day"] == 3       # 没 set_rate：按 normal 常量
+    ev.set_rate("fast")
+    st = ev.status()
+    assert st["rate"] == "fast" and st["max_study_per_day"] == 8 and st["max_trial_per_day"] == 4
+    ev.set_rate("off")
+    st = ev.status()
+    assert st["rate"] == "off" and st["max_study_per_day"] == 0 and st["max_trial_per_day"] == 0
+    # 停：排队的题一道也不出；试用也停（手动按钮给单独的提示）
+    ev._save_state({"pending": [dict(ITEM)]})
+    assert ev.make_cases() == []
+    ev.sync_models(["a"])
+    ev.sync_models(["a", "b"])
+    assert ev.trial_queue() == ["b"]
+    assert ev.run_model_trial(lambda m, task: {"passed": True}) is None
+    ev.set_rate("不认识的档")
+    assert ev.status()["rate"] == "normal"                                # 乱填按正常算
+
+
+def test_ab_auto_switch_program_only_and_ceiling_cases(tmp_path):
+    """进化④ auto_any（12-08 他定：同题证明更好就自动换）：
+    批次含“试过没做对的”题（旧题全对测不出更好）；新旧各跑同一套；**判分只认程序检查**
+    （结果里带 verification="fail" 也不作数——检查员是 AI，不参与换模型）；有效题 ≥2 且新模型严格多对 → switched。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    ev.set_rate("fast")                       # 一天上限 4 个：这个测试要试 3 个模型
+    now = time.time()
+    for i in range(2):                                          # 2 道做对过的
+        _put_case(ev, data={**GOOD_CASE, "title": f"旧题{i}", "prompt": f"问题 {i}"},
+                  now=now - 200 + i, last_passed=True)
+    for i in range(2):                                          # 2 道试过没做对的（突破天花板）
+        _put_case(ev, data={**GOOD_CASE, "title": f"错题{i}", "prompt": f"错问 {i}"},
+                  now=now - 100 + i, last_passed=False, study={"result": "not_learned"})
+    ev.sync_models(["main-x"])
+    ev.sync_models(["main-x", "new-x"])
+    calls = []
+
+    def trial_run(model, task):
+        calls.append((model, task.get("title")))
+        if model == "main-x":                                   # 现任：旧题对、错题错
+            return {"passed": not str(task.get("title")).startswith("错题")}
+        return {"passed": True, "verification": "fail"}         # 新模型全对；检查员说没对上——不作数
+
+    rec = ev.run_model_trial(trial_run, now=now, incumbent="main-x")
+    assert rec is not None
+    assert rec["ab"] == {"incumbent": "main-x", "inc": 2, "cand": 4, "valid": 4}
+    assert rec["switched"] is True and rec["worse"] is False
+    assert {m for m, _ in calls} == {"main-x", "new-x"}         # 新旧都跑了同一套
+    titles = [t for m, t in calls if m == "new-x"]
+    assert titles[:2] == ["错题0", "错题1"]                      # 错题在前：突破天花板
+
+    # 打平不换（证明不了更好）
+    ev.sync_models(["main-x", "new-x", "tie-x"])
+    rec2 = ev.run_model_trial(lambda m, t: {"passed": not str(t.get("title")).startswith("错题")},
+                              now=now, incumbent="main-x")
+    assert rec2 is not None and rec2["switched"] is False and rec2["worse"] is False
+
+    # 模型出错的题两边不比（只算有效题）；有效题不足 2 道：哪怕净胜也不换（一题不叫证明）
+    ev.sync_models(["main-x", "new-x", "tie-x", "fragile-x"])
+
+    def inc_fail_one(model, task):
+        return {"passed": task.get("title") != "旧题0"}
+
+    def cand_ok_one_error_rest(model, task):
+        if task.get("title") == "旧题0":
+            return {"passed": True}
+        return {"passed": False, "model_error": True}            # 候选其余三道全挂：不算输赢
+
+    rec3 = ev.run_model_trial(cand_ok_one_error_rest, now=now, incumbent="main-x")
+    assert rec3 is not None and rec3["ab"]["valid"] == 1 and rec3["switched"] is False
+
+
+def test_trial_undo_state_roundtrip(tmp_path):
+    """自动换的原值只留最近一次：set → take 两次只有第一次有（撤回只能按一次）。"""
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    assert ev.trial_undo() is None
+    ev.trial_undo_set({"at": 1.0, "model": "better", "before": {"model": {"model": "old"}}})
+    assert (ev.trial_undo() or {}).get("model") == "better"
+    assert ev.trial_undo_take() == {"at": 1.0, "model": "better", "before": {"model": {"model": "old"}}}
+    assert ev.trial_undo() is None and ev.trial_undo_take() is None
