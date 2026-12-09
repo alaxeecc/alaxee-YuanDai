@@ -33,7 +33,23 @@
 3. 树：节点标 🪓 + 日期 + 一句原因 + 复活方式（`git revert` 哪个提交）。
 4. `git grep` 旧路径，链接改成新路径或「见 git 历史」。
 
-## 抽成独立模板仓库的计划（待主人点头）
+## 现在就能用的：直接从 GitHub 拷这个目录（不用新建仓库）
 
-等远黛这边用批 3/批 4/批 6 实际跑顺手，就把这三个文件抽成独立仓库 `alaxee-dev-map-template`，设为 GitHub **template repository**（`gh repo create --template` / 设置里勾选），之后新项目开仓时直接 “Use this template” 就有树和纪律。
+2026-12-09 核验：Arena 的 GitHub 授权无法**新建**仓库，但对现有仓库都有 push/admin 权限。所以模板就放在本仓库里（main 分支），其他项目一条命令套用：
+
+```bash
+# 方式一（任何项目都能用，推荐）：只拿模板目录
+git clone --depth 1 https://github.com/alaxeecc/alaxee-YuanDai.git /tmp/alaxee-yuan && \
+  cp templates/dev-map/DEV_MAP.md 你的仓库/docs/DEV_MAP.md && \
+  cp scripts/build_dev_map_html.py 你的仓库/scripts/ && \
+  cd /tmp/alaxee-yuan && python scripts/build_dev_map_html.py
+# 方式二（XML/npm 流派）：npx -y degit alaxeecc/alaxee-YuanDai/templates/dev-map dev-map
+```
+
+然后在目标仓库里按上面的「套用步骤」回填、贴 AGENTS 纪律、改主干即可。
+
+## 将来再抽独立模板仓库（可选）
+
+如果哪天 Arena 的 GitHub 授权扩大到所有仓库（或你建好空仓并授权），把这里的文件抽成独立仓库 `alaxee-dev-map-template` 设为 GitHub Template Repository，“Use this template” 一键开。抽取不依赖新决策，文件本来就在这儿。
+
 抽取前至少验证三件：(1) 图例够不够用；(2) 60 节点上限怎么收割；(3) AGENTS 纪律在别家 agent 会话里是否真被遵守。
