@@ -5,6 +5,14 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 查看器自检补丁：不再等主人截图发现
+
+- **主人一句话：能不能别老让我发现问题，你自己靠谱点**——于是又从交互路径和 CSS 层叠两个角度自检，而不是只测字符串出现：
+  - `.mind-note-editor` 是 `position:absolute`，但最近 positioned ancestor（`.mind-stage`）原来没定位，备注浮层会定位到页面而不是脑图面板；`.mind-stage` 现在显式 `position:relative`。
+  - 脑图叶子节点里有 `✎` 子按钮；`keydown` 原来只要焦点在叶子任意位置就 `preventDefault()` 并触发叶子跳证据表，压住了子按钮的键盘激活；现在先放行 `[data-mm-note]`，只处理叶子本体。
+  - `.mm-item` 显式 `position:absolute`（不再依赖 `.mm-node` 级联 + 后续是否覆盖），守门增加 `.mind-stage { position:relative;` / `.mm-item { position:absolute;` 和键盘放行 needles，防止再回归。
+- 验证：`tests/test_guards.py` **16 passed**；真实 DEV_MAP 仍只渲染 A–H。
+
 ## 2026-12-09 · 脑图“展开后分支不对”的二次修正
 
 - **主人反馈：展开之后分支显示不正确**：这不是单个按钮问题，而是脑图本身有三处渲染错误：
