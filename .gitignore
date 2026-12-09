@@ -62,3 +62,8 @@ node_modules/
 
 # 本机临时文件（调试导出、截图对比）：不进仓库
 /tmp_*
+# 本机临时文件（调试导出、截图对比）：不进仓库
+/tmp_*
+
+# 大二进制导出件按 #379 规矩走 GitHub Releases，绝不进 git
+design/home/export/*.glb

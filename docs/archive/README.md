@@ -12,5 +12,8 @@
 | `PROJECT_STATE_2026-12-early.md` | `PROJECT_STATE.md` 中部 | 2026-12-08 他说仓库整体梳理干净（12-02～12-05 段） | `PROJECT_STATE.md` |
 | `her-notes/` | `docs/` | 2026-12-06 #305 清理时远黛她写的四份文档挪进来（按主人许可） | — |
 | `2026-12/SELF_IMPROVEMENT.md` | `docs/SELF_IMPROVEMENT.md` | 2026-12-09 清理：已停用的第一版自我改进（2026-11-28 停用：要按钮、要点批准、“过于死板”），教训都在文件里 | 现行机制：`docs/EVOLVE.md` + `docs/EVOLVE_ROADMAP.md` |
+| `REVIEW_QUEUE_2026-12.md` | `docs/REVIEW_QUEUE.md` 的「已验」一节 | 2026-12-09 仓库梳理时挪入：老账已收口，不再占待验清单 | — |
 
 2026-12-09 同批删掉的（**不入档，只留 git 历史**）：`design/ui/icon-concepts/`（6 个图标方向候选，3.1M）、`design/ui/icon-yuanshan/{svg_v15/,make_v15.py,preview_v15.png}`（桌面图标 v15，12-04 “先放一放”，零引用）、`design/ui/mockups/v2/`（改版诊断草图——REDESIGN.md 自己判词：结构像工具软件）。要看去 `git show <hash>` 或检索历史 `03a65f7` 及以前。
+
+2026-12-09 第二批删掉的（**不入档，只留 git 历史**）：`docs/screenshots/2026-12-08-uploads/`（主人 12-09 裁定全删：9 张 12-08 私人截图，含个人聊天与本机目录信息，6.1MB；仓库内零引用）、`design/yuandai/look/contact_sheet_fullbody.jpg` / `contact_sheet_fullbody_v2_big.jpg`（LoRA 定版联系表，全仓零引用，~1.4MB）、`design/home/export/yuandai_home.glb`（22MB：`git rm --cached` 移出跟踪、本机文件保留并被 `.gitignore` 忽略；**按 #379 规矩应进 GitHub Releases，但 uploads.github.com 从本 Agent 环境网络不通——Release 需主人本人建一次** `gh release create home-export-2026-09 …`，命令见 `design/home/README.md`）。

@@ -15,6 +15,18 @@
 - **✎ 归位**：`.mm-note-btn{margin-left:auto}`，铅笔按钮和状态靠右成组，不再孤零零居中。
 - 验证：JSDOM 实测焦点取景 transform≈`scale(.97)`（原 .95）；守门 **16 passed**；模板副本已同步。
 
+## 2026-12-09 · 仓库梳理（主人点的“整个仓库梳理一遍同步到开发树”）
+
+**盘点结论（先说好的）**：仓库并不烂——`.gitignore` 已覆盖凭据/模型/构建产物/缓存；12-06 #305 清过一轮（163 文件≈55MB）；守门齐全。跟踪文件≈2200 个、≈135MB；工作树 188MB（tests/e2e 107MB 几乎全是 node_modules，已忽略）。真正的问题：
+
+- `docs/screenshots/2026-12-08-uploads/` 12-08 私人截图 9 张（README 自认含个人信息、零引用）——主人 12-09 裁定**全删**。
+- `design/yuandai/look/contact_sheet_fullbody*.jpg` 两张 LoRA 定版联系表——零引用，**删**（定版已在 25 张封闭集里）。
+- `design/home/export/yuandai_home.glb` 22MB——`git rm --cached` 移出跟踪（本机文件保留、`.gitignore` 挡住重进）；按 #379 规矩走 Releases，但 **uploads.github.com 从本环境不通，Release 需主人本人建一次**（`design/home/README.md` 有命令，sha256 `8720…e6209e`）。
+- `docs/REVIEW_QUEUE.md` 118 行：「待复验」≈100 行全是 12-05→12-09 未验的老账（不是已办！不可擅自归档）；只把「已验」3 行挪进 `docs/archive/REVIEW_QUEUE_2026-12.md`。**待复验老账怎么办（整体入档≈认定不再复验 / 保留照列）等主人一句话。**
+- DEV_MAP 归档区 4 条“本提交”证据改具体 commit（`75533e9`/`c990f70`/`d32ec60`/`fd767e1`）；本节完成也挂进开发树 H 线收起区。
+
+验证：守门 16 passed；`scripts/build_dev_map_html.py` 重建；删前 `git grep` 全仓零引用（uploads 目录、两张 contact_sheet 无任何 md/html/py/js/css 引用；glb 只被 UE5.md / design/home/README.md 引用，已改写）。
+
 ## 2026-12-09 · 放射状脑图：分支独立开合，不再跳视野
 
 主人验收双模式后仍觉“反直觉”：放射状里点一条线只留它一个（其余全收起）、相机还自动跳到它身上、想同时开两条必须按住 Ctrl。处理（纯行为修改，不动视觉）：
