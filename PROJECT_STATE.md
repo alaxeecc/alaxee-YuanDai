@@ -5,6 +5,15 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 脑图备注和拖动修正
+
+- **主人反馈：页面文字被选中、拖动像新窗口链接、备注离脑图太远、记录太多看不懂**：已修 `tools/dev-map-viewer.html`（模板副本同步）：
+  - 脑图节点不再是 `<a>`，改为可键盘聚焦的 `<div role=button>`；`pointerdown` 阻止浏览器默认拖拽/选中；`user-select:none`；节点右上角新增 `✎` 直接写备注；点节点正文切到证据总表；
+  - 脑图内联备注浮层显示“分支 → 节点”全路径，写完点“记下并收起”/“记下并去写回”；真正让 Agent 看见仍需写回/下载/复制并提交；
+  - “✎ 主人备注”列表按开发线折叠分组，每组显示未收口数和备注数，不再一整屏 textarea；顶部加一句人话提示：不知道怎么写就写短句，不确定就别写；
+  - 写回后 `docs/DEV_MAP.md` 的 `## ✎ 主人备注` 内容不变。
+- 验证：`tests/test_guards.py` 守门 needles 同步；见 PR。
+
 ## 2026-12-09 · 开发树收纳主干 + 模板仓自动同步 workflow
 
 - **主人说“不要让我每次拉本地再推，开发树好好优化一下”**：
