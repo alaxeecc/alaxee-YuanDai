@@ -5,6 +5,15 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 开发树收纳主干 + 模板仓自动同步 workflow
+
+- **主人说“不要让我每次拉本地再推，开发树好好优化一下”**：
+  - `docs/DEV_MAP.md`：A–H 主干只保留 🔄/⬜/⏸/🌱 共 **15** 个未收口节点；46 个 ✅/🪓 逐行收进新增 **“收起 · 已完成 / 废案（不占主干）”**（脚本校验状态行逐行完整，不删证据）；主干图/视图明显变轻。
+  - 独立查看器脑图：默认只展开含未收口节点的开发线（可按分支点开/收起，不再只有全部展开/折叠）；新增“展开未收口线”“展开等你定线”“回到根”；展开状态记进 localStorage；分支节点显示 ▸/▾。
+  - 新增 `.github/workflows/sync-dev-map-template.yml`：`templates/dev-map/**` 进 main 时自动整包同步到公开模板仓并推 main，Pages 自动重建。**没有 secret 时只打印提示、不红 CI**。一次性设置：远黛仓库 Settings → Secrets and variables → Actions → New secret `TEMPLATE_REPO_TOKEN`（只给 `alaxeecc/alaxee-dev-map-template` 的 Contents read+write）。设置好后，固定链接 `https://alaxeecc.github.io/alaxee-dev-map-template/` 不再需要主人每次手动拉推。
+- 说明：此会话对模板仓仍无写 token；workflow 是把这个能力交给远黛自己的 CI，secret 需要一次性创建。创建前，固定链接仍停在最后一次主人手动同步；本机最新文件已在 `tools/dev-map-viewer.html` / `docs/DEV_MAP.md`。
+- 验证：`tests/test_guards.py` **16 通过**；`docs/DEV_MAP.html` 已重生成。
+
 ## 2026-12-09 · 独立查看器新增“✎ 主人备注”闭环
 
 - **主人提出：能在对应查看树里备注、Agent 通过开发树知道他的想法；他改备注，Agent 同时工作，加快效率**：已把备注做成仓库协议，不是浏览器私有小数据。
