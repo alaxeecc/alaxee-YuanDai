@@ -224,7 +224,7 @@ def test_standalone_dev_map_viewer_is_single_file_and_local_copy_matches():
     assert len(text.encode("utf-8")) < 150_000, "独立查看器应该保持单文件小体积"
     assert "<script src=" not in text and "<link " not in text and "<iframe " not in text, "独立查看器不许依赖外部脚本/样式/框架"
     assert "cdn" not in text.lower(), "独立查看器不许走 CDN"
-    for needle in ("parseDevMapMarkdown", "normalizeGitHubInput", "fetchRemoteMarkdown", "状态分栏", "showOpenFilePicker", "indexedDB", "dev-map-viewer-last-source", "openLastLocalBtn"):
+    for needle in ("parseDevMapMarkdown", "normalizeGitHubInput", "fetchRemoteMarkdown", "状态分栏", "showOpenFilePicker", "indexedDB", "dev-map-viewer-last-source", "openLastLocalBtn", "tokenTemplateLink", "listReposBtn", "listAccessibleRepos", "personal-access-tokens/new"):
         assert needle in text
 
 

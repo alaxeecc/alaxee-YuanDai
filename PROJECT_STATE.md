@@ -5,6 +5,15 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 独立查看器补 token 模板与仓库列表
+
+- **主人问“你做一个 token 模板，在页面里打开就能跳转创建 token 或者能读取我的仓库列表，别让我手动搞那么麻烦”**：GitHub 不允许任何网页替用户直接生成 token；能做的是把表单预填好 + 少手写。已加到 `tools/dev-map-viewer.html`（模板副本同步）：
+  - “一键打开 token 表单（已预填只读）”：直达 fine-grained PAT 新建页，预填 `Metadata: read` / `Contents: read`、过期 90 天、名字 `dev-map-viewer`；用户仍需在 GitHub 点生成并复制（安全边界不能绕）；
+  - “读取我的仓库列表”：粘贴 token 后用 `/user/repos`（owner/collaborator/organization_member，最多 100 个最近更新）列出仓库，下拉选择后自动连接，不用再手写 `owner/repo`；
+  - token 仍只发给 GitHub API；默认会话内保存，勾选才进 localStorage；
+  - 固定链接里的页面要看到这些新按钮，公开模板仓 `alaxeecc/alaxee-dev-map-template` 需要再同步一次本仓 `templates/dev-map/`；此会话对该模板仓写 API 仍 403。
+- 验证：`tests/test_guards.py` 16 通过（同步副本一致 + Node 冒烟）。
+
 ## 2026-12-09 · 独立查看器固定链接 + 在线模板同步
 
 - **主人要求“直接做好跳转链接和模板，别光说”**：
