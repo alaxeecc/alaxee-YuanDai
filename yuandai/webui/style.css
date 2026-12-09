@@ -162,7 +162,7 @@ body:not([data-view=chat]) .seg { display: none; }
 .messages > * { max-width: 760px; margin-left: auto; margin-right: auto; }
 .empty { text-align: center; margin-top: 11vh; }
 .empty .orb.big { margin-bottom: 8px; }
-.empty h1 { font-size: 25px; margin: 20px 0 6px; font-weight: 600; letter-spacing: 1px; }
+.empty h1 { font-family: var(--serif); font-size: 25px; margin: 20px 0 6px; font-weight: 600; letter-spacing: .08em; }
 .empty p { color: var(--muted); margin: 0 auto 22px; max-width: 460px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .chip { border: 1px solid var(--line); background: var(--panel); padding: 8px 16px; border-radius: var(--r-pill); box-shadow: var(--shadow); backdrop-filter: blur(12px); }
@@ -2334,6 +2334,14 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
   --ink: #F6EEF3; --muted: rgba(246, 238, 243, .66); --faint: rgba(246, 238, 243, .42); --line: rgba(255, 222, 240, .14); --line-strong: rgba(255, 222, 240, .24);
   --panel: rgba(255, 255, 255, .05); --chip: rgba(255, 255, 255, .06); --sunken: rgba(255, 255, 255, .045); --field: rgba(255, 255, 255, .06);
   color: var(--ink); color-scheme: dark; animation: sky-card-in 260ms var(--ease-ui, ease); }
+/* 上一颗 / 下一颗 / 收起（同一片星云里按时间走；“收起”靠右）——和 .sky-back / .sky-close 同一套暗片 */
+.mem-sky .sky-card-nav { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.mem-sky .sky-card-nav button { height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12px; letter-spacing: .06em; cursor: pointer;
+  background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 222, 240, .16); color: rgba(246, 238, 243, .78);
+  transition: color var(--ui), border-color var(--ui), background var(--ui); }
+.mem-sky .sky-card-nav button:hover { color: #fff; border-color: rgba(255, 222, 240, .32); }
+.mem-sky .sky-card-nav .sky-pos { color: rgba(246, 238, 243, .42); font-size: 11.5px; font-variant-numeric: tabular-nums; letter-spacing: .05em; }
+.mem-sky .sky-card-nav .sky-fold { margin-left: auto; }
 .mem-sky .sky-card .memory { border: 0; padding: 0; background: none; box-shadow: none; }
 .mem-sky .sky-card .m-content { font-size: 14.5px; line-height: 1.7; }
 @keyframes sky-card-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }

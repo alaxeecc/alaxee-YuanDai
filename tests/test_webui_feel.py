@@ -311,3 +311,10 @@ def test_empty_states_share_one_spark():
     # 文案一个字没改
     assert "现在没有生效的记忆" in (Path("yuandai/webui/app.js").read_text(encoding="utf-8"))
     assert "当前没有进行中的任务。" in (Path("yuandai/webui/app.js").read_text(encoding="utf-8"))
+
+
+def test_main_pages_audit_fixes():
+    """12-09 主页面专项：星图卡里三个按钮原来零样式（浏览器默认灰按钮）；对话页空态 h1 基版补宋体。"""
+    assert ".mem-sky .sky-card-nav button" in CSS and "border-radius: 999px" in CSS
+    assert ".mem-sky .sky-card-nav .sky-fold" in CSS          # “收起”靠右
+    assert ".empty h1 { font-family: var(--serif);" in CSS
