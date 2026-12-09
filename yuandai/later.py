@@ -405,6 +405,7 @@ def register_later_tools(registry, later: Later) -> None:
     from .tools import Tool
     registry.register(Tool(
         name=TOOL_NAME,
+        when_to_use="真得以后做、做完给他的事安排好；当面能做完的不用它",
         description=(
             "能这一轮做完的（查一查、筛一筛、写一段、算一下）就现在做，别用它往后推；没有非等到明天的理由就别推到明天。"
             "真得以后做的——等到某个时间、等后台命令跑完、一次做不完的大活——答应他以后接着做、做完告诉他的"
@@ -433,6 +434,7 @@ def register_later_tools(registry, later: Later) -> None:
         bookkeeping=True))
     registry.register(Tool(
         name="cancel_later",
+        when_to_use="取消一件答应了没做的事、停定时去做的",
         description="取消一件答应了、还没做的事（他说不用了、你已经当面做完了），或者停掉一件定时去做的事。",
         parameters={"type": "object", "properties": {"id": {"type": "string", "description": "编号，例如 l2"}},
                     "required": ["id"]},

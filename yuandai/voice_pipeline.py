@@ -400,10 +400,11 @@ class OpenAICompatSTT(SegmentedSTTService):
 
     def __init__(self, *, base_url: str, model: str, api_key: str = "", extra: dict | None = None,
                  report: Callable[[dict], None] | None = None, transport: httpx.AsyncBaseTransport | None = None,
-                 **kwargs):
+                 engine: str = "", **kwargs):
         # ttfs_p99_latency：从说完到拿到识别结果大约要多久（云端一般 1 秒内），说完判断会参考它
         kwargs.setdefault("ttfs_p99_latency", 1.5)
         super().__init__(settings=STTSettings(model=model, language=None), **kwargs)
+        self._engine = engine or "cloud"
         self._url = base_url.rstrip("/") + "/audio/transcriptions"
         self._model = model
         self._key = api_key
@@ -468,6 +469,8 @@ class OpenAICompatSTT(SegmentedSTTService):
         except Exception as e:  # noqa: BLE001
             msg = friendly_http_error("语音识别", e)
             self._report({"type": "voice_error", "text": msg})
+            from .checkup import mark
+            mark(None, "voice_listen", "failed", msg[:200], engine=self._engine)   # 运行账本第二批：识别出错了
             yield ErrorFrame(error=msg)
             return
         if text:
@@ -490,7 +493,7 @@ class LocalSTT(OpenAICompatSTT):
 
     def __init__(self, *, model_dir: str, report: Callable[[dict], None] | None = None, factory=None, **kwargs):
         kwargs.setdefault("ttfs_p99_latency", 0.5)
-        super().__init__(base_url="http://127.0.0.1", model="SenseVoice-Small", report=report, **kwargs)
+        super().__init__(base_url="http://127.0.0.1", model="SenseVoice-Small", report=report, engine="local", **kwargs)
         self._data_dir = Path(model_dir).parent.parent      # model_dir = data/voice/sensevoice
         self._factory = factory
         self._interim: asyncio.Task | None = None
@@ -574,7 +577,8 @@ def make_stt(cfg: dict, notify: Callable[[dict], None], transport: httpx.AsyncBa
     if cfg.get("id") == "local":
         return LocalSTT(model_dir=cfg["dir"], report=notify, factory=factory)
     return OpenAICompatSTT(base_url=cfg["base_url"], model=cfg["model"], api_key=cfg["api_key"],
-                           extra=cfg["extra"], report=notify, transport=transport)
+                           extra=cfg["extra"], report=notify, transport=transport,
+                           engine=str(cfg.get("id") or "cloud"))
 
 
 # ---------------------------------------------------------------- 语音合成
@@ -597,7 +601,7 @@ def decode_to_pcm(data: bytes, rate: int, fmt: str | None = None) -> bytes:
 
 class _ChunkingTTS(TTSService):
     def __init__(self, *, report: Callable[[dict], None] | None = None, voice: str = "", model: str = "",
-                 **kwargs):
+                 engine: str = "", **kwargs):
         # 交过来的文字已经是整句（YuanDaiBrain 按句切好）：拿到就合成。
         # Pipecat 默认自己按句子切，要等到下一句的第一个字才确认上一句写完了，边写边说时每句都晚一拍。
         kwargs.setdefault("text_aggregation_mode", TextAggregationMode.TOKEN)
@@ -610,6 +614,7 @@ class _ChunkingTTS(TTSService):
                          **kwargs)
         self._voice = voice
         self._report = report or (lambda _ev: None)
+        self._engine = engine or "tts"
         # 固定的几句（问候、“稍等”、“我接着说”、想的时候应的那一声）：通话一开始就合成好存着，要说时马上说，
         # 不用每次再等朗读服务（Edge 从国内连一次要零点几秒到一秒）
         self._cache: dict[str, bytes] = {}
@@ -654,6 +659,8 @@ class _ChunkingTTS(TTSService):
         except Exception as e:  # noqa: BLE001
             msg = self.explain(e)
             self._report({"type": "voice_error", "text": msg})
+            from .checkup import mark
+            mark(None, "voice_read", "failed", msg[:200], engine=self._engine)   # 运行账本第二批：朗读出错了
             yield ErrorFrame(error=msg)
         finally:
             await self.stop_ttfb_metrics()
@@ -856,7 +863,7 @@ def make_tts(tts: dict, report: Callable[[dict], None], transport: httpx.AsyncBa
              call: bool = False):
     """call：打电话用（要快开口）——本机朗读念得再细也最多 local_tts.CALL_STEPS 步；语音条、试听按他选的。"""
     if tts["id"] == "edge":
-        return EdgeTTS(voice=tts["voice"], report=report)
+        return EdgeTTS(voice=tts["voice"], report=report, engine="edge")
     if tts["id"] == "local":
         from . import local_tts as lt
         extra = dict(tts["extra"])
@@ -866,9 +873,10 @@ def make_tts(tts: dict, report: Callable[[dict], None], transport: httpx.AsyncBa
             extra["flow_steps"] = min(int(extra["flow_steps"]), most)
         return LocalLlamaTTS(base_url=tts["base_url"], ref=tts.get("ref", ""), ref_text=tts.get("ref_text", ""),
                              style=tts.get("style", ""), model=tts["model"], voice=tts["voice"], extra=extra, report=report,
-                             transport=transport, cert=tts.get("cert", ""), headers=tts.get("headers"))
+                             transport=transport, cert=tts.get("cert", ""), headers=tts.get("headers"), engine="local")
     return OpenAICompatTTS(base_url=tts["base_url"], api_key=tts["api_key"], model=tts["model"],
-                           voice=tts["voice"], extra=tts["extra"], report=report, transport=transport)
+                           voice=tts["voice"], extra=tts["extra"], report=report, transport=transport,
+                           engine=str(tts.get("id") or "cloud"))
 
 
 def ran_long(tts: dict, text: str, nbytes: int) -> bool:
@@ -1640,6 +1648,11 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
     stt_cfg = resolved["stt"]
     stt = make_stt(stt_cfg, notify, transport=http_transport)
     words = bool(getattr(stt, "streaming", False))     # 边说边认：她说话时认出字才打断她
+    try:
+        from .checkup import mark
+        mark(None, "voice_listen", "used", engine=str(stt_cfg.get("id") or ""))   # 运行账本第二批：这通电话用的识别引擎
+    except Exception:  # noqa: BLE001 — 账本不影响通话
+        pass
     her = HerWords()
     context = LLMContext()
     # empty_user_turn=None：没说出字的一轮（咳嗽、杂音）不让 Pipecat 自己补一句，由 YuanDaiBrain 决定接着说
@@ -1649,6 +1662,11 @@ def build_pipeline(transport, resolved: dict, brain: Brain, notify: Callable[[di
             user_turn_strategies=turn_strategies(words, her, resolved.get("turn")),
             empty_user_turn=None))
     tts = make_tts(resolved["tts"], notify, transport=http_transport, call=True)
+    try:
+        from .checkup import mark
+        mark(None, "voice_read", "used", engine=str(resolved["tts"].get("id") or ""))   # 运行账本第二批：这通电话用的朗读引擎
+    except Exception:  # noqa: BLE001 — 账本不影响通话
+        pass
     yd = YuanDaiBrain(brain, notify, hangup=resolved.get("hangup"))
     stt.on_no_words = yd.user_turn_without_words
     yd.stt = stt

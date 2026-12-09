@@ -120,7 +120,8 @@ def test_memory_and_settings_are_the_same_glass_light_by_day():
     assert "--ivory: var(--x-ink); --on-ivory: var(--x-solid);" in CSS
     assert ":is(.primary, .primary.small, .primary.big, #update-now) {\n    background: var(--x-ink); color: var(--x-solid);" in CSS
     assert "select option { background: var(--x-solid); color: var(--x-ink); }" in CSS
-    assert ":focus-visible { outline-color: var(--x-accent); }" in CSS
+    # 12-09 焦点环单一化：跟着天色（--focus-ring = var(--x-accent, var(--accent))），浅色玻璃自动换
+    assert "--focus-ring: var(--x-accent, var(--accent))" in CSS
     assert "面板一直是深色磨砂玻璃" not in HTML                                         # 说明跟着改
 
 
@@ -233,3 +234,106 @@ def test_settings_frequency_row_label_stays_horizontal():
     # p-evolve 确实住在 field-line 行里（HTML 结构没变，规则才对得上）
     i = HTML.index('id="p-evolve"')
     assert HTML.rfind('<div class="field-line">', 0, i) != -1
+
+
+def test_settings_tabs_use_sliding_pill_not_border():
+    """12-09 果冻第二批：设置的第二排（.set-tab）也走弹簧滑动胶囊——和聊天/陪伴 .seg 同一只 --spring；
+    .set-tab.active 不再自己画下划线（胶囊统一画）。"""
+    assert ".set-tabs { position: relative;" in CSS
+    assert ".set-tabs::after" in CSS and "var(--stab-x" in CSS and "var(--stab-w" in CSS
+    assert "transition: left 240ms var(--spring)" in CSS
+    assert ".set-tabs.has-pill::after" in CSS
+    # active 不再画自己的下划线
+    for block in re.findall(r"\.set-tab\.active \{[^}]*\}", CSS):
+        assert "border-bottom-color" not in block
+    # 胶囊：showSettingsTab 里量一次、窗口变化和字体加载好各再量一次
+    assert "function placeSetTabPill()" in JS
+    assert "  placeSetTabPill();\n" in JS             # showSettingsTab 里量
+    assert 'addEventListener("resize", placeSetTabPill)' in JS and "then(placeSetTabPill)" in JS
+
+
+def test_details_toggle_slides_siblings_with_spring():
+    """12-09 果冻第二批：details 开合时同父级的兄弟不瞬移——点 summary 前先记位置，
+    toggle 之后按差值补偿再弹回去（Magpie 的 RepositionThemeTransition 语法）。
+    少一点动效 / 系统关动画时整个跳过；程序里自动开合（没点 summary）不参与。"""
+    i = JS.index("FLIP_BEFORE")
+    flip = JS[i:i + 1600]
+    assert 'document.addEventListener("toggle"' in flip
+    assert 'addEventListener("click", (e) => {' in flip and 'closest("details > summary")' in flip
+    assert "prefers-reduced-motion" in flip                 # 系统关动画：不播
+    assert 'classList.contains("calm")' in flip              # 少一点动效：也不播
+    assert "cubic-bezier(.34, 1.56, .64, 1)" in flip         # 回弹曲线
+    assert "flipSnapshot" in flip and "translateY(" in flip
+    # 他点 summary 之前就没记下位置（程序自动开合）→ 不播动画
+    assert "if (!before" in flip
+
+
+def test_dead_night_theme_and_focus_ring_unified():
+    """12-09 主人定：暮粉死代码删光（html 从不设 data-theme=b）；焦点环只有一种，跟着天色 --x-accent。"""
+    assert "[data-theme=b]" not in CSS
+    assert CSS.count("--focus-ring:") == 1                       # :root 唯一定义
+    # 所有焦点环用同一只变量
+    for line in CSS.splitlines():
+        if ":focus-visible" in line and ("outline" in line or "box-shadow" in line):
+            assert "var(--focus-ring" in line or "--focus-ring" in line or line.strip().startswith(".update-pill") or line.strip().startswith(".vl-hang") or "outline: none" in line, line
+
+
+def test_set_group_uses_spring_pill():
+    """12-09 主人定：设置第一排（.set-group 大类）也换弹簧胶囊（粉色渐变 + 白字），和聊天/陪伴 .seg 同一套。"""
+    assert ".set-groups::after" in CSS and "var(--sgrp-x" in CSS and "var(--sgrp-w" in CSS
+    assert "transition: left 240ms var(--spring)" in CSS
+    assert "placeSetGroupPill" in JS and 'addEventListener("resize", placeSetGroupPill)' in JS
+    assert "placeSetGroupPill();" in JS                          # showSettingsTab 里量
+    # 旧的四层“选中样式”盖章都不许再回来
+    assert ".set-group.active { background: var(--grad-cta)" not in CSS
+    assert "body[data-view=settings] .set-group.active" not in CSS
+
+
+def test_main_page_buttons_centered_press_and_hover():
+    """12-09 主人说“主页面的按钮效果别漏”：绝对定位居中的胶囊按下不能丢掉 translateX（否则横跳）；回到最新要有 hover。"""
+    assert ".to-latest:active:not(:disabled) { transform: translateX(-50%) scale(.94); }" in CSS
+    assert ".topbar > .update-pill:active:not(:disabled) { transform: translateX(-50%) scale(.94); }" in CSS
+    assert ".to-latest:hover" in CSS and ".stop-btn:hover:not(:disabled)" in CSS
+    # 按压回弹全站只一条 scale(.94)；旧的 .97 清单不许回来
+    assert "scale(.97)" not in CSS
+    # 失效契约：prefers-reduced-motion 与 html.calm 都压掉按压缩放
+    i = CSS.index("@media (prefers-reduced-motion: reduce) {\n  *, *::before")
+    assert "button:not(:disabled):active" in CSS[i:i + 400]
+    assert "html.calm button:not(:disabled):active" in CSS
+
+
+def test_empty_states_share_one_spark():
+    """12-09 主人说空状态做：六个散写的空提示统一——24px 细线她的星 + 一句人话；文案不动（归主人）。"""
+    assert ".empty-list::before" in CSS and "24px" in CSS
+    # 任务页空态不再 !important 盖自己，和记忆的一样带星居中
+    assert "#view-tasks .task-idle" not in CSS
+    assert ".task-idle { background: var(--chip);" in CSS
+    # 文案一个字没改
+    assert "现在没有生效的记忆" in (Path("yuandai/webui/app.js").read_text(encoding="utf-8"))
+    assert "当前没有进行中的任务。" in (Path("yuandai/webui/app.js").read_text(encoding="utf-8"))
+
+
+def test_main_pages_audit_fixes():
+    """12-09 主页面专项：星图卡里三个按钮原来零样式（浏览器默认灰按钮）；对话页空态 h1 基版补宋体。"""
+    assert ".mem-sky .sky-card-nav button" in CSS and "border-radius: 999px" in CSS
+    assert ".mem-sky .sky-card-nav .sky-fold" in CSS          # “收起”靠右
+    assert ".empty h1 { font-family: var(--serif);" in CSS
+
+
+def test_folding_arrows_are_one_svg_chevron():
+    """12-09 主人定 D-3 A：全站折叠箭头只有一种（SVG chevron，mask+currentColor，旋转 90° 表示展开）；字符箭头清零。"""
+    chev = "data:image/svg+xml"
+    assert src_count_chevron(CSS) >= 8
+    for glyph in ['"▾"', '"▸"', '"›"', '"⌄"', '"‹"']:
+        assert glyph not in CSS
+
+
+def src_count_chevron(css):
+    return css.count("M9 6l6 6-6 6")
+
+
+def test_mem_kind_active_is_color_change_not_inverted_pill():
+    """12-09 主人定 D-1 B：记忆类别选中=120ms 色变（--fast），不位移、不是反转墨 pill。"""
+    assert "--accent-soft); border-color: var(--accent); color: var(--accent); }" in CSS
+    assert ".mem-kind.active { background: var(--ink)" not in CSS and ".mem-kind.active b { color: var(--bg)" not in CSS
+    assert ".mem-kind.active { background: var(--ivory)" not in CSS   # 浅色玻璃里那条死代码也不许回来

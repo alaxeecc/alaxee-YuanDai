@@ -20,6 +20,16 @@ from pathlib import Path
 from typing import Callable
 
 
+def _web_mark(outcome: str, why: str = "", **data) -> None:
+    """运行账本第二批：自己上网（搜索 / 读网页）什么时候成了、什么时候没成——
+    任务里的记进任务（暂时没有 run 对象，统一记程序记录，失败原因跟着记上）。"""
+    try:
+        from .checkup import mark
+        mark(None, "web", outcome, why, **data)
+    except Exception:  # noqa: BLE001 — 账本不影响正事
+        pass
+
+
 class OutsideRootError(Exception):
     """路径超出工作目录，且配置不允许。消息会原样回传给模型。"""
 
@@ -165,6 +175,8 @@ class Tool:
     impact: str = ""
     # 点了“停止这一步”以后自己会停下、把已经做到的交回来（派出去查 research.py）：Agent 等它收尾，不直接丢掉
     winds_down: bool = False
+    # 什么时候用一句话（B 线，12-09）：open_tools 打开组时列给她看；MCP 工具不填
+    when_to_use: str = ""
 
 
 # 一组工具（一个 MCP 服务）有这么多个以上：平时只在系统提示里列一行，她要用时先调 open_tools 打开。
@@ -368,6 +380,7 @@ class ToolRegistry:
         self._register_defaults()
         self._add(Tool(
             name=OPEN_TOOLS,
+            when_to_use="要用的工具没在列表里、系统提示“收起来的工具”提到某组时，先打开它",
             description="打开一组收起来的工具（系统提示“收起来的工具”里列的组，每组写了什么时候用）。打开后下一步就能看到参数、"
                         "调用这组工具；同一段对话里打开一次就够了。",
             parameters={"type": "object", "properties": {"name": {"type": "string", "description": "组名"}},
@@ -405,6 +418,7 @@ class ToolRegistry:
     def _register_defaults(self):
         self._add(Tool(
             name="read_file",
+            when_to_use="要看文件内容时；PDF/Word/Excel/PPT 直接读（要改用 edit_file）",
             description="读取文件内容。返回带行号的内容（行号和“│”不是文件内容）。用于查看已有文件、文档、代码。"
                         "PDF、Word（.docx）、Excel（.xlsx）、PPT（.pptx）会自动转成文字再读（只能读，改要另外写文件）。"
                         "长文件分段读：看结尾的提示接着用 start_line。",
@@ -424,6 +438,7 @@ class ToolRegistry:
 
         self._add(Tool(
             name="write_file",
+            when_to_use="新建文件或整个重写时；只改一段一律用 edit_file",
             description="创建新文件或完整覆盖已有文件。适合写新文件；改已有文件的一部分用 edit_file（更准，不会误删别的内容）。",
             parameters={
                 "type": "object",
@@ -439,6 +454,7 @@ class ToolRegistry:
 
         self._add(Tool(
             name="make_document",
+            when_to_use="他要真正的 Word/Excel 产物时（报告/清单/表格/账单），不要用 write_file 写文本糊弄",
             description="生成 Word（.docx）或 Excel（.xlsx）文件。用户要 Word / Excel（报告、方案、清单、表格、账单……）就用它，不要用 write_file。"
                         "Word：content 写 Markdown（# 标题、段落、- 列表、1. 编号、| 表格 |、**加粗**、> 引用、``` 代码块、--- 分隔线）。"
                         "Excel：content 写 Markdown 表格，第一行是表头；表格前一行写“## 工作表名”可以分几个工作表；"
@@ -459,6 +475,7 @@ class ToolRegistry:
 
         self._add(Tool(
             name="edit_file",
+            when_to_use="已有文件改一段时；old_text 必须一字不差且唯一",
             description="修改已有文件里的一段：把 old_text 原样替换成 new_text。old_text 必须和文件里一字不差"
                         "（包括空格、缩进、换行；不要带 read_file 显示的行号），并且在文件里只出现一次——"
                         "不唯一时多带几行上下文；确实要全部替换时 replace_all=true。改完会显示改动附近的内容，看一眼确认对了。"
@@ -479,6 +496,7 @@ class ToolRegistry:
 
         self._add(Tool(
             name="find_files",
+            when_to_use="不知道文件在哪、按名字/通配符找时",
             description="按文件名找文件（通配符，如 *.py、report*.docx、**/config.yaml），返回路径、大小、修改时间，新的在前。"
                         "不知道文件在哪时先用它。",
             parameters={
@@ -496,6 +514,7 @@ class ToolRegistry:
 
         self._add(Tool(
             name="list_files",
+            when_to_use="想先看看某个文件夹里有什么时",
             description="列出文件夹内的文件和子文件夹（递归，最多指定层数）。",
             parameters={
                 "type": "object",
@@ -511,6 +530,7 @@ class ToolRegistry:
 
         self._add(Tool(
             name="search_files",
+            when_to_use="在文件内容里找文字/正则时（也含 PDF/Word 里的字）",
             description="在文件内容里搜索文字（不区分大小写），返回 文件:行号: 内容。适合在资料堆、代码里找信息。"
                         "PDF、Word、Excel、PPT 里的文字也会搜（行号对应 read_file 读这个文档时的行号）。"
                         "regex=true 时 pattern 按正则表达式。跳过其他二进制文件和依赖、缓存文件夹。",
@@ -531,6 +551,7 @@ class ToolRegistry:
 
         self._add(Tool(
             name="run_command",
+            when_to_use="短命令（脚本/测试/git），几十秒能跑完时",
             description="在工作目录执行系统命令（Windows 上默认由 cmd 执行，shell=powershell 时由 PowerShell；Linux/macOS 上由 sh）。"
                         "适合跑脚本、测试、git、数据处理。返回退出码和输出（太长时保留开头和结尾）。"
                         "命令不能等键盘输入（没有输入，会直接读到结束）。要跑很久的（装依赖、编译、长测试、大批数据）"
@@ -554,6 +575,7 @@ class ToolRegistry:
               "required": ["job_id"]}
         self._add(Tool(
             name="start_command",
+            when_to_use="要跑很久或一直不退出的命令放后台时",
             description="把要跑很久或一直不退出的命令放到后台跑，马上返回编号和开头几秒的输出，你可以接着做别的事、"
                         "也可以先回答用户。之后用 check_command 看进度和结果（可以让它最多等一会儿），不要了用 stop_command 结束。"
                         "这次回答完命令也还在跑；之后每句话的背景里会列出它。一般的短命令用 run_command。"
@@ -573,6 +595,7 @@ class ToolRegistry:
         ))
         self._add(Tool(
             name="check_command",
+            when_to_use="看后台命令进度和结果时；wait 秒可等它跑完",
             description="看一个后台命令现在怎么样：还在跑还是结束了、退出码、最新的输出。wait 秒数内跑完就马上返回，"
                         "没跑完到时间也返回（最多 600 秒）；只想瞄一眼就不填。不填 job_id 列出所有后台命令。",
             parameters={"type": "object", "properties": {
@@ -582,12 +605,14 @@ class ToolRegistry:
         ))
         self._add(Tool(
             name="stop_command",
+            when_to_use="结束一个后台命令（含子程序）时",
             description="结束一个后台命令（连同它启动的子程序）。",
             parameters=bg, fn=self._stop_command,
         ))
 
         self._add(Tool(
             name="web_search",
+            when_to_use="要查最新资料、核验事实时，先搜再读网页",
             description="联网搜索，返回标题、网址和摘要列表。用于查最新资料、事实核验。",
             parameters={
                 "type": "object",
@@ -600,6 +625,7 @@ class ToolRegistry:
 
         self._add(Tool(
             name="web_fetch",
+            when_to_use="已知具体网址、要读那页原文时",
             description="打开一个网址，读取正文文本（前若干字）。用于细读搜索结果里的具体页面。",
             parameters={
                 "type": "object",
@@ -732,7 +758,12 @@ class ToolRegistry:
                 return f"{name} 一直在你的列表里，不用打开，直接调用。"
             return f"错误：没有叫 {name} 的工具组。可以打开的：{'、'.join(groups) or '（没有）'}"
         self.opened.add(name)
-        return f"已打开 {name} 的 {len(groups[name])} 个工具，现在可以直接调用：{'、'.join(groups[name])}"
+        msg = f"已打开 {name} 的 {len(groups[name])} 个工具，现在可以直接调用：{'、'.join(groups[name])}"
+        tools = self.all_tools()             # 每个工具什么时候用一句话（有才列，MCP 工具没有）
+        hints = [(n, tools[n].when_to_use) for n in groups[name] if n in tools and tools[n].when_to_use]
+        if hints:
+            msg += "\n每个工具什么时候用：\n" + "\n".join(f"- {n}：{w}" for n, w in hints)
+        return msg
 
     def reopen_from(self, messages: list[dict]) -> None:
         """接着做一个任务时：上次打开过的组（调过 open_tools，或用过组里的工具）重新打开。"""
@@ -1480,18 +1511,24 @@ class ToolRegistry:
         s = self.settings
         if s.search_provider == "tavily" and s.tavily_api_key:
             from .net import NET
-            r = NET.post(
-                "https://api.tavily.com/search",
-                json={"api_key": s.tavily_api_key, "query": query, "max_results": 6},
-                timeout=30,
-            )
+            try:
+                r = NET.post(
+                    "https://api.tavily.com/search",
+                    json={"api_key": s.tavily_api_key, "query": query, "max_results": 6},
+                    timeout=30,
+                )
+            except Exception as e:  # noqa: BLE001
+                _web_mark("failed", f"tavily: {e}", which="search", provider="tavily")
+                return f"错误：Tavily 搜索失败：{e}"
             if r.status_code == 200:
                 items = r.json().get("results", [])
+                _web_mark("used", which="search", provider="tavily", hits=len(items))
                 lines = [
                     f"{i+1}. {it.get('title')}\n   {it.get('url')}\n   {(it.get('content') or '')[:300]}"
                     for i, it in enumerate(items)
                 ]
                 return "\n".join(lines) or "无结果"
+            _web_mark("failed", f"tavily http {r.status_code}", which="search", provider="tavily")
             return f"错误：Tavily 返回 {r.status_code}"
         # DuckDuckGo 免费接口（HTML 版）。国内没代理时连不上：改用必应国内版（net.py 记着通不通，不每次干等）
         from .net import NET
@@ -1507,6 +1544,7 @@ class ToolRegistry:
                 r.raise_for_status()
                 out = _ddg_results(r.text)
                 if out:
+                    _web_mark("used", which="search", provider="duckduckgo")
                     return out
             except Exception as e:  # noqa: BLE001
                 ddg_error = f"DuckDuckGo 搜索失败：{e}"
@@ -1518,9 +1556,13 @@ class ToolRegistry:
             r.raise_for_status()
             out = _bing_results(r.text)
             if out:
+                _web_mark("used", which="search", provider="bing")
                 return out
         except Exception as e:  # noqa: BLE001
+            _web_mark("failed", f"{ddg_error + '；' if ddg_error else ''}必应: {e}"[:200],
+                      which="search", provider="bing")
             return f"错误：{ddg_error + '；' if ddg_error else ''}必应搜索也失败：{e}"
+        _web_mark("used", which="search", provider="bing", empty=True)
         return "没有找到搜索结果（可换关键词再试）"
 
     def _blocked_hint(self) -> str:
@@ -1537,6 +1579,8 @@ class ToolRegistry:
     def _web_fetch(self, url: str) -> str:
         import re
         from .net import NET
+        from urllib.parse import urlsplit
+        host = (urlsplit(url).netloc or "")[:80]
         try:
             r = NET.get(
                 url,
@@ -1548,6 +1592,7 @@ class ToolRegistry:
             html = r.text
         except Exception as e:
             code = getattr(getattr(e, "response", None), "status_code", 0)
+            _web_mark("failed", f"http {code}" if code else str(e)[:160], which="fetch", host=host)
             if code in BLOCKED_STATUS:
                 return f"错误：无法访问 {url}：{code}，{self._blocked_hint()}"
             return f"错误：无法访问 {url}：{e}"
@@ -1556,6 +1601,7 @@ class ToolRegistry:
         text = re.sub(r"[ \t]+", " ", text)
         text = re.sub(r"\n\s*\n+", "\n", text).strip()
         out = text[:8000] or "（页面没有可读文本，可能是纯图片/JS 渲染页面）"
+        _web_mark("used", which="fetch", host=host, chars=len(out))
         # 源变化监控（source_diff.py）：这次任务读到的页面 = 这件事依赖的源，跑着的时候后台盯着变没变
         sw = getattr(self, "source_watch", None)
         if sw is not None and self.task_id and not out.startswith("（页面没有"):

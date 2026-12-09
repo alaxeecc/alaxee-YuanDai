@@ -348,6 +348,7 @@ class Reminders:
 def register_reminder_tools(registry: ToolRegistry, reminders: Reminders) -> None:
     registry.register(Tool(
         name="set_reminder",
+        when_to_use="到点提一句、不用做事时",
         description=(
             "定一件到点要主动跟他说的事：他让你提醒他做什么（“明早九点提醒我交报告”），或者你自己说好要来问的"
             "（“明天问问你面试怎么样”）。到点你会自己开口（窗口关着也会在电脑右下角弹通知）。"
@@ -371,6 +372,7 @@ def register_reminder_tools(registry: ToolRegistry, reminders: Reminders) -> Non
     ))
     registry.register(Tool(
         name="list_reminders",
+        when_to_use="看还挂着哪些提醒时",
         description="看你答应过、还没到点的事，和最近说过的。他问“我明天有什么事”“你要提醒我什么”时用。",
         parameters={"type": "object", "properties": {}},
         fn=lambda: reminders.list_text(),
@@ -379,6 +381,7 @@ def register_reminder_tools(registry: ToolRegistry, reminders: Reminders) -> Non
     ))
     registry.register(Tool(
         name="cancel_reminder",
+        when_to_use="他说不用了/已经做了时",
         description="取消一件还没到点的事（他说不用提醒了、事情已经做完了、时间改了——改时间就先取消再重新定）。",
         parameters={"type": "object", "properties": {"id": {"type": "string", "description": "编号，例如 r3"}},
                     "required": ["id"]},

@@ -1,10 +1,17 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/ui/icon-yuanshan/svg/yuanshan-night.svg">
+    <img src="design/ui/icon-yuanshan/svg/yuanshan-day.svg" alt="远黛 · 远山图标" width="112" height="112">
+  </picture>
+</p>
+
 # 远黛（Yuandai）Agent
 
 > 远山如黛，秋水为神。
 >
 > 远黛是一个面向长期个人使用的、模型无关、记忆驱动、能够规划与执行任务的个人 AI 智能体。它既能与用户持续交流，也能在授权范围内研究问题、使用工具、完成任务并验证结果。
 
-**项目状态：** 桌面版日常在用，每次合并自动出 Windows 安装包、装好的远黛自己更新。本月主线和冻结范围见 [`docs/PLAN_2026-12.md`](docs/PLAN_2026-12.md)，最新进展在 [`PROJECT_STATE.md`](PROJECT_STATE.md) 最上面。让她成为顶级 Agent 的方案和落实进度见 [`docs/TOP_AGENT.md`](docs/TOP_AGENT.md)。测试约 1620 个（`pytest tests`；没装语音、摄像头组件时，依赖它们的测试自动跳过）。  
+**项目状态：** 桌面版日常在用，每次合并自动出 Windows 安装包、装好的远黛自己更新。本月主线和冻结范围见 [`docs/PLAN_2026-12.md`](docs/PLAN_2026-12.md)，最新进展在 [`PROJECT_STATE.md`](PROJECT_STATE.md) 最上面。让她成为顶级 Agent 的方案和落实进度见 [`docs/TOP_AGENT.md`](docs/TOP_AGENT.md)。测试约 1900 个（`pytest tests`；没装语音、摄像头组件时，依赖它们的测试自动跳过）。  
 **仓库：** 本仓库同时包含远黛（根目录）和它的长期记忆模块 ALAXEE Personal Intelligence（[`memory/`](memory/README.md)）。见下方“仓库结构”。
 
 ## 仓库结构
@@ -121,7 +128,7 @@
 - [PI 仓库调查报告](docs/PI_INVESTIGATION_REPORT.md)（迁移前写成，仅供参考）
 - [ALAXEE Personal Intelligence](memory/README.md)
 - [远黛的长期记忆（当前实现）与 PI 的对应关系](docs/MEMORY.md)
-- [她自己进化（现行机制）](docs/EVOLVE.md)，代码 `yuandai/evolve.py`；[自我改进的第一版（已停用：要点按钮、要批准）](docs/SELF_IMPROVEMENT.md)
+- [她自己进化（现行机制）](docs/EVOLVE.md)，代码 `yuandai/evolve.py`；[自我改进的第一版（已停用：要点按钮、要批准）](docs/archive/2026-12/SELF_IMPROVEMENT.md)
 - [自我进化的七个缺口：每条做什么、怎么验收](docs/EVOLVE_ROADMAP.md)
 - [屏幕小世界（初版）：世界状态、连续生活线、大脑↔身体实时协议、网页临时窗口](docs/WORLD.md)
 - [UE5 形象（粗版）：让 MetaHuman 跟着远黛的表情、口型和状态动](docs/UE5.md)

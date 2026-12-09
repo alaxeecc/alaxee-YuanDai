@@ -1936,6 +1936,11 @@ class Agent:
         """记下用了哪个技能的哪个版本；技能要求用复杂任务的模型时换过去。"""
         run.event("skill.loaded", name=skill.name, version=skill.version, fingerprint=skill.fingerprint(),
                   source=skill.source)
+        try:
+            from .checkup import mark
+            mark(run, "skills", "used", name=str(skill.name)[:80], version=str(skill.version)[:40])   # 运行账本第二批：用了哪个技能
+        except Exception:  # noqa: BLE001 — 账本不影响正事
+            pass
         if skill.model == "strong":
             self._escalate(run, emit, f"技能 {skill.name} 要用复杂任务的模型")
 

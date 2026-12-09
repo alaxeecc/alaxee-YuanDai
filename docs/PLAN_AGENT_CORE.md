@@ -47,7 +47,7 @@
 
 | 步 | 状态 |
 |---|---|
-| 1. 运行账本 | 12-05 做了第一批（`yuandai/checkup.py` 的 `mark` / `fell_back`；记忆每件都记，另外 5 处悄悄退回改成留痕）。下一批：语音（朗读换引擎、识别失败）、云同步每次的结果、Skills、自己上网、自己修程序 |
+| 1. 运行账本 | 12-05 做了第一批（`yuandai/checkup.py` 的 `mark` / `fell_back`；记忆每件都记，另外 5 处悄悄退回改成留痕）。**12-09 补完第二批**：语音（`voice_read` / `voice_listen`——每通电话记一次 used（带 engine），朗读 / 识别出错记 failed）、自己上网（`web`——每搜一次 / 每个网页记 used，Tavily / DDG / 必应各带 provider，读网页带 host，出错记 failed）、Skills 成功加载也记 `used`、云同步真把记忆改动发出去时记 `used`；失败照旧一小时一条。验收看云端 `docs/cloud_checks.sql` 第 41 条 |
 | 2. 每日体检 | 12-05 做了（12 项，本机一天一次 + 发云端 `checkup.daily`；云端自算版 `docs/cloud_checks.sql` 0b） |
 | 3. 场景考试 | 12-07 做了第一批（考试 v3）：新增场景 `anning`，4 道题专考“记忆放进去以后用没用上”——三天前说的忌口（用得上×2）、出差改了时间要说改过的（会更新）、远猜的被只否定没说正确的（没说过的不编），题 20 → 24；发版前自动考、分数进记录、掉了不出包的链路沿用 `exam_auto` + `exam_gate`。**12-09 做了第二批（P3 电脑操作）**：浏览器真用 10 道（`evals/browser_tasks.yaml` v1）——离线小站考场（`evals/site/`，回执码 / 页面数字 / 点没点过全程序判分）+ **真 Playwright MCP 链路**（`yuandai/browser_exam.py`：先探考场、开不了整场中止写明原因；评估页「浏览器真用」按钮 / `python -m yuandai.browser_exam`）；分数出来后按失分模式补熟练度，自动考（exam_auto）等真机验证过再接 |
 | （配套）话要有凭证 | 12-07 做了（#349，`yuandai/core/check.py` 自检五道关的第一道）：回答里“做完了 / 记住了 / 测试过了”对照本轮工具记录 |

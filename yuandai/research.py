@@ -400,4 +400,5 @@ class Research:
 def register(registry, research: Research) -> None:
     from .tools import Tool
     registry.register(Tool(name=TOOL_NAME, description=TOOL_DESCRIPTION, parameters=PARAMETERS, fn=research,
+                           when_to_use="资料要分头查、先拿结论再干活时",
                       read_only=True, timeout=6 * 3600, winds_down=True))
