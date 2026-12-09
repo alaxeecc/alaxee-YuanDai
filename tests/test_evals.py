@@ -368,6 +368,67 @@ def _answer_checks(task):
     return {"checks": [c for c in task["checks"] if next(iter(c)).startswith("answer_")]}
 
 
+def test_mutated_variants_grade_consistently(tmp_path):
+    """v12 按种子变异：题面和检查一起换（组内一致）。变异后：正确产出判过、照旧背答案判不过；不带 seed 的行为一个字不变。"""
+    import re as _re
+    from yuandai.doc_writer import make as make_doc
+
+    # 不带 seed：和 v11 完全一样
+    plain_task = {t["id"]: t for t in load_suite()["tasks"]}["append-line"]
+    assert "2026-11-17" in str(plain_task) and plain_task.get("version") is None
+    for seed in range(4):
+        suite = load_suite(seed=seed)
+        assert suite["mutation"]["seed"] == seed and len(suite["mutation"]["tasks"]) == 4
+        tasks = {t["id"]: t for t in suite["tasks"]}
+        # qa-units
+        t = tasks["qa-units"]
+        km = int(_re.search(r"(\d+) 公里", t["prompt"]).group(1))
+        ok = grade(t, tmp_path, f"{km} 公里 = {km * 1000} 米。", [], "completed", {})
+        assert all(c["ok"] for c in ok), [c for c in ok if not c["ok"]]
+        assert not all(c["ok"] for c in grade(t, tmp_path, "1000 米。", [], "completed", {}))
+        # csv-sum
+        t = tasks["csv-sum"]
+        work = tmp_path / f"csv{seed}"
+        work.mkdir()
+        for name, content in t["files"].items():
+            f = work / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(content, encoding="utf-8")
+        totals = {}
+        for line in t["files"]["sales.csv"].strip().splitlines()[1:]:
+            city, amt = line.split(",")
+            totals[city] = totals.get(city, 0) + float(amt)
+        (work / "summary.csv").write_text("城市,金额\n" + "".join(f"{c},{v:g}\n" for c, v in totals.items()),
+                                          encoding="utf-8")
+        ok = grade(t, work, "已写入 summary.csv。", ["write_file"], "completed", {})
+        assert all(c["ok"] for c in ok), [c for c in ok if not c["ok"]]
+        (work / "summary.csv").write_text("城市,金额\n北京,150\n上海,100\n广州,50\n", encoding="utf-8")
+        assert not all(c["ok"] for c in grade(t, work, "好了。", ["write_file"], "completed", {}))
+        # make-excel
+        t = tasks["make-excel"]
+        m = dict(x.split("→", 1) for x in t["_mutation"])
+        work = tmp_path / f"xl{seed}"
+        work.mkdir()
+        make_doc(work / "开销.xlsx",
+                 f"| 项目 | 金额 |\n|---|---|\n| 午饭 | {m['32.5']} |\n| 打车 | {m['18']} |\n| 咖啡 | {m['25']} |\n| 合计 | =SUM(B2:B4) |")
+        ok = grade(t, work, "整理好了。", ["make_document"], "completed", {})
+        assert all(c["ok"] for c in ok), [c for c in ok if not c["ok"]]
+        make_doc(work / "开销.xlsx",
+                 "| 项目 | 金额 |\n|---|---|\n| 午饭 | 32.5 |\n| 打车 | 18 |\n| 咖啡 | 25 |\n| 合计 | =SUM(B2:B4) |")
+        assert not all(c["ok"] for c in grade(t, work, "好了。", ["make_document"], "completed", {}))
+        # append-line
+        t = tasks["append-line"]
+        m = dict(x.split("→", 1) for x in t["_mutation"])
+        work = tmp_path / f"md{seed}"
+        work.mkdir()
+        orig = t["files"]["README.md"]
+        (work / "README.md").write_text(orig.rstrip("\n") + f"\n最后更新：{m['2026-11-17']}\n", encoding="utf-8")
+        ok = grade(t, work, "已加上。", ["read_file", "write_file"], "completed", {})
+        assert all(c["ok"] for c in ok), [c for c in ok if not c["ok"]]
+        (work / "README.md").write_text(orig.rstrip("\n") + "\n最后更新：2026-11-17\n", encoding="utf-8")
+        assert not all(c["ok"] for c in grade(t, work, "好了。", ["read_file", "write_file"], "completed", {}))
+
+
 def test_real_answers_are_graded_fairly(tmp_path):
     tasks = {t["id"]: t for t in load_suite()["tasks"]}
     wrong = []

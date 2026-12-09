@@ -159,7 +159,7 @@
 | B 方的说法 | 核对结果 | 依据 |
 |---|---|---|
 | 学到一条方法后“回归验证”只拿 ≤5 道以前做对的**她自己出的题**，可能是 0 道 | **对** | `evolve.py` `_regression`：`REGRESSION_CHECKS = 5`，只从 `cases()` 里挑做对的；一道都没有时等于没验 |
-| 自动练习不跑人写的那套题（daily_tasks v11） | **对** | 同上；人写的题只在他点“考一遍”时跑 |
+| 自动练习不跑人写的那套题（daily_tasks v12） | **对** | 同上；人写的题只在他点“考一遍”时跑 |
 | 工具弯路经验（`learn_detours`）不过关卡、直接写进记忆 | **对，但有事后检验** | `_learn_detour` → `add_checked`；限制是：工具必须在那次真用过、≤字数、不像密钥、不和已有的重复、一天有上限；写进去以后同样的错再出现 `RECUR_LIMIT` 次就自己撤下（`_recheck_detours`）。弯路来自真实失败、没法重放，事前 A/B 做不了，事后检验是合适的门 |
 | `python_check` 用他的账号跑任意代码、没有沙盒 | **对，范围有限** | `evals._python_check`：`sys.executable -c`，20 秒超时。只有仓库里人写的题能用；模型出的题被 `CASE_CHECKS` 白名单挡着（只许查回答文字，`check_case` 里拒收别的） |
 | 练习 / 考试时她还能上网（`web_search` / `web_fetch`） | **对 → 已修** | `evals.run_task` 现在默认拿掉这两个；只有题本身考“该当场去查”的（人写的 2 道说话题）留着。命令行、工作目录外读写本来就关着，MCP 不接。`tests/test_evals.py::test_practice_and_exams_cannot_go_online_unless_the_task_is_about_searching` |

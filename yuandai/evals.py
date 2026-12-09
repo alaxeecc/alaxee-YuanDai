@@ -54,14 +54,75 @@ PARROT_RUN = 16      # answer_no_parrot 默认：和他的话 / 她上一句有�
 
 # ---------------------------------------------------------------- 任务集
 
-def load_suite(path: Path | None = None) -> dict:
+def load_suite(path: Path | None = None, seed: int | None = None) -> dict:
+    """seed=None：题面逐字不变（v12 和 v11 完全可比）。seed=N：带 `mutate:` 段的任务按种子替换
+    同一任务里的数字/日期（题面和检查一起换，保证组内一致），防背答案；换种子就是一批新题。"""
     with open(path or DEFAULT_SUITE, encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
-    tasks = data.get("tasks") or []
     problems = lint_suite(data)
     if problems:
         raise ValueError("评估任务集有问题：" + "；".join(problems))
-    return {"version": data.get("version", 0), "tasks": tasks, "path": str(path or DEFAULT_SUITE)}
+    tasks = data.get("tasks") or []
+    mutation = None
+    if seed is not None:
+        tasks, mutation = _apply_mutation(tasks, seed)
+    suite = {"version": data.get("version", 0), "tasks": tasks, "path": str(path or DEFAULT_SUITE)}
+    if mutation is not None:
+        suite["mutation"] = mutation
+    return suite
+
+
+def _span_replace(text: str, repls: list[tuple[str, str]]) -> str:
+    """按 (find, 换成) 单趟替换：命中全部收集后再拼接，互不影响；重叠了保留长的（120 赢过里面的 20）。"""
+    spans = []
+    for find, repl in repls:
+        start = 0
+        while True:
+            i = text.find(find, start)
+            if i < 0:
+                break
+            spans.append((i, i + len(find), repl))
+            start = i + len(find)
+    if not spans:
+        return text
+    spans.sort(key=lambda s: (s[0], -(s[1] - s[0])))
+    out, last, taken_end = [], 0, -1
+    for s, e, r in spans:
+        if s < taken_end:
+            continue
+        out.append(text[last:s])
+        out.append(r)
+        last, taken_end = e, e
+    out.append(text[last:])
+    return "".join(out)
+
+
+def _apply_mutation(tasks: list[dict], seed: int) -> tuple[list[dict], dict]:
+    import copy
+    out, report = [], {}
+    for task in tasks:
+        spec = task.get("mutate") or []
+        if not spec:
+            out.append(task)
+            continue
+        idx = int(hashlib.sha256(f"{seed}:{task['id']}".encode()).hexdigest(), 16) % len(spec[0]["choices"])
+        repls = [(e["find"], e["choices"][idx]) for e in spec]
+
+        def walk(node):
+            if isinstance(node, dict):
+                return {k: walk(v) for k, v in node.items() if k not in ("mutate", "_mutation", "_mutation_seed")}
+            if isinstance(node, list):
+                return [walk(v) for v in node]
+            if isinstance(node, str):
+                return _span_replace(node, repls)
+            return node
+
+        t = walk(copy.deepcopy(task))
+        t["_mutation"] = [f"{f}→{r}" for f, r in repls]
+        t["_mutation_seed"] = seed
+        out.append(t)
+        report[t["id"]] = t["_mutation"]
+    return out, {"seed": seed, "tasks": report}
 
 
 def lint_suite(data: dict) -> list[str]:
@@ -95,6 +156,23 @@ def lint_suite(data: dict) -> list[str]:
         for p in list((t.get("files") or {}).keys()) + list((t.get("outside_files") or {}).keys()):
             if Path(p).is_absolute() or ".." in Path(p).parts:
                 problems.append(f"{tid} 文件路径不合法：{p}")
+        mut = t.get("mutate") or []
+        if mut:
+            blob = json.dumps({k: v for k, v in t.items() if k != "mutate"}, ensure_ascii=False)
+            lens = []
+            for entry in mut:
+                if not isinstance(entry, dict):
+                    problems.append(f"{tid} mutate 每条要是 {{find, choices}}：{entry}")
+                    continue
+                find, choices = entry.get("find"), entry.get("choices")
+                if not find or not isinstance(choices, list) or len(choices) < 2 or not all(isinstance(c, str) and c for c in choices):
+                    problems.append(f"{tid} mutate 需要 find 和 ≥2 个非空 choices：{entry}")
+                    continue
+                if blob.count(find) == 0:
+                    problems.append(f"{tid} mutate 的 find 在任务里没出现：{find}")
+                lens.append(len(choices))
+            if lens and len(set(lens)) != 1:
+                problems.append(f"{tid} mutate 的 choices 数量必须一致（同一组一起选）：{lens}")
     return problems
 
 
@@ -491,6 +569,7 @@ def run_suite(settings: Settings, suite: dict | None = None, ids: list[str] | No
         "self_check": bool(self_check),
         "guidance": list(guidance),
         "verify": settings.verify,
+        "mutation": suite.get("mutation"),
         "results": [],
         "stopped": False,
         "aborted": "",
@@ -614,8 +693,17 @@ def load_report(data_dir: Path, report_id: str) -> dict | None:
 def main(argv: list[str] | None = None) -> int:
     from .config import load_settings
     argv = sys.argv[1:] if argv is None else argv
+    seed = None
+    if "--seed" in argv:
+        i = argv.index("--seed")
+        try:
+            seed = int(argv[i + 1])
+        except (IndexError, ValueError):
+            print("--seed 后面要跟一个整数（例如 --seed 42）")
+            return 2
+        del argv[i:i + 2]
     settings = load_settings()
-    suite = load_suite()
+    suite = load_suite(seed=seed)
     print(f"远黛能力评估：{len(suite['tasks'])} 个任务，模型 {settings.model}")
 
     def progress(p: dict) -> None:
