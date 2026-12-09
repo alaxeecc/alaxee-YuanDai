@@ -5,6 +5,16 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 独立查看器补“不用每次保存”
+
+- **主人指出“每更新一次就得保存一次，这哪里方便”**：`tools/dev-map-viewer.html` 改成“设置一次，以后自动读最新”：
+  - GitHub 来源：连接成功后记住 `dev-map-viewer-last-source`，下次打开自动拉远程最新 `docs/DEV_MAP.md`；“刷新”按钮重新抓取；
+  - 本地文件：新增 **“选择并记住这个 DEV_MAP.md”**（File System Access API + IndexedDB），下次打开点“一点打开最新内容”即可；普通拖入/选择文件不记住；
+  - “连接别的仓库”会清空记住的远程来源和本地句柄；
+  - 顶栏显示“上次读取”时间。
+- `tools/README.md` 改成按“设置一次”说明；守门测试同步要求这些能力存在。
+- 验证：`tests/test_guards.py` **16 通过**。浏览器侧自动权限在本机没法真点开验，Chrome / Edge 支持最完整；不支持 File System Access 的浏览器会提示改用拖入或普通选择。
+
 ## 2026-12-09 · 独立开发树查看器（不依赖远黛工作区）
 
 - **主人说远黛工作区老是加载不出来，要能单独看、连接任何仓库**：新增 `tools/dev-map-viewer.html`（随 `templates/dev-map/tools/` 一起进模板）——单文件、无 CDN/框架/外部图片，双击即开：

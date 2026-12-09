@@ -30,6 +30,10 @@ main { padding:22px; max-width:1560px; margin:0 auto; }
 .drop:hover,.drop.dragover { border-color:var(--accent); box-shadow:0 0 40px #e8a0c422; }
 .drop strong { font-size:20px; }
 .drop span { color:var(--muted); }
+.drop-action { margin-top:12px; font-size:12px; }
+.last-card { display:flex; gap:12px; align-items:center; justify-content:center; flex-wrap:wrap; margin-top:16px; padding:12px 14px; border:1px solid #4a3f4e; border-radius:16px; background:#201726; color:var(--muted); }
+.last-card b { color:var(--ink); }
+.last-card[hidden] { display:none; }
 .repo-form { background:var(--panel); border:1px solid var(--line); border-radius:22px; padding:22px; display:flex; flex-direction:column; gap:14px; box-shadow:0 18px 50px #0006; }
 .repo-form label { display:flex; flex-direction:column; gap:6px; color:var(--muted); font-size:13px; }
 .repo-form input[type=text],.repo-form input[type=password] { width:100%; background:#1a1420; border:1px solid var(--line); color:var(--ink); border-radius:12px; padding:11px 12px; font:inherit; outline:none; }
@@ -135,6 +139,7 @@ footer { color:var(--muted); font-size:12.5px; padding:10px 22px 28px; max-width
         <input id="fileInput" type="file" accept=".md,text/markdown,text/plain" hidden>
         <strong>拖入 DEV_MAP.md</strong>
         <span>或者点击这里，选择本地仓库里的 docs/DEV_MAP.md</span>
+        <button class="btn drop-action" id="pickFileBtn" type="button">选择并记住这个 DEV_MAP.md（下次一点就开）</button>
       </label>
       <form id="repoForm" class="repo-form">
         <label>GitHub 仓库 / 文件链接
@@ -147,6 +152,11 @@ footer { color:var(--muted); font-size:12.5px; padding:10px 22px 28px; max-width
         <button class="btn primary" type="submit">连接并打开</button>
         <div class="quick"><button class="btn" type="button" data-example="alaxeecc/alaxee-YuanDai">打开远黛主仓示例</button></div>
       </form>
+    </div>
+    <div class="last-card" id="lastLocalCard" hidden>
+      <span>上次打开的本地文件：<b id="lastLocalName"></b></span>
+      <button class="btn primary" id="openLastLocalBtn" type="button">一点打开最新内容</button>
+      <button class="btn" id="forgetLocalBtn" type="button">忘记</button>
     </div>
     <p class="privacy">隐私：公共仓库不需要 token；token 只用于向 GitHub 读取文件，不会写进仓库、不会发送到别处。远程读取失败时，直接用本地文件入口最稳。</p>
     <div id="connectError" class="error" hidden></div>
@@ -351,7 +361,7 @@ if (typeof module !== 'undefined') {
 
 if (typeof document !== 'undefined') {
   const $ = id => document.getElementById(id);
-  const state = { source: '', title: '', markdown: '', sections: [] };
+  const state = { source: '', title: '', markdown: '', sections: [], fileHandle: null };
   const connect = $('connect'), viewer = $('viewer'), loading = $('loading');
   const repoBadge = $('repoBadge'), search = $('search');
   const onlyOpen = $('onlyOpen'), onlyOwner = $('onlyOwner'), onlyWeak = $('onlyWeak');
@@ -360,11 +370,60 @@ if (typeof document !== 'undefined') {
   if (storedToken) tokenInput.value = storedToken;
   rememberToken.checked = !!localStorage.getItem('dev-map-viewer-token');
 
+  const DB_NAME = 'dev-map-viewer', DB_STORE = 'handles', LAST_HANDLE_KEY = 'last-dev-map-md';
+  function openDb() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore(DB_STORE);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async function idbGet(key) {
+    try {
+      const db = await openDb();
+      return await new Promise((resolve, reject) => { const req = db.transaction(DB_STORE, 'readonly').objectStore(DB_STORE).get(key); req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); });
+    } catch (_) { return null; }
+  }
+  async function idbPut(key, value) {
+    try {
+      const db = await openDb();
+      await new Promise((resolve, reject) => { const tx = db.transaction(DB_STORE, 'readwrite'); tx.objectStore(DB_STORE).put(value, key); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
+      return true;
+    } catch (_) { return false; }
+  }
+  async function idbDelete(key) {
+    try {
+      const db = await openDb();
+      await new Promise((resolve, reject) => { const tx = db.transaction(DB_STORE, 'readwrite'); tx.objectStore(DB_STORE).delete(key); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
+      return true;
+    } catch (_) { return false; }
+  }
+  async function saveLastHandle(handle) { return await idbPut(LAST_HANDLE_KEY, { handle, name: handle.name, ts: Date.now() }); }
+  async function getLastHandle() { return await idbGet(LAST_HANDLE_KEY); }
+  async function forgetLastHandle() { return await idbDelete(LAST_HANDLE_KEY); }
+  async function refreshLastLocalCard() {
+    const saved = await getLastHandle();
+    const card = $('lastLocalCard');
+    if (saved && saved.handle) { $('lastLocalName').textContent = saved.name || 'DEV_MAP.md'; card.hidden = false; } else { card.hidden = true; }
+  }
+  async function loadFromHandle(handle) {
+    if (!handle) throw new Error('没有上次打开的本地文件。');
+    const options = { mode: 'read' };
+    let perm = 'prompt';
+    try { perm = await handle.queryPermission(options); if (perm !== 'granted') perm = await handle.requestPermission(options); } catch (_) { perm = 'granted'; }
+    if (perm !== 'granted') throw new Error('浏览器没有授予读取这个文件的权限。');
+    const file = await handle.getFile();
+    state.fileHandle = handle;
+    await loadMarkdown(await file.text(), file.name, file.name);
+  }
+
   function showConnect(message) {
     connect.hidden = false; viewer.hidden = true; loading.hidden = true;
     const err = $('connectError');
     if (message) { err.hidden = false; err.textContent = message; } else { err.hidden = true; err.textContent = ''; }
     repoBadge.textContent = '还没连接仓库';
+    state.fileHandle = null; state.source = '';
   }
   function showLoading(text) { connect.hidden = true; viewer.hidden = true; loading.hidden = false; loading.textContent = text || '正在读取开发树…'; }
   function badgeHtml(status) {
@@ -413,7 +472,7 @@ if (typeof document !== 'undefined') {
       return `<details class="section-node" open><summary><span class="section-key">${escapeHtml(sec.key)}</span><span class="section-name">${inlineMarkdown(sec.name)}</span><span class="section-counts">${escapeHtml(countsText(sec.items))}</span></summary><div class="tree-children">${children || '<div class="lane-empty">这一线还没有节点</div>'}</div></details>`;
     }).join('');
     $('detailTable').innerHTML = sections.map(sec => `<h2 id="sec-${escapeHtml(sec.key)}">${inlineMarkdown(sec.heading)}</h2><div class="tbl-wrap"><table><thead><tr><th>节点</th><th>状态</th><th>证据 / 去向</th></tr></thead><tbody>${sec.items.map(item => `<tr id="row-${item.id}" data-search="${escapeHtml(item.search)}" data-state-group="${item.stateGroup}" data-wait-owner="${item.waitOwner}" data-weak="${item.weak}"><td>${inlineMarkdown(item.node)}</td><td>${badgeHtml(item.status)}</td><td>${inlineMarkdown(item.evidence)}</td></tr>`).join('')}</tbody></table></div>`).join('');
-    repoBadge.textContent = title;
+    repoBadge.textContent = `${title} · 上次读取 ${new Date().toLocaleTimeString()}`;
     connect.hidden = true; loading.hidden = true; viewer.hidden = false;
     applyFilters();
   }
@@ -423,11 +482,14 @@ if (typeof document !== 'undefined') {
   }
   async function loadRemote(input) {
     const token = tokenInput.value.trim();
+    const sourceKey = String(input || '').trim();
+    localStorage.removeItem('dev-map-viewer-last-source');
     if (rememberToken.checked && token) localStorage.setItem('dev-map-viewer-token', token); else if (!rememberToken.checked) localStorage.removeItem('dev-map-viewer-token');
     if (token) sessionStorage.setItem('dev-map-viewer-token', token);
-    showLoading('正在从 GitHub 读取 DEV_MAP.md…');
+    showLoading('正在从 GitHub 读取最新 DEV_MAP.md…');
     const got = await fetchRemoteMarkdown(input, token);
-    await loadMarkdown(got.text, got.title, got.source);
+    localStorage.setItem('dev-map-viewer-last-source', sourceKey);
+    await loadMarkdown(got.text, got.title, sourceKey);
   }
   async function loadFile(file) {
     showLoading(`正在读取 ${file.name}…`);
@@ -455,16 +517,35 @@ if (typeof document !== 'undefined') {
   [search, onlyOpen, onlyOwner, onlyWeak].forEach(el => { el.addEventListener('input', applyFilters); el.addEventListener('change', applyFilters); });
   $('repoForm').addEventListener('submit', event => { event.preventDefault(); loadRemote($('repoInput').value).catch(e => showConnect(String(e.message || e))); });
   document.querySelectorAll('[data-example]').forEach(btn => btn.addEventListener('click', () => { $('repoInput').value = btn.dataset.example; loadRemote(btn.dataset.example).catch(e => showConnect(String(e.message || e))); }));
-  $('fileInput').addEventListener('change', event => { const file = event.target.files && event.target.files[0]; if (file) loadFile(file).catch(e => showConnect(String(e.message || e))); });
+  $('fileInput').addEventListener('change', event => { const file = event.target.files && event.target.files[0]; if (file) { state.fileHandle = null; loadFile(file).catch(e => showConnect(String(e.message || e))); } });
+  $('pickFileBtn').addEventListener('click', async event => {
+    event.preventDefault(); event.stopPropagation();
+    if (!window.showOpenFilePicker) { showConnect('这个浏览器不支持“选择并记住文件”。请改用拖入，或用 Chrome / Edge。'); return; }
+    try {
+      const [handle] = await window.showOpenFilePicker({ multiple: false, types: [{ description: 'DEV_MAP.md', accept: { 'text/markdown': ['.md'], 'text/plain': ['.md'] } }] });
+      await saveLastHandle(handle);
+      await refreshLastLocalCard();
+      await loadFromHandle(handle);
+    } catch (e) { if (e && e.name === 'AbortError') return; showConnect(String(e.message || e)); }
+  });
+  $('openLastLocalBtn').addEventListener('click', async () => { try { const saved = await getLastHandle(); await loadFromHandle(saved && saved.handle); } catch (e) { showConnect(String(e.message || e)); } });
+  $('forgetLocalBtn').addEventListener('click', async () => { await forgetLastHandle(); await refreshLastLocalCard(); });
   const drop = $('dropZone');
   ['dragenter', 'dragover'].forEach(type => drop.addEventListener(type, event => { event.preventDefault(); drop.classList.add('dragover'); }));
   ['dragleave', 'drop'].forEach(type => drop.addEventListener(type, event => { event.preventDefault(); drop.classList.remove('dragover'); }));
-  drop.addEventListener('drop', event => { const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0]; if (file) loadFile(file).catch(e => showConnect(String(e.message || e))); });
-  $('refreshBtn').addEventListener('click', () => { if (state.source && state.source !== state.title) loadRemote(state.source).catch(e => showConnect(String(e.message || e))); else if (state.markdown) renderAll(state.markdown, state.title, state.source); });
-  $('disconnectBtn').addEventListener('click', () => showConnect(''));
-  const params = new URLSearchParams(location.search);
-  const initialRepo = params.get('repo');
-  if (initialRepo) { $('repoInput').value = initialRepo; loadRemote(initialRepo).catch(e => showConnect(String(e.message || e))); }
+  drop.addEventListener('drop', event => { const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0]; if (file) { state.fileHandle = null; loadFile(file).catch(e => showConnect(String(e.message || e))); } });
+  $('refreshBtn').addEventListener('click', async () => {
+    if (state.fileHandle) { try { await loadFromHandle(state.fileHandle); } catch (e) { showConnect(String(e.message || e)); } return; }
+    if (state.source && state.source !== state.title) { loadRemote(state.source).catch(e => showConnect(String(e.message || e))); return; }
+    if (state.markdown) renderAll(state.markdown, state.title, state.source);
+  });
+  $('disconnectBtn').addEventListener('click', async () => { localStorage.removeItem('dev-map-viewer-last-source'); await forgetLastHandle(); await refreshLastLocalCard(); showConnect(''); });
+  (async () => {
+    await refreshLastLocalCard();
+    const params = new URLSearchParams(location.search);
+    const initialRepo = params.get('repo') || localStorage.getItem('dev-map-viewer-last-source') || '';
+    if (initialRepo) { $('repoInput').value = initialRepo; loadRemote(initialRepo).catch(e => showConnect(String(e.message || e))); }
+  })();
 }
 </script>
 </body>
