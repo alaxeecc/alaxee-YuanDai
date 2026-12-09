@@ -5,6 +5,16 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 脑图卡片“利用率低、空白大、方块字”一轮瘦身
+
+主人新截图（强刷后的新版）反馈：卡片利用率低、大片空白、状态符号显示成小方块。处理：
+
+- **方块字（tofu）**：`body` 字体栈末尾补 emoji 回退（Apple Color Emoji / Segoe UI Emoji / Noto Color Emoji / Segoe UI Symbol），⏸⬜ 等不再显示成 □。
+- **卡片瘦身**：`.mm-item` 高 100→84px、`MIND.ITEM_H` 同步 100→84、GAP 12→10、SECTION_STEP 24→22、X_ITEM 540→520、ROOT_H 132→118；取消 `.mm-item b` 的 `min-height:2.2em`（单行标题不再预留两行空白）。
+- **视野更大**：`.mind-viewport` 72vh / min-height 540 / max-height 760（原 68/480/700），聚焦取景上限 1.25→1.35——垂直空间更高，缩放更大，同样焦点下卡片占屏更饱满。
+- **✎ 归位**：`.mm-note-btn{margin-left:auto}`，铅笔按钮和状态靠右成组，不再孤零零居中。
+- 验证：JSDOM 实测焦点取景 transform≈`scale(.97)`（原 .95）；守门 **16 passed**；模板副本已同步。
+
 ## 2026-12-09 · 审计区搬家进“状态分栏”（+全站横向溢出兜底）
 
 主人截图中最刺眼的是脑图上方还挂着一排审计卡片、页面右缘还有横向滚动条。处理：
