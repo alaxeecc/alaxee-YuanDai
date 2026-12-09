@@ -1,0 +1,40 @@
+# 一次性工具：把被 #434 移出跟踪的 yuandai_home.glb（22MB，按 #379 规矩走 Releases）
+# 从 git 历史里原样取出并上传到 Release。workflow_dispatch：手动触发才跑；
+# GITHUB_TOKEN 只有 contents: write（建 Release + 传文件），没有别的权限。
+name: release-home-glb
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0   # 要翻到删除提交的父亲提交，取出历史 blob
+      - name: 从历史里取回 glb 并校验 sha256
+        run: |
+          set -euo pipefail
+          P='design/home/export/yuandai_home.glb'
+          C=$(git log --format=%H --diff-filter=D -1 -- "$P")
+          test -n "$C"
+          BLOB=$(git rev-parse "$C^:$P")
+          git cat-file blob "$BLOB" > yuandai_home.glb
+          ls -la yuandai_home.glb
+          echo "872014e34fe4b71585ccf8b0b4011f1fdd1698cbbadb1d45b971e70267e6209e  yuandai_home.glb" | sha256sum -c -
+      - name: 创建 Release 并上传
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create home-export-2026-09 \
+            --title "房子导出件 yuandai_home.glb（Blender 母版导出）" \
+            --notes "按 #379 裁定：超大二进制不进 git，统一走 Releases。
+
+          含：design/home/ 整套房子（墙、地板、落地窗、家具、布料被子/枕头、玩偶、窗外江景），glTF，约 23 MB。
+          sha256：872014e34fe4b71585ccf8b0b4011f1fdd1698cbbadb1d45b971e70267e6209e
+
+          用法见 design/home/README.md（UE 导入轴向自动换算）。新克隆仓库取回：gh release download home-export-2026-09 -R alaxeecc/alaxee-YuanDai -O design/home/export/yuandai_home.glb" \
+            yuandai_home.glb

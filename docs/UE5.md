@@ -202,7 +202,7 @@ UE 崩溃的记录在项目的 `Saved\Crashes\` 最新的文件夹里（`.log` �
 
 ## 五点八、在家里走动、按房间切镜头（整套房子）
 
-> 2026-11 加的。房子是 `design/home/export/yuandai_home.glb`（Blender 母版导出，见 `design/home/README.md`；2026-12-09 起不跟踪进 git、走 GitHub Releases `home-export-2026-09`），
+> 2026-11 加的。房子是 `design/home/export/yuandai_home.glb`（Blender 母版导出，见 `design/home/README.md`；2026-12-09 起不跟踪进 git：由 `.github/workflows/release-home-glb.yml`（workflow_dispatch）从历史 blob 取回并传 GitHub Release `home-export-2026-09`，sha256 8720…e6209e），
 > 远黛已经把它导进 `/Game/YuanDai/Home/yuandai_home`，摆进关卡 `YuanDai_Home`，6 个房间的镜头叫 `CAM_bedroom_main`、`CAM_living_main`、
 > `CAM_kitchen_main`、`CAM_hall_entry`、`CAM_closet_main`、`CAM_bath_main`。
 > **没在真机上验证过**（我这边没有 UE）。

@@ -21,8 +21,8 @@
 
 - `docs/screenshots/2026-12-08-uploads/` 12-08 私人截图 9 张（README 自认含个人信息、零引用）——主人 12-09 裁定**全删**。
 - `design/yuandai/look/contact_sheet_fullbody*.jpg` 两张 LoRA 定版联系表——零引用，**删**（定版已在 25 张封闭集里）。
-- `design/home/export/yuandai_home.glb` 22MB——`git rm --cached` 移出跟踪（本机文件保留、`.gitignore` 挡住重进）；按 #379 规矩走 Releases，但 **uploads.github.com 从本环境不通，Release 需主人本人建一次**（`design/home/README.md` 有命令，sha256 `8720…e6209e`）。
-- `docs/REVIEW_QUEUE.md` 118 行：「待复验」≈100 行全是 12-05→12-09 未验的老账（不是已办！不可擅自归档）；只把「已验」3 行挪进 `docs/archive/REVIEW_QUEUE_2026-12.md`。**待复验老账怎么办（整体入档≈认定不再复验 / 保留照列）等主人一句话。**
+- `design/home/export/yuandai_home.glb` 22MB——`git rm --cached` 移出跟踪（本机文件保留、`.gitignore` 挡住重进）；按 #379 规矩走 Releases：uploads.github.com 从本环境不通，改为 **workflow_dispatch 一次性工作流** `.github/workflows/release-home-glb.yml` 在 GitHub runner 上从 git 历史 blob 取回并校验 sha256（`872014e3…e6209e`）后创建 `home-export-2026-09`。
+- `docs/REVIEW_QUEUE.md`：主人 2026-12-09 裁定“待复验老账大概看一下什么东西，没用就整体入档”——读完全部 96 行：12-05→12-09 的老账（星海五版互相覆盖、本地模型/进化线连续多批取代），未验一条、不阻塞任何事，**整体挪进 `docs/archive/REVIEW_QUEUE_2026-12.md`**，清单只留“等主人家改完再验 #272”。
 - DEV_MAP 归档区 4 条“本提交”证据改具体 commit（`75533e9`/`c990f70`/`d32ec60`/`fd767e1`）；本节完成也挂进开发树 H 线收起区。
 
 验证：守门 16 passed；`scripts/build_dev_map_html.py` 重建；删前 `git grep` 全仓零引用（uploads 目录、两张 contact_sheet 无任何 md/html/py/js/css 引用；glb 只被 UE5.md / design/home/README.md 引用，已改写）。

@@ -80,9 +80,9 @@
 
 - `export/yuandai_home.glb`：整套房子（墙、地板、落地窗、家具、布料模拟过的被子枕头、玩偶、窗外白天江景），约 23 MB。
   **不再跟踪进 git（按 #379 裁定：超大二进制走 GitHub Releases）**；本机原文件保留在原路径、已被 `.gitignore` 忽略。
-  新克隆的仓库拿不到这个文件：主人本人执行一次
-  `gh release create home-export-2026-09 -R alaxeecc/alaxee-YuanDai -t "房子导出件 yuandai_home.glb" -n "按 #379：大文件走 Releases" design/home/export/yuandai_home.glb`
-  （sha256 `872014e34fe4b71585ccf8b0b4011f1fdd1698cbbadb1d45b971e70267e6209e`），之后的人用 `gh release download home-export-2026-09` 取回。
+  Release `home-export-2026-09` 由 `.github/workflows/release-home-glb.yml`（workflow_dispatch，GITHUB_TOKEN 仅 contents: write）
+  从删除提交的父亲提交的 git 历史里取回 blob 并上传（上传走 GitHub 自己的 runner，sha256 有校验：`872014e3…e6209e`）。
+  新克隆的仓库取回：`gh release download home-export-2026-09 -R alaxeecc/alaxee-YuanDai -O design/home/export/yuandai_home.glb`。
   用 `build_home.py --time day --export export/yuandai_home.glb` 可重新导出。坐标：户型图的米（x 朝东 / 朝江，y 朝北），glTF 导进 UE 后按 UE 的轴向自动换算。坐标：户型图的米（x 朝东 / 朝江，y 朝北），glTF 导进 UE 后按 UE 的轴向自动换算。
   - 里面有 6 个镜头：`bedroom_main`、`living_main`、`kitchen_main`、`hall_entry`、`closet_main`、`bath_main`，
     就是 `world/room.yaml` 里每个房间跟拍用的镜头。
