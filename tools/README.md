@@ -4,12 +4,13 @@
 
 ## 怎么用（设置一次，以后不用每次保存）
 
-1. 下载本仓库后，双击 `tools/dev-map-viewer.html` —— 只需要下载这一次。
-2. 任选一种连接方式：
+1. 可以直接收藏固定链接：<https://alaxeecc.github.io/alaxee-dev-map-template/> —— 会自动跳到查看器；页面本体随模板仓更新。
+2. 或下载本仓库后，双击 `tools/dev-map-viewer.html`。
+3. 任选一种连接方式：
    - **GitHub 仓库（推荐）**：粘 `owner/repo` 或仓库网址，点“连接并打开”。下次打开时，页面会自动读取 `docs/DEV_MAP.md` 的**最新内容**；
    - **记住本地文件**：点“选择并记住这个 DEV_MAP.md”，浏览器会记住文件句柄；下次打开点“一点打开最新内容”即可（Chrome / Edge 支持）；
    - **拖入**或普通“选择文件”：适合临时看别的文件，但不会记住来源。
-3. 私有仓库：在“私有仓库（可选）GitHub token”里填一个只读 Contents 权限的 token；公共仓库不用填。
+3. 私有仓库：在“GitHub token（私有仓必填）”里填一个只读 Contents 权限的 token；公共仓库不用填。
 
 ## 说明
 

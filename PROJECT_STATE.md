@@ -5,6 +5,15 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 独立查看器固定链接 + 在线模板同步
+
+- **主人要求“直接做好跳转链接和模板，别光说”**：
+  - `templates/dev-map/index.html`：GitHub Pages 根路径自动跳转到 `tools/dev-map-viewer.html`（另有 `.nojekyll`）；
+  - 固定链接：<https://alaxeecc.github.io/alaxee-dev-map-template/>（模板仓是公开的；`alaxeecc/alaxee-YuanDai` 本仓是私有的，不开 Pages，避免暴露）；
+  - 本仓 `templates/dev-map/`、`tools/README.md`、`docs/DEV_MAP.md` 同步写清；
+  - 在线模板仓 `alaxeecc/alaxee-dev-map-template` 由程序侧整包同步并开 GitHub Pages（见 PR 合并后的同步记录）；私有主仓不动 Pages。
+- 说明：公共模板/查看器页公开可访问；远黛主仓仍私有。查看器连私有仓仍需只读 token 或本地“选择并记住”。
+
 ## 2026-12-09 · 独立查看器补“不用每次保存”
 
 - **主人指出“每更新一次就得保存一次，这哪里方便”**：`tools/dev-map-viewer.html` 改成“设置一次，以后自动读最新”：
