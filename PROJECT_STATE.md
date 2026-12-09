@@ -5,6 +5,13 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 脑图按钮没反应的真实原因
+
+- **主人反馈：展开/折叠点了没反应、备注也点了没反应**：上一版把 `setPointerCapture` 放在 `pointerdown` 一按下就执行，且冒泡阶段中断了浏览器的正常 click 路径，导致节点上的 `✎` / 分支展开按钮收不到点击。
+- 修正：只在拖动距离超过阈值（4px）后才进入拖拽/捕获；普通点击不捕获、不 `preventDefault`；可交互元素（button / role=button / a / textarea / input / select）不阻止默认按下行为；拖拽仍支持 8px 后抑制误点。
+- 同步修：脑图节点里的 `✎` 按钮原本 `position:absolute`，会和状态文字重叠，已改回正常 flow 内排布。
+- 验证：JSDOM 冒烟确认“点分支会切换 aria-expanded，点叶子 `✎` 会打开右下角备注浮层”；`tests/test_guards.py` 继续 16 passed。
+
 ## 2026-12-09 · 脑图备注和拖动修正
 
 - **主人反馈：页面文字被选中、拖动像新窗口链接、备注离脑图太远、记录太多看不懂**：已修 `tools/dev-map-viewer.html`（模板副本同步）：
