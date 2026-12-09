@@ -107,8 +107,10 @@
 - 批 2 的 set-group 换胶囊＋JS `placeSetGroupPill`（showSettingsTab / resize / fonts.ready 都量）——已推送 41929c4。
 - **12-09 晚补**：主人说“主页面的按钮效果别漏”——`.to-latest`（回到最新，按下不再丢 translateX 居中、补上 hover）、`.topbar > .update-pill`（更新胶囊，按下同样保住居中）、`.stop-btn`（补 hover 提亮）；全站按压回弹只剩 `scale(.94)` 一条（删掉被盖住的 scale(.97) 旧清单）；prefers-reduced-motion / html.calm 都压掉按压缩放。
 - **批 5 · 空状态**：六个散写的空提示（记忆的 3 处 empty-list/mem-empty、技能、MCP、任务）统一成同一张“24px 细线她的星 + 一句人话”，`.task-idle` 改居中带星（删掉那条 !important 覆盖）；**文案一个字没改**（归主人）。
+- **批 3 · 圆角（先落这一刀）**：4 档映射已落到运行时界面（`yuandai/webui/style.css` + `world.html`）——小 4px（2/3）、中 10px（6/8/9/11）、大 16px（12/14/18/19/20/22/26，`--radius` 20→16）；999px/50%/32%/22.86%（圆形与椭圆图标）不动；`inherit` / `0` 合法保留。`index.html` 内联那条 10px 已在中档、无需改。间距与字号阶梯**未动**（本刀只收圆角）。
+  - 验证：`tests/test_webui_feel.py` + `tests/test_guards.py` 绿；**全量 pytest 2209 通过 / 19 跳过**；`tests/e2e/run_ui_check.py` / `run_ui_audit.py` 在本机无法启动浏览器（缺 `libnspr4.so` / `libnss3.so`，无安装权限），三档窗口截图待主人电脑或安装系统库后补。
 - README：顶部加远山 C（白天浅色/夜里深色靠 prefers-color-scheme 自动切）。
-**零功能改动；无新动画形态**。其余批次（批 3 圆角/批 4 时长 !important/批 6 矩阵定稿）未动。
+**零功能改动；无新动画形态**。其余批次（批 3 间距/字号、批 4 时长 !important、批 6 矩阵定稿）未动。
 
 ## 五点六、主页面专项（2026-12-09，见 MAIN_PAGES.md）
 

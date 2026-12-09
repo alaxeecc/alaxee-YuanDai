@@ -5,6 +5,12 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · UI_UNITY 批 3 · 圆角 4 档
+
+- **主人说“做”**：按 `design/ui/UI_UNITY.md` 四/统一语法，先落批 3 的圆角一刀。机械映射只碰运行时界面（`yuandai/webui/style.css`、`yuandai/webui/world.html`）：小 4px（2/3）；中 10px（6/8/9/11）；大 16px（12/14/18/19/20/22/26，`--radius` 20→16）；999px/50%/32%/22.86% 保留。`index.html` 仅有的内联 10px 本就在中档，未动。零功能改动、无新动画。
+- **验证**：`test_webui_feel.py` / `test_guards.py` 绿；**全量 pytest 2209 通过 / 19 跳过**。本机 `run_ui_check.py` / `run_ui_audit.py` 均因浏览器启动失败（缺 `libnspr4.so` / `libnss3.so`、无安装权限）未跑通；**三档窗口截图未生成**——请主人在自己电脑上看一眼，或有系统库的环境再补。
+- 批 3 的间距与字号阶梯、批 4 时长/!important、批 6 矩阵，均未动。
+
 ## 2026-12-09 · 全仓梳理 + DEV_MAP 开发树
 
 - 清理（删，见 `docs/archive/README.md`）：`design/ui/icon-concepts/`（6 图标方向）、`design/ui/icon-yuanshan/` 的 v15 组、`design/ui/mockups/v2/`（REDESIGN.md 判词：结构像工具软件）、`docs/SELF_IMPROVEMENT.md` 移入 `docs/archive/2026-12/`（12-09 晚同批零引用废案）。`EVOLVE_ROADMAP.md` / `P1_TECHNICAL_DESIGN.md` / `PLANNING.md` **留**（实测仍被引用，不是废案）。
