@@ -212,3 +212,45 @@ def test_dev_map_template_copy_is_in_sync():
     actual = _blank_timestamp((ROOT / "templates" / "dev-map" / "docs" / "DEV_MAP.html").read_text(encoding="utf-8"))
     assert tmpl.read_text(encoding="utf-8") == main.read_text(encoding="utf-8"), "模板里的 build_dev_map_html.py 和主仓漂了：要改进模板就两份一起改"
     assert actual == expected, "模板 docs/DEV_MAP.md 改了但 docs/DEV_MAP.html 没重跑：cd templates/dev-map && python scripts/build_dev_map_html.py"
+
+
+# ---------------------------------------------------------------- 独立开发树查看器守门（12-09）
+
+def test_standalone_dev_map_viewer_is_single_file_and_local_copy_matches():
+    main = ROOT / "tools" / "dev-map-viewer.html"
+    tmpl = ROOT / "templates" / "dev-map" / "tools" / "dev-map-viewer.html"
+    text = main.read_text(encoding="utf-8")
+    assert tmpl.read_text(encoding="utf-8") == text, "templates/dev-map/tools/dev-map-viewer.html 和 tools/ 漂了：两份要一起改"
+    assert len(text.encode("utf-8")) < 150_000, "独立查看器应该保持单文件小体积"
+    assert "<script src=" not in text and "<link " not in text and "<iframe " not in text, "独立查看器不许依赖外部脚本/样式/框架"
+    assert "cdn" not in text.lower(), "独立查看器不许走 CDN"
+    for needle in ("parseDevMapMarkdown", "normalizeGitHubInput", "fetchRemoteMarkdown", "状态分栏"):
+        assert needle in text
+
+
+def test_standalone_dev_map_viewer_parser_works(tmp_path):
+    import shutil, subprocess, json
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("没有 node：跳过独立查看器解析器冒烟")
+    html_text = (ROOT / "tools" / "dev-map-viewer.html").read_text(encoding="utf-8")
+    script = html_text.rsplit("<script>", 1)[1].rsplit("</script>", 1)[0]
+    js = tmp_path / "viewer.js"
+    js.write_text(script, encoding="utf-8")
+    sample = """# x
+## A · 主线
+| 节点 | 状态 | 证据 / 去向 |
+|---|---|---|
+| 做完的事 | ✅ | #1 |
+| 等主人 | ⏸ | 等主人决定 |
+## B · UI
+| 节点 | 状态 | 证据 / 去向 |
+|---|---|---|
+| 圆角 | 🔄 | `d32ec60` |
+"""
+    md = tmp_path / "DEV_MAP.md"
+    md.write_text(sample, encoding="utf-8")
+    out = subprocess.run(
+        [node, "-e", "const m=require(process.argv[1]);const fs=require('fs');const md=fs.readFileSync(process.argv[2],'utf8');const sec=m.parseDevMapMarkdown(md);const flat=sec.flatMap(s=>s.items);if(flat.length!==3)throw new Error('items '+flat.length);if(sec[0].items[0].cls!=='ok'||sec[0].items[1].cls!=='hold'||sec[1].items[0].cls!=='doing')throw new Error('bad status mapping');if(m.normalizeGitHubInput('o/r').path!=='docs/DEV_MAP.md')throw new Error('bad normalize');console.log('ok')", str(js), str(md)],
+        capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "ok"

@@ -4,6 +4,7 @@
 > 复用骨架（别的仓库照着搭）见 `templates/dev-map/`。更新规则见文末「怎么更新」。
 > 2026-12-09 从 `git log` + 现有文档**一次性回填**；之后每条改动同提交更新。
 > 想图形化看：直接打开 `docs/DEV_MAP.html`（单文件，自带状态分栏、待你处理提示、开发线折叠图、搜索/筛选；无需网络）。本文件改完务必重跑 `python scripts/build_dev_map_html.py`。
+> 想连接任何仓库：双击 `tools/dev-map-viewer.html`（独立单文件查看器），拖入任何 `docs/DEV_MAP.md`，或粘 GitHub 仓库地址。
 
 图例：✅ 已完成　🔄 进行中　⬜ 未开始/排队　⏸ 搁置，等主人的决定　🌱 暂缓（等数据/时机）　🪓 废弃（日期+原因+复活方式都写在节点上）
 
@@ -138,6 +139,7 @@ flowchart TD
 | docs/archive 索引 + 12-09 三轮清理 | ✅ | `docs/archive/README.md`（本提交） |
 | **DEV_MAP 开发树 + templates/dev-map 骨架** | ✅ | 本提交 |
 | DEV_MAP 查看器升级：状态分栏、等你定/未收口/证据偏少一键筛、开发线折叠图；md→html 同步守门 | ✅ | 本提交 |
+| 独立开发树查看器：`tools/dev-map-viewer.html`，双击即开，拖入任何 `docs/DEV_MAP.md` 或连 GitHub 仓库 | ✅ | 本提交 |
 
 ---
 

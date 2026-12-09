@@ -5,6 +5,17 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 独立开发树查看器（不依赖远黛工作区）
+
+- **主人说远黛工作区老是加载不出来，要能单独看、连接任何仓库**：新增 `tools/dev-map-viewer.html`（随 `templates/dev-map/tools/` 一起进模板）——单文件、无 CDN/框架/外部图片，双击即开：
+  - 拖入任何本地 `docs/DEV_MAP.md`（最稳，完全离线）；
+  - 粘 GitHub 仓库（`owner/repo`）、仓库链接、blob/tree 文件链接；
+  - 私有仓库可选填只读 token（只发给 GitHub API；默认不在本机持久保存）；
+  - 打开后就是同一套视图：状态分栏、开发线折叠图、证据总表、未收口/等你定/证据偏少筛选。
+- 解析按“二级标题 + 三列表格 + 六种状态图标”工作，兼容任何照 `DEV_MAP` 约定写的仓库。
+- **守门**：`tests/test_guards.py` +2——独立查看器必须单文件无外部依赖、与模板副本一致；内嵌解析器用 Node 冒烟（无 Node 则跳过）。
+- 验证：`tests/test_guards.py` **16 通过**。远程 GitHub 读取逻辑按 Contents API 实现（公共仓免 token，私有仓需只读权限）。
+
 ## 2026-12-09 · DEV_MAP 查看器改成状态看板 + 折叠脑图
 
 - **主人说“这个形式挺好，但要把不同状态的开发方案分开，一目了然，还要方便看、时时更新”**：`docs/DEV_MAP.html` 重做为单文件、无外部依赖：
