@@ -10,11 +10,11 @@
    - **GitHub 仓库（推荐）**：粘 `owner/repo` 或仓库网址，点“连接并打开”。下次打开时，页面会自动读取 `docs/DEV_MAP.md` 的**最新内容**；
    - **记住本地文件**：点“选择并记住这个 DEV_MAP.md”，浏览器会记住文件句柄；下次打开点“一点打开最新内容”即可（Chrome / Edge 支持）；
    - **拖入**或普通“选择文件”：适合临时看别的文件，但不会记住来源。
-3. 私有仓库：在“GitHub token（私有仓必填）”里填一个只读 Contents 权限的 token；公共仓库不用填。
+3. 私有仓库：在“GitHub token（私有仓必填）”下面点 **“一键打开 token 表单（已预填只读）”**（只读 Metadata/Contents、90 天过期），在 GitHub 页面点生成并复制；粘贴 token 后点 **“读取我的仓库列表”** 直接选仓库，不用手写 owner/repo。公共仓库不用填。
 
 ## 说明
 
-- token 只发给 GitHub API，不会写进仓库；默认只存本次会话，勾选才记在本机浏览器。
+- token 只发给 GitHub API，不会写进仓库；默认只存本次会话，勾选才记在本机浏览器。页面不能替你生成 token（GitHub 不允许）；它只把只读 token 表单预填好，并可用 token 列出你有权限的仓库供选择。
 - 页面不依赖网络、框架、CDN；远程读取只访问 GitHub API。
 - “刷新”按钮会重新读取当前来源：GitHub 来源拉远程最新，记住的本地文件重新读本地；普通拖入不重新读取。
 - 这是 `templates/dev-map/tools/dev-map-viewer.html` 的同步副本，两份必须一起改（`tests/test_guards.py` 会查漂移）。
