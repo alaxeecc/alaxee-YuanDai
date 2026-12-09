@@ -1,0 +1,67 @@
+# 让公开模板仓固定链接自动跟上远黛主仓 templates/dev-map（2026-12-09）。
+# 没有 secret TEMPLATE_REPO_TOKEN 时只打印一行提示并成功退出，不红 CI。
+# 一次性设置：远黛仓库 Settings → Secrets and variables → Actions → New repository secret：
+#   Name: TEMPLATE_REPO_TOKEN
+#   Value: 一个只给 alaxeecc/alaxee-dev-map-template 用的 fine-grained PAT：Contents: read and write；Metadata: read（默认）。
+name: sync-dev-map-template
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "templates/dev-map/**"
+      - ".github/workflows/sync-dev-map-template.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-dev-map-template-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 看有没有模板仓 token
+        id: token
+        env:
+          TEMPLATE_REPO_TOKEN: ${{ secrets.TEMPLATE_REPO_TOKEN }}
+        run: |
+          if [ -z "$TEMPLATE_REPO_TOKEN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "没有 secret TEMPLATE_REPO_TOKEN；跳过自动同步。一次性设置后，之后 templates/dev-map 改动会自动推到 alaxeecc/alaxee-dev-map-template。"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: steps.token.outputs.configured == 'true'
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 整包同步到公开模板仓
+        if: steps.token.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.TEMPLATE_REPO_TOKEN }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/alaxee-dev-map-template
+          gh auth setup-git
+          gh repo clone alaxeecc/alaxee-dev-map-template /tmp/alaxee-dev-map-template -- --depth 1
+          rsync -a --delete --exclude '.git/' templates/dev-map/ /tmp/alaxee-dev-map-template/
+          cd /tmp/alaxee-dev-map-template
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "模板仓已经是最新"
+            exit 0
+          fi
+          git config user.name "yuandai-template-sync"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "sync templates/dev-map from alaxeecc/alaxee-YuanDai @ ${GITHUB_SHA::7}"
+          git push origin HEAD:main
+          echo "已推送；GitHub Pages 会自动重建：https://alaxeecc.github.io/alaxee-dev-map-template/"
