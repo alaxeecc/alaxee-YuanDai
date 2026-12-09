@@ -3,6 +3,7 @@
 > 2026-12-09 我（Arena 会话）从中间接手后第一次梳理的速读指南。给下一个接手的人（也给我自己）用，不是规格说明——要深入的部分按「相关文件」直奔代码。
 > 全量细读没必要（~150 个 Python 模块 + 130+ 测试 + 大量设计文档）；这份地图负责：找到你要找的东西、知道这个仓库的规则和体力活不该走的路。
 > 模块清单、职责、入口都直接从代码 docstring 摘出；拿不准的地方写「需查」，不乱猜。
+> 2026-12-09 补：仓库已做过一轮清理（`git log --grep="清理 2026-12"`）和开发树 `docs/DEV_MAP.md`（进度主干 + 图例）；归档索引见 `docs/archive/README.md`。废案在树里标 🪓，不再留在根目录。
 
 ---
 
@@ -175,7 +176,7 @@ PI 迁入后原仓库根目录就是 `memory/`（`memory/AGENTS.md`、`memory/CL
 
 **永续记账：** `PROJECT_STATE.md`（日记本，顶新底旧）→ `docs/archive/PROJECT_STATE_2026-11.md` / `PROJECT_STATE_2026-12-early.md` → `memory/PROJECT_STATE.md`（PI 的）
 
-**归档类：** `docs/archive/`、`docs/decisions/0001..`、旧计划 `PLAN_*.md` 过期即移 `archive/`。
+**归档类：** `docs/archive/`（索引见 `docs/archive/README.md`）、`docs/decisions/0001..`；旧计划 `PLAN_*.md` 过期即移 `archive/`；项目进度主干看 `docs/DEV_MAP.md`。
 
 ---
 
