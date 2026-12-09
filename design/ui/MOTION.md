@@ -34,8 +34,10 @@
 - 系统“关闭动画效果”或设置里“少一点动效”时，`html.calm *` 与 `prefers-reduced-motion` 的 `animation: none !important; transition: none !important` 会杀掉全部上面新增的 keyframes；指示条的 transition 也随之消失（瞬时切换）。
 - 新图标动画全是 :hover 一次性 `1` 次播放，不自循环、不累积状态。
 
-## 没做的（后续批次的候选）
+## 第二批（12-09，做进程序）
 
-- 设置页 `.set-tab` 底部 2px 指示条改“滑动胶囊”（现在是颜色/边框的 120ms 切换，够丝滑，滑动版要对齐魔法线位置计算，风险收益不划算）。
-- `.sky-card`、`.mem-history` 等组件的展开/收起加 `RepositionThemeTransition` 式的兄弟让位——要先量一遍哪些是“让位”场景，别全铺。
+- `.set-tab` 指示条改**弹簧滑动胶囊**：`.set-tabs::after`（3px、圆角胶囊、`--stab-x/--stab-w` + `--spring` 240ms），`app.js placeSetTabPill`（`showSettingsTab` / `resize` / `fonts.ready` 都量）；颜色默认强调色，夜里面板沿用今天实际生效的墨色（`--stab: var(--ink)`），设置深色玻璃用 `--x-accent`；`.set-tab.active` 不再自己画下划线（两排切换元素，`.seg` 和 `.set-tab`，现在是同一套语法）。
+- `details` 开合时**兄弟让位**（`RepositionThemeTransition`）：点 summary 前（capture）快照同父级位置，`toggle` 后按差值 `translateY` 补偿、弹回原位（`cubic-bezier(.34,1.56,.64,1)`）；少一点动效 / 系统关动画时整个跳过；程序自动开合（没点 summary）不参与；`.sky-card` 是绝对定位浮层、本来就不推兄弟，不用管；`.mem-history` 等全是 details，自动被这条通用规则覆盖（没全铺，只铺“点开会推兄弟”的一种场景）。
+- 守门：`tests/test_webui_feel.py` 两个测试（胶囊 + 兄弟让位）。
+- **还是没做**：切换 `.set-tab` 时 tab 本身的 `font-weight 600` 会让宽度跳一下（胶囊跟随复测即可，Magpie 本身也是这样；等他电脑上看觉得跳再说）。
 - AnimatedIcon 式 Lottie 图标（发送/语音/设置三个高频）：现有 SMIL/CSS 版本足够，真要 Lottie 再议（会引入运行时依赖）。

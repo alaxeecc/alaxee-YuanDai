@@ -659,11 +659,16 @@ body.mode-her[data-view=chat] .switch-panel { color: var(--ink); }
 .set-group { flex-shrink: 0; padding: 6px 16px; border-radius: var(--r-pill); color: var(--muted); }
 .set-group:hover { color: var(--ink); background: var(--chip); }
 .set-group.active { background: var(--grad-cta); color: #fff; border-color: transparent; font-weight: 600; box-shadow: 0 4px 12px rgba(240, 146, 170, .35); }
-.set-tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 4px 0 16px; border-bottom: 1px solid var(--line); }
+.set-tabs { position: relative; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 4px 0 16px; border-bottom: 1px solid var(--line); }
 .set-tabs::-webkit-scrollbar { display: none; }
 .set-tab { flex-shrink: 0; padding: 8px 14px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 0; }
 .set-tab:hover { color: var(--ink); }
-.set-tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.set-tab.active { color: var(--accent); font-weight: 600; }
+/* 选中的下划线：一条弹簧滑动的胶囊（Magpie 的“选中指示条弹簧滑动”语法），和聊天/陪伴 .seg 同一只 --spring。
+   位置由 app.js placeSetTabPill 按 active 标签量出来写进 --stab-x / --stab-w；颜色可用 --stab 换（夜里的面板用墨色）。 */
+.set-tabs::after { content: ""; position: absolute; left: var(--stab-x, 0); bottom: -1px; width: var(--stab-w, 0); height: 3px; border-radius: 999px;
+  background: var(--stab, var(--accent)); opacity: 0; transition: left 240ms var(--spring), width 240ms var(--spring), opacity var(--fast); }
+.set-tabs.has-pill::after { opacity: 1; }
 .set-tabs[hidden] ~ .set-pane.active { margin-top: 16px; }
 .set-pane { display: none; }
 .set-pane.active { display: block; animation: fade-up 300ms var(--ease-ui); }
@@ -749,7 +754,7 @@ body { font-size: 14px; letter-spacing: .1px; font-feature-settings: "tnum" 0; }
 .set-group:hover { background: transparent; }
 .set-tabs { border-bottom-color: var(--line); margin-top: 10px; }
 .set-tab { font-size: 14px; padding: 9px 2px; margin-right: 18px; }
-.set-tab.active { color: var(--ink); border-bottom-color: var(--accent); }
+.set-tab.active { color: var(--ink); }
 .switch-panel { background: var(--panel); box-shadow: var(--shadow-lg); border-color: var(--line); }
 [data-theme=b] .switch-panel { background: var(--panel-2); }
 
@@ -1168,7 +1173,7 @@ body.mode-her[data-view=chat] .panel-close { display: none; }
 .mem-rows > .memory:hover { background: var(--sunken); }
 .set-groups, .seg { background: var(--chip); border-color: var(--line); }
 .set-group.active { background: rgba(255, 255, 255, .12); color: var(--ink); }
-.set-tab.active { border-bottom-color: var(--ink); }
+.set-tabs { --stab: var(--ink); }
 .mem-kind.active { background: var(--ivory); border-color: var(--ivory); color: var(--on-ivory); }
 .mem-kind.active b { color: var(--on-ivory); }
 .task-group.attention { border-color: rgba(226, 168, 178, .28); }
@@ -2221,7 +2226,8 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
   body[data-view=settings] .set-tabs { border-bottom: 1px solid var(--line); margin-bottom: 12px; gap: 4px; }
   body[data-view=settings] .set-tab { color: var(--muted); font-size: 13px; border-bottom: 2px solid transparent; }
   body[data-view=settings] .set-tab:hover { color: var(--ink); }
-  body[data-view=settings] .set-tab.active { color: var(--ink); border-bottom-color: var(--x-accent); }
+  body[data-view=settings] .set-tabs { --stab: var(--x-accent); }
+  body[data-view=settings] .set-tab.active { color: var(--ink); }
   body[data-view=settings] .welcome { background: var(--chip); border: 1px solid var(--line); border-left: 2px solid var(--x-accent); }
   /* 三选一的方块（她的房间 / 打开时先看哪个 / 沉浸…） */
   body[data-view=settings] .theme-opt { background: var(--sunken); border: 1px solid var(--line); border-radius: 14px; box-shadow: none; }

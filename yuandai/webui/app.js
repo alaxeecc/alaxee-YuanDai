@@ -143,6 +143,7 @@ function showSettingsTab(tab) {
   $("#view-settings").scrollTop = 0;
   if (TAB_LOADERS[tab]) TAB_LOADERS[tab]();
   if (tab === "appearance") fillAppearance();
+  placeSetTabPill();
 }
 document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click", () => showSettingsTab(b.dataset.tab)));
 // 点大类：打开这一类上次看的那页（没看过就第一页）
@@ -6063,6 +6064,55 @@ window.yuandaiOpen = (m) => { showView("chat"); setMode(m === "chat" ? "chat" : 
 // 字体晚于首帧加载会改变按钮宽度：加载完再量一次指示条；窗口变大变小也量
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(placeSegPill);
 window.addEventListener("resize", placeSegPill);
+
+// 设置页第二排（.set-tab）：同一条弹簧滑动的胶囊（样式在 style.css 的 .set-tabs::after）
+function placeSetTabPill() {
+  const bar = $("#set-tabs");
+  if (!bar) return;
+  const active = bar.hidden ? null : bar.querySelector(".set-tab.active:not([hidden])");
+  if (!active) { bar.classList.remove("has-pill"); return; }
+  bar.style.setProperty("--stab-x", active.offsetLeft + "px");
+  bar.style.setProperty("--stab-w", active.offsetWidth + "px");
+  bar.classList.add("has-pill");
+}
+window.addEventListener("resize", placeSetTabPill);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(placeSetTabPill);
+
+// 详情展开：兄弟元素让位（Magpie 的 RepositionThemeTransition 语法）——
+// details 展开 / 收起时，同一父级的兄弟不瞬移：展开前先记位置，开合后按差值补偿，再让它弹回去。
+// 只在他真的点了 summary 时记位置（程序里自动开合不算），少一点动效 / 系统关动画时整个跳过。
+const FLIP_BEFORE = new WeakMap();
+const springOut = "cubic-bezier(.34, 1.56, .64, 1)";
+function flipSnapshot(parent) {
+  const tops = new Map();
+  for (const c of parent.children) { if (c.getBoundingClientRect) tops.set(c, c.getBoundingClientRect().top); }
+  return tops;
+}
+document.addEventListener("click", (e) => {
+  const sum = e.target && e.target.closest ? e.target.closest("details > summary") : null;
+  if (!sum) return;
+  const d = sum.closest("details");
+  if (d && d.parentElement) FLIP_BEFORE.set(d, flipSnapshot(d.parentElement));
+}, true);
+document.addEventListener("toggle", (e) => {
+  const d = e.target;
+  const before = FLIP_BEFORE.get(d);
+  if (!before || !d || !d.parentElement) return;
+  FLIP_BEFORE.delete(d);
+  if (document.documentElement.classList.contains("calm") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const [sib, oldTop] of before) {
+    if (sib === d || !sib.isConnected) continue;
+    const dy = oldTop - sib.getBoundingClientRect().top;
+    if (Math.abs(dy) < 1) continue;
+    const ownTransition = sib.style.transition, ownTransform = sib.style.transform;
+    sib.style.transition = "none";
+    sib.style.transform = `translateY(${dy}px)`;
+    void sib.offsetHeight;
+    sib.style.transition = `transform 240ms ${springOut}`;
+    sib.style.transform = ownTransform || "";
+    sib.addEventListener("transitionend", () => { sib.style.transition = ownTransition; sib.style.transform = ownTransform; }, { once: true });
+  }
+}, true);
 
 // 房间里的字幕：像电影字幕一样只放一两句。长回答（有标题、列表、表格、代码）只放第一段，
 // 下面一个“看完整的”打开对话；不再把整篇压成一行带着 | --- 1. 的乱码。

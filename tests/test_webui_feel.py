@@ -233,3 +233,35 @@ def test_settings_frequency_row_label_stays_horizontal():
     # p-evolve 确实住在 field-line 行里（HTML 结构没变，规则才对得上）
     i = HTML.index('id="p-evolve"')
     assert HTML.rfind('<div class="field-line">', 0, i) != -1
+
+
+def test_settings_tabs_use_sliding_pill_not_border():
+    """12-09 果冻第二批：设置的第二排（.set-tab）也走弹簧滑动胶囊——和聊天/陪伴 .seg 同一只 --spring；
+    .set-tab.active 不再自己画下划线（胶囊统一画）。"""
+    assert ".set-tabs { position: relative;" in CSS
+    assert ".set-tabs::after" in CSS and "var(--stab-x" in CSS and "var(--stab-w" in CSS
+    assert "transition: left 240ms var(--spring)" in CSS
+    assert ".set-tabs.has-pill::after" in CSS
+    # active 不再画自己的下划线
+    for block in re.findall(r"\.set-tab\.active \{[^}]*\}", CSS):
+        assert "border-bottom-color" not in block
+    # 胶囊：showSettingsTab 里量一次、窗口变化和字体加载好各再量一次
+    assert "function placeSetTabPill()" in JS
+    assert "  placeSetTabPill();\n}" in JS               # showSettingsTab 尾巴
+    assert 'addEventListener("resize", placeSetTabPill)' in JS and "then(placeSetTabPill)" in JS
+
+
+def test_details_toggle_slides_siblings_with_spring():
+    """12-09 果冻第二批：details 开合时同父级的兄弟不瞬移——点 summary 前先记位置，
+    toggle 之后按差值补偿再弹回去（Magpie 的 RepositionThemeTransition 语法）。
+    少一点动效 / 系统关动画时整个跳过；程序里自动开合（没点 summary）不参与。"""
+    i = JS.index("FLIP_BEFORE")
+    flip = JS[i:i + 1600]
+    assert 'document.addEventListener("toggle"' in flip
+    assert 'addEventListener("click", (e) => {' in flip and 'closest("details > summary")' in flip
+    assert "prefers-reduced-motion" in flip                 # 系统关动画：不播
+    assert 'classList.contains("calm")' in flip              # 少一点动效：也不播
+    assert "cubic-bezier(.34, 1.56, .64, 1)" in flip         # 回弹曲线
+    assert "flipSnapshot" in flip and "translateY(" in flip
+    # 他点 summary 之前就没记下位置（程序自动开合）→ 不播动画
+    assert "if (!before" in flip
