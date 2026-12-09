@@ -707,11 +707,13 @@ from pi.task_events e, jsonb_array_elements(e.data->'items') i
 where e.type = 'checkup.daily' and i->>'key' in ('core_stages', 'core_exam', 'exam') and e.ts > now() - interval '7 days'
 order by e.ts desc limit 15;
 
--- 41. 第 8 项收尾（12-07，1.1.0）：回归不能是 0 道 + 运行账本第二批（cap.cloud_sync / self_repair / voice_prepare / skills）。
+-- 41. 第 8 项收尾（12-07，1.1.0）：回归不能是 0 道 + 运行账本第二批（cap.cloud_sync / self_repair / voice_prepare / skills；12-09 补齐：cap.voice_read / voice_listen / web）。
 --     基线 12-06：14 次 evolve.studied 里 13 次 0 条改动；回归验了几道、来自哪查不到；后台这四样坏了云端看不到。成功标准（先写好）：
 --     ① 1.1.0 起每条 evolve.studied 的改动都带 checked ≥ 1 和 checked_from；验不了的那次 results 里写“回归不能是 0 道”，不再悄悄收下；
 --     ② checked_from.human 占比逐渐下降（她自己通过的题够用了）；留出题的通过率不明显高于日常题（没被背下来）；
---     ③ 四个新 cap.* 都出现过（至少 voice_prepare 或 cloud_sync 会有），cloud_sync failed 同一种错一小时最多一条。
+--     ③ 四个新 cap.* 都出现过（至少 voice_prepare 或 cloud_sync 会有；12-09 补的三个：语音通话每次记一笔
+--        voice_read / voice_listen（used，带 engine）+ 朗读 / 识别 / 联网出错记 failed；联网每搜一次、每个网页读一次记 cap.web；
+--        skills 成功加载技能也记 used），cloud_sync failed 同一种错一小时最多一条。
 select e.ts, e.data->>'version' v, c->>'kind' kind, (c->>'checked')::int checked, c->'checked_from' from_,
        left(c->>'content', 120) content
 from pi.task_events e, jsonb_array_elements(e.data->'changes') c
@@ -726,7 +728,7 @@ order by e.ts desc limit 10;
 select type, data->>'outcome' outcome, coalesce(data->>'which', data->>'result', data->>'name', '') sub, count(*) n,
        (array_agg(left(data->>'why', 160) order by ts desc))[1] last_why
 from pi.task_events
-where type in ('cap.cloud_sync', 'cap.self_repair', 'cap.voice_prepare', 'cap.skills') and ts > now() - interval '7 days'
+where type in ('cap.cloud_sync', 'cap.self_repair', 'cap.voice_prepare', 'cap.skills', 'cap.voice_read', 'cap.voice_listen', 'cap.web') and ts > now() - interval '7 days'
 group by 1, 2, 3 order by 1, 4 desc;
 
 -- 42. 引擎选择按证据（12-07，local_brain.engine_path：这一轮快筛完的、别的模型比出来的，都算数）。12-07 他电脑上的实情：

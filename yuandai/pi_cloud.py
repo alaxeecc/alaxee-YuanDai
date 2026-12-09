@@ -853,6 +853,14 @@ class PISync:
                     raise PIError("pi_not_signed_in", "还没有登录云端记忆：改动先存在本机，登录后自动发出去")
                 r = self.memory.flush(client)
                 self.shipper.ship(client)
+                try:
+                    applied = int(r.get("applied") or 0)
+                except Exception:  # noqa: BLE001 — flush 返回的记账字段认不出来就当 0（账本不挑格式）
+                    applied = 0
+                if applied:   # 运行账本第二批（12-07 云同步“每次的结果”）：真把东西发出去了才记一笔 used；
+                    # 每 15 秒醒一次的空转不进账本（check_sync 本来就盯着"上次什么时候成功过"）
+                    from .checkup import mark
+                    mark(None, "cloud_sync", "used", applied=applied)
                 if force_refresh or r["applied"] or time.time() - self._last_refresh > REFRESH_EVERY:
                     self.memory.refresh(client)
                     self._last_refresh = time.time()

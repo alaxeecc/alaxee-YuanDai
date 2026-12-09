@@ -20,6 +20,16 @@ from pathlib import Path
 from typing import Callable
 
 
+def _web_mark(outcome: str, why: str = "", **data) -> None:
+    """运行账本第二批：自己上网（搜索 / 读网页）什么时候成了、什么时候没成——
+    任务里的记进任务（暂时没有 run 对象，统一记程序记录，失败原因跟着记上）。"""
+    try:
+        from .checkup import mark
+        mark(None, "web", outcome, why, **data)
+    except Exception:  # noqa: BLE001 — 账本不影响正事
+        pass
+
+
 class OutsideRootError(Exception):
     """路径超出工作目录，且配置不允许。消息会原样回传给模型。"""
 
@@ -1480,18 +1490,24 @@ class ToolRegistry:
         s = self.settings
         if s.search_provider == "tavily" and s.tavily_api_key:
             from .net import NET
-            r = NET.post(
-                "https://api.tavily.com/search",
-                json={"api_key": s.tavily_api_key, "query": query, "max_results": 6},
-                timeout=30,
-            )
+            try:
+                r = NET.post(
+                    "https://api.tavily.com/search",
+                    json={"api_key": s.tavily_api_key, "query": query, "max_results": 6},
+                    timeout=30,
+                )
+            except Exception as e:  # noqa: BLE001
+                _web_mark("failed", f"tavily: {e}", which="search", provider="tavily")
+                return f"错误：Tavily 搜索失败：{e}"
             if r.status_code == 200:
                 items = r.json().get("results", [])
+                _web_mark("used", which="search", provider="tavily", hits=len(items))
                 lines = [
                     f"{i+1}. {it.get('title')}\n   {it.get('url')}\n   {(it.get('content') or '')[:300]}"
                     for i, it in enumerate(items)
                 ]
                 return "\n".join(lines) or "无结果"
+            _web_mark("failed", f"tavily http {r.status_code}", which="search", provider="tavily")
             return f"错误：Tavily 返回 {r.status_code}"
         # DuckDuckGo 免费接口（HTML 版）。国内没代理时连不上：改用必应国内版（net.py 记着通不通，不每次干等）
         from .net import NET
@@ -1507,6 +1523,7 @@ class ToolRegistry:
                 r.raise_for_status()
                 out = _ddg_results(r.text)
                 if out:
+                    _web_mark("used", which="search", provider="duckduckgo")
                     return out
             except Exception as e:  # noqa: BLE001
                 ddg_error = f"DuckDuckGo 搜索失败：{e}"
@@ -1518,9 +1535,13 @@ class ToolRegistry:
             r.raise_for_status()
             out = _bing_results(r.text)
             if out:
+                _web_mark("used", which="search", provider="bing")
                 return out
         except Exception as e:  # noqa: BLE001
+            _web_mark("failed", f"{ddg_error + '；' if ddg_error else ''}必应: {e}"[:200],
+                      which="search", provider="bing")
             return f"错误：{ddg_error + '；' if ddg_error else ''}必应搜索也失败：{e}"
+        _web_mark("used", which="search", provider="bing", empty=True)
         return "没有找到搜索结果（可换关键词再试）"
 
     def _blocked_hint(self) -> str:
@@ -1537,6 +1558,8 @@ class ToolRegistry:
     def _web_fetch(self, url: str) -> str:
         import re
         from .net import NET
+        from urllib.parse import urlsplit
+        host = (urlsplit(url).netloc or "")[:80]
         try:
             r = NET.get(
                 url,
@@ -1548,6 +1571,7 @@ class ToolRegistry:
             html = r.text
         except Exception as e:
             code = getattr(getattr(e, "response", None), "status_code", 0)
+            _web_mark("failed", f"http {code}" if code else str(e)[:160], which="fetch", host=host)
             if code in BLOCKED_STATUS:
                 return f"错误：无法访问 {url}：{code}，{self._blocked_hint()}"
             return f"错误：无法访问 {url}：{e}"
@@ -1556,6 +1580,7 @@ class ToolRegistry:
         text = re.sub(r"[ \t]+", " ", text)
         text = re.sub(r"\n\s*\n+", "\n", text).strip()
         out = text[:8000] or "（页面没有可读文本，可能是纯图片/JS 渲染页面）"
+        _web_mark("used", which="fetch", host=host, chars=len(out))
         # 源变化监控（source_diff.py）：这次任务读到的页面 = 这件事依赖的源，跑着的时候后台盯着变没变
         sw = getattr(self, "source_watch", None)
         if sw is not None and self.task_id and not out.startswith("（页面没有"):

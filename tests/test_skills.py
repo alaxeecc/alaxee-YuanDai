@@ -214,7 +214,10 @@ def test_load_once_per_task_and_record_version(roots):
     loaded = [e["data"] for e in events if e["type"] == "skill.loaded"]
     assert len(loaded) == 1 and loaded[0]["version"] == "3"
     assert len(loaded[0]["fingerprint"]) == 12 and "how" not in loaded[0]
-    assert not [e for e in events if e["type"] == "cap.skills"]       # “前面已经加载过了”不算没加载上
+    # 运行账本第二批（12-09）：成功加载也记 used（“前面已经加载过了”不重复记、也不算失败）
+    caps = [e for e in events if e["type"] == "cap.skills"]
+    assert len(caps) == 1 and caps[0]["data"]["outcome"] == "used" and caps[0]["data"]["name"] == "trip"
+    assert not [e for e in caps if e["data"]["outcome"] == "failed"]
 
 
 def test_skill_that_failed_to_load_goes_into_the_run_ledger(roots):
