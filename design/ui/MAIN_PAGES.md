@@ -55,18 +55,15 @@
 | `.outing-list`（她上网看了什么） | 纯展示行 | ✓ |
 | `.room-now` / `.room-sub` / `.room-label` | 排版 | ✓ |
 
-## 三、需要主人决策的（回我就能动）
+## 三、需要主人决策的（D-1、D-4 待回；D-2/D-3/D-5 已定，见各条）
 
 - **D-1 `.mem-kind` 的选中态**：A. 换弹簧胶囊（与 `.seg`／`.set-tab` 同一只手；8 类 + 计数，窄窗放不下要横滚或压小）｜B. 改 120ms 色变（选中 = 墨色字 + 下划线或墨底，不位移，放得下）｜C. 保持反转墨 pill（现状，最接近“选中=反白”直觉）。
   我倾向 B（横排放不下胶囊就难看，反转墨在浅色玻璃上太抢眼）。
-- **D-2 输入框 `.composer:focus-within` 的自循环呼吸光环**（`x-focus(-soft)`，`infinite`）：A. 保留——算“她在听你说话”的证据链延伸｜B. 聚焦瞬间一次性播一下、之后静态亮边｜C. 纯静态亮边，不循环。
-  红线 #4（界面元素不呼吸）与曦光 D 的既有设计在这里打架，只有你能定。我倾向 B。
-- **D-3 折叠箭头有三种画法**（`.reasoning` 的 `▾`/`▸` 字符、`.mem-listview` 的 CSS 边角画的箭头、`.mem-history`/`.fold` 的 `›` 字符）：A. 全部换 20px 网格 SVG chevron（批 2 图标部分收尾，和图标体系统一）｜B. 保留字符/CSS 画——旋转场景下永远有字体、零维护、视觉差别可接受｜C. 只换主页面里的四处（reasoning ▾▸、m-toggle ›、m-more ›、mem-history summary ›）。
-  我倾向 A（和批 2 的“content 字符→SVG”同一刀）。
+- **D-2 输入框 `.composer:focus-within` 的自循环呼吸光环**——**主人 12-09 定：A. 保留**（“她在听你说话”的证据链延伸；reduced-motion / html.calm 下照样被杀死）。已在 style.css 注释里写明。
+- **D-3 折叠箭头有三种画法**——**主人 12-09 定：A. 全部换 SVG chevron**。已实施：全站 8 处折叠箭头（reasoning、m-toggle、m-more、mem-history/fold、mem-listview、task-events、dev-fold、task-history）统一为同一个 20px 网格、2px 圆头描边的 SVG chevron（mask + currentColor，闭合朝右、展开旋转 90°，`var(--ui)` 过渡）；`content: "▾/▸/›/⌄"` 在 style.css 里清零；闭合向右、展开向下的方向语义不变。
 - **D-4 陪伴模式右轨 `.now-pic`（150px 大图“她的家”）按下的 `scale(.94)`**：大面积缩放太明显。A. 单独给 `scale(.98)`｜B. 保持 `.94`（全站统一优先）。
   我倾向 A。
-- **D-5 星图暗片里的搜索框 `focus-within` 用固定樱粉**（`rgba(242,141,184,.6)`）而全站焦点环已是 `--focus-ring`（跟天色）：星图是“永远的夜空”语境，硬色是有意的。A. 保持（星图特例，注释里写明）｜B. 也换成 `--focus-ring`。
-  我倾向 A。
+- **D-5 星图里搜索框的樱粉焦点**——**主人 12-09 定：A. 保持**（星图是“永远的夜空”语境，樱粉特例，全站其余仍统一走 `--focus-ring`）。已在 style.css 注释里写明。
 
 ## 四、不动的（红线复述，防手滑）
 

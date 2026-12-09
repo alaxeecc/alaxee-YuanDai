@@ -318,3 +318,15 @@ def test_main_pages_audit_fixes():
     assert ".mem-sky .sky-card-nav button" in CSS and "border-radius: 999px" in CSS
     assert ".mem-sky .sky-card-nav .sky-fold" in CSS          # “收起”靠右
     assert ".empty h1 { font-family: var(--serif);" in CSS
+
+
+def test_folding_arrows_are_one_svg_chevron():
+    """12-09 主人定 D-3 A：全站折叠箭头只有一种（SVG chevron，mask+currentColor，旋转 90° 表示展开）；字符箭头清零。"""
+    chev = "data:image/svg+xml"
+    assert src_count_chevron(CSS) >= 8
+    for glyph in ['"▾"', '"▸"', '"›"', '"⌄"', '"‹"']:
+        assert glyph not in CSS
+
+
+def src_count_chevron(css):
+    return css.count("M9 6l6 6-6 6")

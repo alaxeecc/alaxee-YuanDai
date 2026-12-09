@@ -182,8 +182,8 @@ body:not([data-view=chat]) .seg { display: none; }
 .reasoning { color: var(--muted); font-size: 13px; padding-left: 12px; border-left: 2px solid var(--accent-soft); }
 .reasoning summary { list-style: none; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; user-select: none; }
 .reasoning summary::-webkit-details-marker { display: none; }
-.reasoning summary::after { content: "▾"; font-size: 12px; opacity: .7; }
-.reasoning:not([open]) summary::after { content: "▸"; }
+.reasoning summary::after { content: ""; width: 12px; height: 12px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; transition: transform var(--ui); opacity: .7; flex: none; }
+.reasoning[open] summary::after { transform: rotate(90deg); }
 .reasoning .r-body { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; margin-top: 4px; line-height: 1.6; font-size: 13px; }
 /* 她干活的进度卡：计划每一步看得见 */
 .plan { font-size: 13px; border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px; background: var(--panel-2); box-shadow: var(--shadow); position: relative; overflow: hidden; }
@@ -846,13 +846,13 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .memory:hover .m-acts, .m-acts:focus-within { opacity: 1; }
 .m-more { font-size: 13px; color: var(--muted); }
 .m-toggle { color: var(--faint); font-size: 12px; padding: 0 2px; }
-.m-toggle::after { content: " ›"; display: inline-block; transition: transform var(--ui); }
+.m-toggle::after { content: ""; width: 13px; height: 13px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; transition: transform var(--ui); display: inline-block; margin-left: 2px; vertical-align: -2px; }
 .memory.open .m-toggle::after { transform: rotate(90deg); }
 .m-toggle:hover { color: var(--accent); }
 .memory:not(.open) .m-more-body { display: none; }
 .m-more summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 4px; color: var(--faint); user-select: none; }
 .m-more summary::-webkit-details-marker { display: none; }
-.m-more summary::after { content: "›"; transition: transform var(--ui); }
+.m-more summary::after { content: ""; width: 12px; height: 12px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; transition: transform var(--ui); flex: none; }
 .m-more[open] summary::after { transform: rotate(90deg); }
 .m-more summary:hover { color: var(--accent); }
 .m-more-body { margin-top: 8px; padding: 8px 12px; border-left: 2px solid var(--accent-soft); display: flex; flex-direction: column; gap: 4px; }
@@ -878,7 +878,7 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .memory.denied .m-content, .memory.corrected .m-content { text-decoration: line-through; text-decoration-color: var(--faint); }
 .mem-history summary, .fold > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 10px; font-weight: 600; font-size: 15px; }
 .mem-history summary::-webkit-details-marker, .fold > summary::-webkit-details-marker { display: none; }
-.mem-history summary::after, .fold > summary::after { content: "›"; margin-left: auto; color: var(--faint); transition: transform var(--ui); font-weight: 400; font-size: 18px; line-height: 1; }
+.mem-history summary::after, .fold > summary::after { content: ""; width: 16px; height: 16px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; transition: transform var(--ui); margin-left: auto; color: var(--faint); flex: none; }
 .mem-history[open] summary::after, .fold[open] > summary::after { transform: rotate(90deg); }
 .mem-history[open] summary, .fold[open] > summary { margin-bottom: 14px; }
 .fold > summary b { font-weight: 600; }
@@ -909,7 +909,7 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .memory.task .m-meta .task-events { margin: 0; font-size: inherit; }
 .memory.task .m-meta .task-events summary { list-style: none; color: var(--faint); cursor: pointer; }
 .memory.task .m-meta .task-events summary::-webkit-details-marker { display: none; }
-.memory.task .m-meta .task-events summary::after { content: " ›"; display: inline-block; transition: transform var(--ui); }
+.memory.task .m-meta .task-events summary::after { content: ""; width: 11px; height: 11px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; transition: transform var(--ui); display: inline-block; flex: none; vertical-align: -1px; }
 .memory.task .m-meta .task-events[open] summary::after { transform: rotate(90deg); }
 .memory.task .m-meta .task-events summary:hover { color: var(--accent); }
 .task-event-box:empty { display: none; }
@@ -1580,9 +1580,9 @@ body.mode-her .voice-heard { color: #fff; }
 .card.dev-fold { padding-top: 14px; padding-bottom: 14px; }
 .card.dev-fold > summary { cursor: pointer; list-style: none; font-size: 14px; color: var(--muted); display: flex; gap: 10px; align-items: baseline; }
 .card.dev-fold > summary::-webkit-details-marker { display: none; }
-.card.dev-fold > summary::after { content: "›"; margin-left: 2px; }
+.card.dev-fold > summary::after { content: ""; width: 12px; height: 12px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; transition: transform var(--ui); display: inline-block; margin-left: 2px; vertical-align: -1px; }
 .card.dev-fold[open] > summary { margin-bottom: 12px; }
-.card.dev-fold[open] > summary::after { content: "⌄"; }
+.card.dev-fold[open] > summary::after { transform: rotate(90deg); }
 
 /* 电话里那句按上下文听懂过：气泡下面小字留着识别原文 */
 .msg.user:has(.heard-raw) { flex-wrap: wrap; }
@@ -1713,7 +1713,7 @@ body.mode-her[data-view=chat] .nav { color: var(--x-ink); text-shadow: var(--x-t
 .composer { position: relative; }
 .composer::after { content: ""; position: absolute; left: 18px; right: 18px; bottom: -1px; height: 1px; background: var(--x-horizon); opacity: 0; transition: opacity var(--ui); pointer-events: none; }
 .composer:focus-within::after { opacity: 1; }
-.composer:focus-within { animation: x-focus var(--breath) var(--ease-breath) infinite; }
+.composer:focus-within { animation: x-focus var(--breath) var(--ease-breath) infinite; }   /* 12-09 主人定：保留——“她在听你说话”的证据链延伸；reduced-motion / html.calm 下已死 */
 @keyframes x-focus { 0%, 100% { box-shadow: 0 0 0 3px var(--x-ring), 0 8px 24px -16px var(--x-glow); } 50% { box-shadow: 0 0 0 5px var(--x-ring), 0 12px 34px -10px var(--x-glow); } }
 body.mode-her .composer, body.mode-her[data-view=chat] .composer { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); border-radius: 22px; }
 body.mode-her[data-view=chat] .composer:focus-within { border-color: var(--x-line-strong); }
@@ -2106,7 +2106,7 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
   #view-tasks .task-history > summary::-webkit-details-marker { display: none; }
   #view-tasks .task-history > summary b { font-size: 11.5px; font-weight: 500; letter-spacing: 3px; color: var(--faint); }
   #view-tasks .task-history > summary .hint { font-size: 11.5px; color: var(--faint); }
-  #view-tasks .task-history > summary::after { content: "›"; color: var(--faint); transition: transform var(--ui); }
+  #view-tasks .task-history > summary::after { content: ""; width: 13px; height: 13px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; transition: transform var(--ui); color: var(--faint); flex: none; }
   #view-tasks .task-history[open] > summary::after { transform: rotate(90deg); }
   #view-tasks .task-days { display: flex; flex-direction: column; gap: 8px; }
   #view-tasks .task-day { padding: 8px 2px 0; font-size: 11.5px; color: var(--faint); font-weight: 500; letter-spacing: 1px; }
@@ -2317,7 +2317,7 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
 .mem-sky .sky-bar > * { pointer-events: auto; }
 .mem-sky .sky-search { display: flex; align-items: center; gap: 8px; width: min(260px, 50%); height: 34px; padding: 0 12px; border-radius: 999px;
   background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 222, 240, .16); color: rgba(246, 238, 243, .7); }
-.mem-sky .sky-search:focus-within { border-color: rgba(242, 141, 184, .6); box-shadow: 0 0 0 3px rgba(242, 141, 184, .14); }
+.mem-sky .sky-search:focus-within { border-color: rgba(242, 141, 184, .6); box-shadow: 0 0 0 3px rgba(242, 141, 184, .14); }   /* 12-09 主人定：星图是“永远的夜空”语境，樱粉特例保持（全站焦点环统一走 --focus-ring，星图不跟） */
 .mem-sky .sky-search .ico { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; flex: none; }
 #mem-sky .sky-search input, #mem-sky .sky-search input:focus { flex: 1; height: 100%; border-radius: 0; outline: none; min-width: 0; border: 0; background: none; outline: none; color: #F6EEF3; font: inherit; font-size: 13px; padding: 0; box-shadow: none; }
 .mem-sky .sky-search input::placeholder { color: rgba(246, 238, 243, .42); }
@@ -2382,8 +2382,8 @@ html[data-sky="webgl"] .mem-sky .sky-legend { white-space: nowrap; }
 .mem-listview { margin: 0 0 14px; }
 .mem-listview > summary { display: flex; align-items: baseline; gap: 10px; padding: 8px 2px; cursor: pointer; list-style: none; color: var(--muted); font-size: 13px; }
 .mem-listview > summary::-webkit-details-marker { display: none; }
-.mem-listview > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 200ms; align-self: center; }
-.mem-listview[open] > summary::before { transform: rotate(45deg); }
+.mem-listview > summary::before { content: ""; width: 12px; height: 12px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 6l6 6-6 6%27/%3E%3C/svg%3E") center / contain no-repeat; transition: transform var(--ui); flex: none; align-self: center; }
+.mem-listview[open] > summary::before { transform: rotate(90deg); }
 .mem-listview > summary:hover { color: var(--ink); }
 .mem-listview > summary small { font-size: 12px; }
 
