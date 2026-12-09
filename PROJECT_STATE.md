@@ -15,6 +15,19 @@
 - **✎ 归位**：`.mm-note-btn{margin-left:auto}`，铅笔按钮和状态靠右成组，不再孤零零居中。
 - 验证：JSDOM 实测焦点取景 transform≈`scale(.97)`（原 .95）；守门 **16 passed**；模板副本已同步。
 
+## 2026-12-09 · 查看器整体视觉重做（“设计师版”）
+
+主人说查看器“做来做去都没满意，改的效果一般”——根因：之前全是头痛医头的补丁，没有一套设计系统，且沙箱无浏览器看不了效果。这次先搭了**真实渲染验证通道**（@sparticuz/chromium + puppeteer-core + al2023 自带 NSS/NSPR 静态库 + fontsource 的 Noto Sans/Serif SC 注入），然后：
+
+- **设计系统全量重写 `<style>`**（30KB）：色板（深梅底+玫瑰系强调）、无铅笔眉头尾衬线标题/黑体正文、圆角/阴影/间距统一、焦点可见、减弱动效支持、自定义细滚动条；`button,input,select,textarea{font:inherit;color:inherit}` 修复 UA 默认 Arial 让按钮 CJK 文字不显示的老问题。
+- **零外部字体依赖的状态图标系统**：⏸⬜🌱🔄✅🪓 全部换成内联 SVG（pause 双竖线/空心圆/sprout/refresh/check-circle/archive），✎ 换笔形 SVG；`iconify()` 兜底处理正文里的杂散 emoji；状态徽章统一为图标+文字胶囊。任何机器不再出方块字。
+- **开发树总览压缩成细条**（donut 64px + 一行摘要 + 图标 chips），不再占一整屏；“一眼看漏掉”改为紧凑小卡（限高滚动）。
+- **详情页**：header 品牌衬线+树形 SVG logo、搜索框带图标；脑图画布点阵背景 + 根节点玫瑰光晕 + 卡片 hover 抬升；折叠图/证据表/备注页同风格统一。
+- **字体战略**：正文系统黑（PingFang/YaHei/Noto Sans SC），标题 Noto Serif CJK 体系（含 SimSun 兜底）。
+- 实测（headless 截图）：状态分栏/脑图（单线焦点+全折叠）/折叠图/证据表/备注/连接页全部渲染正确、无空白无 tofu（② 等内容符号在无该字形的环境会缺，真实机器正常）。JSDOM 守门 **16 passed**。
+
+注：`.shots/`（截图/测试工具链）已写入 `.git/info/exclude`，不进仓库。
+
 ## 2026-12-09 · 审计区搬家进“状态分栏”（+全站横向溢出兜底）
 
 主人截图中最刺眼的是脑图上方还挂着一排审计卡片、页面右缘还有横向滚动条。处理：
