@@ -317,18 +317,6 @@ img.xi { width: 30px; height: 30px; display: inline-block; vertical-align: middl
 .send-btn span, .stop-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* 右边“她此刻”“今天” */
-.chat-aside { width: 272px; flex: none; display: flex; flex-direction: column; gap: 14px; padding: 10px 0 18px; overflow-y: auto; }
-.chat-aside .card { padding: 0; margin: 0; overflow: hidden; }
-.now-pic { display: block; width: 100%; height: 150px; background: var(--chip) center / cover no-repeat; position: relative; border-radius: 0; text-align: left; }
-.now-pic::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 45%, rgba(40, 20, 30, .5)); }
-.now-pic:hover { filter: brightness(1.05); }
-.now-pic > span { position: absolute; left: 12px; bottom: 10px; color: #fff; font-size: 13px; z-index: 1; text-shadow: 0 1px 6px rgba(0, 0, 0, .4); }
-.chat-aside .in { padding: 12px 14px; }
-.chat-aside h6 { font-size: 12px; color: var(--muted); font-weight: 500; margin: 0 0 6px; }
-.now-doing { margin: 0 0 8px; font-size: 14px; }
-.mood { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-.mood span { font-size: 12px; padding: 1px 10px; border-radius: var(--r-pill); background: var(--chip); }
-.now-links { display: flex; justify-content: flex-end; }
 .mini { font-size: 13px; color: var(--muted); }
 .mini p { display: flex; justify-content: space-between; padding: 2px 0; margin: 0; }
 .mini p b { color: var(--ink); font-weight: 500; }
@@ -357,7 +345,7 @@ body.mode-her[data-view=chat] .presence, body.mode-her[data-view=chat] .switch-b
 body.mode-her[data-view=chat] .presence-text em { color: rgba(255, 255, 255, .85); }
 body.mode-her[data-view=chat] .seg-btn:not(.active) { color: rgba(255, 255, 255, .85); }
 body.mode-her .chat-body { position: absolute; inset: 0; padding: 0; pointer-events: none; }
-body.mode-her .chat-aside, body.mode-her .messages { display: none; }
+body.mode-her .messages { display: none; }
 body.mode-her .chat-col { justify-content: flex-end; }
 body.mode-her .composer, body.mode-her .voice-bar { pointer-events: auto; }
 body.mode-her .composer { width: min(640px, calc(100% - 32px)); margin-bottom: 24px; background: rgba(255, 255, 255, .22); border-color: rgba(255, 255, 255, .38); color: #fff; }
@@ -988,7 +976,6 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .pane-sub { margin: 26px 0 4px; font-size: 15px; font-weight: 600; }
 
 /* ---------- 窄窗口 ---------- */
-@media (max-width: 1180px) { .chat-aside { display: none; } }
 @media (max-width: 980px) {
   .presence { max-width: 26%; }
   .presence-text b { display: none; }
@@ -1038,8 +1025,6 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 html.calm *, html.calm *::before, html.calm *::after { animation: none !important; transition: none !important; }
 html.calm button:not(:disabled):active, html.calm .nav:active .ico { transform: none; }
 
-/* =====================================================================
-   场景外壳 v3：设计草图曾为 design/ui/mockups/v2（2026-12-09 清理删去，见 git 历史 `03a65f7`），林离那种感觉，但用我们自己的家。
    她的房间一直铺满窗口；右边几个圆形磨砂按钮；点开的页面是一块深色磨砂玻璃面板，背后的房间变暗变虚。
    界面本身几乎不带颜色（象牙白字 + 深色玻璃），颜色来自房间；粉色只留给她的呼吸光点和需要注意的字。
    她说的话用宋体（Noto Serif SC，OFL，随程序带在 fonts/）。
@@ -1197,7 +1182,6 @@ select option { background: #231C20; color: var(--ink); }
 .chat-side .today-list li:not(:last-child) { color: var(--muted); }
 .chat-side .model-status { background: transparent; border: 1px solid var(--line); border-radius: 14px; }
 .chat-side .model-status:hover { border-color: var(--line-strong); }
-.chat-aside { display: none !important; }
 .chat-col { padding: 0 34px; }
 .messages { padding: 70px 8px 16px; }
 .messages > * { max-width: 720px; }
