@@ -1100,6 +1100,9 @@ body:not(.mode-her) .stage-sub, body:not([data-view=chat]) .stage-sub { display:
 .presence-text { gap: 12px; }
 .presence-text b { font-family: var(--serif); font-weight: 600; font-size: 19px; letter-spacing: .14em; }
 .presence-text em, body.mode-her[data-view=chat] .presence-text em { color: var(--muted); font-size: 13px; letter-spacing: .04em; }
+/* 12-09 主人定 D-6：“好像没必要”——陪伴模式走左上角 presence 大钮 / Esc / 房间页照片 / 命令面板这些入口；
+   “聊天/陪伴”胶囊放出来看过也不需要，恢复隐藏（HTML 保留，日后想放出来删掉这一行即可） */
+.seg { display: none !important; }
 .switch-btn, body.mode-her[data-view=chat] .switch-btn { background: var(--glass-soft); border: 1px solid var(--glass-edge); color: var(--ink); box-shadow: none;
   backdrop-filter: blur(16px) saturate(1.2); font-size: 13px; }
 .switch-btn:hover { border-color: rgba(255, 255, 255, .3); }
