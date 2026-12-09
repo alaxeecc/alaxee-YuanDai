@@ -10,10 +10,10 @@
 - **主人要求“直接做好跳转链接和模板，别光说”**：
   - `templates/dev-map/index.html`：GitHub Pages 根路径自动跳转到 `tools/dev-map-viewer.html`（另有 `.nojekyll`）；
   - 固定链接：<https://alaxeecc.github.io/alaxee-dev-map-template/>（模板仓是公开的；`alaxeecc/alaxee-YuanDai` 本仓是私有的，不开 Pages，避免暴露）；
-  - 链接生效前提：公开模板仓需要同步本轮 `templates/dev-map/` 并开 GitHub Pages。
+  - 链接生效：2026-12-09 模板仓已同步（commit `aeff0eb4f082038522d00ff618d58632e9938332`），GitHub Pages 已开启并 API 确认 `status: built`，source `main` / `/`；固定链接为 <https://alaxeecc.github.io/alaxee-dev-map-template/>。
   - 本仓 `templates/dev-map/`、`tools/README.md`、`docs/DEV_MAP.md` 同步写清；
   - 在线模板仓 `alaxeecc/alaxee-dev-map-template` 由程序侧整包同步并开 GitHub Pages（见 PR 合并后的同步记录）；私有主仓不动 Pages。
-- 远黛主仓仍私有，不开 Pages。链接是否可打开取决于公开模板仓 `alaxeecc/alaxee-dev-map-template` 是否已同步并开启 Pages；当前会话的 GitHub 凭据对该模板仓写入/开 Pages 返回 403（Resource not accessible by integration），所以本轮不能把线上模板仓改成最新版。整包同步文件已在本仓 `templates/dev-map/` 就位。
+- 远黛主仓仍私有，不开 Pages。链接生效依赖公开模板仓 `alaxeecc/alaxee-dev-map-template`；模板仓已由主人侧完成同步并开启 Pages（见上）。查看器连私有仓仍需只读 token 或本地“选择并记住”。
 
 ## 2026-12-09 · 独立查看器补“不用每次保存”
 
