@@ -5,6 +5,16 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 独立查看器：拖入不是实时，记住本仓 md 才是
+
+- **主人骂“拖入 md 没用，又不会自动更新，要能链接到仓库里的那个 md”**：这个批评对——拖入只是静态副本。已改 `tools/dev-map-viewer.html`（模板副本同步）：
+  - 连接页明确写：拖入不会自动更新；要看仓库最新内容，用“一次选中并记住仓库里的 docs/DEV_MAP.md”；
+  - 已记住句柄且浏览器权限为 granted 时，**打开页面自动读取最新内容**（不再只是停在连接页等点一下）；
+  - 没授予/权限没法查时，退回到“一点打开最新内容”卡片；
+  - 私有 GitHub 直连仍需只读 token（页面有预填 token 表单 + 仓库列表）；纯公共静态页无法无凭证读私有仓。
+- 限制说清：浏览器不允许网页自动挑中本机文件；第一次仍要用户点一次选择 `docs/DEV_MAP.md`。之后只要文件跟着 git pull / GitHub Desktop 更新，下次打开即是最新。
+- 验证：`tests/test_guards.py` 守门继续查同步副本；新增 needles 覆盖 `queryPermission` 自动读取路径。
+
 ## 2026-12-09 · 独立查看器补 token 模板与仓库列表
 
 - **主人问“你做一个 token 模板，在页面里打开就能跳转创建 token 或者能读取我的仓库列表，别让我手动搞那么麻烦”**：GitHub 不允许任何网页替用户直接生成 token；能做的是把表单预填好 + 少手写。已加到 `tools/dev-map-viewer.html`（模板副本同步）：

@@ -137,15 +137,15 @@ footer { color:var(--muted); font-size:12.5px; padding:10px 22px 28px; max-width
 <main>
   <section id="connect" class="connect">
     <div class="connect-hero">
-      <h1>连接任何仓库，直接看它的开发树</h1>
-      <p>不依赖远黛工作区、不依赖本仓库预览。拖入一个 <code>DEV_MAP.md</code>，或粘一个 GitHub 仓库地址，就能按状态分栏查看。</p>
+      <h1>直接看仓库里的 DEV_MAP.md，而且会读最新</h1>
+      <p><strong>拖入的是静态副本，不会自动更新。</strong>要实时更新：一次选中你本机仓库里的 <code>docs/DEV_MAP.md</code>（浏览器记住文件句柄），或用只读 token 直连 GitHub；以后打开自动读最新。</p>
     </div>
     <div class="connect-grid">
       <label class="drop" id="dropZone" for="fileInput">
         <input id="fileInput" type="file" accept=".md,text/markdown,text/plain" hidden>
-        <strong>拖入 DEV_MAP.md</strong>
-        <span>或者点击这里，选择本地仓库里的 docs/DEV_MAP.md</span>
-        <button class="btn drop-action" id="pickFileBtn" type="button">选择并记住这个 DEV_MAP.md（下次一点就开）</button>
+        <strong>临时拖入 DEV_MAP.md（不自动更新）</strong>
+        <span>只适合看一眼；要看仓库最新内容，点下面的按钮选中本仓 <code>docs/DEV_MAP.md</code></span>
+        <button class="btn drop-action" id="pickFileBtn" type="button">一次选中并记住仓库里的 docs/DEV_MAP.md（以后自动读最新）</button>
       </label>
       <form id="repoForm" class="repo-form">
         <label>GitHub 仓库 / 文件链接
@@ -173,7 +173,7 @@ footer { color:var(--muted); font-size:12.5px; padding:10px 22px 28px; max-width
       <button class="btn primary" id="openLastLocalBtn" type="button">一点打开最新内容</button>
       <button class="btn" id="forgetLocalBtn" type="button">忘记</button>
     </div>
-    <p class="privacy">隐私：公共仓库不需要 token；token 只用于向 GitHub 读取文件，不会写进仓库、不会发送到别处。远程读取失败时，直接用本地文件入口最稳。</p>
+    <p class="privacy">实时性：拖入/普通选择只读一份副本，不会自动更新；“记住仓库里的 docs/DEV_MAP.md”记住的是本机文件句柄，GitHub Desktop 一拉最新，下次打开就是最新；私有 GitHub 直连仍需只读 token。token 只用于向 GitHub 读取文件，不会写进仓库、不会发送到别处。</p>
     <div id="connectError" class="error" hidden></div>
   </section>
 
@@ -599,7 +599,18 @@ if (typeof document !== 'undefined') {
     await refreshLastLocalCard();
     const params = new URLSearchParams(location.search);
     const initialRepo = params.get('repo') || localStorage.getItem('dev-map-viewer-last-source') || '';
-    if (initialRepo) { $('repoInput').value = initialRepo; loadRemote(initialRepo).catch(e => showConnect(String(e.message || e))); }
+    if (initialRepo) { $('repoInput').value = initialRepo; loadRemote(initialRepo).catch(e => showConnect(String(e.message || e))); return; }
+    const saved = await getLastHandle();
+    if (saved && saved.handle) {
+      try {
+        const perm = await saved.handle.queryPermission({ mode: 'read' });
+        if (perm === 'granted') {
+          await loadFromHandle(saved.handle);
+          return;
+        }
+      } catch (_) { /* 权限没法查/被收回时，退回到“一点打开最新内容”卡片 */ }
+      await refreshLastLocalCard();
+    }
   })();
 }
 </script>
