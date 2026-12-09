@@ -38,12 +38,13 @@
 2026-12-09 核验：Arena 的 GitHub 授权无法**新建**仓库，但对现有仓库都有 push/admin 权限。所以模板就放在本仓库里（main 分支），其他项目一条命令套用：
 
 ```bash
-# 方式一（任何项目都能用，推荐）：只拿模板目录
-git clone --depth 1 https://github.com/alaxeecc/alaxee-YuanDai.git /tmp/alaxee-yuan && \
-  cp templates/dev-map/DEV_MAP.md 你的仓库/docs/DEV_MAP.md && \
-  cp scripts/build_dev_map_html.py 你的仓库/scripts/ && \
-  cd /tmp/alaxee-yuan && python scripts/build_dev_map_html.py
-# 方式二（XML/npm 流派）：npx -y degit alaxeecc/alaxee-YuanDai/templates/dev-map dev-map
+# 只拿模板文件到你的仓库（推荐）
+git clone --depth 1 https://github.com/alaxeecc/alaxee-YuanDai.git /tmp/alaxee-yuan
+mkdir -p 你的仓库/docs 你的仓库/scripts
+cp /tmp/alaxee-yuan/templates/dev-map/DEV_MAP.md 你的仓库/docs/DEV_MAP.md
+cp /tmp/alaxee-yuan/scripts/build_dev_map_html.py 你的仓库/scripts/
+cd 你的仓库 && mkdir -p docs && python scripts/build_dev_map_html.py   # 生成 docs/DEV_MAP.html
+# 或者一键拉模板目录：npx -y degit alaxeecc/alaxee-YuanDai/templates/dev-map dev-map
 ```
 
 然后在目标仓库里按上面的「套用步骤」回填、贴 AGENTS 纪律、改主干即可。
