@@ -119,30 +119,29 @@ footer { color:var(--muted); font-size:12.5px; padding:0 22px 26px; max-width:15
 </div>
 <main>
 <section class="hero">
-  <div class="ring" style="--p:0"><div><b>0%</b><small>完成率</small></div></div>
+  <div class="ring" style="--p:7"><div><b>7%</b><small>完成率</small></div></div>
   <div class="hero-copy">
     <h1>开发树总览</h1>
-    <p>有效计划 <b>15</b> 件（🪓 废案 0 件单独留在树里，防止重复提）；已完成 <b>0</b> 件。这个页面只能暴露 <code>DEV_MAP.md</code> 里记录过的进度；没写进树里的遗漏，需要补树。</p>
-    <div class="summary-chips"><span class="sum-chip ok"><b>0</b>✅ 已完成</span><span class="sum-chip doing"><b>2</b>🔄 进行中</span><span class="sum-chip todo"><b>3</b>⬜ 还没开始</span><span class="sum-chip hold"><b>7</b>⏸ 等你决定</span><span class="sum-chip seed"><b>3</b>🌱 暂缓 / 等数据</span><span class="sum-chip cut"><b>0</b>🪓 已否决 / 废弃</span></div>
+    <p>有效计划 <b>15</b> 件（🪓 废案 0 件单独留在树里，防止重复提）；已完成 <b>1</b> 件。这个页面只能暴露 <code>DEV_MAP.md</code> 里记录过的进度；没写进树里的遗漏，需要补树。</p>
+    <div class="summary-chips"><span class="sum-chip ok"><b>1</b>✅ 已完成</span><span class="sum-chip doing"><b>2</b>🔄 进行中</span><span class="sum-chip todo"><b>2</b>⬜ 还没开始</span><span class="sum-chip hold"><b>7</b>⏸ 等你决定</span><span class="sum-chip seed"><b>3</b>🌱 暂缓 / 等数据</span><span class="sum-chip cut"><b>0</b>🪓 已否决 / 废弃</span></div>
   </div>
 </section>
 <section class="audit-panel">
   <h2>一眼看漏掉</h2>
   <div class="audit-grid">
-  <div class="audit-card open"><h3>未收口 <b>15</b></h3><p>不是 AI 否定它们，只是没到 ✅ / 🪓。先别把它们当“做完了”。</p><ul><li><a href="#row-1"><b>A</b> 取出层语义补题（问法词汇重合度低的题）</a></li>
+  <div class="audit-card open"><h3>未收口 <b>14</b></h3><p>不是 AI 否定它们，只是没到 ✅ / 🪓。先别把它们当“做完了”。</p><ul><li><a href="#row-1"><b>A</b> 取出层语义补题（问法词汇重合度低的题）</a></li>
 <li><a href="#row-2"><b>A</b> 出题/练习真机验证链路（exam_auto 接浏览器考试）</a></li>
 <li><a href="#row-3"><b>A</b> UE5 建模/动作 pipeline</a></li>
 <li><a href="#row-4"><b>A</b> 本机模型页按 PLAN_BRAIN_PAGE 改版</a></li>
 <li><a href="#row-5"><b>B</b> 赚钱路子整体</a></li>
-<li class="audit-more">另外 10 件，见下方证据表</li></ul></div>
+<li class="audit-more">另外 9 件，见下方证据表</li></ul></div>
   <div class="audit-card owner"><h3>等你定 <b>7</b></h3><p>这些不会自己推进；不露出来就会被默认搁着。</p><ul><li><a href="#row-1"><b>A</b> 取出层语义补题（问法词汇重合度低的题）</a></li>
 <li><a href="#row-2"><b>A</b> 出题/练习真机验证链路（exam_auto 接浏览器考试）</a></li>
 <li><a href="#row-3"><b>A</b> UE5 建模/动作 pipeline</a></li>
 <li><a href="#row-8"><b>C</b> 批 6 Logo 矩阵</a></li>
 <li><a href="#row-9"><b>D</b> 进化缺口② 第 3 类信号</a></li>
 <li class="audit-more">另外 2 件，见下方证据表</li></ul></div>
-  <div class="audit-card todo"><h3>还没动 <b>3</b></h3><p>在计划里，但还没开始。</p><ul><li><a href="#row-4"><b>A</b> 本机模型页按 PLAN_BRAIN_PAGE 改版</a></li>
-<li><a href="#row-7"><b>C</b> 批 4 时长（动效时长繁琐/慢）</a></li>
+  <div class="audit-card todo"><h3>还没动 <b>2</b></h3><p>在计划里，但还没开始。</p><ul><li><a href="#row-4"><b>A</b> 本机模型页按 PLAN_BRAIN_PAGE 改版</a></li>
 <li><a href="#row-14"><b>F</b> 页面改版（tok/s 分级配色、顶栏胶囊+小面板…）</a></li></ul></div>
   <div class="audit-card doing"><h3>正在做 <b>2</b></h3><p>需要收口证据 / 复验，别一直挂着。</p><ul><li><a href="#row-6"><b>C</b> 批 3 圆角统一</a></li>
 <li><a href="#row-13"><b>E</b> 租 4090 训练 LoRA（AutoDL 实例 617）</a></li></ul></div>
@@ -162,8 +161,12 @@ footer { color:var(--muted); font-size:12.5px; padding:0 22px 26px; max-width:15
 <section id="view-board" class="view view-board" role="tabpanel">
   <div class="board">
     <section class="lane lane-ok" data-status="ok">
-  <header><span class="badge ok">✅ 已完成</span><b>0</b></header>
-  <div class="lane-items"><div class="lane-empty">这一栏是空的</div></div>
+  <header><span class="badge ok">✅ 已完成</span><b>1</b></header>
+  <div class="lane-items"><a class="item-card ok" href="#row-7" data-search="C 批 4 时长收敛 + !important 清算 ✅ UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；test_webui_feel.py +2 守门；全量 2214 passed" data-state-group="closed" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>C</em><span class="badge ok">✅</span></span>
+  <b>批 4 时长收敛 + !important 清算</b>
+  <span class="card-ev">UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；<code>test_webui_feel.py</code> +2 守门；全量 2214 passed</span>
+</a></div>
 </section>
     <section class="lane lane-doing" data-status="doing">
   <header><span class="badge doing">🔄 进行中</span><b>2</b></header>
@@ -178,15 +181,11 @@ footer { color:var(--muted); font-size:12.5px; padding:0 22px 26px; max-width:15
 </a></div>
 </section>
     <section class="lane lane-todo" data-status="todo">
-  <header><span class="badge todo">⬜ 还没开始</span><b>3</b></header>
+  <header><span class="badge todo">⬜ 还没开始</span><b>2</b></header>
   <div class="lane-items"><a class="item-card todo" href="#row-4" data-search="A 本机模型页按 PLAN_BRAIN_PAGE 改版 ⬜ 方案+四轮草图已定稿（docs/PLAN_BRAIN_PAGE.md），未开工" data-state-group="open" data-wait-owner="0" data-weak="0">
   <span class="card-meta"><em>A</em><span class="badge todo">⬜</span></span>
   <b>本机模型页按 PLAN_BRAIN_PAGE 改版</b>
   <span class="card-ev">方案+四轮草图已定稿（<code>docs/PLAN_BRAIN_PAGE.md</code>），未开工</span>
-</a><a class="item-card todo" href="#row-7" data-search="C 批 4 时长（动效时长繁琐/慢） ⬜ UI_UNITY 欠" data-state-group="open" data-wait-owner="0" data-weak="0">
-  <span class="card-meta"><em>C</em><span class="badge todo">⬜</span></span>
-  <b>批 4 时长（动效时长繁琐/慢）</b>
-  <span class="card-ev">UI_UNITY 欠</span>
 </a><a class="item-card todo" href="#row-14" data-search="F 页面改版（tok/s 分级配色、顶栏胶囊+小面板…） ⬜ 方案定稿 + 四轮草图（brain-plan/），未实现，等排期" data-state-group="open" data-wait-owner="0" data-weak="1">
   <span class="card-meta"><em>F</em><span class="badge todo">⬜</span></span>
   <b>页面改版（tok/s 分级配色、顶栏胶囊+小面板…）</b>
@@ -275,13 +274,13 @@ footer { color:var(--muted); font-size:12.5px; padding:0 22px 26px; max-width:15
 </a></div>
 </details>
       <details class="section-node" open>
-  <summary><span class="section-key">C</span><span class="section-name">UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md）</span><span class="section-counts">🔄 1 · ⬜ 1 · ⏸ 1</span></summary>
+  <summary><span class="section-key">C</span><span class="section-name">UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md）</span><span class="section-counts">✅ 1 · 🔄 1 · ⏸ 1</span></summary>
   <div class="tree-children"><a class="tree-node doing" href="#row-6" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 批 3 圆角统一 🔄 4 档映射已落地 style.css+world.html（12-09，2209 通过 / 19 跳过）；间距/字号未动；三档窗口截图本机缺浏览器系统库，待主人电脑复验" data-state-group="open" data-wait-owner="0" data-weak="1">
   <span class="tree-emoji">🔄</span>
   <span class="tree-main"><b>批 3 圆角统一</b><small>4 档映射已落地 <code>style.css</code>+<code>world.html</code>（12-09，<code>2209 通过 / 19 跳过</code>）；间距/字号未动；三档窗口截图本机缺浏览器系统库，待主人电脑复验</small></span>
-</a><a class="tree-node todo" href="#row-7" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 批 4 时长（动效时长繁琐/慢） ⬜ UI_UNITY 欠" data-state-group="open" data-wait-owner="0" data-weak="0">
-  <span class="tree-emoji">⬜</span>
-  <span class="tree-main"><b>批 4 时长（动效时长繁琐/慢）</b><small>UI_UNITY 欠</small></span>
+</a><a class="tree-node ok" href="#row-7" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 批 4 时长收敛 + !important 清算 ✅ UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；test_webui_feel.py +2 守门；全量 2214 passed" data-state-group="closed" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">✅</span>
+  <span class="tree-main"><b>批 4 时长收敛 + !important 清算</b><small>UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；<code>test_webui_feel.py</code> +2 守门；全量 2214 passed</small></span>
 </a><a class="tree-node hold" href="#row-8" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 批 6 Logo 矩阵 ⏸ 欠；等主人裁定方向" data-state-group="open" data-wait-owner="1" data-weak="1">
   <span class="tree-emoji">⏸</span>
   <span class="tree-main"><b>批 6 Logo 矩阵</b><small>欠；<strong>等主人裁定方向</strong></small></span>
@@ -369,7 +368,7 @@ footer { color:var(--muted); font-size:12.5px; padding:0 22px 26px; max-width:15
 <th>证据 / 去向</th>
 </tr></thead><tbody>
 <tr id="row-6" data-search="批 3 圆角统一 🔄 4 档映射已落地 style.css+world.html（12-09，2209 通过 / 19 跳过）；间距/字号未动；三档窗口截图本机缺浏览器系统库，待主人电脑复验" data-state-group="open" data-wait-owner="0" data-weak="1"><td>批 3 圆角统一</td><td><span class="badge doing">🔄</span></td><td>4 档映射已落地 <code>style.css</code>+<code>world.html</code>（12-09，<code>2209 通过 / 19 跳过</code>）；间距/字号未动；三档窗口截图本机缺浏览器系统库，待主人电脑复验</td></tr>
-<tr id="row-7" data-search="批 4 时长（动效时长繁琐/慢） ⬜ UI_UNITY 欠" data-state-group="open" data-wait-owner="0" data-weak="0"><td>批 4 时长（动效时长繁琐/慢）</td><td><span class="badge todo">⬜</span></td><td>UI_UNITY 欠</td></tr>
+<tr id="row-7" data-search="批 4 时长收敛 + !important 清算 ✅ UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；test_webui_feel.py +2 守门；全量 2214 passed" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>批 4 时长收敛 + !important 清算</td><td><span class="badge ok">✅</span></td><td>UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；<code>test_webui_feel.py</code> +2 守门；全量 2214 passed</td></tr>
 <tr id="row-8" data-search="批 6 Logo 矩阵 ⏸ 欠；等主人裁定方向" data-state-group="open" data-wait-owner="1" data-weak="1"><td>批 6 Logo 矩阵</td><td><span class="badge hold">⏸</span></td><td>欠；<strong>等主人裁定方向</strong></td></tr>
 </tbody></table></div>
 <h2 id="d-docs-evolve-md-evolve-roadmap-md-">D · 她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md）</h2>
@@ -492,7 +491,7 @@ footer { color:var(--muted); font-size:12.5px; padding:0 22px 26px; max-width:15
   </div>
 </section>
 </main>
-<footer>本页由 scripts/build_dev_map_html.py 于 2026-12-09 22:29 从 docs/DEV_MAP.md 生成，请改 md 后重跑脚本；本页不依赖网络、框架或外部图片。</footer>
+<footer>本页由 scripts/build_dev_map_html.py 于 2026-12-09 22:44 从 docs/DEV_MAP.md 生成，请改 md 后重跑脚本；本页不依赖网络、框架或外部图片。</footer>
 <script>
 const q = document.getElementById("q");
 const onlyOpen = document.getElementById("onlyOpen");

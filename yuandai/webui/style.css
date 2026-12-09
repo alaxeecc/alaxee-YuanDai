@@ -7,7 +7,7 @@
   --grad-cta: linear-gradient(135deg, #F28DB8 0%, #FFA894 55%, #FFD9A8 100%);
   --grad-bar: linear-gradient(90deg, #F092C2, #FFA894, #FFD9A8);
   --breath: 3.6s; --ease-breath: cubic-bezier(.4, 0, .6, 1); --ui: 200ms; --ease-ui: cubic-bezier(.2, .8, .2, 1);
-  --fast: 120ms; --spring: cubic-bezier(.34, 1.56, .64, 1);
+  --fast: 120ms; --spring: cubic-bezier(.34, 1.56, .64, 1); --move: 240ms; /* 位移/选中/让位用的时长档（--spring 是缓动曲线，不复用这个名字） */
   --radius: 16px; --r-pill: 999px;   /* 批3 大档=16px（20→16，见 UI_UNITY 映射表） */
   --focus-ring: var(--x-accent, var(--accent));   /* 焦点环只有这一只：跟着天色（主人 12-09 定）；没定义 x 时退回强调粉 */
   --font: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
@@ -35,7 +35,7 @@ body {
 /* 带 hidden 属性的元素一律不显示（否则 display:flex 等样式会把它们重新显示出来） */
 [hidden] { display: none !important; }
 button, input, textarea, select { font: inherit; color: inherit; }
-button { cursor: pointer; border: 0; background: none; white-space: nowrap; transition: background var(--fast) var(--ease-ui), border-color var(--fast), color var(--fast), box-shadow var(--fast), transform 240ms var(--spring), filter var(--fast); }
+button { cursor: pointer; border: 0; background: none; white-space: nowrap; transition: background var(--fast) var(--ease-ui), border-color var(--fast), color var(--fast), box-shadow var(--fast), transform var(--move) var(--spring), filter var(--fast); }
 button:disabled { opacity: .5; cursor: not-allowed; }
 a { color: var(--accent); }
 ::selection { background: rgba(242, 141, 184, .35); }
@@ -138,7 +138,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: r
   position: absolute; left: 50%; transform: translateX(-50%); backdrop-filter: blur(14px); }
 .seg::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: var(--pill-x, 4px); width: var(--pill-w, 0); border-radius: var(--r-pill);
   background: var(--grad-cta); box-shadow: 0 4px 12px rgba(240, 146, 170, .35); pointer-events: none; opacity: 0; z-index: 0;
-  transition: left 240ms var(--spring), width 240ms var(--spring), opacity var(--fast); }
+  transition: left var(--move) var(--spring), width var(--move) var(--spring), opacity var(--fast); }
 .seg.has-pill::before { opacity: 1; }
 .seg-btn { position: relative; z-index: 1; padding: 5px 18px; border-radius: var(--r-pill); color: var(--muted); font-size: 14px; transition: color var(--fast), background var(--fast); }
 .seg-btn:hover { color: var(--ink); }
@@ -642,7 +642,7 @@ body.mode-her[data-view=chat] .switch-panel { color: var(--ink); }
   box-shadow: var(--shadow); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
 .set-groups::-webkit-scrollbar { display: none; }
 .set-group { position: relative; z-index: 1; flex-shrink: 0; padding: 6px 16px; border-radius: var(--r-pill); color: var(--muted); background: transparent; border: 1px solid transparent; transition: color var(--fast); }
-.set-groups::after { content: ""; position: absolute; top: 3px; bottom: 3px; left: var(--sgrp-x, 0); width: var(--sgrp-w, 0); border-radius: var(--r-pill); background: var(--grad-cta); box-shadow: 0 4px 12px rgba(240, 146, 170, .35); pointer-events: none; opacity: 0; z-index: 0; transition: left 240ms var(--spring), width 240ms var(--spring), opacity var(--fast); }
+.set-groups::after { content: ""; position: absolute; top: 3px; bottom: 3px; left: var(--sgrp-x, 0); width: var(--sgrp-w, 0); border-radius: var(--r-pill); background: var(--grad-cta); box-shadow: 0 4px 12px rgba(240, 146, 170, .35); pointer-events: none; opacity: 0; z-index: 0; transition: left var(--move) var(--spring), width var(--move) var(--spring), opacity var(--fast); }
 .set-groups.has-pill::after { opacity: 1; }
 .set-group:hover { color: var(--ink); background: var(--chip); }
 .set-tabs { position: relative; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 4px 0 16px; border-bottom: 1px solid var(--line); }
@@ -653,7 +653,7 @@ body.mode-her[data-view=chat] .switch-panel { color: var(--ink); }
 /* 选中的下划线：一条弹簧滑动的胶囊（Magpie 的“选中指示条弹簧滑动”语法），和聊天/陪伴 .seg 同一只 --spring。
    位置由 app.js placeSetTabPill 按 active 标签量出来写进 --stab-x / --stab-w；颜色可用 --stab 换（夜里的面板用墨色）。 */
 .set-tabs::after { content: ""; position: absolute; left: var(--stab-x, 0); bottom: -1px; width: var(--stab-w, 0); height: 3px; border-radius: 999px;
-  background: var(--stab, var(--accent)); opacity: 0; transition: left 240ms var(--spring), width 240ms var(--spring), opacity var(--fast); }
+  background: var(--stab, var(--accent)); opacity: 0; transition: left var(--move) var(--spring), width var(--move) var(--spring), opacity var(--fast); }
 .set-tabs.has-pill::after { opacity: 1; }
 .set-tabs[hidden] ~ .set-pane.active { margin-top: 16px; }
 .set-pane { display: none; }
@@ -1119,7 +1119,7 @@ body:not(.mode-her) .views, body:not([data-view=chat]) .views {
   animation: panel-in 320ms var(--ease-ui); }
 @keyframes panel-in { from { opacity: 0; transform: translateY(8px) scale(.995); } to { opacity: 1; transform: none; } }
 @keyframes panel-out { to { opacity: 0; transform: translateY(6px) scale(.995); } }
-body.panel-closing .views { animation: panel-out 170ms cubic-bezier(.4, 0, 1, 1) forwards; pointer-events: none; }
+body.panel-closing .views { animation: panel-out var(--ui) cubic-bezier(.4, 0, 1, 1) forwards; pointer-events: none; }
 /* 面板之间切换（对话 → 她记得的）：内容轻轻淡入，不是一下子换掉 */
 .view.active { animation: view-in 220ms var(--ease-ui); }
 @keyframes view-in { from { opacity: 0; } to { opacity: 1; } }
@@ -1774,7 +1774,7 @@ body.mode-her[data-view=chat] .winctl [data-win=close]:hover { color: #fff; back
     box-shadow: 0 30px 70px -34px rgba(84, 44, 64, .4); }
   body.letter-left:not(.mode-her)[data-view=chat] .views { right: auto; left: 22px; animation-name: letter-in-l; }
   body:not(.mode-her)[data-view=chat] .views::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--x-horizon); opacity: .7; z-index: 9; pointer-events: none; }
-  body.panel-closing:not(.mode-her)[data-view=chat] .views { animation: letter-out 170ms cubic-bezier(.4, 0, 1, 1) forwards; }
+  body.panel-closing:not(.mode-her)[data-view=chat] .views { animation: letter-out var(--ui) cubic-bezier(.4, 0, 1, 1) forwards; }
   body.panel-closing.letter-left:not(.mode-her)[data-view=chat] .views { animation-name: letter-out-l; }
   /* 房间：聊天的时候也看得见她 */
   body:not(.mode-her)[data-view=chat] .stage-img { filter: var(--x-scene); animation-play-state: running; }
@@ -1844,7 +1844,7 @@ body.mode-her[data-view=chat] .winctl [data-win=close]:hover { color: #fff; back
    都能在“设置 → 界面外观 → 沉浸”里改。
    ===================================================================== */
 /* 12-03（#238 之后）：不弹、不滑——输入框就在原地，只是淡淡地显出来 / 隐下去（不动位置，不闪） */
-body.mode-her[data-view=chat] .composer { transform: none; transition: opacity .28s var(--ease-ui), box-shadow var(--ui), border-color var(--ui), background var(--ui); }
+body.mode-her[data-view=chat] .composer { transform: none; transition: opacity var(--ui) var(--ease-ui), box-shadow var(--ui), border-color var(--ui), background var(--ui); }
 body.composer-hover.mode-her[data-view=chat]:not(.composer-peek) .composer { opacity: 0; pointer-events: none; transition-delay: .9s, 0s, 0s, 0s; }
 
 /* 她的回复：小字、两行以内，一直贴在输入框正上方（输入框显不显都在这个位置，不跳）；点字打开对话 */
@@ -1852,15 +1852,18 @@ body.mode-her[data-view=chat] .stage-sub { bottom: 82px; width: min(600px, 74%);
 body.mode-her[data-view=chat] #stage-sub-text { cursor: pointer; }
 @media (max-width: 760px) { body.mode-her[data-view=chat] .stage-sub { bottom: 150px; } }
 body.mode-her[data-view=chat] #stage-sub-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; transition: opacity 1.2s var(--ease-ui); }
+/* 她在想/只留小星：字收成 0（!important 压过 .stage-sub 自身的 font-size/margin/opacity 阶梯） */
 #stage-sub-who { font-size: 0 !important; margin: 0 !important; height: 12px; opacity: 1 !important; }
+/* 星点固定小尺寸，压过 ::before 的其余尺寸规则 */
 #stage-sub-who::before { width: 9px !important; height: 9px !important; opacity: .9; animation: x-breathe var(--breath) var(--ease-breath) infinite; }
 .stage-sub.empty #stage-sub-who { display: none; }
 /* 淡出 / 只留一颗星：字收起来，小星很淡；鼠标移到那儿（sub-peek）字回来 */
 .stage-sub.faded #stage-sub-text, .stage-sub.star-only #stage-sub-text { opacity: 0; }
 .stage-sub.faded #stage-sub-who::before, .stage-sub.star-only #stage-sub-who::before { opacity: .4; animation: none; }
-body.sub-peek .stage-sub.faded #stage-sub-text, body.sub-peek .stage-sub.star-only #stage-sub-text { opacity: 1; transition-duration: .25s; }
+body.sub-peek .stage-sub.faded #stage-sub-text, body.sub-peek .stage-sub.star-only #stage-sub-text { opacity: 1; transition-duration: var(--fast); }
 body.sub-peek .stage-sub #stage-sub-who::before { opacity: .9; }
 /* 她在想：只有一颗小星在呼吸，不写字 */
+/* “她在想”时强制显示字（压过 faded/star-only 的 opacity:0） */
 .stage-sub.thinking #stage-sub-text { opacity: 1 !important; }
 .stage-sub.thinking img.xi { width: 22px; height: 22px; opacity: .85; }
 .stage-sub.thinking #stage-sub-who { display: none; }
@@ -1873,7 +1876,7 @@ body.ui-idle.mode-her[data-view=chat] .presence-icon { opacity: .7; transition-d
 /* 有新版本：顶上中间的圆按钮，和右上角那排一样的磨砂玻璃 */
 .topbar > .update-pill { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 2; width: 40px; height: 40px; padding: 0; border-radius: 50%;
   display: grid; place-items: center; background: var(--x-glass, var(--glass-soft)); border: 1px solid var(--x-line, var(--glass-edge)); color: var(--x-ink, var(--ink));
-  backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2); cursor: pointer; animation: up-in .6s var(--ease-ui); }
+  backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2); cursor: pointer; animation: up-in var(--ui) var(--ease-ui); }
 .topbar > .update-pill[hidden] { display: none; }
 .update-pill:hover { border-color: var(--x-line-strong, var(--line-strong)); }
 .topbar > .update-pill:active:not(:disabled) { transform: translateX(-50%) scale(.94); }
@@ -1964,7 +1967,7 @@ body[data-view=chat] .winctl [data-win=close]:hover, body.mode-her[data-view=cha
 /* 12-04 他说：主页面（她的房间）的按钮也要做成显隐的——一直显示本来就没必要，以后还可能做成壁纸。
    平时收起（设置 → 界面外观 → 沉浸 → 顶上的按钮）：左上角的小图标、模型、右上角那排、窗口按钮、新版本都不显示；
    鼠标移到屏幕上边（top-peek）淡淡地出来，离开一会儿再淡下去。不弹、不滑，只是显隐，和输入框一样 */
-.topbar .switcher, .sidebar, .winctl, .update-pill, .presence { transition: opacity .28s var(--ease-ui); }
+.topbar .switcher, .sidebar, .winctl, .update-pill, .presence { transition: opacity var(--ui) var(--ease-ui); }
 body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.topbar .switcher, .sidebar, .winctl, .update-pill, .presence) {
   opacity: 0; pointer-events: none; transition: opacity .6s var(--ease-ui) .9s;
 }
@@ -2021,7 +2024,7 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
   :root[data-p=morning] body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views, :root[data-p=noon] body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views {
     --chip: rgba(84, 44, 64, .05); --panel: rgba(255, 255, 255, .45); box-shadow: 0 30px 70px -34px rgba(84, 44, 64, .4); }
   body.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views { right: auto; left: 22px; animation-name: letter-in-l; }
-  body.panel-closing:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views { animation: letter-out 170ms cubic-bezier(.4, 0, 1, 1) forwards; }
+  body.panel-closing:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views { animation: letter-out var(--ui) cubic-bezier(.4, 0, 1, 1) forwards; }
   body.panel-closing.letter-left:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views { animation-name: letter-out-l; }
   body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--x-horizon); opacity: .7; z-index: 9; pointer-events: none; }
   /* 房间照旧看得见 */
@@ -2246,7 +2249,7 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
 dialog.pal { position: fixed; inset: 0; margin: 0; padding: 0; width: 100%; max-width: none; height: 100%; max-height: none; border: 0; background: transparent; color: var(--x-ink); }
 dialog.pal::backdrop { background: rgba(20, 8, 18, .18); }
 :root:is([data-p=morning], [data-p=noon]) dialog.pal::backdrop { background: rgba(84, 44, 64, .1); }
-dialog.pal[open] .pal-box { animation: pal-in 200ms var(--ease-ui); }
+dialog.pal[open] .pal-box { animation: pal-in var(--ui) var(--ease-ui); }
 @keyframes pal-in { from { opacity: 0; transform: translate(-50%, -6px) scale(.985); } }
 .pal-box { position: absolute; left: 50%; top: 14vh; transform: translateX(-50%); width: min(560px, calc(100vw - 32px));
   background: var(--x-glass); border: 1px solid var(--x-line); border-radius: 16px; overflow: hidden;
@@ -2281,12 +2284,12 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
    星、星座、突触都画在 canvas 里（starmap.js）；这里只管外框、搜索、点开的那张卡。
    ===================================================================== */
 .mem-sky { position: relative; height: 132px; margin: 0 0 14px; border-radius: 16px; overflow: hidden; isolation: isolate;
-  border: 1px solid var(--line); background: #140b1c; transition: height 380ms var(--ease-ui, ease); }
+  border: 1px solid var(--line); background: #140b1c; transition: height var(--ui) var(--ease-ui, ease); }
 .mem-sky canvas { position: absolute; inset: 0; display: block; touch-action: none; }
 .mem-sky .sky-veil { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   border: 0; border-radius: 0; background: radial-gradient(ellipse at 50% 120%, rgba(20, 10, 28, .55), transparent 70%); color: #F6EEF3; cursor: pointer; }
 .mem-sky .sky-count { font-family: var(--serif); font-size: 17px; letter-spacing: .18em; text-shadow: 0 1px 10px rgba(10, 4, 14, .8); }
-.mem-sky .sky-hint { font-size: 12px; letter-spacing: .12em; opacity: .58; transition: opacity 200ms; }
+.mem-sky .sky-hint { font-size: 12px; letter-spacing: .12em; opacity: .58; transition: opacity var(--ui); }
 .mem-sky .sky-veil:hover .sky-hint, .mem-sky .sky-veil:focus-visible .sky-hint { opacity: .95; }
 .mem-sky .sky-veil:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -3px; }
 .mem-sky .sky-bar, .mem-sky .sky-card { display: none; }
@@ -2346,7 +2349,8 @@ html[data-sky="webgl"] .mem-sky > canvas:not(.sky-gl) { display: none; }
 .mem-sky[data-open="1"] .sky-labels { display: block; position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; }
 .mem-sky .sky-labels button { position: absolute; left: 0; top: 0; padding: 4px 8px; border: 0; background: none; cursor: pointer; white-space: nowrap;
   font-family: var(--serif); font-size: 13px; font-weight: 600; letter-spacing: .1em; text-shadow: 0 0 6px rgba(16, 6, 22, .85), 0 1px 12px rgba(16, 6, 22, .6);
-  opacity: 0; transition: opacity 400ms; will-change: transform; }
+  opacity: 0; transition: opacity var(--ui); will-change: transform; }
+/* 星图标签默认全隐，hover 必须置 1（压过前面同层的 opacity 规则） */
 .mem-sky .sky-labels button:hover { opacity: 1 !important; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
 /* 12-05 晚（他：“弹出来的框把后面的东西全部都挡住了”）：卡片靠右一窄条，不压在正中；
    镜头把点开的星放在卡片左边那块空地的正中（starmap-webgl.js 的 setViewOffset），星海不被挡 */
@@ -2391,8 +2395,8 @@ html[data-sky="webgl"] .mem-sky .sky-legend { white-space: nowrap; }
 #view-room .outing-note { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); line-height: 1.7; }
 .outing-switch { position: relative; width: 34px; height: 20px; flex: none; cursor: pointer; }
 .outing-switch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-.outing-switch i { position: absolute; inset: 0; border-radius: 999px; background: var(--chip); border: 1px solid var(--line-strong); transition: background 200ms; }
-.outing-switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform 200ms var(--ease-ui, ease), background 200ms; }
+.outing-switch i { position: absolute; inset: 0; border-radius: 999px; background: var(--chip); border: 1px solid var(--line-strong); transition: background var(--ui); }
+.outing-switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform var(--ui) var(--ease-ui, ease), background var(--ui); }
 .outing-switch input:checked + i { background: color-mix(in srgb, var(--accent) 30%, transparent); border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 .outing-switch input:checked + i::after { transform: translateX(14px); background: var(--accent); }
 .outing-switch input:focus-visible + i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-ring) 25%, transparent); }
@@ -2464,7 +2468,7 @@ body.mode-her .plan-dock { display: none; }
 body.mode-her .to-latest-wrap { display: none; }
 .to-latest { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line-strong, var(--line)); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer;
-  background: var(--x-solid, var(--panel-2)); box-shadow: 0 10px 24px -14px rgba(0, 0, 0, .5); animation: fade-up 200ms var(--ease-ui);
+  background: var(--x-solid, var(--panel-2)); box-shadow: 0 10px 24px -14px rgba(0, 0, 0, .5); animation: fade-up var(--ui) var(--ease-ui);
   transition: border-color var(--ui), background var(--ui), color var(--ui), transform var(--fast); }
 .to-latest:hover { border-color: var(--line-strong, var(--line)); background: var(--x-solid, var(--panel)); color: var(--ink); filter: brightness(1.08); }
 .to-latest:active:not(:disabled) { transform: translateX(-50%) scale(.94); }
