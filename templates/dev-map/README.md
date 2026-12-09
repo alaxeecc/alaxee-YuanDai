@@ -10,6 +10,7 @@
 | `docs/DEV_MAP.md` | 开发树骨架（图例 ✅🔄⬜⏸🌱🪓 + mermaid 主干 + 表格 + 更新契约） |
 | `docs/DEV_MAP.html` | 单文件查看器（状态分栏、待你处理提示、开发线折叠图、搜索/筛选；无需网络） |
 | `scripts/build_dev_map_html.py` | md→html 生成器（仅标准库）：改 md 后 `python scripts/build_dev_map_html.py` 重生成 |
+| `tools/dev-map-viewer.html` | 独立单文件查看器：双击即开，拖入任何 `docs/DEV_MAP.md`，或粘 GitHub 仓库地址查看该仓库的开发树 |
 | `AGENTS.snippet.md` | 贴进目标仓库 `AGENTS.md` 的「开发树纪律」（同提交更新 + 废弃必须写三样） |
 | `README.md` | 本文件 |
 
