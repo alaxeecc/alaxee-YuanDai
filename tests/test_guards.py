@@ -248,6 +248,11 @@ def test_standalone_dev_map_viewer_parser_works(tmp_path):
 |---|---|---|
 | 圆角 | 🔄 | `d32ec60` |
 
+## 收起 · 已完成 / 废案（不占主干）
+| 节点（线） | 状态 | 证据 / 去向 |
+|---|---|---|
+| B · 旧事 | ✅ | #99 |
+
 ## ✎ 主人备注
 
 | 节点（含开发线前缀） | 备注 |
@@ -258,6 +263,6 @@ def test_standalone_dev_map_viewer_parser_works(tmp_path):
     md = tmp_path / "DEV_MAP.md"
     md.write_text(sample, encoding="utf-8")
     out = subprocess.run(
-        [node, "-e", "const m=require(process.argv[1]);const fs=require('fs');const md=fs.readFileSync(process.argv[2],'utf8');const sec=m.parseDevMapMarkdown(md);const flat=sec.flatMap(s=>s.items);if(flat.length!==3)throw new Error('items '+flat.length);if(sec[0].items[0].cls!=='ok'||sec[0].items[1].cls!=='hold'||sec[1].items[0].cls!=='doing')throw new Error('bad status mapping');if(sec[0].items[1].note!=='先别动，等我定')throw new Error('note not attached: '+sec[0].items[1].note);if((sec.unmatched||[]).length!==1)throw new Error('bad unmatched');const out=m.serializeDevMapWithNotes(md, sec, sec.unmatched);if(!out.includes('## ✎ 主人备注')||!out.includes('先别动'))throw new Error('serialize lost notes');const round=m.parseDevMapMarkdown(out);if(round[0].items[1].note!=='先别动，等我定')throw new Error('roundtrip note lost');if(m.normalizeGitHubInput('o/r').path!=='docs/DEV_MAP.md')throw new Error('bad normalize');console.log('ok')", str(js), str(md)],
+        [node, "-e", "const m=require(process.argv[1]);const fs=require('fs');const md=fs.readFileSync(process.argv[2],'utf8');const sec=m.parseDevMapMarkdown(md);const flat=sec.flatMap(s=>s.items);if(sec.length!==2)throw new Error('sections '+sec.length);if((sec.archived||[]).length!==1)throw new Error('archive '+(sec.archived||[]).length);if(flat.length!==3)throw new Error('items '+flat.length);if(m.summarize(sec).total!==4)throw new Error('summary total');if(sec[0].items[0].cls!=='ok'||sec[0].items[1].cls!=='hold'||sec[1].items[0].cls!=='doing')throw new Error('bad status mapping');if(sec[0].items[1].note!=='先别动，等我定')throw new Error('note not attached: '+sec[0].items[1].note);if((sec.unmatched||[]).length!==1)throw new Error('bad unmatched');const out=m.serializeDevMapWithNotes(md, sec, sec.unmatched);if(!out.includes('## ✎ 主人备注')||!out.includes('先别动'))throw new Error('serialize lost notes');const round=m.parseDevMapMarkdown(out);if(round[0].items[1].note!=='先别动，等我定')throw new Error('roundtrip note lost');if(m.normalizeGitHubInput('o/r').path!=='docs/DEV_MAP.md')throw new Error('bad normalize');console.log('ok')", str(js), str(md)],
         capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "ok"
