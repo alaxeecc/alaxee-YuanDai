@@ -15,6 +15,16 @@
 - **✎ 归位**：`.mm-note-btn{margin-left:auto}`，铅笔按钮和状态靠右成组，不再孤零零居中。
 - 验证：JSDOM 实测焦点取景 transform≈`scale(.97)`（原 .95）；守门 **16 passed**；模板副本已同步。
 
+## 2026-12-09 · UI_UNITY 批 4：时长收敛 + !important 清算（C 线）
+
+主人让我自己分析下一步最优解。分析：F 本机模型页改版是大活（方案定稿但未获排期、两轮草图），E 线等他 AutoDL 权重，⏸/🌱 全等他拍板，批 3 间距/字号与批 6 Logo 都需要他的眼睛/裁定；唯一“方案已写死、纯机械、零功能改动、不依赖他的复验才能开工”的是 **C 线批 4**。执行：
+
+- **时长三档令牌化**：style.css 无原始 170/380/400/.25/.28/.6s；新增 `--move: 240ms`，`--spring` 继续只作缓动曲线；面板退场(panel-out/letter-out)170→`--ui`、组内滑动(.set-groups/.seg/.mem-kind)240ms→`var(--move)`；错峰 delay 与 `--breath` 维持原样（不占三档）。
+- **16 处 !important 全部带“为什么”注释**（原先仅 `[hidden]`/reduced-motion/calm/.seg/spd-*/no-stats 有，补齐 #brain-card.off、#stage-sub-who ×3、.thinking、sky-labels:hover 等 6 处）。
+- **守门 +2**（`tests/test_webui_feel.py::test_no_raw_tier_durations_in_style_css`、`test_every_important_in_style_css_is_explained`）；同步改两处旧守门的 `240ms` 期望 → `var(--move)`。**全量 2214 passed / 19 跳过**。
+- DEV_MAP C 线批 4 行 ⬜→✅；UI_UNITY 批 4 记档；DEV_MAP.html 重建。
+- 遗留：时长变化截图不可证，手感/观感**需他电脑复验**（和批 3 圆角一起）。
+
 ## 2026-12-09 · AGENTS.md 三家协作 / 先合后验整体移除（主人两个裁定：待复验老账“没用就整体入档”→“改”=整体移除）
 
 主人 12-09 说：“我怎么知道怎么能通，不是你说的吗”（批评 Release 没建成；已由 `.github/workflows/release-home-glb.yml` 在 GitHub runner 上建成并校验，run 48418631934、资产 22,898,524 字节 MATCH）；“待复验老账大概看一下什么东西，没用就**整体入档**”（已读完全部 96 行：12-05→12-09 老账，星海五版互斥迭代、本地模型/进化线连续多批被后续 PR 取代，整体挪入 `docs/archive/REVIEW_QUEUE_2026-12.md`）；随后裁定“改”= **三家协作 / 先合后验整体移除**。

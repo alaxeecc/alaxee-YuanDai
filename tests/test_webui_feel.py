@@ -241,7 +241,7 @@ def test_settings_tabs_use_sliding_pill_not_border():
     .set-tab.active 不再自己画下划线（胶囊统一画）。"""
     assert ".set-tabs { position: relative;" in CSS
     assert ".set-tabs::after" in CSS and "var(--stab-x" in CSS and "var(--stab-w" in CSS
-    assert "transition: left 240ms var(--spring)" in CSS
+    assert "transition: left var(--move) var(--spring)" in CSS
     assert ".set-tabs.has-pill::after" in CSS
     # active 不再画自己的下划线
     for block in re.findall(r"\.set-tab\.active \{[^}]*\}", CSS):
@@ -281,7 +281,7 @@ def test_dead_night_theme_and_focus_ring_unified():
 def test_set_group_uses_spring_pill():
     """12-09 主人定：设置第一排（.set-group 大类）也换弹簧胶囊（粉色渐变 + 白字），和聊天/陪伴 .seg 同一套。"""
     assert ".set-groups::after" in CSS and "var(--sgrp-x" in CSS and "var(--sgrp-w" in CSS
-    assert "transition: left 240ms var(--spring)" in CSS
+    assert "transition: left var(--move) var(--spring)" in CSS
     assert "placeSetGroupPill" in JS and 'addEventListener("resize", placeSetGroupPill)' in JS
     assert "placeSetGroupPill();" in JS                          # showSettingsTab 里量
     # 旧的四层“选中样式”盖章都不许再回来
@@ -337,3 +337,36 @@ def test_mem_kind_active_is_color_change_not_inverted_pill():
     assert "--accent-soft); border-color: var(--accent); color: var(--accent); }" in CSS
     assert ".mem-kind.active { background: var(--ink)" not in CSS and ".mem-kind.active b { color: var(--bg)" not in CSS
     assert ".mem-kind.active { background: var(--ivory)" not in CSS   # 浅色玻璃里那条死代码也不许回来
+
+
+# ---------------------------------------------------------------- 统一语法：时长三档 + !important 都得写清楚为什么（批 4，2026-12-09）
+
+def test_no_raw_tier_durations_in_style_css():
+    """批 4：时长只准用三档（--fast 120 / --ui 200 / --move 240）；不再出现 170ms/380ms/400ms/.25s/.28s 这种原始值。
+    环境呼吸（--breath 3.6s 之类）和错峰 animation-delay 不占这三档；`--ui: 200ms` 等定义本身例外。"""
+    for pat in (r"\b170ms\b", r"\b380ms\b", r"\b400ms\b", r"\b\.28s\b", r"\b\.25s\b", r"\bup-in \.6s\b"):
+        hits = [ln for ln in CSS.splitlines() if re.search(pat, ln)]
+        assert not hits, f"style.css 里还留着三档之外的原始时长：{pat} → {hits}"
+    # 200/240/120ms 原始值只允许出现在 :root 令牌定义里（--ui: 200ms / --fast: 120ms / --move: 240ms）
+    for m in re.finditer(r"\b(200|240|120)ms\b", CSS):
+        full_line = CSS.splitlines()[CSS[:m.start()].count("\n")]
+        if "animation-delay" in full_line:
+            continue  # 错峰进场的延迟档位，不占时长三档
+        assert ("--ui: 200ms" in full_line or "--fast: 120ms" in full_line or "--move: 240ms" in full_line or "选中=120ms" in full_line), \
+            f"style.css 出现令牌之外的原始时长：…{full_line.strip()}"
+    # 三档确实都有定义
+    assert "--fast: 120ms" in CSS and "--ui: 200ms" in CSS and "--move: 240ms" in CSS
+
+
+def test_every_important_in_style_css_is_explained():
+    """批 4：保留下来的 !important 每一条都必须在附近有“为什么”注释（≤3 行内、或同行）。
+    全局兜底条（[hidden]、reduced-motion、html.calm）本身就是规矩，豁免。"""
+    lines = CSS.splitlines()
+    exempt = ("[hidden]", "prefers-reduced-motion", "html.calm")
+    for i, line in enumerate(lines):
+        if "!important" not in line:
+            continue
+        if any(tag in line for tag in exempt):
+            continue
+        window = "\n".join(lines[max(0, i - 6):i + 1])
+        assert "/*" in window, f"style.css 第 {i + 1} 行的 !important 没有说明为什么：{line.strip()}"

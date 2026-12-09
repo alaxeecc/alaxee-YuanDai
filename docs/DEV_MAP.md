@@ -61,7 +61,7 @@ flowchart TD
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
 | 批 3 圆角统一 | 🔄 | 4 档映射已落地 `style.css`+`world.html`（12-09，`2209 通过 / 19 跳过`）；间距/字号未动；三档窗口截图本机缺浏览器系统库，待主人电脑复验 |
-| 批 4 时长（动效时长繁琐/慢） | ⬜ | UI_UNITY 欠 |
+| 批 4 时长收敛 + !important 清算 | ✅ | UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；`test_webui_feel.py` +2 守门；全量 2214 passed |
 | 批 6 Logo 矩阵 | ⏸ | 欠；**等主人裁定方向** |
 
 ## D · 她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md）
