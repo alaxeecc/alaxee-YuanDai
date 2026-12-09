@@ -5,6 +5,16 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 审计区搬家进“状态分栏”（+全站横向溢出兜底）
+
+主人截图中最刺眼的是脑图上方还挂着一排审计卡片、页面右缘还有横向滚动条。处理：
+
+- “一眼看漏掉” `.audit-panel` 整体挪进 `#view-board`（状态分栏）里面：只有看状态分栏才看到它，脑图/折叠图/证据表/备注页都不再被它挤在最上方；顺带删掉 applyView 里的临时 hidden 特判（结构性互斥，不再靠 JS 开关）。
+- `body { overflow-x:hidden }`：全页不再出现整页级横向滚动条（`.board`/`.tbl-wrap` 各自的局部横滚不受影响）。
+- `.mind-note-editor[hidden]{display:none}` 显式规则，防止浮层残留；`header input[type=search]{min-width:0}` 防搜索框撑宽页头。
+- 验证：JSDOM 实测 audit 已进 board、脑图页 board hidden、状态分栏可见；`tests/test_guards.py` **16 passed**。
+- **提醒主人**：截图里的“默认只展开未收口线”等旧文案是 #427 之前的旧包；GitHub Pages 已发布 `ceaf6d0`（PR #428）。请 **Ctrl+F5** 强刷 `https://alaxeecc.github.io/alaxee-dev-map-template/` 再核对。
+
 ## 2026-12-09 · 脑图“焦点视图”再收紧
 
 - **主人截图：这显示的也是乱七八糟**：除了页面缓存旧版外，脑图还缺“焦点”概念——点开一条线时，画布仍按整棵树计算视野，结果留出大片空、根节点被挤到边缘、未选分支的连线也一起压过来。已改：
