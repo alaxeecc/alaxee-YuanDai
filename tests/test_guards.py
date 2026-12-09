@@ -224,7 +224,7 @@ def test_standalone_dev_map_viewer_is_single_file_and_local_copy_matches():
     assert len(text.encode("utf-8")) < 150_000, "独立查看器应该保持单文件小体积"
     assert "<script src=" not in text and "<link " not in text and "<iframe " not in text, "独立查看器不许依赖外部脚本/样式/框架"
     assert "cdn" not in text.lower(), "独立查看器不许走 CDN"
-    for needle in ("parseDevMapMarkdown", "normalizeGitHubInput", "fetchRemoteMarkdown", "状态分栏", "showOpenFilePicker", "indexedDB", "dev-map-viewer-last-source", "openLastLocalBtn", "tokenTemplateLink", "listReposBtn", "listAccessibleRepos", "personal-access-tokens/new", "queryPermission", "临时拖入 DEV_MAP.md", "view-mind", "mindCanvas", "mindFit", "mindZoomAt", "data-mind-toggle"):
+    for needle in ("parseDevMapMarkdown", "normalizeGitHubInput", "fetchRemoteMarkdown", "状态分栏", "showOpenFilePicker", "indexedDB", "dev-map-viewer-last-source", "openLastLocalBtn", "tokenTemplateLink", "listReposBtn", "listAccessibleRepos", "personal-access-tokens/new", "queryPermission", "临时拖入 DEV_MAP.md", "view-mind", "mindCanvas", "mindFit", "mindZoomAt", "data-mind-toggle", "parseOwnerNotes", "serializeDevMapWithNotes", "view-notes", "saveNotesBtn", "✎ 主人备注"):
         assert needle in text
 
 
@@ -247,10 +247,17 @@ def test_standalone_dev_map_viewer_parser_works(tmp_path):
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
 | 圆角 | 🔄 | `d32ec60` |
+
+## ✎ 主人备注
+
+| 节点（含开发线前缀） | 备注 |
+|---|---|
+| A · 等主人 | 先别动，等我定 |
+| B · 不存在的节点 | 未匹配备注
 """
     md = tmp_path / "DEV_MAP.md"
     md.write_text(sample, encoding="utf-8")
     out = subprocess.run(
-        [node, "-e", "const m=require(process.argv[1]);const fs=require('fs');const md=fs.readFileSync(process.argv[2],'utf8');const sec=m.parseDevMapMarkdown(md);const flat=sec.flatMap(s=>s.items);if(flat.length!==3)throw new Error('items '+flat.length);if(sec[0].items[0].cls!=='ok'||sec[0].items[1].cls!=='hold'||sec[1].items[0].cls!=='doing')throw new Error('bad status mapping');if(m.normalizeGitHubInput('o/r').path!=='docs/DEV_MAP.md')throw new Error('bad normalize');console.log('ok')", str(js), str(md)],
+        [node, "-e", "const m=require(process.argv[1]);const fs=require('fs');const md=fs.readFileSync(process.argv[2],'utf8');const sec=m.parseDevMapMarkdown(md);const flat=sec.flatMap(s=>s.items);if(flat.length!==3)throw new Error('items '+flat.length);if(sec[0].items[0].cls!=='ok'||sec[0].items[1].cls!=='hold'||sec[1].items[0].cls!=='doing')throw new Error('bad status mapping');if(sec[0].items[1].note!=='先别动，等我定')throw new Error('note not attached: '+sec[0].items[1].note);if((sec.unmatched||[]).length!==1)throw new Error('bad unmatched');const out=m.serializeDevMapWithNotes(md, sec, sec.unmatched);if(!out.includes('## ✎ 主人备注')||!out.includes('先别动'))throw new Error('serialize lost notes');const round=m.parseDevMapMarkdown(out);if(round[0].items[1].note!=='先别动，等我定')throw new Error('roundtrip note lost');if(m.normalizeGitHubInput('o/r').path!=='docs/DEV_MAP.md')throw new Error('bad normalize');console.log('ok')", str(js), str(md)],
         capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "ok"

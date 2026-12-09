@@ -659,7 +659,7 @@ footer { color:var(--muted); font-size:12.5px; padding:0 22px 26px; max-width:15
 <blockquote>复用骨架（别的仓库照着搭）见 <code>templates/dev-map/</code>。更新规则见文末「怎么更新」。</blockquote>
 <blockquote>2026-12-09 从 <code>git log</code> + 现有文档<strong>一次性回填</strong>；之后每条改动同提交更新。</blockquote>
 <blockquote>想图形化看：直接打开 <code>docs/DEV_MAP.html</code>（单文件，自带状态分栏、待你处理提示、开发线折叠图、搜索/筛选；无需网络）。本文件改完务必重跑 <code>python scripts/build_dev_map_html.py</code>。</blockquote>
-<blockquote>想连接任何仓库：双击 <code>tools/dev-map-viewer.html</code>（独立单文件查看器）。拖入只是临时副本、不会自动更新；要看最新，一次选中本仓 <code>docs/DEV_MAP.md</code>（下次打开自动读最新）或用固定跳转链接 + 只读 token 直连：&lt;https://alaxeecc.github.io/alaxee-dev-map-template/&gt;。查看器有“脑图（可缩放）”：滚轮缩放、拖拽平移、点开发线折叠/展开。私有仓在查看器里有“一键打开预填只读 token 表单”和“读取仓库列表”。</blockquote>
+<blockquote>想连接任何仓库：双击 <code>tools/dev-map-viewer.html</code>（独立单文件查看器）。拖入只是临时副本、不会自动更新；要看最新，一次选中本仓 <code>docs/DEV_MAP.md</code>（下次打开自动读最新）或用固定跳转链接 + 只读 token 直连：&lt;https://alaxeecc.github.io/alaxee-dev-map-template/&gt;。查看器有“脑图（可缩放）”和“✎ 主人备注”：备注写进 <code>docs/DEV_MAP.md</code> 末尾的 <code>## ✎ 主人备注</code>，Agent 工作前先读；私有仓在查看器里有“一键打开预填只读 token 表单”和“读取仓库列表”。</blockquote>
 <p>图例：✅ 已完成　🔄 进行中　⬜ 未开始/排队　⏸ 搁置，等主人的决定　🌱 暂缓（等数据/时机）　🪓 废弃（日期+原因+复活方式都写在节点上）</p>
 <h2 id="a-agent-docs-top-agent-md-12-05-">A · 远黛 Agent 主线（docs/TOP_AGENT.md，主人 12-05 定：必须落实）</h2>
 <div class="tbl-wrap"><table>
@@ -803,7 +803,7 @@ footer { color:var(--muted); font-size:12.5px; padding:0 22px 26px; max-width:15
   </div>
 </section>
 </main>
-<footer>本页由 scripts/build_dev_map_html.py 于 2026-12-09 19:56 从 docs/DEV_MAP.md 生成，请改 md 后重跑脚本；本页不依赖网络、框架或外部图片。</footer>
+<footer>本页由 scripts/build_dev_map_html.py 于 2026-12-09 20:01 从 docs/DEV_MAP.md 生成，请改 md 后重跑脚本；本页不依赖网络、框架或外部图片。</footer>
 <script>
 const q = document.getElementById("q");
 const onlyOpen = document.getElementById("onlyOpen");
