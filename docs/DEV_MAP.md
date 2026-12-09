@@ -162,8 +162,9 @@ flowchart TD
 | H · 双仓（青阁 v2 双仓方案） | 🪓 | 12-09 主人裁定：双仓废弃 + 角色两版并存（`fafeb30` #378/#380） |
 | H · 文档守门（README 测试数 vs tests/ 实测差 >15% 变红） | ✅ | `b8e0628` |
 | H · engine_bench + REPO_MAP | ✅ | `6382929` |
-| H · docs/archive 索引 + 12-09 三轮清理 | ✅ | `docs/archive/README.md`（本提交） |
-| H · **DEV_MAP 开发树 + templates/dev-map 骨架** | ✅ | 本提交 |
-| H · DEV_MAP 查看器升级：状态分栏、等你定/未收口/证据偏少一键筛、开发线折叠图；md→html 同步守门 | ✅ | 本提交 |
-| H · 独立开发树查看器：`tools/dev-map-viewer.html`，双击即开，拖入任何 `docs/DEV_MAP.md` 或连 GitHub 仓库 | ✅ | 本提交 |
+| H · docs/archive 索引 + 12-09 三轮清理 | ✅ | `docs/archive/README.md`（`75533e9`，12-09） |
+| H · **DEV_MAP 开发树 + templates/dev-map 骨架** | ✅ | `c990f70`（12-09）；templates 独立模板 `872f6da` |
+| H · DEV_MAP 查看器升级：状态分栏、等你定/未收口/证据偏少一键筛、开发线折叠图；md→html 同步守门 | ✅ | `d32ec60`（12-09） |
+| H · 独立开发树查看器：`tools/dev-map-viewer.html`，双击即开，拖入任何 `docs/DEV_MAP.md` 或连 GitHub 仓库 | ✅ | `fd767e1`（12-09） |
+| H · 2026-12-09 仓库梳理：删 12-08 私人截图 9 张（6.1MB）、LoRA 定版联系表 2 张；`yuandai_home.glb`（22MB）移出 git 改走 Releases；REVIEW_QUEUE 已验老账入归档；DEV_MAP「本提交」证据改具体 commit | ✅ | 见 PROJECT_STATE.md「2026-12-09 · 仓库梳理」 |
 
