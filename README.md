@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/ui/icon-yuanshan/svg/yuanshan-night.svg">
+    <img src="design/ui/icon-yuanshan/svg/yuanshan-day.svg" alt="远黛 · 远山图标" width="112" height="112">
+  </picture>
+</p>
+
 # 远黛（Yuandai）Agent
 
 > 远山如黛，秋水为神。
