@@ -28,7 +28,7 @@
 
 ## 模板仓怎么维护
 
-线上模板仓：[alaxeecc/alaxee-dev-map-template](https://github.com/alaxeecc/alaxee-dev-map-template)（Template 开关已开，2026-12-09 已开 Pages）。以后模板改进：先改本目录、再整包同步线上；用户说“直接做”时，由程序侧同步线上模板，不必把命令交给主人。
+线上模板仓：[alaxeecc/alaxee-dev-map-template](https://github.com/alaxeecc/alaxee-dev-map-template)（Template 开关已开）。以后模板改进：先改本目录、再整包同步线上；同步时需要该仓的写权限。当前本仓副本包含 Pages 跳转入口；线上模板仓是否已同步、Pages 是否已开，需要能写/开 Pages 的凭据才行。
 
 ## 纪律（和远黛一致）
 
