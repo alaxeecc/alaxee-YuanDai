@@ -6024,7 +6024,6 @@ function roomImage(room) {
     : h >= 7 && h < 17 ? "day" : (h >= 17 && h < 19) || (h >= 5 && h < 7) ? "dusk" : "night";
   return `/static/rooms/${room}_${when}.jpg`;
 }
-const NEED_LABEL = { plant_water: "花的水分", desk_tidy: "书桌整洁" };
 const ROOM_NAMES = { bedroom: "卧室", living: "客厅", kitchen: "厨房", hall: "玄关", closet: "衣帽间", bath: "浴室" };
 // 果冻指示条：选中按钮下面的“胶囊”滑过去（rect 量位置写进 CSS 变量，::before 负责画；位置相对 padding 框，所以要减掉左框线）
 function placeSegPill() {
@@ -6054,7 +6053,6 @@ function setMode(m) {
 }
 document.querySelectorAll(".seg-btn").forEach((b) => b.addEventListener("click", () => { showView("chat"); setMode(b.dataset.mode); }));
 $("#presence").addEventListener("click", () => { showView("chat"); setMode("her"); });
-$("#now-pic").addEventListener("click", () => setMode("her"));
 {
   // 桌面版托盘里点“她的房间”：Edge 窗口带 ?mode=her 打开；远黛自己的窗口直接调 yuandaiOpen（不重新加载页面）
   const asked = new URLSearchParams(location.search).get("mode");
@@ -6314,23 +6312,11 @@ function renderPresence(info) {
   $("#presence").classList.toggle("busy", !!(running || (s && s.thinking)));   // 她在想：左上角那颗小星呼吸变快
   $("#stage").dataset.room = room;                   // 守夜时窗外的星只在这间房的窗户那块闪
   applyIcon(themeNow());                             // 图标跟着她：想事情 / 睡着
-  $("#now-room").textContent = roomName;
-  $("#now-doing").textContent = s ? (doing || "在家") : (info.error ? "她的房间没有打开：" + info.error : "…");
   const img = roomImage(room);
   const bg = `url("${img}")`;
-  if ($("#now-pic").style.backgroundImage !== bg) $("#now-pic").style.backgroundImage = bg;
   if ($("#stage-img").dataset.src !== img) { $("#stage-img").dataset.src = img; $("#stage-img").style.backgroundImage = bg; }
   $("#stage-room").textContent = s ? `${roomName}${doing ? " · " + doing : ""}` : "";
   if (document.body.dataset.view === "room") renderRoomSheet();     // 开着“房间和时间”时她走动了：跟着换
-  // 心情、精神这些（有就显示，最多 3 个）
-  const mood = $("#now-mood");
-  mood.innerHTML = "";
-  if (s && s.needs) {
-    Object.entries(s.needs).filter(([k]) => NEED_LABEL[k]).slice(0, 3)
-      .forEach(([k, v]) => mood.append(el("span", "", `${NEED_LABEL[k]} ${Math.round(v)}%`)));
-  }
-  if (s && s.book && s.book.title) mood.append(el("span", "", `在读《${s.book.title}》`));
-  mood.hidden = !mood.children.length;
   // 今天：她家里最近的 4 件事，按时间从上往下（最新的在最下面）；小卡片里不套能滚的框
   const list = $("#today-list");
   list.innerHTML = "";
