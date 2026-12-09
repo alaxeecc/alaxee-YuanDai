@@ -12,7 +12,7 @@
 - `docs/REPO_MAP.md` 加指引；`docs/archive/README.md` 归档总索引（新增）。
 - 右轨“她此刻/她的家”（孤儿 UI）主人 12-09 晚裁定不留 → 整块移除（index.html/app.js/style.css）。
 - DEV_MAP 另生成 `docs/DEV_MAP.html` 单文件查看器（`scripts/build_dev_map_html.py`，含平移/缩放/搜索）。
-- 模板做成独立文件夹 `templates/dev-map/`（骨架 + 查看器 + 生成脚本 + 纪律，自包含）：主人本地复制 → `git init + push` 到自己建的 `alaxee-dev-map-template` → 勾 Template；Arena 授权圈不到该仓库，因此由主人本地推送（2026-12-09）。
+- 模板已成独立线上仓库 [alaxeecc/alaxee-dev-map-template](https://github.com/alaxeecc/alaxee-dev-map-template)（主人本地推送 + 开 Template，2026-12-09；`templates/dev-map/` 保留本仓副本）。新项目 “Use this template” 即可自带开发树。
 
 ## 现在（2026-12-05）
 

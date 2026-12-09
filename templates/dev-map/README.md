@@ -1,6 +1,6 @@
 # alaxee-dev-map-template · 开发树（可独立成仓的模板目录）
 
-> 出处：远黛仓库 `docs/DEV_MAP.md` 长出来的可复用形态（2026-12-09）。**本目录就是模板仓的完整内容**——想开成 GitHub 上的模板仓，原样复制 + `git init + push` 即可（步骤见下）。
+> 出处：远黛仓库 `docs/DEV_MAP.md` 长出来的可复用形态（2026-12-09）。**模板仓已上线：[alaxeecc/alaxee-dev-map-template](https://github.com/alaxeecc/alaxee-dev-map-template)**（开了 Template 开关）——新项目开仓选 “Use this template” 即可；本目录是同一份内容在本仓库的副本，老项目也可以只拷需要的文件。
 > 适用：任何用 git 的仓库，想要一份长期有效的「开发进度主干」：一层一层看什么做完了、什么卡在等决定、什么废弃了。
 
 ## 目录内容
@@ -23,23 +23,9 @@
    - 之后每条改动**同提交更新树**。
 3. 只要 markdown：只拷 `docs/DEV_MAP.md` 就够了，GitHub 直接渲染 mermaid。
 
-## 现在就靠它开模板仓（你本地操作，不需要任何授权给我）
+## 模板仓怎么维护
 
-模板仓还没建在 GitHub 上；你想建就这样（全在你本地，约 2 分钟）：
-
-```bash
-# 1) 从远黛仓库复制模板目录到一个新位置（别在原仓库里 git init）
-cp -r 你的远黛仓库/templates/dev-map ~/alaxee-dev-map-template && cd ~/alaxee-dev-map-template
-
-# 2) 初始化并推送到你建好的空仓（alaxeecc/alaxee-dev-map-template，公开或私有都行）
-git init -b main && git add -A && git commit -m "init: dev-map template"
-git remote add origin https://github.com/alaxeecc/alaxee-dev-map-template.git
-git push -u origin main
-
-# 3) 浏览器打开该仓库 → Settings → General → 勾上「Template repository」
-```
-
-之后任何新项目开仓都能 “Use this template”。模板仓和远黛仓库互不影响；远黛这边要改进模板时，改这里（或一并推到模板仓）。
+线上模板仓：[alaxeecc/alaxee-dev-map-template](https://github.com/alaxeecc/alaxee-dev-map-template)（2026-12-09 主人本地推送并开 Template）。远黛这边要改进模板时，先改本目录、攒几处有意义的改进，再整包同步过去（主人本地复制 push 即可）；小修也可以直接在模板仓里改。
 
 ## 纪律（和远黛一致）
 
