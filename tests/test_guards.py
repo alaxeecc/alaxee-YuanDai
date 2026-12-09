@@ -178,3 +178,37 @@ def test_readme_test_count_matches_reality():
     drift = abs(actual - declared) / max(actual, declared)
     assert drift <= 0.15, (f"README 写了约 {declared} 个测试，代码里静态统计是 {actual} 个（差 {drift:.0%}，超过 15%）。"
                            f"顺手把 README 那句话改准（静态统计用 `grep -rnoE '^\\s*def test_' tests/ --include='test_*.py' | wc -l`）")
+
+
+# ---------------------------------------------------------------- DEV_MAP 查看器守门（12-09）
+
+def _load_dev_map_builder(path: Path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("dev_map_builder_" + str(abs(hash(path))), path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(module)
+    return module
+
+
+def _blank_timestamp(html_text: str) -> str:
+    return re.sub(r"于 \d{4}-\d{2}-\d{2} \d{2}:\d{2}", "于 <生成时间>", html_text)
+
+
+def test_dev_map_html_is_in_sync_with_markdown():
+    builder = _load_dev_map_builder(ROOT / "scripts" / "build_dev_map_html.py")
+    md = (ROOT / "docs" / "DEV_MAP.md").read_text(encoding="utf-8")
+    expected = _blank_timestamp(builder.build(md))
+    actual = _blank_timestamp((ROOT / "docs" / "DEV_MAP.html").read_text(encoding="utf-8"))
+    assert actual == expected, "docs/DEV_MAP.md 改了但 docs/DEV_MAP.html 没重跑：运行 python scripts/build_dev_map_html.py"
+
+
+def test_dev_map_template_copy_is_in_sync():
+    main = ROOT / "scripts" / "build_dev_map_html.py"
+    tmpl = ROOT / "templates" / "dev-map" / "scripts" / "build_dev_map_html.py"
+    main_builder = _load_dev_map_builder(main)
+    md = (ROOT / "templates" / "dev-map" / "docs" / "DEV_MAP.md").read_text(encoding="utf-8")
+    expected = _blank_timestamp(main_builder.build(md))
+    actual = _blank_timestamp((ROOT / "templates" / "dev-map" / "docs" / "DEV_MAP.html").read_text(encoding="utf-8"))
+    assert tmpl.read_text(encoding="utf-8") == main.read_text(encoding="utf-8"), "模板里的 build_dev_map_html.py 和主仓漂了：要改进模板就两份一起改"
+    assert actual == expected, "模板 docs/DEV_MAP.md 改了但 docs/DEV_MAP.html 没重跑：cd templates/dev-map && python scripts/build_dev_map_html.py"
