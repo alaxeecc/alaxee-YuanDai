@@ -287,3 +287,27 @@ def test_set_group_uses_spring_pill():
     # 旧的四层“选中样式”盖章都不许再回来
     assert ".set-group.active { background: var(--grad-cta)" not in CSS
     assert "body[data-view=settings] .set-group.active" not in CSS
+
+
+def test_main_page_buttons_centered_press_and_hover():
+    """12-09 主人说“主页面的按钮效果别漏”：绝对定位居中的胶囊按下不能丢掉 translateX（否则横跳）；回到最新要有 hover。"""
+    assert ".to-latest:active:not(:disabled) { transform: translateX(-50%) scale(.94); }" in CSS
+    assert ".topbar > .update-pill:active:not(:disabled) { transform: translateX(-50%) scale(.94); }" in CSS
+    assert ".to-latest:hover" in CSS and ".stop-btn:hover:not(:disabled)" in CSS
+    # 按压回弹全站只一条 scale(.94)；旧的 .97 清单不许回来
+    assert "scale(.97)" not in CSS
+    # 失效契约：prefers-reduced-motion 与 html.calm 都压掉按压缩放
+    i = CSS.index("@media (prefers-reduced-motion: reduce) {\n  *, *::before")
+    assert "button:not(:disabled):active" in CSS[i:i + 400]
+    assert "html.calm button:not(:disabled):active" in CSS
+
+
+def test_empty_states_share_one_spark():
+    """12-09 主人说空状态做：六个散写的空提示统一——24px 细线她的星 + 一句人话；文案不动（归主人）。"""
+    assert ".empty-list::before" in CSS and "24px" in CSS
+    # 任务页空态不再 !important 盖自己，和记忆的一样带星居中
+    assert "#view-tasks .task-idle" not in CSS
+    assert ".task-idle { background: var(--chip);" in CSS
+    # 文案一个字没改
+    assert "现在没有生效的记忆" in (Path("yuandai/webui/app.js").read_text(encoding="utf-8"))
+    assert "当前没有进行中的任务。" in (Path("yuandai/webui/app.js").read_text(encoding="utf-8"))

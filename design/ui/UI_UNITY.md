@@ -102,7 +102,13 @@
 ## 五点五、进展（2026-12-09 当天）
 
 **主人 12-09 已定**：① 删暮粉 B ✅；② 焦点环跟着天色（--x-accent）✅；③ 设置第一排 `.set-group` 换弹簧胶囊 ✅（粉色渐变填充 + 白字，`.set-groups::after`，和 `.seg` 同一套 --spring）；④ README 顶部没有 logo（纯文字标题+引言句）——要不要放一枚（远山 C／不放）待他定；⑤ 空状态要不要做待他定。
-**已做进程序（待他复验）**：批 1（删暮粉死代码 11 处含两段重复定义；`--focus-ring` 单一定义 + 全站替换旧的 4 种焦点环颜色 + 删浅色玻璃里多余的 outline-color 覆盖）＋ 批 2 的 set-group 换胶囊＋JS `placeSetGroupPill`（showSettingsTab / resize / fonts.ready 都量）。**零功能改动、无新动画形态**。其余批次未动。
+**已做进程序（待他复验）**：
+- 批 1（删暮粉死代码 11 处含两段重复定义；`--focus-ring` 单一定义 + 全站替换旧的 4 种焦点环颜色 + 删浅色玻璃里多余的 outline-color 覆盖）。
+- 批 2 的 set-group 换胶囊＋JS `placeSetGroupPill`（showSettingsTab / resize / fonts.ready 都量）——已推送 41929c4。
+- **12-09 晚补**：主人说“主页面的按钮效果别漏”——`.to-latest`（回到最新，按下不再丢 translateX 居中、补上 hover）、`.topbar > .update-pill`（更新胶囊，按下同样保住居中）、`.stop-btn`（补 hover 提亮）；全站按压回弹只剩 `scale(.94)` 一条（删掉被盖住的 scale(.97) 旧清单）；prefers-reduced-motion / html.calm 都压掉按压缩放。
+- **批 5 · 空状态**：六个散写的空提示（记忆的 3 处 empty-list/mem-empty、技能、MCP、任务）统一成同一张“24px 细线她的星 + 一句人话”，`.task-idle` 改居中带星（删掉那条 !important 覆盖）；**文案一个字没改**（归主人）。
+- README：顶部加远山 C（白天浅色/夜里深色靠 prefers-color-scheme 自动切）。
+**零功能改动；无新动画形态**。其余批次（批 3 圆角/批 4 时长 !important/批 6 矩阵定稿）未动。
 
 ## 六、需要主人定的 5 件事
 

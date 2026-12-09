@@ -311,7 +311,8 @@ img.xi { width: 30px; height: 30px; display: inline-block; vertical-align: middl
 .send-btn, .stop-btn { position: relative; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; color: #fff; }
 .send-btn { background: var(--grad-cta); box-shadow: 0 6px 16px rgba(240, 146, 170, .4); }
 .send-btn:hover:not(:disabled) { transform: scale(1.06); }
-.stop-btn { background: var(--danger); }
+.stop-btn { background: var(--danger); transition: filter var(--ui); }
+.stop-btn:hover:not(:disabled) { filter: brightness(1.08); }
 .stop-btn .ico { fill: currentColor; stroke: none; }
 .send-btn span, .stop-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
@@ -469,7 +470,14 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .ext-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
 .card textarea.mono { width: 100%; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 13px; resize: vertical; margin-top: 10px; }
 .tool-names { color: var(--muted); font-size: 12px; margin-top: 4px; word-break: break-word; }
-.empty-list { color: var(--muted); text-align: center; padding: 30px 0; }
+/* 空状态（12-09 主人说做）：24px 细线她的星 + 一句人话；没有多余的按钮。文案不动。
+   底下三种用法共用这一条：记忆（.mem-empty 自己还有 b/span 分层）、技能、MCP、任务（.task-idle 左对齐版另说） */
+.empty-list { color: var(--muted); text-align: center; padding: 34px 20px; font-size: 13px; line-height: 1.9; }
+.empty-list::before { content: ""; display: block; width: 24px; height: 24px; margin: 0 auto 12px; opacity: .5;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5l2.2 5.6 5.6 2.2-5.6 2.2L12 19.1l-2.2-5.6-5.6-2.2 5.6-2.2z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5l2.2 5.6 5.6 2.2-5.6 2.2L12 19.1l-2.2-5.6-5.6-2.2 5.6-2.2z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.empty-list.mem-empty::before { margin-bottom: 2px; }
 
 .toast {
   position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
@@ -887,7 +895,7 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .page-head-row { display: flex; align-items: center; gap: 12px; }
 .page-head-row h2 { margin: 0; flex: 1; }
 #task-now { display: flex; flex-direction: column; }
-.task-idle { padding: 18px 22px; text-align: left; }
+.task-idle { background: var(--chip); border: 1px solid var(--line); border-radius: 16px; padding: 26px 18px; text-align: center; font-size: 13px; }
 .task-group.attention { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
 .task-group.running { border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
 .task-acts { display: flex; gap: 6px; align-self: center; flex-shrink: 0; }
@@ -1024,8 +1032,10 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 /* ---------- 少一点动效：系统关了动画，或设置里勾了“少一点动效” ---------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+  button:not(:disabled):active, .nav:active .ico { transform: none; }
 }
 html.calm *, html.calm *::before, html.calm *::after { animation: none !important; transition: none !important; }
+html.calm button:not(:disabled):active, html.calm .nav:active .ico { transform: none; }
 
 /* =====================================================================
    场景外壳 v3（design/ui/mockups/v2）：林离那种感觉，但用我们自己的家。
@@ -1353,9 +1363,7 @@ body:not(.mode-her) .messages, body:not([data-view=chat]) .messages {
 /* 按下去、用键盘选中的反馈全站一样：按下轻轻缩一点；用 Tab 键走到的地方有一圈象牙白的框（鼠标点的不显示） */
 :where(button, a, summary, [role=tab], select) { -webkit-tap-highlight-color: transparent; }
 :where(button, a, summary, [role=tab], select, .provider, .history-item):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-:where(.primary, .ghost, .chip, .mem-kind, .set-group, .set-tab, .provider, .history-item, .send-btn, .new-chat, .mem-more, .switch-btn):active:not(:disabled) { transform: scale(.97); }
 .nav:active .ico { transform: scale(.94); }
-@media (prefers-reduced-motion: reduce) { :where(.primary, .ghost, .chip, .mem-kind, .set-group, .set-tab, .provider, .history-item, .send-btn, .new-chat, .mem-more, .switch-btn):active:not(:disabled), .nav:active .ico { transform: none; } }
 .mem-empty span { text-wrap: balance; }
 @media (max-width: 760px) { .memory .m-toggle { padding: 9px 6px; margin: -9px -6px; } }
 /* 设置大类那一排滚动时会贴在顶上：底色要实，否则下面的字会从中间透出来叠在一起 */
@@ -1883,6 +1891,7 @@ body.ui-idle.mode-her[data-view=chat] .presence-icon { opacity: .7; transition-d
   backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2); cursor: pointer; animation: up-in .6s var(--ease-ui); }
 .topbar > .update-pill[hidden] { display: none; }
 .update-pill:hover { border-color: var(--x-line-strong, var(--line-strong)); }
+.topbar > .update-pill:active:not(:disabled) { transform: translateX(-50%) scale(.94); }
 .update-pill .ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .up-spark { position: absolute; top: -1px; right: -1px; width: 11px; height: 11px; background: var(--x-accent, var(--accent));
   -webkit-mask: var(--x-star) center / contain no-repeat; mask: var(--x-star) center / contain no-repeat;
@@ -2083,7 +2092,6 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
   #view-tasks .ghost.small.go { border-color: color-mix(in srgb, var(--x-accent) 60%, transparent); color: var(--x-accent); }
   #view-tasks .ghost.small.go:hover { background: color-mix(in srgb, var(--x-accent) 12%, transparent); }
   #view-tasks .mem-more { color: var(--muted); font-size: 12px; background: none; border: 0; padding: 0 2px 8px; }
-  #view-tasks .task-idle { background: var(--chip) !important; border: 1px solid var(--line) !important; border-radius: 16px !important; padding: 14px 16px !important; color: var(--muted); font-size: 13px; }
   /* 赚钱、做过的事：同一套 */
   #view-tasks .money-head small { font-size: 11.5px; color: var(--faint); }
   #view-tasks .money-sums { display: flex; gap: 22px; padding: 2px 2px 10px; }
@@ -2463,7 +2471,10 @@ body.mode-her .plan-dock { display: none; }
 body.mode-her .to-latest-wrap { display: none; }
 .to-latest { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line-strong, var(--line)); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer;
-  background: var(--x-solid, var(--panel-2)); box-shadow: 0 10px 24px -14px rgba(0, 0, 0, .5); animation: fade-up 200ms var(--ease-ui); }
+  background: var(--x-solid, var(--panel-2)); box-shadow: 0 10px 24px -14px rgba(0, 0, 0, .5); animation: fade-up 200ms var(--ease-ui);
+  transition: border-color var(--ui), background var(--ui), color var(--ui), transform var(--fast); }
+.to-latest:hover { border-color: var(--line-strong, var(--line)); background: var(--x-solid, var(--panel)); color: var(--ink); filter: brightness(1.08); }
+.to-latest:active:not(:disabled) { transform: translateX(-50%) scale(.94); }
 .to-latest .ico { width: 14px; height: 14px; }
 .to-latest[hidden] { display: none; }
 
