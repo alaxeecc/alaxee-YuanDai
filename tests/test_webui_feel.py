@@ -330,3 +330,10 @@ def test_folding_arrows_are_one_svg_chevron():
 
 def src_count_chevron(css):
     return css.count("M9 6l6 6-6 6")
+
+
+def test_mem_kind_active_is_color_change_not_inverted_pill():
+    """12-09 主人定 D-1 B：记忆类别选中=120ms 色变（--fast），不位移、不是反转墨 pill。"""
+    assert "--accent-soft); border-color: var(--accent); color: var(--accent); }" in CSS
+    assert ".mem-kind.active { background: var(--ink)" not in CSS and ".mem-kind.active b { color: var(--bg)" not in CSS
+    assert ".mem-kind.active { background: var(--ivory)" not in CSS   # 浅色玻璃里那条死代码也不许回来
