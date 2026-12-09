@@ -12,6 +12,7 @@
   - 独立查看器脑图：默认只展开含未收口节点的开发线（可按分支点开/收起，不再只有全部展开/折叠）；新增“展开未收口线”“展开等你定线”“回到根”；展开状态记进 localStorage；分支节点显示 ▸/▾。
   - 新增 `.github/workflows/sync-dev-map-template.yml`：`templates/dev-map/**` 进 main 时自动整包同步到公开模板仓并推 main，Pages 自动重建。**没有 secret 时只打印提示、不红 CI**。一次性设置：远黛仓库 Settings → Secrets and variables → Actions → New secret `TEMPLATE_REPO_TOKEN`（只给 `alaxeecc/alaxee-dev-map-template` 的 Contents read+write）。设置好后，固定链接 `https://alaxeecc.github.io/alaxee-dev-map-template/` 不再需要主人每次手动拉推。
 - 说明：此会话对模板仓仍无写 token；workflow 是把这个能力交给远黛自己的 CI，secret 需要一次性创建。创建前，固定链接仍停在最后一次主人手动同步；本机最新文件已在 `tools/dev-map-viewer.html` / `docs/DEV_MAP.md`。
+- 2026-12-09 故障：workflow 已跑到 push，但 remote 对 `alaxeecc/alaxee-dev-map-template` 403：token 对该仓无写权限或未按 Only select repositories 选中该仓（GitHub API 的 permissions 字段可能误报 push=true，不能当凭据判断）。workflow 已改为直接用 `x-access-token:$TEMPLATE_REPO_TOKEN` push，并在失败时给出具体原因；修复必须更新 `TEMPLATE_REPO_TOKEN` secret 为 Contents read/write + 单仓。
 - 验证：`tests/test_guards.py` **16 通过**；`docs/DEV_MAP.html` 已重生成。
 
 ## 2026-12-09 · 独立查看器新增“✎ 主人备注”闭环

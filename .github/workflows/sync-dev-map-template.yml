@@ -51,7 +51,6 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf /tmp/alaxee-dev-map-template
-          gh auth setup-git
           gh repo clone alaxeecc/alaxee-dev-map-template /tmp/alaxee-dev-map-template -- --depth 1
           rsync -a --delete --exclude '.git/' templates/dev-map/ /tmp/alaxee-dev-map-template/
           cd /tmp/alaxee-dev-map-template
@@ -63,5 +62,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -m "sync templates/dev-map from alaxeecc/alaxee-YuanDai @ ${GITHUB_SHA::7}"
-          git push origin HEAD:main
+          if ! git push "https://x-access-token:${GH_TOKEN}@github.com/alaxeecc/alaxee-dev-map-template.git" HEAD:main; then
+            echo "::error title=模板仓 push 被拒::TEMPLATE_REPO_TOKEN 对 alaxeecc/alaxee-dev-map-template 没有 Contents: read/write，或 token 的 Repository access 不是 Only select repositories → 选中该仓。请编辑/重建 token 并更新 YuanDai 的 TEMPLATE_REPO_TOKEN secret。"
+            exit 128
+          fi
           echo "已推送；GitHub Pages 会自动重建：https://alaxeecc.github.io/alaxee-dev-map-template/"
