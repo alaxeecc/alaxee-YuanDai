@@ -4,7 +4,7 @@
 > 复用骨架（别的仓库照着搭）见 `templates/dev-map/`。更新规则见文末「怎么更新」。
 > 2026-12-09 从 `git log` + 现有文档**一次性回填**；之后每条改动同提交更新。
 > 想图形化看：直接打开 `docs/DEV_MAP.html`（单文件，自带状态分栏、待你处理提示、开发线折叠图、搜索/筛选；无需网络）。本文件改完务必重跑 `python scripts/build_dev_map_html.py`。
-> 想连接任何仓库：双击 `tools/dev-map-viewer.html`（独立单文件查看器），拖入任何 `docs/DEV_MAP.md`，或粘 GitHub 仓库地址；固定跳转链接：<https://alaxeecc.github.io/alaxee-dev-map-template/>。私有仓在查看器里有“一键打开预填只读 token 表单”和“读取仓库列表”。
+> 想连接任何仓库：双击 `tools/dev-map-viewer.html`（独立单文件查看器）。拖入只是临时副本、不会自动更新；要看最新，一次选中本仓 `docs/DEV_MAP.md`（下次打开自动读最新）或用固定跳转链接 + 只读 token 直连：<https://alaxeecc.github.io/alaxee-dev-map-template/>。私有仓在查看器里有“一键打开预填只读 token 表单”和“读取仓库列表”。
 
 图例：✅ 已完成　🔄 进行中　⬜ 未开始/排队　⏸ 搁置，等主人的决定　🌱 暂缓（等数据/时机）　🪓 废弃（日期+原因+复活方式都写在节点上）
 
