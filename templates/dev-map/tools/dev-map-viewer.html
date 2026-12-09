@@ -40,6 +40,7 @@ main { padding:22px; max-width:1560px; margin:0 auto; }
 .repo-form input:focus { border-color:var(--accent); }
 .remember { flex-direction:row !important; align-items:center; }
 .remember input { accent-color:var(--accent); }
+.form-hint { margin:-6px 0 0; color:var(--muted); font-size:11.5px; line-height:1.5; }
 .quick { display:flex; justify-content:center; gap:10px; margin-top:16px; flex-wrap:wrap; }
 .privacy { text-align:center; color:var(--muted); font-size:12.5px; margin-top:16px; }
 .error { margin-top:12px; border:1px solid #6e303c; background:#251016; color:#ffc1ca; border-radius:12px; padding:10px 12px; white-space:pre-wrap; }
@@ -145,9 +146,10 @@ footer { color:var(--muted); font-size:12.5px; padding:10px 22px 28px; max-width
         <label>GitHub 仓库 / 文件链接
           <input id="repoInput" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="owner/repo　或　https://github.com/owner/repo">
         </label>
-        <label>私有仓库（可选）GitHub token
-          <input id="tokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="公共仓库不用填；token 只发给 GitHub">
+        <label>GitHub token（私有仓必填；公共仓不用）
+          <input id="tokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="只读 Contents 权限；公共仓库不用填">
         </label>
+        <p class="form-hint">连不上自己的仓库还 404？先确认它是不是私有仓：私有仓不填 token 一律 404。你也可以不用 token，改用左边“选择并记住这个 DEV_MAP.md”。</p>
         <label class="remember"><input type="checkbox" id="rememberToken"> 在此设备记住 token（只存在浏览器 localStorage）</label>
         <button class="btn primary" type="submit">连接并打开</button>
         <div class="quick"><button class="btn" type="button" data-example="alaxeecc/alaxee-YuanDai">打开远黛主仓示例</button></div>
@@ -350,7 +352,7 @@ async function fetchRemoteMarkdown(input, token) {
   const res = await fetch(url, { headers: githubHeaders(token, 'application/vnd.github.raw') });
   if (!res.ok) {
     const detail = await readGitHubError(res);
-    throw new Error(`读不到 ${spec.owner}/${spec.repo} 的 ${spec.path}${spec.branch ? '@' + spec.branch : ''}。\n${res.status}：${detail}\n确认：仓库公开，或 token 有 contents:read；路径是 docs/DEV_MAP.md。`);
+    throw new Error(`读不到 ${spec.owner}/${spec.repo} 的 ${spec.path}${spec.branch ? '@' + spec.branch : ''}。\n${res.status}：${detail}\n如果这个文件确实存在：这是私有仓，不填 token 就会得到 404。\n填只读 Contents 权限的 token，或用“选择并记住这个 DEV_MAP.md”。`);
   }
   const branchNote = spec.branch ? `@${spec.branch}` : '';
   return { text: await res.text(), source: url, title: `${spec.owner}/${spec.repo} · ${spec.path}${branchNote}` };
