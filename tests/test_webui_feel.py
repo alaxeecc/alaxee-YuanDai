@@ -387,3 +387,21 @@ def test_sky_recomputes_only_when_active_set_or_query_changes():
     m = _re.search(r"sky-search\"\)\.addEventListener\(\"input\",[^}]*\}\);", JS, _re.S)
     assert m, "找不到 sky-search 的 input 监听"
     assert "setTimeout(" in m.group(0) and "renderSky, " in m.group(0), "搜星星没有防抖"
+
+def test_local_brain_off_is_never_shown_as_running():
+    # 12-09 他：“我这都没开模型，上面卡片显示在运行”——以 /api/brain/now 的 status 为准
+    assert '"off" || (brainNow.status || "") === "failed"' in JS
+    assert 'ownOff' in JS and '本地模型（没开）' in JS
+    assert 'if (own && !ownOn) $("#switch-speed").hidden = true;' in JS   # 没开着就收起上一句的速度字样
+    # 面板顶部的本地卡在没开时不画上一句的 token/速度（别再冒充“在运行 239 tok/s”）
+    i = JS.index('ownOff')
+    render_run_card = JS[i:i + 4000]
+    assert 'ownOff) {' in render_run_card and '没开' in render_run_card
+
+def test_models_all_has_timeout_and_cache_fallback():
+    # 12-09 他：“点击之后半天才刷出来，根本没法用”——15 秒超时 + 本地缓存兜底
+    assert 'async function api(path, body, method, timeoutMs)' in JS
+    assert 'Math.round(timeoutMs / 1000)' in JS
+    assert 'yuandai-models-all' in JS                                   # localStorage 缓存键
+    assert 'readLibCache()' in JS and 'writeLibCache(' in JS
+    assert 'api("/api/models/all" + (refresh ? "?refresh=1" : ""), undefined, undefined, 15000)' in JS
