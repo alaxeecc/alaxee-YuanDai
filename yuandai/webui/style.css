@@ -1505,8 +1505,13 @@ a.msg-file:hover { border-color: var(--accent); }
 .voice-model-row { display: flex; gap: 12px; flex-wrap: wrap; }
 .voice-model-row .field { flex: 1 1 220px; margin-bottom: 8px; }
 .voice-note { display: block; margin-bottom: 4px; }
-.voice-pick .voice-list { max-height: 340px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
-  border: 1px solid var(--line); border-radius: 10px; padding: 4px; margin-top: 12px; }
+/* 12-09 他：“排列有问题”——截图里的每个声音条目约 130px，340px 的 max-height 把第三个声音从中间裁掉，
+   两条滚动条（列表内 + 整页）一起看着像坏的；声音本来就不多，列表直接撑开、整页滚动即可 */
+.voice-pick .voice-list { max-height: none; overflow: visible; display: flex; flex-direction: column; gap: 4px;
+  border: 1px solid var(--line); border-radius: 10px; padding: 6px; margin-top: 12px; }
+.voice-pick .voice-list:empty { border: none; padding: 0; margin: 0; }   /* 没有声音时不留一个空框 */
+.voice-pick .voice-row:last-child { margin-bottom: 2px; }
+#v-result { display: inline-block; margin-top: 10px; }                   /* 结果那行和列表隔开，别像列表的一部分 */
 .voice-row { flex-wrap: wrap; }
 .voice-row .voice-tag { font-size: 11px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); margin-left: 8px; opacity: .8; }
 .voice-row .voice-more { flex-basis: 100%; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 4px 0 8px; }
