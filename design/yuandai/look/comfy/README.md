@@ -4,6 +4,8 @@
 > 模型来源与 URL 来自 Comfy-Org 官方 workflow_templates 仓库的内嵌说明（已提交进仓库的这 4 个 JSON 里也带着），体积照实写，不用猜。
 > 魔搭（国内直连）＝ `modelscope.cn/models/Comfy-Org/…`，仓库结构和 HF 一致，同名文件直接下。
 
+> ⚠️ 提醒：本清单里的 HF/ModelScope 链接是从 Comfy-Org 官方模板 `.json` 的内嵌说明里原样提出来的；本工作区的网络环境访问不了 huggingface.co / modelscope.cn，未做下载预检。如果某条链接失效：去同名魔搭仓库（`modelscope.cn/models/Comfy-Org/…`，结构和 HF 一致）找同名文件，或去 ComfyUI → `管理器 → 更新`。
+
 ## 1. 装起来（一次，10 分钟）
 
 1. 装 ComfyUI（和秋葉整合包都行）→ 起一次 → 打开菜单 **`管理器 → 安装缺失节点`**（4 个工作流用到的节点都是官方内置/基础依赖，管理器会自动补）。
