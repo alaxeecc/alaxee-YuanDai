@@ -4785,7 +4785,7 @@ class LocalBrain:
         """顶栏模型按钮用的“现在”：实际开着的是哪个模型（短名、全名）、状态、这个模型按聊天 / 试速度记的写字速度。
         12-06 他：顶栏写的是几个小时前那句回答带来的 Qwen4-35B-A3B（186 tok/s），后台早换成 Qwen3.8-27B 了。
         顶栏以这里为准，回答下面那行只说那一句是谁答的。"""
-        if not self.model:
+        if not self.model or self.status == OFF:
             return {"status": self.status}
         sp = self.speed_now() or {}
         return {"model": self.short_label(), "name": self.model.get("name", ""), "status": self.status,

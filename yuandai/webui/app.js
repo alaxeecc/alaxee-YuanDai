@@ -9,15 +9,23 @@ const el = (tag, cls, text) => {
   return e;
 };
 
-async function api(path, body, method) {
-  const opts = method ? { method } : body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  };
-  const r = await fetch(path, opts);
-  let data = {};
-  try { data = await r.json(); } catch (_) { /* 非 JSON */ }
-  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : (data.detail ? JSON.stringify(data.detail) : `请求失败（${r.status}）`));
-  return data;
+async function api(path, body, method, timeoutMs) {
+  const ac = timeoutMs ? new AbortController() : null;
+  const timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : null;
+  try {
+    const extra = ac ? { signal: ac.signal } : {};
+    const opts = method ? { method, ...extra } : body === undefined ? { ...extra } : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), ...extra,
+    };
+    const r = await fetch(path, opts);
+    let data = {};
+    try { data = await r.json(); } catch (_) { /* 非 JSON */ }
+    if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : (data.detail ? JSON.stringify(data.detail) : `请求失败（${r.status}）`));
+    return data;
+  } catch (e) {
+    if (e && e.name === "AbortError") throw new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒）：十成是接口没响应，先看“设置 → 网络”里是不是连不上`);
+    throw e;
+  } finally { if (timer) clearTimeout(timer); }
 }
 
 // ---------- 网页出错自动记下（发到远黛的程序出错记录，开发者在云端看得到，不用他截图报） ----------
@@ -544,6 +552,19 @@ $("#f-model").addEventListener("input", () => { if (settingsModels.length) rende
 // ---------- 对话页：换模型（所有填过 Key 的服务放在一起）----------
 let lib = null;              // /api/models/all：{providers, models, current, check}
 let libAt = 0, libError = "", libPoll = null;
+// 上次拉到的模型列表先存起来：他一点开就是上次的、立即可看可搜，后台再去刷（不刷成就显示原因）
+const LIB_CACHE_KEY = "yuandai-models-all";
+function readLibCache() {
+  try { const c = JSON.parse(localStorage.getItem(LIB_CACHE_KEY) || "null"); if (c && Date.now() - (c.at || 0) < 48 * 3600 * 1000) return c; } catch (_) { }
+  return null;
+}
+function writeLibCache(l) {
+  try {
+    const slim = { at: Date.now(), providers: l.providers, models: l.models, current: l.current, pool: l.pool, check: l.check ? { at: l.check.at } : null };
+    const s = JSON.stringify(slim);
+    if (s.length < 800000) localStorage.setItem(LIB_CACHE_KEY, s);
+  } catch (_) { /* 无痕模式 / 超容量就算了 */ }
+}
 let switchChip = localStorage.getItem("yd-switch-chip") || "";
 const SWITCH_CHIPS = [["fav", "常用"], ["free", "免费"], ["ok", "能用"], ["pool", "备用"], ["all", "全部"]];
 
@@ -608,11 +629,17 @@ function providerName(id) {
 function updateSwitcher() {
   const s = state.settings;
   // 远黛自己运行的本地模型：显示实际在用的那个（以前写的是 yuandai-brain，看不出是哪个）
-  const own = s.model === "yuandai-brain" && brainShort;
+  // 12-09：她关了本地模型，顶栏还写上一句的模型名——以 /api/brain/now 的 status 为准
+  const own = s.model === "yuandai-brain";
+  const ownOn = own && (!brainNow || ((brainNow.status || "") !== "off" && (brainNow.status || "") !== "failed"));   // 还没问到先不自称“没开”
   const g = state.configured && state.group;     // 日常对话用的是模型组：写组名（悄悄换了哪个，在 设置 → 模型组 里看）
-  $("#switch-label").textContent = !state.configured ? "还没选模型" : g ? `${g.name} 组` : own ? brainShort : `${s.model} · ${providerName(s.provider)}`;
-  $("#switch-btn").title = g ? `模型组“${g.name}”（${g.mode_text}，${g.size} 个能用），点这里切换` : own ? `本地模型 ${brainShort}，点这里切换模型` : "切换模型";
-  $("#switch-dot").classList.toggle("ok", state.configured);
+  $("#switch-label").textContent = !state.configured ? "还没选模型" : g ? `${g.name} 组`
+    : own ? (ownOn ? (brainShort || "本地模型") : "本地模型（没开）") : `${s.model} · ${providerName(s.provider)}`;
+  $("#switch-btn").title = g ? `模型组“${g.name}”（${g.mode_text}，${g.size} 个能用），点这里切换`
+    : own && ownOn ? `本地模型 ${brainShort || ""}，点这里切换模型`
+    : own ? "本地模型没开：点这里切到云端模型，或去“设置 → 大脑”开启" : "切换模型";
+  $("#switch-dot").classList.toggle("ok", state.configured && !(own && !ownOn));
+  if (own && !ownOn) $("#switch-speed").hidden = true;
 }
 
 // “常用”：收藏的 + 最近用过的（最近用过的标在模型库里找到的那条上，免费 / 能不能用跟着显示）
@@ -651,10 +678,11 @@ function renderSwitchPanel() {
   const s = state.settings;
   body.innerHTML = "";
   if (!lib) {
-    body.append(el("div", "list-note", libError || "正在获取各家的模型列表…"));
+    body.append(el("div", "list-note", libError || "正在获取各家的模型列表…（各家回得慢，可能要十几秒；有缓存会先显示上次的）"));
     $("#switch-chips").innerHTML = "";
     return;
   }
+  if (lib.cached) body.append(el("div", "list-note", libError ? `${libError}（下面是 ${agoText(lib.at || 0)} 的列表）` : `显示的是 ${agoText(lib.at || 0)} 的列表，正在更新…`));
   const q = $("#switch-search").value.trim();
   const favs = lib.models.filter((m) => m.fav);
   if (!switchChip) switchChip = favs.length ? "fav" : "all";
@@ -732,15 +760,20 @@ function renderCheckBar() {
 }
 
 async function loadLibrary(refresh) {
-  if (refresh) { lib = null; renderSwitchPanel(); }
+  if (refresh) { lib = null; if (!$("#switch-panel").hidden) renderSwitchPanel(); }
   libError = "";
+  let fresh = false;
   try {
-    lib = await api("/api/models/all" + (refresh ? "?refresh=1" : ""));
-    libAt = Date.now();
-  } catch (e) { libError = "获取模型列表失败：" + e.message; }
+    lib = await api("/api/models/all" + (refresh ? "?refresh=1" : ""), undefined, undefined, 15000);
+    libAt = Date.now(); fresh = true; writeLibCache(lib);
+  } catch (e) {
+    libError = "获取模型列表失败：" + e.message;
+    const c = readLibCache();          // 拉不到：留着上次的列表可用，别把搜索框锁死
+    lib = c ? { ...c, cached: true } : lib;
+  }
   if (!$("#switch-panel").hidden) renderSwitchPanel();
   clearTimeout(libPoll);
-  if (lib && ((lib.check && lib.check.running) || (lib.pool && lib.pool.refreshing))) libPoll = setTimeout(() => loadLibrary(false), 2000);
+  if (fresh && lib && ((lib.check && lib.check.running) || (lib.pool && lib.pool.refreshing))) libPoll = setTimeout(() => loadLibrary(false), 2000);
 }
 
 $("#switch-check").addEventListener("click", async () => {
@@ -771,6 +804,7 @@ function openSwitcher() {
   fitSwitcher();
   renderRunCard(); runCardTick(); loadStronger(); loadSwitchGroups();
   $("#switch-search").value = "";
+  if (!lib) { const c = readLibCache(); if (c) { lib = { ...c, cached: true }; libAt = c.at || 0; } }
   renderSwitchPanel();
   if (!lib || libError || Date.now() - libAt > 60000) loadLibrary(false);
   $("#switch-search").focus();
@@ -1659,17 +1693,20 @@ function runCardNum(k, v, cls, sub) {
 }
 function renderRunCard() {
   const card = $("#run-card"), st = lastStats, own = state && state.settings.model === "yuandai-brain", m = runMachine;
+  // 12-09：关了本机大脑，面板还冒充“在运行”+ 上一句的 token——以 brainNow.status 为准
+  const ownOff = own && brainNow && ((brainNow.status || "") === "off" || (brainNow.status || "") === "failed");
   if (!card) return;
   if (!st && !own) { card.hidden = true; return; }
   card.hidden = false;
   card.innerHTML = "";
   const head = el("div", "rc-head");
   const name = el("div", "rc-name");
-  const okish = !own || !m || m.status === "ready";
+  const okish = !ownOff && (!own || !m || m.status === "ready");
   name.append(el("b", "", own ? "本地模型" : "云端模型"));
-  if (own) name.append(el("span", "rc-state" + (okish ? " on" : ""), m ? m.status_text : "…"));
-  if (own && (m && m.model || brainShort)) name.append(el("span", "rc-model", (m && m.model) || brainShort));
-  else if (st && st.model) name.append(el("span", "rc-model", st.model));
+  if (ownOff) name.append(el("span", "rc-state", brainNow.status === "failed" ? "没开起来" : "没开"));
+  else if (own) name.append(el("span", "rc-state" + (okish ? " on" : ""), m ? m.status_text : "…"));
+  if (!ownOff && own && (m && m.model || brainShort)) name.append(el("span", "rc-model", (m && m.model) || brainShort));
+  else if (!ownOff && st && st.model) name.append(el("span", "rc-model", st.model));
   head.append(name);
   if (own) {
     const more = el("button", "link rc-more", "详细 ›");
@@ -1679,6 +1716,10 @@ function renderRunCard() {
     head.append(more);
   }
   card.append(head);
+  if (ownOff) {
+    card.append(el("div", "rc-note", "远黛没开着本地模型。去“设置 → 大脑”打开它，或者点顶栏切到你在用的云端模型。"));
+    return;
+  }
   if (own && staleStats(st)) card.append(el("div", "rc-note", `上一句是 ${st.model} 答的；她后来换成了 ${brainShort}，下面是那一句的数`));
   const nums = el("div", "rc-nums");
   const tier = st ? speedTier(st.tps) : null;
@@ -1700,7 +1741,7 @@ function renderRunCard() {
 async function runCardTick() {
   clearTimeout(runCardTimer);
   if ($("#switch-panel").hidden) return;
-  if (state && state.settings.model === "yuandai-brain") {
+  if (state && state.settings.model === "yuandai-brain" && !(brainNow && ((brainNow.status || "") === "off" || (brainNow.status || "") === "failed"))) {
     try {
       runMachine = await api("/api/brain/machine");
       if (runMachine && runMachine.model !== undefined && runMachine.model !== brainShort) brainNowTick();   // 她换了模型：顶栏跟着换
