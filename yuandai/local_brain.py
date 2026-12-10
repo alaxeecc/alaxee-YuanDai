@@ -2982,6 +2982,20 @@ class LocalBrain:
             return False
 
     def _wait_ready(self) -> None:
+        """等模型开好。壳：循环里任何意外错误都停下来说原因，绝不让设置页永远停在“正在加载模型”。"""
+        try:
+            self._wait_ready_impl()
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            try:
+                with open(self.log_path, "a", encoding="utf-8", errors="replace") as f:
+                    f.write("\n[ycm] 打开本地模型时等模型里出错了：\n" + traceback.format_exc())
+            except OSError:
+                pass
+            with self._lock:
+                self.status, self.error = FAILED, f"加载模型时出错了：{type(e).__name__}: {str(e)[:160]}（看下面的运行记录）"
+
+    def _wait_ready_impl(self) -> None:
         proc = self.proc
         deadline = time.time() + float(getattr(proc, "start_timeout", START_TIMEOUT) or START_TIMEOUT)
         while time.time() < deadline:

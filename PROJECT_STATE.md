@@ -11,10 +11,22 @@
 
 - **交付原则立则**：`AGENTS.md` 新增“交付原则”一节（成品优先、下载 URL+文件名+大小+目录、先生成再汇报、不让他搭节点连线、占位符占坑=bug 前奏）。**以后每轮答主人，先问自己“我给的是不是成品”。**
 - **ComfyUI 开箱套件**：从 Comfy-Org 官方 `workflow_templates` 原样拉 4 个工作流 JSON 入 `design/yuandai/look/comfy/`（`image_z_image_turbo.json` / `image_z_image_turbo_int8.json` / `flux_schnell.json` / `flux1_dev_uso_reference_image_gen.json`，官方子图，ComfyUI 0.3+ 直接打开）；`design/yuandai/look/comfy/README.md` 开箱清单：安装、档位 A（8–12G 卡 Z-Image int8 ≈11GB）/ B（16G+ bf16 ≈19.3GB）/ **档位 C（USO FLUX.1-dev 参考图一致性 ≈17.4GB，KR1 正脸当参考图，不用训 LoRA）** / D（schnell 快速无人图），每行 URL+文件名+大小+目录；提示词直接贴出（房间·破晓/守夜·信笺/远山插画）。素材只许生成图，符合“KR1 不训真人、林离不进库”红线。
-- **“还有模型一直显示加载”**：尚未定位具体位点；修了一处明显占位坑（网络卡 `#net-state`：接口挂了还写“正在看…”→ 现在写“没看到（接口没响应：…）”）。**等他确认是哪一页哪个位点（本地模型页？语音？画图？网络？截图/一句“模型那栏位”）再深挖；不擅自猜修。**
+- **“还有模型一直显示加载”**：当时尚未定位具体位点——现已定位（见上条 2026-12-10）；修了一处明显占位坑（网络卡 `#net-state`：接口挂了还写“正在看…”→ 现在写“没看到（接口没响应：…）”）。**等他确认是哪一页哪个位点（本地模型页？语音？画图？网络？截图/一句“模型那栏位”）再深挖；不擅自猜修。**
 - **拍板记录**：他再次强调不接受“只有描述、没有成品”；工作流一律要可拖入的 JSON，素材一律带 URL，提示词要当场贴出——这是 standing rule。
 
-## 2026-12-09 · 脑图卡片“利用率低、空白大、方块字”一轮瘦身
+## 2026-12-10 · “模型一直显示加载”定位于本地大脑：加载循环保底一手 + 设置页写等了多久
+
+主人定位（问卷选中）：**设置 → 大脑（本地模型）**里那行“正在加载模型（大模型要一两分钟）”（`STATUS_TEXT[STARTING]`）。
+
+- **结构性病因**：`_wait_ready()` 等加载循环没有 try/except，`load_error()` / `log_tail()` / `_strata_failed()` / `_mag_failed()` / `_lora_failed()` 任何一处抛异常，线程静默死掉，`status` 永远停在 `STARTING`——设置页每 2.5 秒刷新仍是那行字（Windows 里异常只落 stderr，界面无痕迹）。
+- **修**：
+  - `yuandai/local_brain.py`：原 `_wait_ready` → `_wait_ready_impl`；新 `_wait_ready` 作壳：异常 → traceback 追加进本次运行记录 + `status=FAILED` + 报错“加载模型时出错了：…（看运行记录）”。Strata/Magnitude 的重开路径同样被罩住。
+  - `yuandai/webui/app.js`：设置→大脑，status==starting 且 `doing.what=="开模型"` 且 note/error 为空 → 副题写“已开了 XX：读 20 多 GB 的盘比较慢；**15 分钟还没开好就会停下来说原因**（运行记录在下面）”（用后台 `doing_info()["secs"]` + 已有 `fmtWait`）。
+  - 测试 `tests/test_local_brain.py::test_a_crash_in_the_wait_loop_never_leaves_her_stuck_on_loading`：engine 一开即退 + `load_error` 抛 RuntimeError → 断言 `status == FAILED`、报错含原因、不含“正在加载”。
+  - `test_local_brain.py` + `test_webui_feel.py`：251 passed。
+- **还差的一步**：他电脑上真炸的那行 traceback（“看下面的运行记录”）我还没看到——**他下次看到/或查看运行记录后把最后几行贴过来自检**，或跑一次现场复现，直取症结。保底壳挡住的是“永远卡死看不出原因”，不等于“模型会炸”。
+
+## 2026-12-09 · 脑图卡片“利用率低、空白大、方块字”一轮瘦身## 2026-12-09 · 脑图卡片“利用率低、空白大、方块字”一轮瘦身
 
 主人新截图（强刷后的新版）反馈：卡片利用率低、大片空白、状态符号显示成小方块。处理：
 
