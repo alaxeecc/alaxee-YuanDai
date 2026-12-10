@@ -184,17 +184,23 @@ function showView(name, tab) {
 // 设置页（和“她在做的事”“她记得的”）卡片里的大段说明（不是状态，是“这是干什么的”）默认收起成一行“说明”，点开再看：
 // 他说页面太长、看着乱，大半是这些说明撑的。连着的几段并成一个；短的（≤60 字）、有 id 的（程序会改的状态）照常显示。
 function foldLongHints(root) {
+  // 12-10 他：“每个功能都该是最优解，不是硬套一套规则”——长说明原来只收卡片直属子级，
+  // 现在每一层（栅格、标签页里的提示也照收）；已经在折叠块里的不再包一层；
+  // ≤60 字的短提示、有 id 的状态提示（程序会改）照常显示。
   root.querySelectorAll("#view-settings .card:not(details), #view-tasks .card:not(details), #view-memory .card:not(details)").forEach((card) => {
-    let fold = null;
-    for (const p of [...card.children]) {
-      const long = p.matches("p.hint:not([id]), small.hint:not([id])") && p.textContent.trim().length > 60;
-      if (!long) { fold = null; continue; }
-      if (!fold) {
-        fold = el("details", "fold explain-fold");
-        fold.append(el("summary", "", "说明"));
-        p.before(fold);
+    for (const parent of [card, ...card.querySelectorAll("*")]) {
+      if (parent.closest("details")) continue;          // 已经折叠的不再包一层
+      let fold = null;
+      for (const p of [...parent.children]) {
+        const long = p.matches("p.hint:not([id]), small.hint:not([id])") && p.textContent.trim().length > 60;
+        if (!long) { fold = null; continue; }
+        if (!fold) {
+          fold = el("details", "fold explain-fold");
+          fold.append(el("summary", "", "说明"));
+          p.before(fold);
+        }
+        fold.append(p);
       }
-      fold.append(p);
     }
   });
 }
@@ -590,7 +596,7 @@ $("#pool-on").addEventListener("change", async (e) => {
   try {
     const r = await api("/api/free_pool", { enabled: e.target.checked });
     if (lib) { lib.pool = r; renderPoolBar(); }
-    toast(r.enabled ? "你选的模型用不了时，会自动换免费模型" : "不再自动换免费模型");
+    toast(r.enabled ? "所选模型不可用时，自动换用免费模型" : "不再自动换免费模型");
   } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
 });
 // 复杂的事要不要换更强的模型（12-06 他：“要不要换应该可以自己选择”）
@@ -660,7 +666,7 @@ async function toggleStar(m, btn) {
 }
 
 function switchVisible() {
-  // 现在列着的那些（体检就试这些）
+  // 现在列着的那些（检测可用性就试这些）
   if (!lib) return [];
   const q = $("#switch-search").value.trim().toLowerCase();
   const match = (m) => !q || m.id.toLowerCase().includes(q) || (m.name || "").toLowerCase().includes(q);
@@ -747,16 +753,16 @@ function renderCheckBar() {
   const ck = (lib && lib.check) || {};
   const btn = $("#switch-check"), note = $("#switch-check-state");
   if (ck.running) {
-    btn.disabled = true; btn.textContent = "正在体检…";
+    btn.disabled = true; btn.textContent = "正在检测…";
     note.textContent = `${ck.done} / ${ck.total}`;
     return;
   }
   const vis = switchVisible().filter((m) => m.kind !== "other");
   const n = Math.min(40, vis.length);
   btn.disabled = !n;
-  btn.textContent = n ? `体检这 ${n} 个` : "体检";
+  btn.textContent = n ? `检测这 ${n} 个` : "检测可用性";
   btn.title = "每个模型发一条短消息，确认能否对话和调用工具。每个消耗一次额度。";
-  note.textContent = ck.at ? `上次体检 ${agoText(ck.at)}` : "";
+  note.textContent = ck.at ? `上次检测 ${agoText(ck.at)}` : "";
 }
 
 async function loadLibrary(refresh) {

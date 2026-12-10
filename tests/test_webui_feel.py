@@ -411,3 +411,7 @@ def test_voice_list_not_clipped_mid_row():
     block = next(b for b in CSS.split("}") if ".voice-pick .voice-list {" in b)
     assert "max-height: none" in block            # 不再锁固定高度把条目从中间裁掉
     assert "max-height: 340px" not in CSS         # 而且不要再回固定高度
+
+def test_settings_action_rows_right_aligned():
+    # 12-10 他定的通用原则：设置页操作行靠右（主操作在最右）
+    assert "#view-settings .test-row { justify-content: flex-end; }" in CSS

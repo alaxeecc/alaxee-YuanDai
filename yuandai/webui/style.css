@@ -2750,3 +2750,7 @@ button:not(:disabled):active { transform: scale(.94); }
 
 /* 键盘焦点：果冻之外，也要看得见 */
 button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* 12-10 通用的摆位：设置页里的操作行（保存/试听/清除…）靠右，主按钮在最右；
+   常见的进来一眼就看到，危险的“删/清/重置”保持幽灵按钮、退一位 */
+#view-settings .test-row { justify-content: flex-end; }
