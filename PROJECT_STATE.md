@@ -5,6 +5,15 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-09 · 交付原则立则 + ComfyUI 成品套件（KR1 参考图生图，免训练）
+
+主人反馈（原话）：“还有模型一直显示加载，不要这种只说，你要直接给我可用的东西，比如需要的素材的清单和下载地址，工作流给我成品不要只描述还需要我连线……lora没有可以用参考图生图的方式，提示词直接输出给我不就行了，你说个位置我还要去翻半天，太麻烦，记得以后都要遵守这个原则，不要忘。”——
+
+- **交付原则立则**：`AGENTS.md` 新增“交付原则”一节（成品优先、下载 URL+文件名+大小+目录、先生成再汇报、不让他搭节点连线、占位符占坑=bug 前奏）。**以后每轮答主人，先问自己“我给的是不是成品”。**
+- **ComfyUI 开箱套件**：从 Comfy-Org 官方 `workflow_templates` 原样拉 4 个工作流 JSON 入 `design/yuandai/look/comfy/`（`image_z_image_turbo.json` / `image_z_image_turbo_int8.json` / `flux_schnell.json` / `flux1_dev_uso_reference_image_gen.json`，官方子图，ComfyUI 0.3+ 直接打开）；`design/yuandai/look/comfy/README.md` 开箱清单：安装、档位 A（8–12G 卡 Z-Image int8 ≈11GB）/ B（16G+ bf16 ≈19.3GB）/ **档位 C（USO FLUX.1-dev 参考图一致性 ≈17.4GB，KR1 正脸当参考图，不用训 LoRA）** / D（schnell 快速无人图），每行 URL+文件名+大小+目录；提示词直接贴出（房间·破晓/守夜·信笺/远山插画）。素材只许生成图，符合“KR1 不训真人、林离不进库”红线。
+- **“还有模型一直显示加载”**：尚未定位具体位点；修了一处明显占位坑（网络卡 `#net-state`：接口挂了还写“正在看…”→ 现在写“没看到（接口没响应：…）”）。**等他确认是哪一页哪个位点（本地模型页？语音？画图？网络？截图/一句“模型那栏位”）再深挖；不擅自猜修。**
+- **拍板记录**：他再次强调不接受“只有描述、没有成品”；工作流一律要可拖入的 JSON，素材一律带 URL，提示词要当场贴出——这是 standing rule。
+
 ## 2026-12-09 · 脑图卡片“利用率低、空白大、方块字”一轮瘦身
 
 主人新截图（强刷后的新版）反馈：卡片利用率低、大片空白、状态符号显示成小方块。处理：
