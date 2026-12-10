@@ -6726,6 +6726,10 @@ function renderBrain(b) {
   $("#brain-status").dataset.state = b.status;
   $("#brain-state").textContent = b.status_text || b.status;
   $("#brain-error").textContent = b.note || b.error || "";
+  // 开着就显示“等了多久”：只放“正在加载模型”五个字，他分不清是半分钟还是半小时
+  if (!b.note && !b.error && b.status === "starting" && b.doing && b.doing.what === "开模型" && b.doing.secs != null) {
+    $("#brain-error").textContent = `已开了 ${fmtWait(b.doing.secs)}：读 20 多 GB 的盘比较慢；15 分钟还没开好就会停下来说原因（运行记录在下面）`;
+  }
   // 更多细节（12-06 他：内容多、乱、和外面重复）：外面已经有的（模型、几路、写读多快、回一句多久、显卡内存怎么分、
   // 试过的设置、最近发生的）这里一律不再写；剩下的分四组，每组只在有内容时出现
   const facts = $("#brain-facts");

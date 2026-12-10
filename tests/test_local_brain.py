@@ -4273,3 +4273,19 @@ def test_proven_engine_compares_only_the_same_kind_of_measurement(env):
                                            "at": now, "turn": 10.0}                   # b12700 只有快筛：短基准显得虚快
     # 没测过的模型按实测这一对选 b12800；混着比的话 b12700 的 10 会把它顶成第一
     assert str(b.engine_path(str(env["model"]))) == str(eng["b12800"])
+
+
+def test_a_crash_in_the_wait_loop_never_leaves_her_stuck_on_loading(env, monkeypatch):
+    """加载循环里任何意外错误都停下来说原因：设置页永远不能让他看“正在加载模型（大模型要一两分钟）”当背景板。"""
+    popen = Popen(fail=lambda cmd: "error: boom\n")     # 一开就退出的引擎：走退出分支
+    b, _, _ = make(env, popen=popen)
+    real = lb.load_error
+
+    def boom(tail):
+        raise RuntimeError("模拟意外错误")
+
+    monkeypatch.setattr(lb, "load_error", boom)
+    b.tick()
+    assert b.status == lb.FAILED
+    assert "出错" in b.error and "模拟意外错误" in b.error
+    assert "正在加载" not in b.error
