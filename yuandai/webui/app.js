@@ -7437,7 +7437,7 @@ async function loadSwitchGroups() {
 }
 
 async function loadNetwork() {
-  try { renderNetwork(await api("/api/network")); } catch (e) { $("#net-result").textContent = e.message; }
+  try { renderNetwork(await api("/api/network")); } catch (e) { $("#net-result").textContent = e.message; const b = $("#net-state"); if (b && b.textContent === "正在看…") b.textContent = "没看到（接口没响应：" + e.message + "）"; }
 }
 function msText(v) { return v == null ? "连不上" : v < 1000 ? v + " 毫秒" : (v / 1000).toFixed(1) + " 秒"; }
 $("#net-mode").addEventListener("change", () => { $("#net-proxy-field").hidden = $("#net-mode").value !== "manual"; });
