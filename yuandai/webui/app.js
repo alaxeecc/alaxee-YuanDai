@@ -7231,9 +7231,18 @@ async function brainAction(path, body, okText) {
   } catch (e) { out.textContent = e.message; out.className = "test-result err"; toast(e.message, true); }
 }
 $("#brain-enabled").addEventListener("change", async (e) => {
-  await brainAction("/api/brain", { enabled: e.target.checked, thinking: $("#brain-thinking").value },
-    e.target.checked ? "打开了：她在准备" : "关掉了");
-  if (typeof loadState === "function") loadState();
+  const out = $("#brain-result");
+  out.textContent = "…"; out.className = "test-result";
+  try {
+    const r = await api("/api/brain", { enabled: e.target.checked, thinking: $("#brain-thinking").value });
+    renderBrain(r);
+    const sb = r.switched_back;
+    const msg = e.target.checked ? "打开了：她在准备"
+      : sb ? `关掉了：已经帮你切回云端 ${sb.name} · ${sb.model}` : "关掉了（本来就不在用本机大脑）";
+    out.textContent = msg; out.className = "test-result ok"; toast(msg);
+    if (typeof loadState === "function") { await loadState(); if (typeof updateSwitcher === "function") updateSwitcher(); }
+    setTimeout(loadBrain, 1500);
+  } catch (er) { out.textContent = er.message; out.className = "test-result err"; toast(er.message, true); }
 });
 $("#brain-thinking").addEventListener("change", (e) => brainAction("/api/brain", { thinking: e.target.value }, "已保存"));
 $("#brain-save").addEventListener("click", () => brainAction("/api/brain", {

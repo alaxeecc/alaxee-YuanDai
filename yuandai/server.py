@@ -2662,13 +2662,7 @@ class NetworkIn(BaseModel):
     proxy: str = Field("", max_length=300)
 
 
-def _remember_recent(local: dict, provider: str, base_url: str, model: str) -> None:
-    """记录最近用过的模型（最多 8 个），供对话页快速切换。"""
-    # 同一个地址可以添加成多个自定义接口（例如不同的 Key），所以按“服务 + 地址 + 模型”去重
-    recent = [r for r in (local.get("recent") or [])
-              if isinstance(r, dict) and not (r.get("provider") == provider and r.get("base_url") == base_url
-                                               and r.get("model") == model)]
-    local["recent"] = [{"provider": provider, "base_url": base_url, "model": model}] + recent[:7]
+from .brain_off import _remember_recent, turn_off   # “最近使用”/关掉本机大脑后落回云端默认（brain_off.py）
 
 
 def _eval_brief(r: dict) -> dict:
@@ -3528,11 +3522,14 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             using = str(st.brain.model.get("path") or "").lower()
             if not using or using not in {str(Path(x)).lower() for x in conf.exclude}:
                 changed = set()
-        if not conf.enabled:
-            st.brain.stop()
-        elif changed or not old.enabled:
+        switched_back = turn_off(st, local, old.enabled) if not conf.enabled else None   # 关掉的那一刻：还在用本机大脑就落回云端默认
+        if conf.enabled and (changed or not old.enabled):
             threading.Thread(target=st.brain.restart, daemon=True, name="brain-restart").start()
-        return _brain_info()
+        info = _brain_info()
+        if switched_back:                              # 给前端一句可说的话（设置页 toast）
+            info["switched_back"] = {"provider": switched_back["provider"], "model": switched_back["model"],
+                                     "name": (switched_back["name"] or "").replace("（本机）", "")}
+        return info
 
     # ----- 上网（net.py）：自己找代理（Clash 等），国内直连、国外走代理，下载挑快的地址
     @app.get("/api/network")

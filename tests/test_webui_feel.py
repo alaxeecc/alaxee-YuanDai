@@ -405,3 +405,9 @@ def test_models_all_has_timeout_and_cache_fallback():
     assert 'yuandai-models-all' in JS                                   # localStorage 缓存键
     assert 'readLibCache()' in JS and 'writeLibCache(' in JS
     assert 'api("/api/models/all" + (refresh ? "?refresh=1" : ""), undefined, undefined, 15000)' in JS
+
+def test_voice_list_not_clipped_mid_row():
+    # 12-09 他：“声音页面排列有问题”——列表把第三个声音从中间裁掉了（每个条目约 130px，340px 不够，而且内外两条滚动条）
+    block = next(b for b in CSS.split("}") if ".voice-pick .voice-list {" in b)
+    assert "max-height: none" in block            # 不再锁固定高度把条目从中间裁掉
+    assert "max-height: 340px" not in CSS         # 而且不要再回固定高度

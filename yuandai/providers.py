@@ -171,3 +171,72 @@ def migrate_legacy_custom(local: dict) -> bool:
     if changed:
         local["custom_providers"] = [{k: c[k] for k in ("id", "name", "base_url", "key_env")} for c in customs]
     return changed
+
+
+def pick_cloud_fallback(local: dict, customs: list[dict] | None = None, env: dict | None = None) -> dict | None:
+    """本机模型关掉时，挑一个能直接用的云端默认模型：
+
+    优先他“最近用过”里最近一次的云端（用过了才挑它）；挑不出：按快捷顺序挑第一个填了 Key 且自己带默认模型的云端。
+    挑不出来返回 None（不乱切）。返回 {"provider","base_url","model","api_key_env","name"}。"""
+    import os as _os
+
+    def _usable(item: dict) -> bool:
+        g = str(item.get("group") or "")
+        if g == "local" or item.get("id") in ("yuandai", "local"):      # 本机自己，和关掉要切走的东西一样
+            return False
+        envd = _os.environ if env is None else env
+        if item.get("needs_key"):
+            key_env = item.get("key_env") or ""
+            return bool(key_env) and bool(str(envd.get(key_env) or "").strip())
+        return True                                                     # 网关免 Key（needs_key=False）直接可用
+
+    # 1) 最近用过的里面，倒序找第一个能用的云端
+    recent = local.get("recent") if isinstance(local.get("recent"), list) else []
+    for r in reversed(recent):
+        if not isinstance(r, dict):
+            continue
+        pid = str(r.get("provider") or "")
+        if pid == "yuandai":                                          # 本机大脑，不要
+            continue
+        p = next((x for x in (customs or PROVIDERS) if x.get("id") == pid), None)
+        if p is None:                                                  # 可能是已删掉的自定义：有它的地址就按地址能不能用判断
+            continue
+        if not _usable(p):
+            continue
+        base = str(r.get("base_url") or p.get("base_url") or "")
+        model = str(r.get("model") or p.get("default_model") or "")
+        if not model:
+            continue
+        return {"provider": pid, "base_url": base, "model": model,
+                "api_key_env": p.get("key_env") or "", "name": p.get("name") or pid}
+
+    # 2) 按顺序挑第一个 填了 Key 且 有默认模型的云端（例如 DeepSeek → deepseek-flash）
+    for p in (customs or PROVIDERS):
+        if str(p.get("group") or "") == "local" or p.get("id") in ("yuandai", "local"):
+            continue
+        if not p.get("default_model") or not _usable(p):
+            continue
+        return {"provider": p.get("id"), "base_url": str(p.get("base_url") or ""), "model": p.get("default_model"),
+                "api_key_env": p.get("key_env") or "", "name": p.get("name") or str(p.get("id"))}
+    return None
+
+
+def apply_cloud_fallback(local: dict, customs: list[dict] | None = None, env: dict | None = None,
+                         remember=None, *, alias: str = "yuandai-brain", base_url: str = "",
+                         current_provider: str = "") -> dict | None:
+    """本机大脑关掉时：如果他日常在用的还是 yuandai-brain，落回一个云端默认（就地改 local 并返回落回了哪家；
+    remember(local, provider, base_url, model) 由调用方传（例如“最近使用”）；本来就不用本机、或挑不出来云端时返回 None，不乱改。"""
+    m = local.get("model") if isinstance(local.get("model"), dict) else {}
+    using = ((local.get("provider") or current_provider) == "yuandai" or (m.get("model") or "") == alias
+             or (base_url and (m.get("base_url") or "").rstrip("/") == str(base_url).rstrip("/")))
+    if not using:
+        return None
+    pick = pick_cloud_fallback(local, customs, env)
+    if not pick:
+        return None
+    local["provider"] = pick["provider"]
+    local.pop("main_group", None)                  # 换成单个模型：不再用组（和 /api/switch 一致）
+    local["model"] = {**m, "base_url": pick["base_url"], "model": pick["model"], "api_key_env": pick["api_key_env"]}
+    if remember:
+        remember(local, pick["provider"], pick["base_url"], pick["model"])
+    return pick
