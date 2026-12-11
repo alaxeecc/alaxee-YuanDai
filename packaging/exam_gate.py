@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import os
 import statistics
 import sys
 import urllib.request
@@ -60,7 +61,7 @@ def decide(rows: list[dict], ok_versions: set[str] | None = None) -> tuple[bool,
     """(能不能出包, 一句话)。rows 新的在前。"""
     rows = sorted([r for r in rows if usable(r)], key=lambda r: -float(r.get("ts") or 0))
     if not rows:
-        return True, "还没有记忆考试的分数，照常出包"
+        return True, "未验证：还没有记忆考试的分数，照常出包"
     key = (rows[0].get("exam_v"), rows[0].get("model"))
     same = [r for r in rows if (r.get("exam_v"), r.get("model")) == key]
     order: list[str] = []
@@ -76,7 +77,7 @@ def decide(rows: list[dict], ok_versions: set[str] | None = None) -> tuple[bool,
     prev = [statistics.mean(rates[v]) for v in order[1:1 + PREV]]
     where = f"{cur_v} 记忆考试 {round(cur * 100)}%（{len(rates[cur_v])} 次）"
     if not prev:
-        return True, where + "；同一套题、同一个模型还没有更早的分数可比，照常出包"
+        return True, where + "；未验证版本间退化：同一套题、同一个模型还没有更早的分数可比，照常出包"
     base = statistics.median(prev)
     if base - cur >= DROP - 1e-9:
         if cur_v in (ok_versions or set()):
@@ -84,6 +85,18 @@ def decide(rows: list[dict], ok_versions: set[str] | None = None) -> tuple[bool,
         return False, where + f"，比前几版（{round(base * 100)}%）掉了 {round((base - cur) * 100)} 分：不出包，先查清楚" \
                               "（修好后等新的分数，或在 packaging/exam_ack.txt 写上这一版和原因）"
     return True, where + f"，前几版 {round(base * 100)}%，没有掉"
+
+
+def _summary(message: str) -> None:
+    """在 CI 检查摘要中保留关卡结果；摘要不可写时不改变既有发布策略。"""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("### 记忆考试发布检查\n\n" + message + "\n")
+    except OSError:
+        pass
 
 
 def main() -> int:
@@ -94,10 +107,13 @@ def main() -> int:
     try:
         rows = fetch()
     except Exception as e:  # noqa: BLE001 — 关卡自己出问题不卡发版
-        print(f"::warning title=没看到记忆考试分数::云端连不上（{type(e).__name__}），照常出包")
+        msg = f"未验证：云端连不上（{type(e).__name__}），按现有策略照常出包"
+        print(f"::warning title=没看到记忆考试分数::{msg}")
+        _summary(msg)
         return 0
     ok, msg = decide(rows, acked())
     print(("::notice title=记忆考试::" if ok else "::warning title=记忆考试分数掉了::") + msg)
+    _summary(msg)
     return 0 if ok else BLOCK
 
 

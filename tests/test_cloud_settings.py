@@ -565,3 +565,54 @@ def test_private_sync_temp_is_private_before_replacement_and_on_failure(tmp_path
         cs._write(dest, "SYNTHETIC=new\n", private=True)
     assert dest.read_text(encoding="utf-8") == "SYNTHETIC=old\n"
     assert len(seen) == 1 and not seen[0].exists()
+
+
+def test_nonprivate_sync_does_not_follow_stale_temp_symlink(tmp_path):
+    dest = tmp_path / "settings.yaml"
+    victim = tmp_path / "unrelated.txt"
+    dest.write_text("old", encoding="utf-8")
+    victim.write_text("untouched", encoding="utf-8")
+    stale = tmp_path / "settings.yaml.sync-tmp"
+    try:
+        stale.symlink_to(victim)
+    except (OSError, NotImplementedError):
+        pytest.skip("无法创建符号链接")
+    cs._write(dest, "new", private=False)
+    assert victim.read_text(encoding="utf-8") == "untouched"
+    assert dest.read_text(encoding="utf-8") == "new"
+
+
+def test_nonprivate_sync_replace_failure_preserves_original(tmp_path, monkeypatch):
+    dest = tmp_path / "settings.yaml"
+    dest.write_text("old", encoding="utf-8")
+    def fail(source, target):
+        raise OSError("synthetic replace failure")
+    monkeypatch.setattr(cs.os, "replace", fail)
+    with pytest.raises(OSError, match="synthetic replace failure"):
+        cs._write(dest, "new", private=False)
+    assert dest.read_text(encoding="utf-8") == "old"
+    assert not list(tmp_path.glob("*.sync-tmp"))
+
+
+def test_nonprivate_sync_concurrent_writes_use_distinct_temps(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    dest = tmp_path / "settings.yaml"
+    barrier = Barrier(2)
+    replace = cs.os.replace
+    sources = []
+
+    def synchronized_replace(source, target):
+        sources.append(source)
+        barrier.wait(timeout=5)
+        replace(source, target)
+
+    monkeypatch.setattr(cs.os, "replace", synchronized_replace)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(cs._write, dest, value, False) for value in ("first", "second")]
+        for future in futures:
+            future.result(timeout=10)
+    assert len(set(sources)) == 2
+    assert dest.read_text(encoding="utf-8") in {"first", "second"}
+    assert not list(tmp_path.glob("*.sync-tmp"))
