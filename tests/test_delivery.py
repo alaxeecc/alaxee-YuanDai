@@ -44,6 +44,23 @@ def test_paths_in_her_answer_are_clickable():
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
+def test_empty_list_item_never_crashes_render():
+    # 12-12 他：界面 02:36 起刷屏 “Cannot read properties of undefined (reading 'match')”。
+    # 草稿流式渲染时，一个空的列表项（“- ”）后面只跟缩进空行，mdList 里 body[0] 是 undefined 就崩了。
+    # 崩一次 paintDraft 就断一次，整条回答都渲染不出来。
+    cases = {
+        "dash_space": "- \n   \n正文",
+        "star_empty": "- *\n  \n正文",
+        "ordered": "1. \n  \n正文",
+        "after_item": "- a\n- \n  \n正文",
+        "indented_only": "- \n   ",
+    }
+    got = _md(cases)
+    for k, v in got.items():
+        assert "<li" in v or "<p>" in v, (k, v)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
 def test_long_code_is_folded_short_code_is_not():
     long = "```html\n" + "\n".join(f"<p>{i}</p>" for i in range(200)) + "\n```"
     got = _md({"long": long, "short": "```py\nprint(1)\n```"})
