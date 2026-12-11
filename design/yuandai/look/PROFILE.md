@@ -151,7 +151,9 @@
 ydchr, 1girl, black wavy hair, air bangs, peach-blossom eyes, korean style makeup, 20 years old
 ```
 
-这串和 25 张训练字幕的公共部分完全一致。变体只替换发型段：
+这串取自训练字幕，但要说准：25 份 `.txt` 里 **`ydchr, 1girl, black wavy hair, air bangs, korean style makeup, 20 years old` 六段是 25/25 全含**；`peach-blossom eyes` 只有 20/25（`cand_03` 闭眼、`cand_04`、`cand_05`、`cand_44` 侧脸、`t_kr1_side` 正侧这五张没写）。写提示词时**建议每张都带**，闭眼/侧脸镜头也不例外——它是脸的锚。
+
+变体只替换发型段：
 
 - `black wavy hair half-up half-down`
 - `black wavy hair loose low ponytail`
