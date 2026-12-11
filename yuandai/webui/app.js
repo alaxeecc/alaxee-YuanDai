@@ -20,7 +20,10 @@ async function api(path, body, method, timeoutMs) {
     const r = await fetch(path, opts);
     let data = {};
     try { data = await r.json(); } catch (_) { /* 非 JSON */ }
-    if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : (data.detail ? JSON.stringify(data.detail) : `请求失败（${r.status}）`));
+    if (!r.ok) {
+      const err = new Error(typeof data.detail === "string" ? data.detail : (data.detail ? JSON.stringify(data.detail) : `请求失败（${r.status}）`));
+      err.status = r.status; throw err;
+    }
     return data;
   } catch (e) {
     if (e && e.name === "AbortError") throw new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒）：十成是接口没响应，先看“设置 → 网络”里是不是连不上`);
@@ -153,6 +156,13 @@ function showSettingsTab(tab) {
   if (tab === "appearance") fillAppearance();
   placeSetTabPill();
   placeSetGroupPill();
+  // 切换或恢复设置页时，窄窗口里的选中项必须在滚动区域内完整可见。
+  const bar = $("#set-groups"), active = bar.querySelector(".set-group.active");
+  if (active) {
+    const b = bar.getBoundingClientRect(), a = active.getBoundingClientRect();
+    if (a.left < b.left) bar.scrollLeft -= b.left - a.left + 4;
+    else if (a.right > b.right) bar.scrollLeft += a.right - b.right + 4;
+  }
 }
 document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click", () => showSettingsTab(b.dataset.tab)));
 // 点大类：打开这一类上次看的那页（没看过就第一页）
@@ -184,23 +194,17 @@ function showView(name, tab) {
 // 设置页（和“她在做的事”“她记得的”）卡片里的大段说明（不是状态，是“这是干什么的”）默认收起成一行“说明”，点开再看：
 // 他说页面太长、看着乱，大半是这些说明撑的。连着的几段并成一个；短的（≤60 字）、有 id 的（程序会改的状态）照常显示。
 function foldLongHints(root) {
-  // 12-10 他：“每个功能都该是最优解，不是硬套一套规则”——长说明原来只收卡片直属子级，
-  // 现在每一层（栅格、标签页里的提示也照收）；已经在折叠块里的不再包一层；
-  // ≤60 字的短提示、有 id 的状态提示（程序会改）照常显示。
   root.querySelectorAll("#view-settings .card:not(details), #view-tasks .card:not(details), #view-memory .card:not(details)").forEach((card) => {
-    for (const parent of [card, ...card.querySelectorAll("*")]) {
-      if (parent.closest("details")) continue;          // 已经折叠的不再包一层
-      let fold = null;
-      for (const p of [...parent.children]) {
-        const long = p.matches("p.hint:not([id]), small.hint:not([id])") && p.textContent.trim().length > 60;
-        if (!long) { fold = null; continue; }
-        if (!fold) {
-          fold = el("details", "fold explain-fold");
-          fold.append(el("summary", "", "说明"));
-          p.before(fold);
-        }
-        fold.append(p);
+    let fold = null;
+    for (const p of [...card.children]) {
+      const long = p.matches("p.hint:not([id]), small.hint:not([id])") && p.textContent.trim().length > 60;
+      if (!long) { fold = null; continue; }
+      if (!fold) {
+        fold = el("details", "fold explain-fold");
+        fold.append(el("summary", "", "说明"));
+        p.before(fold);
       }
+      fold.append(p);
     }
   });
 }
@@ -260,6 +264,7 @@ $("#model-status").addEventListener("click", () => showView("settings", "model")
 
 // ================================================================ 状态 & 设置
 let state = null;
+let modelSwitchPending = false, modelSwitchUncertain = false, modelSwitchRevision = 0;
 let brainShort = "";       // 远黛自己运行的本地模型现在实际开着哪个（短名）：以后端 /api/state、/api/brain/now 为准
 let brainNow = null;       // 后端说的“现在”：{model, name, status, write}
 let selectedProvider = null;
@@ -337,7 +342,43 @@ $("#scan-local").addEventListener("click", async () => {
   }
 });
 
+let modelListRequest = 0, modelTestRequest = 0, modelNameRevision = 0;
+let modelProviderBaseline = null, modelSharedBaseline = null, modelSettingsPending = false;
+let modelSettingsUncertain = false, modelSettingsChecked = false, modelSettingsOperation = "", modelSettingsPreviousProviders = new Set();
+function modelProviderForm() {
+  return { provider: selectedProvider, name: $("#f-name").value, base: $("#f-base-url").value,
+    model: $("#f-model").value, key: $("#f-api-key").value };
+}
+function modelSharedForm() {
+  return Object.fromEntries(["f-temperature", "p-shell", "p-skill-scripts", "p-verify", "p-stall", "p-evolve", "p-read-out", "p-write-out"]
+    .map((id) => { const e = $("#" + id); return [id, e.type === "checkbox" ? e.checked : e.value]; }));
+}
+function modelProviderDirty() { return modelProviderBaseline !== null && JSON.stringify(modelProviderForm()) !== modelProviderBaseline; }
+function modelSharedDirty() { return modelSharedBaseline !== null && JSON.stringify(modelSharedForm()) !== modelSharedBaseline; }
+function modelSettingsDirty() { return modelProviderDirty() || modelSharedDirty(); }
+function invalidateModelTest() {
+  modelTestRequest++;
+  $("#test-btn").disabled = false;
+  setTest("", "");
+}
+function invalidateModelList() {
+  modelListRequest++;
+  $("#fetch-models").disabled = false;
+  settingsModels = [];
+  $("#settings-models").hidden = true;
+  $("#models-hint").textContent = "";
+  $("#models-hint").className = "hint";
+}
+for (const id of ["f-base-url", "f-api-key"]) $("#" + id).addEventListener("input", () => {
+  invalidateModelList(); invalidateModelTest();
+});
+$("#f-name").addEventListener("input", invalidateModelTest);
+$("#f-model").addEventListener("input", () => { modelNameRevision++; invalidateModelTest(); });
+
 function selectProvider(id, userClicked) {
+  if (userClicked && id === selectedProvider) return;
+  if (userClicked && modelProviderDirty() && !confirm("切换模型服务会丢弃当前服务尚未保存的连接信息。确定切换吗？")) return;
+  invalidateModelList(); invalidateModelTest(); modelNameRevision++;
   selectedProvider = id;
   const p = providerById(id);
   renderProviders();
@@ -377,10 +418,12 @@ function selectProvider(id, userClicked) {
     $("#f-api-key").placeholder = p.group === "local" ? "本机模型一般不需要，留空即可" : "如果服务需要 Key 就填，不需要就留空";
     keyHint.textContent = p.group === "local" ? `请先在电脑上打开 ${p.name.replace("（本机）", "")} 并加载一个模型。` : "";
   }
+  modelProviderBaseline = JSON.stringify(modelProviderForm());
   if (userClicked && (p.key_saved || !p.needs_key) && $("#f-base-url").value) fetchModels(true);
 }
 
-function fillSettings() {
+function fillSettings(force = false) {
+  if (!force && (modelSettingsPending || modelSettingsUncertain || modelSettingsDirty())) return;
   const s = state.settings;
   $("#f-temperature").value = s.temperature;
   $("#temp-value").textContent = s.temperature;
@@ -392,10 +435,14 @@ function fillSettings() {
   $("#p-read-out").checked = s.permissions.allow_read_outside_root;
   $("#p-write-out").checked = s.permissions.allow_write_outside_root;
   selectProvider(s.provider, false);
+  modelSharedBaseline = JSON.stringify(modelSharedForm());
 }
 
 async function loadState() {
-  state = await api("/api/state");
+  const revision = modelSwitchRevision;
+  const incoming = await api("/api/state");
+  if (revision !== modelSwitchRevision || modelSwitchPending || modelSwitchUncertain || modelSettingsPending || modelSettingsUncertain) return state;
+  state = incoming;
   applyBrainNow(state.brain);
   if (state.busy) setTimeout(watchBusy, 0);
   if (state.notice) {                    // 刚从备份找回了设置 / 聊天（切 git 分支把 data 清空了）：多显示一会儿
@@ -421,12 +468,13 @@ function probeBody() {
 
 async function fetchModels(quiet) {
   const hint = $("#models-hint");
-  const body = probeBody();
+  const body = probeBody(), request = ++modelListRequest, modelRevision = modelNameRevision;
   if (!body.base_url) { hint.textContent = "请先填写接口地址"; hint.className = "hint err"; return; }
   hint.textContent = "正在获取模型列表…"; hint.className = "hint";
   $("#fetch-models").disabled = true;
   try {
     const r = await api("/api/models", body);
+    if (request !== modelListRequest) return;
     if (!r.ok) { hint.textContent = quiet ? "没能自动获取模型列表，可以直接输入模型名。" : r.error; hint.className = quiet ? "hint" : "hint err"; return; }
     settingsModels = normalizeModels(r.models);
     r.models = settingsModels;
@@ -435,12 +483,12 @@ async function fetchModels(quiet) {
     hint.textContent = r.models.length
       ? `找到 ${chat.length} 个能聊天的模型${nFree ? `，其中 ${nFree} 个免费` : ""}${r.models.length > chat.length ? `（另有 ${r.models.length - chat.length} 个画图、向量等放在最下面）` : ""}，点一个即可选中。`
       : "这个服务没有返回模型列表，请直接输入模型名。";
-    if (!$("#f-model").value) { const first = r.models.find((m) => m.kind === "chat"); if (first) $("#f-model").value = first.id; }
+    if (modelRevision === modelNameRevision && !$("#f-model").value) { const first = r.models.find((m) => m.kind === "chat"); if (first) $("#f-model").value = first.id; }
     renderSettingsModels();
   } catch (e) {
-    hint.textContent = e.message; hint.className = "hint err";
+    if (request === modelListRequest) { hint.textContent = e.message; hint.className = "hint err"; }
   } finally {
-    $("#fetch-models").disabled = false;
+    if (request === modelListRequest) $("#fetch-models").disabled = false;
   }
 }
 
@@ -470,17 +518,22 @@ function byRank(a, b) {
 
 function modelItem(m, current, onPick, sub, onStar) {
   const b = el("div", "model-item" + (m.id === current ? " current" : "") + (m.status === "bad" ? " dim" : ""));
-  b.tabIndex = 0;
-  b.setAttribute("role", "button");
   if (onStar) {
     const star = el("button", "mi-star" + (m.fav ? " on" : ""), m.fav ? "★" : "☆");
     star.type = "button"; star.title = m.fav ? "取消收藏" : "收藏：以后在“常用”里一眼看到";
+    star.setAttribute("aria-label", `收藏 ${m.id}`);
+    star.setAttribute("aria-pressed", String(!!m.fav));
+    star.dataset.provider = m.provider || ""; star.dataset.model = m.id;
+    star.disabled = !favoriteKnown || favoriteBusy || favoriteUncertain;
     star.addEventListener("click", (e) => { e.stopPropagation(); onStar(m, star); });
     b.append(star);
   }
+  const pick = el("button", "mi-pick");
+  pick.type = "button"; pick.dataset.provider = m.provider || ""; pick.dataset.model = m.id;
+  if (onStar) pick.disabled = modelSwitchPending || modelSwitchUncertain || modelSettingsPending || modelSettingsUncertain;
   const main = el("span", "mi-main", m.id);
   if (sub || m.name) main.append(el("span", "mi-sub", sub || m.name));
-  b.append(main);
+  pick.append(main);
   const tags = el("span", "mi-tags");
   const fr = FREE_TEXT[m.free];
   if (fr) { const t = el("span", "mi-free " + fr[1], fr[0]); if (m.free_note) t.title = m.free_note; tags.append(t); }
@@ -489,10 +542,11 @@ function modelItem(m, current, onPick, sub, onStar) {
     if (m.why) t.title = m.why;
     tags.append(t);
   } else if (m.tools === false) tags.append(el("span", "mi-state warn", "不支持工具"));
-  b.append(tags);
-  if (m.id === current) b.append(el("span", "mi-check", "✓"));
-  b.addEventListener("click", () => onPick(m));
-  b.addEventListener("keydown", (e) => { if (e.key === "Enter") onPick(m); });
+  pick.append(tags);
+  if (m.id === current) pick.append(el("span", "mi-check", "✓"));
+  pick.addEventListener("click", (e) => { e.stopPropagation(); onPick(m); });
+  b.addEventListener("click", (e) => { if (e.target === b) onPick(m); });
+  b.append(pick);
   return b;
 }
 
@@ -549,7 +603,7 @@ function renderSettingsModels() {
     current: $("#f-model").value.trim(),
     filter: $("#settings-model-search").value,
     chip: settingsChip,
-    onPick: (m) => { $("#f-model").value = m.id; setTest("", ""); renderSettingsModels(); },
+    onPick: (m) => { $("#f-model").value = m.id; modelNameRevision++; invalidateModelTest(); renderSettingsModels(); },
   });
 }
 $("#settings-model-search").addEventListener("input", renderSettingsModels);
@@ -557,7 +611,8 @@ $("#f-model").addEventListener("input", () => { if (settingsModels.length) rende
 
 // ---------- 对话页：换模型（所有填过 Key 的服务放在一起）----------
 let lib = null;              // /api/models/all：{providers, models, current, check}
-let libAt = 0, libError = "", libPoll = null;
+let libAt = 0, libError = "", libPoll = null, libRequest = 0, libCheckRevision = 0;
+let libCheckPending = false, libCheckUncertain = false, libCheckChecking = false, libCheckChecked = false;
 // 上次拉到的模型列表先存起来：他一点开就是上次的、立即可看可搜，后台再去刷（不刷成就显示原因）
 const LIB_CACHE_KEY = "yuandai-models-all";
 function readLibCache() {
@@ -575,6 +630,29 @@ let switchChip = localStorage.getItem("yd-switch-chip") || "";
 const SWITCH_CHIPS = [["fav", "常用"], ["free", "免费"], ["ok", "能用"], ["pool", "备用"], ["all", "全部"]];
 
 // 免费模型池（free_pool.py）：她自己从各家列表里挑出来、试过的免费模型，你选的用不了时按这个顺序接上
+let poolKnown = false, poolPending = false, poolUncertain = false, poolRevision = 0;
+function poolControls() {
+  $("#pool-on").disabled = !poolKnown || poolPending || poolUncertain;
+  $("#pool-check").hidden = poolKnown && !poolUncertain;
+  $("#pool-check").disabled = poolPending;
+}
+async function loadPoolSwitch(recover = false) {
+  if (poolPending || (poolUncertain && !recover)) return;
+  const revision = ++poolRevision;
+  if (recover) { poolPending = true; poolControls(); $("#pool-status").textContent = "正在读取…"; }
+  try {
+    const r = await api("/api/free_pool");
+    if (revision !== poolRevision || (!recover && (poolPending || poolUncertain))) return;
+    if (typeof r.enabled !== "boolean") throw new Error("没有返回状态");
+    poolKnown = true; poolUncertain = false; $("#pool-on").checked = r.enabled;
+    if (recover) $("#pool-status").textContent = "已读取此刻的状态；之前的请求若仍在处理中，状态可能再次变化。";
+    else $("#pool-feedback").hidden = true;
+  } catch (_) {
+    if (revision !== poolRevision) return;
+    poolKnown = false; $("#pool-feedback").hidden = false;
+    $("#pool-status").textContent = "读取失败，开关状态未确认，请重新读取。";
+  } finally { if (recover) poolPending = false; poolControls(); }
+}
 function poolModels() {
   const pool = (lib && lib.pool) || {};
   return (pool.models || []).map((p) => libFind(p.provider, p.model) || { id: p.model, provider: p.provider, kind: "chat", free: "free" });
@@ -584,7 +662,7 @@ function renderPoolBar() {
   const bar = $("#switch-pool");
   bar.hidden = !pool;
   if (!pool) return;
-  $("#pool-on").checked = !!pool.enabled;
+  poolControls();
   const n = (pool.models || []).length;
   const btn = $("#pool-show");
   const errs = (pool.errors || []).map((e) => `${e.provider}：${e.error}`).join("\n");
@@ -593,25 +671,68 @@ function renderPoolBar() {
     + (errs ? "\n连不上的：\n" + errs : "") + (n ? "" : "\n填过 Key 的云端服务、Kilo 等不用 Key 的服务里，标着免费的模型会放进来。");
 }
 $("#pool-on").addEventListener("change", async (e) => {
+  if (!poolKnown || poolPending || poolUncertain) return;
+  const enabled = e.target.checked;
+  poolPending = true; poolRevision++; poolControls(); $("#pool-feedback").hidden = false; $("#pool-status").textContent = "正在保存…";
   try {
-    const r = await api("/api/free_pool", { enabled: e.target.checked });
+    const r = await api("/api/free_pool", { enabled });
+    if (typeof r.enabled !== "boolean") throw new Error("没有返回状态");
+    $("#pool-on").checked = r.enabled; $("#pool-status").textContent = "开关状态已保存。";
     if (lib) { lib.pool = r; renderPoolBar(); }
-    toast(r.enabled ? "所选模型不可用时，自动换用免费模型" : "不再自动换免费模型");
-  } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+  } catch (_) {
+    poolUncertain = true;
+    $("#pool-status").textContent = "保存结果未确认，当前显示不一定是实际状态。请重新读取。";
+  } finally { poolPending = false; poolControls(); }
 });
+$("#pool-check").addEventListener("click", () => loadPoolSwitch(true));
 // 复杂的事要不要换更强的模型（12-06 他：“要不要换应该可以自己选择”）
+let strongerKnown = false, strongerPending = false, strongerUncertain = false, strongerRevision = 0;
 function strongerNote(on) {
   $("#stronger-note").textContent = on ? "换了会在那句下面写明" : "一直用你选的";
 }
+function strongerControls() {
+  $("#stronger-on").disabled = !strongerKnown || strongerPending || strongerUncertain;
+  $("#stronger-check").hidden = strongerKnown && !strongerUncertain;
+  $("#stronger-check").disabled = strongerPending;
+}
 async function loadStronger() {
-  try { const r = await api("/api/model/auto-stronger"); $("#stronger-on").checked = !!r.on; strongerNote(r.on); } catch (e) { /* 旧版本没有这个接口 */ }
+  const revision = ++strongerRevision;
+  try {
+    const r = await api("/api/model/auto-stronger");
+    if (revision !== strongerRevision || strongerPending || strongerUncertain) return;
+    if (typeof r.on !== "boolean") throw new Error("没有返回状态");
+    strongerKnown = true; $("#stronger-on").checked = r.on; strongerNote(r.on); strongerControls();
+    $("#stronger-feedback").hidden = true;
+  } catch (_) {
+    if (revision !== strongerRevision || strongerPending || strongerUncertain || strongerKnown) return;
+    $("#stronger-feedback").hidden = false; $("#stronger-status").textContent = "读取失败，开关状态未确认，请重新读取。"; strongerControls();
+  }
 }
 $("#stronger-on").addEventListener("change", async (e) => {
+  if (!strongerKnown || strongerPending || strongerUncertain) return;
+  const on = e.target.checked;
+  strongerPending = true; strongerRevision++; strongerControls();
+  $("#stronger-feedback").hidden = false; $("#stronger-status").textContent = "正在保存…";
   try {
-    const r = await api("/api/model/auto-stronger", { on: e.target.checked });
-    strongerNote(r.on);
-    toast(r.on ? "复杂的事会换更强的模型来做" : "以后一直用你选的模型");
-  } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+    const r = await api("/api/model/auto-stronger", { on });
+    if (typeof r.on !== "boolean") throw new Error("没有返回状态");
+    $("#stronger-on").checked = r.on; strongerNote(r.on); $("#stronger-status").textContent = "开关状态已保存。";
+  } catch (_) {
+    strongerUncertain = true;
+    $("#stronger-status").textContent = "保存结果未确认，当前显示不一定是实际状态。请重新读取。";
+  } finally { strongerPending = false; strongerControls(); }
+});
+$("#stronger-check").addEventListener("click", async () => {
+  if (strongerPending || (strongerKnown && !strongerUncertain)) return;
+  const wasUncertain = strongerUncertain;
+  strongerPending = true; strongerRevision++; strongerControls(); $("#stronger-status").textContent = "正在读取…";
+  try {
+    const r = await api("/api/model/auto-stronger");
+    if (typeof r.on !== "boolean") throw new Error("没有返回状态");
+    strongerKnown = true; strongerUncertain = false; $("#stronger-on").checked = r.on; strongerNote(r.on);
+    $("#stronger-status").textContent = wasUncertain ? "已读取此刻的状态；之前的请求若仍在处理中，状态可能再次变化。" : "开关状态已读取。";
+  } catch (_) { $("#stronger-status").textContent = "读取失败，状态仍未确认，请稍后重试。"; }
+  finally { strongerPending = false; strongerControls(); }
 });
 $("#pool-show").addEventListener("click", async () => {
   const pool = (lib && lib.pool) || {};
@@ -650,20 +771,69 @@ function updateSwitcher() {
 
 // “常用”：收藏的 + 最近用过的（最近用过的标在模型库里找到的那条上，免费 / 能不能用跟着显示）
 function libFind(provider, id) { return (lib && lib.models.find((m) => m.provider === provider && m.id === id)) || null; }
+let favoriteKnown = false, favoriteBusy = false, favoriteUncertain = false, favoriteRevision = 0;
+let favoriteValues = new Set();
+const favoriteKey = (provider, model) => JSON.stringify([provider, model]);
+function favoriteParse(data) {
+  if (!Array.isArray(data.favorites) || !data.favorites.every(f => f && typeof f.provider === "string" && typeof f.model === "string")) throw new Error("收藏状态不完整");
+  return new Set(data.favorites.map(f => favoriteKey(f.provider, f.model)));
+}
+function favoriteApply() {
+  if (lib && favoriteKnown) lib.models.forEach(m => { m.fav = favoriteValues.has(favoriteKey(m.provider, m.id)); });
+}
+function favoriteControls() {
+  document.querySelectorAll("#switch-body .mi-star").forEach(b => { b.disabled = !favoriteKnown || favoriteBusy || favoriteUncertain; });
+  $("#favorite-check").hidden = favoriteKnown && !favoriteUncertain;
+  $("#favorite-check").disabled = favoriteBusy;
+}
+function favoriteRender(focusKey = "") {
+  favoriteApply();
+  if (!$("#switch-panel").hidden && lib) {
+    renderSwitchPanel();
+    if (focusKey) {
+      const star = [...document.querySelectorAll("#switch-body .mi-star")].find(b => favoriteKey(b.dataset.provider, b.dataset.model) === focusKey);
+      if (star && !star.disabled) star.focus({ preventScroll: true });
+    }
+  }
+  favoriteControls();
+}
+async function loadFavorites(recover = false) {
+  if (favoriteBusy || (favoriteUncertain && !recover)) return;
+  const revision = ++favoriteRevision, wasUncertain = favoriteUncertain;
+  if (recover) { favoriteBusy = true; favoriteControls(); $("#favorite-status").textContent = "正在读取…"; }
+  try {
+    const values = favoriteParse(await api("/api/models/favorites"));
+    if (revision !== favoriteRevision || (!recover && (favoriteBusy || favoriteUncertain))) return;
+    favoriteKnown = true; favoriteUncertain = false; favoriteValues = values;
+    if (recover) $("#favorite-status").textContent = wasUncertain ? "已读取此刻的收藏；之前的请求若仍在处理中，结果可能再次变化。" : "已读取收藏。";
+    else $("#favorite-feedback").hidden = true;
+  } catch (_) {
+    if (revision !== favoriteRevision) return;
+    if (recover || !favoriteKnown) {
+      if (!favoriteUncertain) favoriteKnown = false;
+      $("#favorite-feedback").hidden = false; $("#favorite-status").textContent = "读取失败，收藏状态未确认，请重新读取。";
+    }
+  } finally { if (recover) favoriteBusy = false; favoriteRender(); }
+}
 function recentModels() {
   const s = state.settings;
-  return (state.recent || []).map((r) => libFind(r.provider, r.model) || { id: r.model, provider: r.provider, kind: "chat", base_url: r.base_url })
+  return (state.recent || []).map((r) => libFind(r.provider, r.model) || { id: r.model, provider: r.provider, kind: "chat", base_url: r.base_url,
+    fav: favoriteKnown && favoriteValues.has(favoriteKey(r.provider, r.model)) })
     .filter((m, i, xs) => xs.findIndex((x) => x.provider === m.provider && x.id === m.id) === i)
     .filter((m) => !(m.provider === s.provider && m.id === s.model) || (state.recent || []).length > 1);
 }
 async function toggleStar(m, btn) {
-  m.fav = !m.fav;
-  btn.textContent = m.fav ? "★" : "☆"; btn.classList.toggle("on", m.fav);
-  try { await api("/api/models/favorite", { provider: m.provider, model: m.id, on: m.fav }); }
-  catch (e) { toast(e.message, true); m.fav = !m.fav; }
-  const hit = libFind(m.provider, m.id); if (hit && hit !== m) hit.fav = m.fav;
-  if (lib) renderSwitchPanel();
+  if (!favoriteKnown || favoriteBusy || favoriteUncertain) return;
+  const key = favoriteKey(m.provider, m.id), on = !favoriteValues.has(key);
+  favoriteBusy = true; favoriteRevision++; favoriteControls(); $("#favorite-feedback").hidden = false; $("#favorite-status").textContent = "正在保存收藏…";
+  try {
+    const values = favoriteParse(await api("/api/models/favorite", { provider: m.provider, model: m.id, on }));
+    favoriteValues = values; $("#favorite-status").textContent = "收藏状态已保存。";
+  } catch (_) {
+    favoriteUncertain = true; $("#favorite-status").textContent = "保存结果未确认，显示不一定是实际收藏。请重新读取。";
+  } finally { favoriteBusy = false; favoriteRender(key); }
 }
+$("#favorite-check").addEventListener("click", () => loadFavorites(true));
 
 function switchVisible() {
   // 现在列着的那些（检测可用性就试这些）
@@ -680,12 +850,18 @@ function switchVisible() {
 }
 
 function renderSwitchPanel() {
-  const body = $("#switch-body");
+  favoriteApply();
+  const body = $("#switch-body"), active = document.activeElement;
+  const kind = active && body.contains(active) && (active.matches(".mi-star") ? "mi-star" : active.matches(".mi-pick") ? "mi-pick" : "");
+  const same = kind ? [...body.querySelectorAll("." + kind)].filter(b => b.dataset.provider === active.dataset.provider && b.dataset.model === active.dataset.model) : [];
+  const focusModel = kind ? { kind, provider: active.dataset.provider, model: active.dataset.model, index: same.indexOf(active) } : null;
+  const focusChip = $("#switch-chips").contains(active) && active.dataset.chip;
   const s = state.settings;
   body.innerHTML = "";
   if (!lib) {
     body.append(el("div", "list-note", libError || "正在获取各家的模型列表…（各家回得慢，可能要十几秒；有缓存会先显示上次的）"));
     $("#switch-chips").innerHTML = "";
+    if (focusModel || focusChip) $("#switch-search").focus({ preventScroll: true });
     return;
   }
   if (lib.cached) body.append(el("div", "list-note", libError ? `${libError}（下面是 ${agoText(lib.at || 0)} 的列表）` : `显示的是 ${agoText(lib.at || 0)} 的列表，正在更新…`));
@@ -748,10 +924,29 @@ function renderSwitchPanel() {
   }
   renderCheckBar();
   renderPoolBar();
+  modelSwitchControls();
+  if (focusModel) {
+    const candidates = [...body.querySelectorAll("." + focusModel.kind)].filter(b => b.dataset.provider === focusModel.provider && b.dataset.model === focusModel.model && !b.disabled);
+    (candidates[focusModel.index] || candidates[0] || $("#switch-search")).focus({ preventScroll: true });
+  } else if (focusChip) {
+    ([...$("#switch-chips").querySelectorAll(".mchip")].find(b => b.dataset.chip === focusChip) || $("#switch-search")).focus({ preventScroll: true });
+  }
 }
 function renderCheckBar() {
   const ck = (lib && lib.check) || {};
   const btn = $("#switch-check"), note = $("#switch-check-state");
+  $("#switch-check-review").hidden = !libCheckUncertain;
+  $("#switch-check-review").disabled = libCheckPending || libCheckChecking;
+  $("#switch-check-ack").hidden = !libCheckUncertain || !libCheckChecked;
+  $("#switch-check-ack").disabled = libCheckPending || libCheckChecking || !!ck.running;
+  if (libCheckPending || libCheckChecking || libCheckUncertain) {
+    btn.disabled = true;
+    btn.textContent = libCheckPending ? "正在提交…" : "检测可用性";
+    if (libCheckPending) note.textContent = "正在提交检测请求…";
+    else if (libCheckChecking) note.textContent = "正在读取检测状态…";
+    else if (!note.textContent || !note.textContent.includes("未确认")) note.textContent = "检测结果未确认，请先读取状态并核对；旧请求可能迟到。";
+    return;
+  }
   if (ck.running) {
     btn.disabled = true; btn.textContent = "正在检测…";
     note.textContent = `${ck.done} / ${ck.total}`;
@@ -766,16 +961,20 @@ function renderCheckBar() {
 }
 
 async function loadLibrary(refresh) {
-  if (refresh) { lib = null; if (!$("#switch-panel").hidden) renderSwitchPanel(); }
+  const request = ++libRequest, checkRevision = libCheckRevision;
+  if (refresh && !libCheckPending && !libCheckUncertain && !libCheckChecking) { lib = null; if (!$("#switch-panel").hidden) renderSwitchPanel(); }
   libError = "";
   let fresh = false;
   try {
-    lib = await api("/api/models/all" + (refresh ? "?refresh=1" : ""), undefined, undefined, 15000);
-    libAt = Date.now(); fresh = true; writeLibCache(lib);
+    const next = await api("/api/models/all" + (refresh ? "?refresh=1" : ""), undefined, undefined, 15000);
+    if (request !== libRequest) return;
+    if (checkRevision !== libCheckRevision && lib) next.check = lib.check;
+    lib = next; libAt = Date.now(); fresh = true; writeLibCache(lib);
   } catch (e) {
+    if (request !== libRequest) return;
     libError = "获取模型列表失败：" + e.message;
-    const c = readLibCache();          // 拉不到：留着上次的列表可用，别把搜索框锁死
-    lib = c ? { ...c, cached: true } : lib;
+    const c = readLibCache();
+    if (c) { if (checkRevision !== libCheckRevision && lib) c.check = lib.check; lib = { ...c, cached: true }; }
   }
   if (!$("#switch-panel").hidden) renderSwitchPanel();
   clearTimeout(libPoll);
@@ -783,19 +982,44 @@ async function loadLibrary(refresh) {
 }
 
 $("#switch-check").addEventListener("click", async () => {
-  // 没试过的、上次失败的先试；能用的放最后
+  if (!lib || libCheckPending || libCheckUncertain || libCheckChecking || lib.check?.running) return;
   const vis = switchVisible().filter((m) => m.kind !== "other");
   const order = { "": 0, bad: 1, wait: 2, warn: 3, ok: 4 };
   const items = [...vis].sort((a, b) => (order[a.status || ""] ?? 0) - (order[b.status || ""] ?? 0)).slice(0, 40)
     .map((m) => ({ provider: m.provider, model: m.id }));
+  if (!items.length) return;
+  libCheckPending = true; libCheckRevision++; renderCheckBar();
   try {
-    const r = await api("/api/models/check", { items });
-    lib.check = r.check;
-    renderCheckBar();
-    libPoll = setTimeout(() => loadLibrary(false), 1500);
-  } catch (e) { toast(e.message, true); }
+    const r = await api("/api/models/check", { items }, undefined, 15000);
+    if (!r || !r.check || typeof r.check.running !== "boolean" || !r.check.run_id) throw new Error("状态不完整");
+    libCheckRevision++;
+    if (lib) lib.check = r.check;
+    clearTimeout(libPoll); libPoll = setTimeout(() => loadLibrary(false), 1500);
+  } catch (_) {
+    libCheckUncertain = true; libCheckChecked = false;
+    $("#switch-check-state").textContent = "检测结果未确认，可能已经消耗额度；请先读取状态并核对，旧请求可能迟到。";
+  } finally { libCheckPending = false; renderCheckBar(); }
 });
-
+$("#switch-check-review").addEventListener("click", async () => {
+  if (!libCheckUncertain || libCheckPending || libCheckChecking) return;
+  libCheckChecking = true; libCheckChecked = false; libCheckRevision++; renderCheckBar();
+  try {
+    const check = await api("/api/models/check/status", undefined, undefined, 15000);
+    if (!check || typeof check.running !== "boolean") throw new Error("状态不完整");
+    libCheckRevision++;
+    if (lib) lib.check = check;
+    libCheckChecked = !check.running;
+    $("#switch-check-state").textContent = check.running
+      ? `检测仍在进行（${check.done} / ${check.total}），结果未确认。`
+      : "检测结果未确认；当前没有运行中的检测。请核对记录和额度，旧请求可能迟到。";
+  } catch (_) { $("#switch-check-state").textContent = "检测结果未确认，读取状态失败，请重试。"; }
+  finally { libCheckChecking = false; renderCheckBar(); }
+});
+$("#switch-check-ack").addEventListener("click", () => {
+  if (!libCheckUncertain || !libCheckChecked || libCheckPending || libCheckChecking || lib?.check?.running) return;
+  libCheckUncertain = false; libCheckChecked = false; renderCheckBar();
+  $("#switch-check-state").textContent = "已核对；旧请求仍可能迟到。";
+});
 // 换模型的面板：从按钮下面到窗口底边留 12px，放不下时中间的模型列表变短、自己滚（12-06 他：下面超出屏幕了）
 function fitSwitcher() {
   const p = $("#switch-panel");
@@ -807,28 +1031,65 @@ window.addEventListener("resize", fitSwitcher);
 function openSwitcher() {
   if (!state.configured) { showView("settings"); return; }
   $("#switch-panel").hidden = false;
+  $("#switch-btn").setAttribute("aria-expanded", "true");
   fitSwitcher();
-  renderRunCard(); runCardTick(); loadStronger(); loadSwitchGroups();
+  renderRunCard(); runCardTick(); loadStronger(); loadPoolSwitch(); loadFavorites(); loadSwitchGroups();
   $("#switch-search").value = "";
   if (!lib) { const c = readLibCache(); if (c) { lib = { ...c, cached: true }; libAt = c.at || 0; } }
   renderSwitchPanel();
   if (!lib || libError || Date.now() - libAt > 60000) loadLibrary(false);
   $("#switch-search").focus();
 }
-function closeSwitcher() { $("#switch-panel").hidden = true; clearTimeout(runCardTimer); }
+function closeSwitcher() {
+  $("#switch-panel").hidden = true;
+  $("#switch-btn").setAttribute("aria-expanded", "false");
+  clearTimeout(runCardTimer);
+}
 
+function modelSwitchControls() {
+  document.querySelectorAll("#switch-body .mi-pick, #switch-groups button.mchip").forEach(b => { b.disabled = modelSwitchPending || modelSwitchUncertain || modelSettingsPending || modelSettingsUncertain; });
+  $("#model-switch-check").hidden = !modelSwitchUncertain;
+  $("#model-switch-check").disabled = modelSwitchPending;
+}
+function modelSwitchAccept(next) {
+  if (!next || !next.settings || typeof next.settings.model !== "string" || typeof next.settings.provider !== "string") throw new Error("模型状态不完整");
+  state = next;
+  if (lib) lib.current = { provider: state.settings.provider, model: state.settings.model };
+  updateSidebar(); updateSwitcher(); fillSettings();
+}
 async function switchTo(target) {
-  closeSwitcher();
+  if (modelSwitchPending || modelSwitchUncertain || modelSettingsPending || modelSettingsUncertain || mgBusy || mgSaveUncertain) {
+    $("#model-switch-feedback").hidden = false;
+    $("#model-switch-status").textContent = modelSwitchUncertain ? "上次切换结果未确认，请先重新读取模型状态。" : "正在处理模型设置，请稍后再试。";
+    modelSwitchControls(); return;
+  }
   const s = state.settings;
   const changingService = target.provider && (target.provider !== s.provider || (target.base_url && target.base_url !== s.base_url));
+  modelSwitchPending = true; modelSwitchRevision++; modelSwitchControls();
+  $("#model-switch-feedback").hidden = false; $("#model-switch-status").textContent = "正在切换模型…";
+  closeSwitcher();
   try {
-    const r = await api("/api/switch", { model: target.model, provider: changingService ? target.provider : "", base_url: changingService ? (target.base_url || "") : "" });
-    state = r.state;
-    if (lib) lib.current = { provider: state.settings.provider, model: state.settings.model };
-    updateSidebar(); updateSwitcher(); fillSettings();
+    const r = await api("/api/switch", { model: target.model, provider: changingService ? target.provider : "", base_url: changingService ? (target.base_url || "") : "" }, undefined, 15000);
+    modelSwitchAccept(r.state);
+    $("#model-switch-status").textContent = r.applied === false ? `已保存，${AFTER_TURN}` : "模型已切换。";
     toast(r.applied === false ? `换成 ${target.model}：${AFTER_TURN}` : `已切换到 ${target.model}`);
-  } catch (e) { toast(e.message, true); }
+  } catch (_) {
+    modelSwitchUncertain = true;
+    $("#model-switch-status").textContent = "切换结果未确认，请重新读取模型状态；之前的请求可能稍后生效。";
+    toast("模型切换结果未确认，请打开模型面板重新读取。", true);
+  } finally { modelSwitchPending = false; modelSwitchControls(); }
 }
+$("#model-switch-check").addEventListener("click", async () => {
+  if (modelSwitchPending || !modelSwitchUncertain) return;
+  modelSwitchPending = true; modelSwitchRevision++; modelSwitchControls(); $("#model-switch-status").textContent = "正在读取模型状态…";
+  try {
+    modelSwitchAccept(await api("/api/state", undefined, undefined, 15000));
+    modelSwitchUncertain = false;
+    $("#model-switch-status").textContent = "已读取此刻的设置；之前的请求若仍在处理中，模型可能再次变化。";
+    if (!$("#switch-panel").hidden) { renderSwitchPanel(); loadSwitchGroups(); }
+  } catch (_) { $("#model-switch-status").textContent = "读取失败，模型状态仍未确认，请稍后重试。"; }
+  finally { modelSwitchPending = false; modelSwitchControls(); }
+});
 
 $("#switch-btn").addEventListener("click", (e) => { e.stopPropagation(); $("#switch-panel").hidden ? openSwitcher() : closeSwitcher(); });
 $("#switch-search").addEventListener("input", renderSwitchPanel);
@@ -836,34 +1097,81 @@ $("#switch-refresh").addEventListener("click", () => loadLibrary(true));
 $("#switch-manage").addEventListener("click", () => { closeSwitcher(); showView("settings", "model"); });
 // 用 composedPath：点了筛选按钮后面板会重画，被点的那个按钮已经不在页面上了，closest 找不到 .switcher
 document.addEventListener("click", (e) => { if (!$("#switch-panel").hidden && !e.composedPath().some((n) => n.classList && n.classList.contains("switcher"))) closeSwitcher(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSwitcher(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("#switch-panel").hidden) {
+    closeSwitcher();
+    $("#switch-btn").focus();
+  }
+});
 
 function setTest(text, cls) { const t = $("#test-result"); t.textContent = text; t.className = "test-result " + cls; }
 
 async function testConnection() {
-  const body = probeBody();
+  const body = probeBody(), request = ++modelTestRequest;
   if (!body.base_url) return setTest("请先填写接口地址", "err");
   if (!body.model) return setTest("请先选择或填写模型名", "err");
   setTest("正在测试…", "");
   $("#test-btn").disabled = true;
   try {
     const r = await api("/api/test", body);
+    if (request !== modelTestRequest) return;
     if (r.ok) setTest(`✓ 连接成功（${(r.ms / 1000).toFixed(1)} 秒）：${r.reply}`, "ok");
     else setTest("✗ " + r.error, "err");
     return r.ok;
   } catch (e) {
-    setTest("✗ " + e.message, "err");
+    if (request === modelTestRequest) setTest("✗ " + e.message, "err");
     return false;
   } finally {
-    $("#test-btn").disabled = false;
+    if (request === modelTestRequest) $("#test-btn").disabled = false;
   }
 }
 
 // 鼠标停在数字框上滚动页面时，别顺手把数字改了
 $("#p-stall").addEventListener("wheel", (e) => { if (document.activeElement === e.target) e.target.blur(); }, { passive: true });
 
+function modelSettingsStatus(text) {
+  for (const id of ["model-save-status", "perm-save-status"]) $("#" + id).textContent = text;
+}
+function modelSettingsControls() {
+  for (const id of ["save-btn", "perm-save", "save-only-btn", "delete-provider"]) $("#" + id).disabled = modelSettingsPending || modelSettingsUncertain;
+  for (const id of ["model-save-feedback", "perm-save-feedback"]) $("#" + id).hidden = !modelSettingsUncertain;
+  for (const id of ["model-save-check", "perm-save-check"]) $("#" + id).disabled = modelSettingsPending;
+  for (const id of ["model-save-reviewed", "perm-save-reviewed"]) { $("#" + id).hidden = !modelSettingsChecked; $("#" + id).disabled = modelSettingsPending; }
+  modelSwitchControls();
+}
+function modelSettingsMarkUncertain() {
+  modelSettingsUncertain = true; modelSettingsChecked = false;
+  modelSettingsStatus("操作结果未确认。草稿已保留，请重新读取并核对当前模型、接口和密钥状态；不要直接重复提交。");
+  modelSettingsControls();
+}
+async function checkModelSettings() {
+  if (!modelSettingsUncertain || modelSettingsPending || modelSwitchPending) return;
+  modelSettingsPending = true; modelSwitchRevision++; modelSettingsControls(); modelSettingsStatus("正在读取模型设置，保留当前草稿…");
+  try {
+    const fresh = await api("/api/state", undefined, undefined, 15000);
+    if (!fresh || !fresh.settings || typeof fresh.settings.model !== "string" || !fresh.settings.permissions || !Array.isArray(fresh.providers)) throw new Error("状态不完整");
+    state = fresh; updateSidebar(); updateSwitcher(); renderProviders();
+    const added = fresh.providers.filter(p => p.user && !modelSettingsPreviousProviders.has(p.id)).map(p => p.name || p.id);
+    const possible = modelSettingsOperation === "custom" ? (added.length ? ` 新出现的自定义接口：${added.join("、")}；请先核对，避免重复创建。` : " 如果刚才创建接口，请确认列表后再操作。") : "";
+    modelSettingsChecked = true;
+    modelSettingsStatus(`此刻日常模型：${fresh.settings.model || "未设置"}。表单草稿未改；密钥只能核对是否已保存。${possible}之前的请求若仍在处理中，设置可能再次变化。`);
+  } catch (_) { modelSettingsChecked = false; modelSettingsStatus("读取失败，结果仍未确认；草稿已保留，请稍后重试。"); }
+  finally { modelSettingsPending = false; modelSettingsControls(); }
+}
+function confirmModelSettingsChecked() {
+  if (modelSettingsPending || !modelSettingsUncertain || !modelSettingsChecked) return;
+  modelSettingsUncertain = false; modelSettingsChecked = false; modelSettingsControls();
+  toast("请根据刚才核对的状态决定下一步；未确认的请求仍可能稍后生效。", true);
+}
+for (const id of ["model-save-check", "perm-save-check"]) $("#" + id).addEventListener("click", checkModelSettings);
+for (const id of ["model-save-reviewed", "perm-save-reviewed"]) $("#" + id).addEventListener("click", confirmModelSettingsChecked);
+
 async function saveSettings(stay = false, use = true) {
+  if (modelSettingsPending || modelSettingsUncertain || modelSwitchPending || modelSwitchUncertain || mgBusy || mgSaveUncertain) return;
   const p = providerById(selectedProvider);
+  if (!p) return hintToast("当前服务已不存在，请重新选择服务。");
+  const providerSnapshot = modelProviderForm(), sharedSnapshot = modelSharedForm();
+  const sharedWasDirty = modelSharedDirty();
   const body = {
     ...probeBody(),
     temperature: parseFloat($("#f-temperature").value),
@@ -881,48 +1189,72 @@ async function saveSettings(stay = false, use = true) {
   if (use && !body.model) return hintToast("请先选择或填写模型名");
   if (p.needs_key && !body.api_key && !p.key_saved) return hintToast(`${p.name} 需要 API Key，请先粘贴 Key`);
   body.use = use;
-  $("#save-btn").disabled = $("#perm-save").disabled = $("#save-only-btn").disabled = true;
+  modelSettingsOperation = providerSnapshot.provider === "custom" ? "custom" : "save";
+  modelSettingsPreviousProviders = new Set(state.providers.map(p => p.id));
+  modelSettingsPending = true; modelSwitchRevision++; modelSettingsControls();
   try {
-    const r = await api("/api/settings", body);
+    const r = await api("/api/settings", body, undefined, 15000);
+    if (!r || !r.state || !r.state.settings || !r.state.settings.permissions || !Array.isArray(r.state.providers)) throw new Error("状态不完整");
     state = r.state;
     lib = null;
+    const providerUnchanged = JSON.stringify(modelProviderForm()) === JSON.stringify(providerSnapshot);
+    const sharedUnchanged = JSON.stringify(modelSharedForm()) === JSON.stringify(sharedSnapshot);
+    if (!providerUnchanged || !sharedUnchanged || (r.saved_only && sharedWasDirty)) {
+      // 新建自定义接口已分配 ID；继续编辑时必须指向它，避免下一次保存再创建一个。
+      if (providerSnapshot.provider === "custom" && selectedProvider === "custom" && r.provider && providerById(r.provider)) {
+        selectedProvider = r.provider; renderProviders();
+        $("#delete-provider").hidden = !providerById(r.provider).user;
+      }
+      const savedProvider = { ...providerSnapshot, provider: selectedProvider === r.provider ? r.provider : providerSnapshot.provider, key: "" };
+      if (providerUnchanged) $("#f-api-key").value = "";
+      modelProviderBaseline = JSON.stringify(savedProvider);
+      if (!r.saved_only) modelSharedBaseline = JSON.stringify(sharedSnapshot);
+      updateSidebar();
+      (r.warnings || []).forEach((w) => toast(w, true));
+      toast(r.saved_only && sharedWasDirty && sharedUnchanged && providerUnchanged
+        ? "接口已保存；权限和高级设置还未保存。" : "已保存提交的设置；新的修改仍在表单中，尚未保存。", true);
+      return;
+    }
     if (r.saved_only) {
       // 只保存：现在用的不变，留在设置页（新加的接口这时才有正式的 id）
       updateSidebar();
-      fillSettings();
+      fillSettings(true);
       if (r.provider && providerById(r.provider)) selectProvider(r.provider, true);
       (r.warnings || []).forEach((w) => toast(w, true));
       toast(`已保存“${providerName(r.provider)}”。当前仍在使用 ${state.settings.model}。`);
       return;
     }
     updateSidebar();
-    fillSettings();
+    fillSettings(true);
     $("#welcome").hidden = true;
     (r.warnings || []).forEach((w) => toast(w, true));
     if (!(r.warnings || []).length) toast((stay ? "已保存" : "已保存，可以开始对话了") + laterNote(r));
     if (!stay) showView("chat");
-  } catch (e) {
-    toast(e.message, true);
+  } catch (_) {
+    modelSettingsMarkUncertain();
+    toast("模型设置结果未确认，请核对后再操作。", true);
   } finally {
-    $("#save-btn").disabled = $("#perm-save").disabled = $("#save-only-btn").disabled = false;
+    modelSettingsPending = false; modelSettingsControls();
   }
 }
 
 $("#fetch-models").addEventListener("click", () => fetchModels(false));
 $("#delete-provider").addEventListener("click", async () => {
+  if (modelSettingsPending || modelSettingsUncertain || modelSwitchPending || modelSwitchUncertain || mgBusy || mgSaveUncertain) return;
   const p = providerById(selectedProvider);
-  if (!p || !p.user || !confirm(`删除“${p.name}”及其 Key？`)) return;
+  if (!p || !p.user || !confirm(`删除“${p.name}”？未被其他接口或当前模型使用的 Key 也会删除。${modelSettingsDirty() ? "未保存的模型和权限设置也会丢弃。" : ""}`)) return;
+  modelSettingsOperation = "delete"; modelSettingsPreviousProviders = new Set(state.providers.map(p => p.id));
+  modelSettingsPending = true; modelSwitchRevision++; modelSettingsControls();
   try {
-    const r = await api(`/api/providers/${encodeURIComponent(p.id)}`, null, "DELETE");
-    state = r.state;
-    lib = null;
-    updateSidebar();
-    fillSettings();
-    toast(`已删除“${p.name}”`);
+    const r = await api(`/api/providers/${encodeURIComponent(p.id)}`, null, "DELETE", 15000);
+    if (!r || !r.state || !r.state.settings || !r.state.settings.permissions || !Array.isArray(r.state.providers)) throw new Error("状态不完整");
+    state = r.state; lib = null; updateSidebar(); fillSettings(true); toast(`已删除“${p.name}”`);
   } catch (e) {
-    toast(e.message, true);
-  }
+    if (e.status === 409) toast(e.message, true);
+    else { modelSettingsMarkUncertain(); toast("删除结果未确认，请核对后再操作。", true); }
+  } finally { modelSettingsPending = false; modelSettingsControls(); }
 });
+
 $("#test-btn").addEventListener("click", testConnection);
 $("#save-btn").addEventListener("click", () => saveSettings());
 $("#save-only-btn").addEventListener("click", () => saveSettings(true, false));
@@ -931,14 +1263,25 @@ $("#perm-save").addEventListener("click", () => saveSettings(true));
 // ---------- 画画（硅基流动 Kolors） ----------
 // ---------- 工作文件夹（12-06 他：“工作区是默认的改不了，所有文件都混在一起”）----------
 // 选文件夹：远黛自己的窗口里用它的选择框（pywebview），浏览器 / Edge 应用窗口里让程序弹系统的；都不行就直接填路径
-let wsNow = null;
-function wsShow(w) {
+let wsNow = null, wsPathDirty = false, wsPathRevision = 0, wsTidyRevision = 0, wsTidyDirty = false;
+let wsPending = 0, wsPicking = false, wsTidying = false, wsLoadRevision = 0, wsQueue = Promise.resolve();
+let wsUncertain = false, wsChecking = false, wsTidyUncertain = false;
+function wsTidyControls(busy) {
+  const blocked = busy || wsUncertain || wsChecking;
+  for (const id of ["ws-save", "ws-pick", "ws-reset", "ws-tidy", "ws-open"]) $("#" + id).disabled = blocked;
+  $("#ws-pick").disabled = blocked || wsPicking;
+  $("#ws-tidy-now").disabled = blocked || wsTidyUncertain;
+  $("#ws-check").hidden = !wsUncertain; $("#ws-check").disabled = wsChecking || !!wsPending || wsTidying;
+  $("#ws-tidy-reviewed").hidden = !wsTidyUncertain; $("#ws-tidy-reviewed").disabled = busy || wsChecking || wsUncertain;
+}
+function wsShow(w, acceptPath = false, acceptTidy = false) {
   wsNow = w;
   const input = $("#ws-path");
-  if (document.activeElement !== input) input.value = w.path;
-  $("#ws-save").hidden = true;
+  if (!wsPathDirty || acceptPath) input.value = w.path;
+  wsPathDirty = input.value.trim() !== w.path;
+  $("#ws-save").hidden = !wsPathDirty;
   $("#ws-reset").hidden = !!w.is_default;
-  $("#ws-tidy").checked = !!w.tidy;
+  if (!wsTidyDirty || acceptTidy) { $("#ws-tidy").checked = !!w.tidy; wsTidyDirty = false; }
   const where = w.is_default ? "现在用的是默认位置。点“选择文件夹…”可以换到别处（比如 D 盘），马上生效。"
                              : `默认位置是 ${w.default}。`;
   $("#ws-note").textContent = w.project
@@ -953,28 +1296,49 @@ function wsShow(w) {
   }
 }
 async function loadWorkspace() {
-  try { wsShow(await api("/api/workspace")); } catch (_) { /* 老程序没有这个接口 */ }
-}
-async function wsSave(body, done) {
-  const msg = $("#ws-msg");
-  msg.textContent = "";
-  msg.className = "test-result";
+  const revision = ++wsLoadRevision;
   try {
-    const r = await api("/api/workspace", body);
-    $("#ws-path").blur();
-    wsShow(r);
-    if (state && state.settings) state.settings.working_dir = r.path;
-    msg.textContent = done ? "✓ " + done + (r.applied === false ? "（她说完这句就换上）" : "") : "";
-    msg.className = "test-result ok";
-  } catch (e) {
-    msg.textContent = "✗ " + e.message;
-    msg.className = "test-result err";
+    const w = await api("/api/workspace");
+    if (revision === wsLoadRevision && !wsPending && !wsTidying && !wsUncertain && !wsChecking) wsShow(w);
+  } catch (_) { /* 老程序没有这个接口 */ }
+}
+function wsSave(body, done) {
+  if (wsUncertain || wsChecking) { $("#ws-msg").textContent = "上次保存结果未确认，请先重新读取文件夹设置。"; return Promise.resolve(); }
+  if (wsTidying) {
+    if ("tidy" in body && wsNow) { $("#ws-tidy").checked = !!wsNow.tidy; wsTidyDirty = false; }
+    $("#ws-msg").textContent = "正在整理文件，请等完成后再更改工作文件夹。";
+    return Promise.resolve();
   }
+  const pathRevision = wsPathRevision, tidyRevision = wsTidyRevision, hadPathDraft = wsPathDirty;
+  wsPending++; wsLoadRevision++;
+  const operation = wsQueue.then(async () => {
+    const msg = $("#ws-msg");
+    if (wsUncertain) { msg.textContent = "之前的保存结果未确认，排队的修改没有发送；请重新读取后检查草稿。"; return; }
+    msg.textContent = "正在保存…"; msg.className = "test-result";
+    try {
+      const r = await api("/api/workspace", body, undefined, 15000);
+      if (!r || typeof r.path !== "string" || typeof r.tidy !== "boolean") throw new Error("返回的文件夹状态不完整");
+      const pathAccepted = pathRevision === wsPathRevision && ("path" in body || (body.reset && !hadPathDraft));
+      const tidyAccepted = "tidy" in body && tidyRevision === wsTidyRevision;
+      wsShow(r, pathAccepted, tidyAccepted);
+      if (state && state.settings) state.settings.working_dir = r.path;
+      msg.textContent = (done ? "✓ " + done + (r.applied === false ? "（她说完这句就换上）" : "") : "") +
+        (wsPathDirty ? " 输入的新路径还未使用。" : "");
+      msg.className = "test-result ok";
+    } catch (_) {
+      wsUncertain = true; msg.textContent = "保存结果未确认，输入和开关状态已保留；请重新读取并核对。"; msg.className = "test-result err";
+      wsTidyControls(false);
+    }
+  }).finally(() => { wsPending--; wsTidyControls(wsTidying); });
+  wsQueue = operation.catch(() => {});
+  return operation;
 }
 async function wsPick() {
+  if (wsUncertain || wsChecking) { $("#ws-msg").textContent = "上次保存结果未确认，请先重新读取文件夹设置。"; return; }
+  if (wsTidying) { $("#ws-msg").textContent = "正在整理文件，请等完成后再选择文件夹。"; return; }
   const start = $("#ws-path").value.trim() || (wsNow && wsNow.path) || "";
-  const btn = $("#ws-pick");
-  btn.disabled = true;
+  const btn = $("#ws-pick"), revision = wsPathRevision;
+  btn.disabled = true; wsPicking = true;
   try {
     let path = null;
     const win = window.pywebview && window.pywebview.api;
@@ -991,17 +1355,40 @@ async function wsPick() {
       path = r.path;
     }
     if (!path) return;                        // 点了取消
-    $("#ws-path").value = path;
+    if (revision !== wsPathRevision) { $("#ws-msg").textContent = "选择期间路径已修改，保留了新的输入；所选文件夹未使用。"; return; }
+    if (wsPathDirty && !confirm("使用所选文件夹会替换尚未使用的路径，确定吗？")) return;
+    $("#ws-path").value = path; wsPathRevision++; wsPathDirty = !wsNow || path.trim() !== wsNow.path;
+    $("#ws-save").hidden = !wsPathDirty;
     await wsSave({ path }, "换好了，她以后在这里干活");
   } catch (e) {
     toast(e.message, true);
   } finally {
-    btn.disabled = false;
+    wsPicking = false; wsTidyControls(wsTidying);
   }
 }
+$("#ws-check").addEventListener("click", async () => {
+  if (!wsUncertain || wsChecking || wsPending || wsTidying) return;
+  wsChecking = true; wsLoadRevision++; wsTidyControls(false); $("#ws-msg").textContent = "正在读取文件夹设置…";
+  try {
+    const w = await api("/api/workspace", undefined, undefined, 15000);
+    if (!w || typeof w.path !== "string" || typeof w.tidy !== "boolean") throw new Error("状态不完整");
+    wsShow(w); if (state && state.settings) state.settings.working_dir = w.path;
+    wsUncertain = false;
+    $("#ws-msg").textContent = `此刻使用的文件夹：${w.path}；输入和未确认的开关修改仍保留。之前的请求若仍在处理中，设置可能再次变化。`;
+  } catch (_) { $("#ws-msg").textContent = "读取失败，文件夹状态仍未确认，请稍后重试。"; }
+  finally { wsChecking = false; wsTidyControls(false); }
+});
+$("#ws-tidy-reviewed").addEventListener("click", () => {
+  if (wsTidying || wsUncertain || wsChecking) return;
+  wsTidyUncertain = false; wsTidyControls(false);
+  $("#ws-msg").textContent = "请根据检查到的文件状态决定是否再次整理；之前的请求仍可能继续。";
+  $("#ws-tidy-now").focus();
+});
 $("#ws-pick").addEventListener("click", wsPick);
 $("#ws-path").addEventListener("input", () => {
-  $("#ws-save").hidden = !wsNow || $("#ws-path").value.trim() === wsNow.path;
+  wsPathRevision++;
+  wsPathDirty = !wsNow || $("#ws-path").value.trim() !== wsNow.path;
+  $("#ws-save").hidden = !wsPathDirty;
 });
 $("#ws-path").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("#ws-save").hidden) $("#ws-save").click(); });
 $("#ws-save").addEventListener("click", () => wsSave({ path: $("#ws-path").value.trim() }, "换好了，她以后在这里干活"));
@@ -1009,7 +1396,10 @@ $("#ws-reset").addEventListener("click", () => {
   if (!wsNow || !confirm(`换回默认位置 ${wsNow.default}？现在这个文件夹里的文件不会动。`)) return;
   wsSave({ reset: true }, "换回默认位置了");
 });
-$("#ws-tidy").addEventListener("change", (e) => wsSave({ tidy: e.target.checked }, e.target.checked ? "以后每件事一个文件夹" : "关掉了"));
+$("#ws-tidy").addEventListener("change", (e) => {
+  wsTidyRevision++; wsTidyDirty = true;
+  wsSave({ tidy: e.target.checked }, e.target.checked ? "以后每件事一个文件夹" : "关掉了");
+});
 $("#ws-open").addEventListener("click", async () => {
   try {
     const r = await api("/api/workspace/open", {});
@@ -1017,65 +1407,119 @@ $("#ws-open").addEventListener("click", async () => {
   } catch (e) { toast(e.message, true); }
 });
 $("#ws-tidy-now").addEventListener("click", async () => {
-  if (!wsNow || !confirm(`把最外层散着的 ${wsNow.loose} 个文件按修改日期收进“之前散放的文件”？\n会留一份“整理记录.txt”写明每个文件搬到了哪。`)) return;
-  const btn = $("#ws-tidy-now");
-  btn.disabled = true;
+  if (!wsNow || wsTidying || wsUncertain || wsChecking || wsTidyUncertain) return;
+  if (wsPending || wsPicking) { $("#ws-msg").textContent = "请等文件夹设置或选择完成后再整理。"; return; }
+  const path = wsNow.path;
+  const draftNote = wsPathDirty ? "\n输入框中的新路径尚未使用，本次不会整理那里。" : "";
+  if (!confirm(`整理当前工作文件夹：${path}\n把最外层散着的 ${wsNow.loose} 个文件按修改日期收进“之前散放的文件”？\n会留一份“整理记录.txt”写明每个文件搬到了哪。${draftNote}`)) return;
+  wsTidying = true; wsLoadRevision++; wsTidyControls(true);
+  $("#ws-msg").textContent = "正在整理当前工作文件夹…";
   try {
-    const r = await api("/api/workspace/tidy", {});
+    const r = await api("/api/workspace/tidy", { expected_path: path });
     wsShow(r.state);
-    if (r.why) hintToast(r.why);
-    else toast(`收好了 ${r.moved} 个文件` + (r.skipped ? `；${r.skipped} 个正在用、没动（${(r.skipped_names || []).join("、")}）` : ""));
-  } catch (e) { toast(e.message, true); }
-  finally { btn.disabled = false; }
+    if (r.why) { $("#ws-msg").textContent = r.why; hintToast(r.why); }
+    else {
+      const text = `收好了 ${r.moved} 个文件` + (r.skipped ? `；${r.skipped} 个正在用、没动（${(r.skipped_names || []).join("、")}）` : "");
+      $("#ws-msg").textContent = text; toast(text);
+    }
+  } catch (e) {
+    if (e.status !== 409) wsTidyUncertain = true;
+    const text = e.status === 409 ? e.message : `整理结果未能确认：${e.message}。请先检查文件夹，再决定是否重试；之前的请求可能仍在处理。`;
+    $("#ws-msg").textContent = text; toast(text, true);
+  } finally { wsTidying = false; wsTidyControls(false); }
 });
 
+let paintReady = false, paintKeyPending = false, paintTestPending = false, paintTestUncertain = false, paintLoadRevision = 0, paintEditRevision = 0, paintPromptBaseline = "";
+const paintDrafts = new Map(), paintUncertain = new Set(), paintNotices = new Map(), paintKnown = new Map();
+function paintControls() {
+  document.querySelectorAll("#paint-services .paint-key-save").forEach((b) => {
+    b.disabled = paintKeyPending || paintTestPending || paintUncertain.has(b.dataset.service) || b.dataset.unavailable === "1";
+  });
+  $("#paint-test").disabled = !paintReady || paintKeyPending || paintTestPending || paintDrafts.size > 0 || paintUncertain.size > 0 || paintTestUncertain;
+  $("#paint-test-reviewed").hidden = !paintTestUncertain;
+}
 async function loadPaint() {
+  const request = ++paintLoadRevision;
   try {
-    showPaint(await api("/api/paint"));
-  } catch (e) { $("#paint-status").textContent = "看不了：" + e.message; }
+    const info = await api("/api/paint");
+    if (request === paintLoadRevision && !paintKeyPending && !paintTestPending) showPaint(info);
+  } catch (e) { if (request === paintLoadRevision) $("#paint-status").textContent = "看不了：" + e.message; }
 }
 function showPaint(p) {
-  const box = $("#paint-services"); box.innerHTML = "";
-  for (const s of p.services || []) {
+  const box = $("#paint-services"), active = document.activeElement;
+  const focusId = box.contains(active) && active.matches("input[data-service]") ? active.dataset.service : null;
+  const start = focusId ? active.selectionStart : null, end = focusId ? active.selectionEnd : null;
+  const services = [...(p.services || [])];
+  for (const s of services) paintKnown.set(s.id, s);
+  for (const id of new Set([...paintDrafts.keys(), ...paintUncertain])) if (!services.some((s) => s.id === id) && paintKnown.has(id)) services.push({ ...paintKnown.get(id), unavailable: true });
+  box.innerHTML = "";
+  for (const s of services) {
     const row = el("div", "field");
     const head = el("span"); head.textContent = s.name + " ";
-    const state = el("small", "test-result " + (s.problem ? "err" : s.has_key ? "ok" : ""));
-    state.textContent = s.problem ? "暂时不能用" : s.has_key ? "已填 Key" : "没填 Key";
+    const state = el("small", "test-result " + (s.problem || s.unavailable ? "err" : s.has_key ? "ok" : ""));
+    state.textContent = s.unavailable ? "服务暂未列出" : s.problem ? "暂时不能用" : s.has_key ? "已填 Key" : "没填 Key";
     head.append(state);
     const link = el("a"); link.href = s.key_url; link.target = "_blank"; link.rel = "noopener"; link.textContent = "去拿 Key";
     head.append(link);
-    const note = el("small", "hint"); note.textContent = s.problem || s.note;
+    const note = el("small", "hint"); note.textContent = s.unavailable ? "请复制保管未保存的 Key，重新读取服务状态后再操作。" : (s.problem || s.note);
     const line = el("div", "test-row");
-    const input = el("input"); input.type = "password"; input.autocomplete = "off"; input.style.flex = "1"; input.style.minWidth = "220px";
+    const input = el("input"); input.type = "password"; input.autocomplete = "off"; input.style.flex = "1"; input.style.minWidth = "220px"; input.dataset.service = s.id;
     input.placeholder = s.has_key ? "已填好；要换就粘贴新的" : `粘贴${s.name.split(" ")[0]}的 Key`;
-    input.setAttribute("aria-label", s.name + " 的 Key");
-    const save = el("button", "ghost small"); save.type = "button"; save.textContent = "保存";
-    save.addEventListener("click", async () => {
-      if (!input.value.trim()) { hintToast("先粘贴 Key"); return; }
-      save.disabled = true;
-      try { showPaint(await api("/api/paint/key", { service: s.id, api_key: input.value.trim() })); toast("保存好了"); }
-      catch (e) { toast(e.message, true); } finally { save.disabled = false; }
+    input.setAttribute("aria-label", s.name + " 的 Key"); input.value = paintDrafts.get(s.id) || "";
+    input.addEventListener("input", () => { if (input.value) paintDrafts.set(s.id, input.value); else paintDrafts.delete(s.id); paintEditRevision++; paintControls(); });
+    const save = el("button", "ghost small paint-key-save", "保存"); save.type = "button"; save.dataset.service = s.id; save.dataset.unavailable = s.unavailable ? "1" : "0";
+    const review = el("button", "ghost small", "已检查设置，继续编辑"); review.type = "button"; review.hidden = !paintUncertain.has(s.id);
+    const feedback = el("small", "hint paint-key-status", paintNotices.get(s.id) || ""); feedback.setAttribute("role", "status"); feedback.setAttribute("aria-live", "polite");
+    review.addEventListener("click", () => {
+      paintUncertain.delete(s.id); paintNotices.set(s.id, "请检查已保存的 Key 后，再决定是否保存当前编辑。");
+      feedback.textContent = paintNotices.get(s.id); review.hidden = true; paintControls(); input.focus();
     });
-    line.append(input, save);
-    row.append(head, note, line);
-    box.append(row);
+    save.addEventListener("click", async () => {
+      if (paintKeyPending || paintTestPending || paintUncertain.has(s.id) || s.unavailable) return;
+      const raw = input.value, key = raw.trim();
+      if (!key) { hintToast("先粘贴 Key"); return; }
+      paintKeyPending = true; paintLoadRevision++; paintControls(); feedback.textContent = "正在保存…";
+      try {
+        const info = await api("/api/paint/key", { service: s.id, api_key: key });
+        if (paintDrafts.get(s.id) === raw) paintDrafts.delete(s.id);
+        paintNotices.set(s.id, paintDrafts.has(s.id) ? "之前的 Key 已保存，当前编辑尚未保存。" : "已保存。");
+        showPaint(info);
+      } catch (e) {
+        paintUncertain.add(s.id); paintNotices.set(s.id, "保存结果未确认，当前编辑仍保留。请先检查设置后再决定是否重试。");
+        feedback.textContent = paintNotices.get(s.id); review.hidden = false;
+      } finally { paintKeyPending = false; paintControls(); }
+    });
+    line.append(input, save, review); row.append(head, note, line, feedback); box.append(row);
+    if (focusId === s.id) { input.focus({ preventScroll: true }); if (start !== null) input.setSelectionRange(start, end); }
   }
   const usable = (p.services || []).filter((s) => s.has_key && !s.problem);
   $("#paint-status").textContent = usable.length ? `能画了（先用${usable[0].name}）${p.drawn ? `，这次已经画了 ${p.drawn} 张` : ""}`
     : p.ready ? "填了 Key 的都暂时不能用（原因在上面）；可以填另一家的 Key，或者处理好以后再点“试画”。" : "还不能画：填一家的 Key（都免费注册）。";
-  $("#paint-test").disabled = !p.ready;
+  paintReady = !!p.ready; paintControls();
 }
+for (const id of ["paint-prompt", "paint-size"]) {
+  $("#" + id).addEventListener("input", () => { paintEditRevision++; });
+  $("#" + id).addEventListener("change", () => { paintEditRevision++; });
+}
+$("#paint-test-reviewed").addEventListener("click", () => {
+  paintTestUncertain = false; paintControls();
+  $("#paint-msg").textContent = "请检查已生成的图片和服务账单后，再决定是否重试。";
+});
 $("#paint-test").addEventListener("click", async () => {
-  const btn = $("#paint-test"), msg = $("#paint-msg");
+  if (!paintReady || paintKeyPending || paintTestPending || paintTestUncertain || paintDrafts.size || paintUncertain.size) return;
+  const msg = $("#paint-msg"), revision = paintEditRevision;
+  const body = { prompt: $("#paint-prompt").value, size: $("#paint-size").value };
   const say = (text, cls = "") => { msg.textContent = text; msg.className = "test-result " + cls; };
-  btn.disabled = true; say("正在画，十几秒…");
+  paintTestPending = true; paintLoadRevision++; paintControls(); $("#paint-out").hidden = true; say("正在画，十几秒…");
   try {
-    const r = await api("/api/paint/test", { prompt: $("#paint-prompt").value, size: $("#paint-size").value });
+    const r = await api("/api/paint/test", body);
     if (!r.ok) { say(r.error, "err"); return; }
-    say(`画好了（${r.service_name}，${r.size}，${r.seconds} 秒${r.switched ? "；硅基流动不能用，换了魔搭" : ""}）`, "ok");
+    paintPromptBaseline = body.prompt;
+    const earlier = revision !== paintEditRevision ? "之前的描述已画好；当前设置或描述已变化。" : "画好了";
+    say(`${earlier}（${r.service_name}，${r.size}，${r.seconds} 秒${r.switched ? "；硅基流动不能用，换了魔搭" : ""}）`, "ok");
     $("#paint-out").href = $("#paint-img").src = "/api/media/" + r.file; $("#paint-out").hidden = false;
-  } catch (e) { say("没画成：" + e.message, "err"); }
-  finally { btn.disabled = false; loadPaint(); }
+  } catch (e) { paintTestUncertain = true; say("试画结果未确认，可能已经生成或产生费用。请检查后再决定是否重试。", "err"); }
+  finally { paintTestPending = false; paintControls(); loadPaint(); }
 });
 $("#f-temperature").addEventListener("input", (e) => { $("#temp-value").textContent = e.target.value; });
 $("#toggle-key").addEventListener("click", () => {
@@ -1323,8 +1767,8 @@ function errActs(box) {
 }
 function addResumeButton(turn, status, taskId, goal) {
   const b = el("button", "primary small resume-btn", status === "partial" ? "把没做好的补上" : "继续这个任务");
-  b.type = "button";
-  b.addEventListener("click", () => { b.disabled = true; resumeTask(taskId, goal); });
+  b.type = "button"; b.disabled = taskResumePending || taskResumeUncertain;
+  b.addEventListener("click", () => resumeTask(taskId, goal));
   const card = [...turn.row.querySelectorAll(":scope > .answer.err")].pop();
   if (card) errActs(card).prepend(b); else turn.row.append(b);
 }
@@ -2061,7 +2505,7 @@ async function watchBusy() {
     if (s.busy) { setTimeout(watchBusy, 4000); return; }
   } catch (_) { setTimeout(watchBusy, 6000); return; }
   setBusyAway(false);
-  if (!running) { clearMessages(); loadHistory().catch(() => {}); }
+  if (!running && !chatTransitionPending && !chatTransitionUncertain) loadHistory().catch(() => {});
 }
 
 function setRunning(on) {
@@ -2078,38 +2522,68 @@ function setRunning(on) {
 // 她回答时他补充的话：[{text, note}]；done 里的 unread（她没来得及看的）和发晚了的（她刚好答完）答完一起接着发
 let addedNotes = [];
 let addedLater = [];
+const addedRequests = new Set();
+// 页面离开后草稿、附件和未确认的补充可能无法恢复；是否显示提示由浏览器决定。
+window.addEventListener("beforeunload", (e) => {
+  const draft = $("#input").value || pendingImages.length || pendingFiles.length || hasKnownFormDraft();
+  if (!draft && !addedRequests.size && !document.querySelector("#messages .added-note[data-state=uncertain]")) return;
+  e.preventDefault(); e.returnValue = "";
+});
 function markAdded(text, how) {
   const a = addedNotes.find((x) => x.text === text && !x.done);
   if (!a) return;
   a.note.textContent = how;
-  if (how === "她看到了") a.done = true;
+  if (how === "她看到了") { a.done = true; delete a.note.dataset.state; a.note.parentElement.querySelector(".added-copy")?.remove(); }
+}
+function markAddedUncertain(added, message) {
+  const { note, text } = added;
+  note.dataset.state = "uncertain"; note.textContent = message;
+  if (!note.parentElement || note.parentElement.querySelector(".added-copy")) return;
+  const copy = el("button", "added-copy", "复制补充"); copy.type = "button";
+  copy.setAttribute("aria-label", "复制发送状态不明的补充");
+  copy.addEventListener("click", async () => {
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(text); hintToast("已复制补充，请先确认是否需要重发");
+    } catch (_) { hintToast("无法自动复制，请选中上面的文字复制"); }
+  });
+  note.parentElement.append(copy);
 }
 async function sendAdded(text) {
   if (pendingImages.length || pendingFiles.length) return hintToast("图片和文件等她答完再发");
   addUser(text, false);
   const rows = document.querySelectorAll("#messages .msg.user");
   const note = el("div", "added-note", "补充 · 不打断她，她会接着看到");
+  note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
   rows[rows.length - 1].classList.add("has-added");
   rows[rows.length - 1].append(note);
-  addedNotes.push({ text, note, done: false });
+  const added = { text, note, done: false }; addedNotes.push(added);
   $("#input").value = ""; autoGrow();
-  try {
-    await api("/api/chat/add", { message: text });
-  } catch (e) {
-    addedLater.push(text);                 // 她刚好答完、不收了：答完接着发
-    note.textContent = "补充 · 她答完这句就接着回你";
-  }
+  const request = api("/api/chat/add", { message: text }, undefined, 15000).catch((e) => {
+    if (added.done) return;                // 已收到明确的“看到了”，不用再发
+    if (e.status === 409) {
+      addedLater.push(text);               // 服务端明确没收：答完接着发
+      note.textContent = "补充 · 她答完这句就接着回你";
+    } else {
+      // 断网或超时无法判断服务端是否收到；自动重发可能重复执行。
+      markAddedUncertain(added, "补充 · 发送状态不明，请确认后重新发送");
+      hintToast("补充发送状态不明，请确认后重新发送");
+    }
+  });
+  addedRequests.add(request);
+  try { await request; } finally { addedRequests.delete(request); }
 }
 
 async function streamTurn(url, body, turn) {
   setThinking(turn, true);
   setRunning(true);
-  let gotDone = false;
+  let gotDone = false, rejected = false;
   try {
     const r = await fetch(url, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     if (!r.ok) {
+      rejected = turn.isResume && [400, 404, 409].includes(r.status);
       let msg = `请求失败（${r.status}）`;
       try { msg = (await r.json()).detail || msg; } catch (_) { /* ignore */ }
       throw new Error(msg);
@@ -2133,23 +2607,28 @@ async function streamTurn(url, body, turn) {
         }
       }
     }
-    if (!gotDone) { setThinking(turn, false); keepCutDraft(turn); setAnswer(turn, "连接已中断。可在“任务”页继续。", true); }
+    if (!gotDone) { setThinking(turn, false); keepCutDraft(turn); setAnswer(turn, "连接已中断，任务可能仍在进行。请检查任务状态和实际结果后，再决定是否继续。", true); }
   } catch (e) {
     setThinking(turn, false);
     keepCutDraft(turn);
-    setAnswer(turn, e.message, true);
+    setAnswer(turn, turn.isResume && !rejected ? "连接或请求结果未确认，任务可能仍在进行。请先检查任务状态和实际结果。" : e.message, true);
   } finally {
+    // 收尾前等已发出的补充请求落定，否则迟来的 409 会在队列清空后才到。
+    while (addedRequests.size) await Promise.all([...addedRequests]);
     setRunning(false);
     unpinPlan(turn);
     if (turn.plan) turn.plan.classList.remove("live");
     Object.values(turn.tools).forEach(endTool);
     turn.row.querySelectorAll(".x-bar.live").forEach((b) => b.classList.remove("live"));
-    $("#input").focus();
+    if (document.body.dataset.view === "chat" && document.activeElement === $("#send")) $("#input").focus();
     loadChats(); refreshCostLine(); loadTaskBadge(); loadPlatforms();
     // 她回话时他补充的、她还没来得及看的：接着发给她（被停下 / 没答成的，连原来那句一起，不然她不知道在补充什么）
-    const more = [...(turn.unread || []), ...addedLater];
+    let more = [...(turn.unread || []), ...addedLater];
     addedLater = [];
-    for (const a of addedNotes) if (!a.done && more.includes(a.text)) a.note.textContent = "补充 · 她接着回这句";
+    if (!gotDone) {
+      for (const a of addedNotes) if (!a.done) markAddedUncertain(a, "补充 · 上一轮状态不明，请先检查后再决定是否重发");
+      more = [];
+    } else for (const a of addedNotes) if (!a.done && more.includes(a.text)) a.note.textContent = "补充 · 她接着回这句";
     addedNotes = [];
     if (more.length) {
       const text = (turn.endedOk || !turn.goal ? "" : turn.goal + "\n") + more.join("\n");
@@ -2158,11 +2637,17 @@ async function streamTurn(url, body, turn) {
       streamTurn("/api/chat", { message: text, images: [], files: [] }, next);
     }
   }
+  return { gotDone, rejected };
 }
 
 async function send(text) {
+  if (chatTransitionPending || chatTransitionUncertain) { hintToast("对话状态尚未确认，请先重新读取当前对话。"); return; }
   text = text.trim();
-  if (running) { if (text) sendAdded(text); return; }
+  if (running) {
+    if (pendingImages.length || pendingFiles.length) return hintToast("图片和文件等她答完再发");
+    if (text) sendAdded(text);
+    return;
+  }
   if (pendingImages.some((p) => !p.name) || pendingFiles.some((p) => !p.path)) return hintToast("还在传，稍等一下");
   const images = pendingImages.map((p) => p.name);
   const files = pendingFiles.map((p) => p.path);
@@ -2170,6 +2655,7 @@ async function send(text) {
   if (!state.configured) { hintToast("先选一个模型吧"); showView("settings"); return; }
   const shown = text || (images.length ? (images.length > 1 ? `（发来 ${images.length} 张图片）` : "（发来一张图片）")
     : `（发来文件：${pendingFiles.map((p) => p.name).join("、")}）`);
+  chatViewRevision++;
   addUser(shown, false, images, pendingFiles.map((p) => ({ name: p.name, rel: p.path, size_text: p.size_text })));
   $("#input").value = ""; autoGrow();
   clearPendingImages();
@@ -2191,13 +2677,19 @@ function clearPendingImages() {
 }
 function renderPendingImages() {
   const tray = $("#pending-images");
+  const focusedItem = tray.contains(document.activeElement) ? document.activeElement._pendingItem : null;
+  const focusedIndex = focusedItem ? [...tray.querySelectorAll(".pending-remove")].findIndex((x) => x._pendingItem === focusedItem) : -1;
   tray.innerHTML = "";
   tray.hidden = !pendingImages.length && !pendingFiles.length;
-  for (const p of pendingImages) {
+  const remaining = pendingImages.filter((p) => !p.name).length + pendingFiles.filter((p) => !p.path).length;
+  tray.setAttribute("aria-busy", String(remaining > 0));
+  $("#pending-status").textContent = remaining ? `${remaining} 个附件等待或正在上传` : tray.hidden ? "" : "附件已准备好";
+  for (const [i, p] of pendingImages.entries()) {
     const box = el("div", "pending-image" + (p.name ? "" : " uploading"));
-    const img = el("img"); img.src = p.url; img.alt = "要发的图片";
+    const img = el("img"); img.src = p.url; img.alt = p.originalName || `待发送图片 ${i + 1}`;
     const x = el("button", "pending-remove", "×"); x.type = "button"; x.title = "不发这张";
-    x.addEventListener("click", () => { pendingImages = pendingImages.filter((q) => q !== p); URL.revokeObjectURL(p.url); renderPendingImages(); });
+    x.setAttribute("aria-label", "移除图片：" + (p.originalName || `图片 ${i + 1}`)); x._pendingItem = p;
+    x.addEventListener("click", () => removePending(p, true));
     box.append(img, x);
     tray.append(box);
   }
@@ -2205,32 +2697,66 @@ function renderPendingImages() {
     const box = el("div", "pending-file" + (p.path ? "" : " uploading"));
     box.append(fileChip(p, "div"));
     const x = el("button", "pending-remove", "×"); x.type = "button"; x.title = "不发这个文件";
-    x.addEventListener("click", () => { pendingFiles = pendingFiles.filter((q) => q !== p); renderPendingImages(); });
+    x.setAttribute("aria-label", "移除文件：" + p.name); x._pendingItem = p;
+    x.addEventListener("click", () => removePending(p, false));
     box.append(x);
     tray.append(box);
   }
+  if (focusedItem) {
+    const controls = [...tray.querySelectorAll(".pending-remove")];
+    const target = controls.find((x) => x._pendingItem === focusedItem) || controls[Math.min(focusedIndex, controls.length - 1)] || $("#input");
+    target.focus({ preventScroll: true });
+  }
+}
+function removePending(p, image) {
+  const tray = $("#pending-images");
+  const controls = [...tray.querySelectorAll(".pending-remove")];
+  const index = controls.findIndex((x) => x._pendingItem === p);
+  if (image) { pendingImages = pendingImages.filter((q) => q !== p); URL.revokeObjectURL(p.url); }
+  else pendingFiles = pendingFiles.filter((q) => q !== p);
+  renderPendingImages();
+  const remaining = tray.querySelectorAll(".pending-remove");
+  (remaining[Math.min(index, remaining.length - 1)] || $("#input")).focus();
 }
 async function addAnyFiles(files) {
-  // 图片走看图；别的（文档、表格、文本……）存好，发送时她会读
+  // 先登记整批附件，避免队列中的文件尚未出现时就允许发送。
   files = [...files];
+  if (files.length) $("#input").focus();
   const isImg = (f) => /^image\/(png|jpe?g|webp|gif)$/.test(f.type);
-  if (files.some(isImg)) await addImageFiles(files.filter(isImg));
-  for (const f of files.filter((f) => !isImg(f))) {
-    if (pendingFiles.length >= MAX_FILES) { hintToast(`一次最多发 ${MAX_FILES} 个文件`); break; }
-    if (f.size > 50 * 1024 * 1024) { hintToast(`${f.name} 太大了（最大 50 MB）`); continue; }
-    const p = { name: f.name, path: "", size_text: "上传中…" };
-    pendingFiles.push(p);
-    renderPendingImages();
+  const jobs = [];
+  for (const image of [true, false]) {
+    for (const f of files.filter((f) => isImg(f) === image)) {
+      const list = image ? pendingImages : pendingFiles;
+      const max = image ? MAX_IMAGES : MAX_FILES;
+      if (list.length >= max) { hintToast(image ? `一次最多发 ${max} 张` : `一次最多发 ${max} 个文件`); break; }
+      if (f.size > (image ? 15 : 50) * 1024 * 1024) {
+        hintToast(image ? "这张图片太大了（最大 15 MB）" : `${f.name} 太大了（最大 50 MB）`); continue;
+      }
+      const p = image ? { name: "", originalName: f.name, url: URL.createObjectURL(f) }
+        : { name: f.name, path: "", size_text: "等待上传…" };
+      list.push(p); jobs.push({ f, p, image });
+    }
+  }
+  renderPendingImages();
+  for (const { f, p, image } of jobs) {
+    const stillPending = () => (image ? pendingImages : pendingFiles).includes(p);
+    if (!stillPending()) continue;
+    if (!image) { p.size_text = "上传中…"; renderPendingImages(); }
     try {
-      const r = await api("/api/files", { name: f.name, data: await readAsDataURL(f) });
-      Object.assign(p, { path: r.path, name: r.name, size_text: r.size_text });
+      const data = await readAsDataURL(f);
+      if (!stillPending()) continue;
+      const r = await api(image ? "/api/images" : "/api/files", image ? { data } : { name: f.name, data });
+      if (image) p.name = r.name;
+      else Object.assign(p, { path: r.path, name: r.name, size_text: r.size_text });
     } catch (e) {
-      toast(`${f.name} 没传上：` + e.message, true);
-      pendingFiles = pendingFiles.filter((q) => q !== p);
+      if (stillPending()) {
+        toast(image ? "图片没传上：" + e.message : `${f.name} 没传上：` + e.message, true);
+        if (image) { pendingImages = pendingImages.filter((q) => q !== p); URL.revokeObjectURL(p.url); }
+        else pendingFiles = pendingFiles.filter((q) => q !== p);
+      }
     }
     renderPendingImages();
   }
-  $("#input").focus();
 }
 function readAsDataURL(file) {
   return new Promise((resolve, reject) => {
@@ -2238,27 +2764,6 @@ function readAsDataURL(file) {
     r.onload = () => resolve(r.result); r.onerror = () => reject(r.error || new Error("读不出来"));
     r.readAsDataURL(file);
   });
-}
-async function addImageFiles(files) {
-  const imgs = [...files].filter((f) => /^image\/(png|jpe?g|webp|gif)$/.test(f.type));
-  if (!imgs.length) return false;
-  for (const f of imgs) {
-    if (pendingImages.length >= MAX_IMAGES) { hintToast(`一次最多发 ${MAX_IMAGES} 张`); break; }
-    if (f.size > 15 * 1024 * 1024) { hintToast("这张图片太大了（最大 15 MB）"); continue; }
-    const p = { name: "", url: URL.createObjectURL(f) };
-    pendingImages.push(p);
-    renderPendingImages();
-    try {
-      const r = await api("/api/images", { data: await readAsDataURL(f) });
-      p.name = r.name;
-    } catch (e) {
-      toast("图片没传上：" + e.message, true);
-      pendingImages = pendingImages.filter((q) => q !== p); URL.revokeObjectURL(p.url);
-    }
-    renderPendingImages();
-  }
-  $("#input").focus();
-  return true;
 }
 $("#image-btn").addEventListener("click", () => $("#image-file").click());
 $("#image-file").addEventListener("change", async (e) => { const fs = [...e.target.files]; e.target.value = ""; await addAnyFiles(fs); });
@@ -2288,13 +2793,42 @@ async function stopFirst() {
   return true;
 }
 
+let taskResumePending = false, taskResumeUncertain = false;
+function taskResumeControls() {
+  document.querySelectorAll(".resume-btn, .task-resume").forEach((b) => { b.disabled = taskResumePending || taskResumeUncertain; });
+  $("#task-resume-reviewed").hidden = !taskResumeUncertain;
+}
+$("#task-resume-reviewed").addEventListener("click", () => {
+  taskResumeUncertain = false; taskResumeControls();
+  $("#task-resume-status").textContent = "请确认任务状态和实际结果后，再决定是否继续。";
+});
 async function resumeTask(taskId, goal) {
-  if (!await stopFirst()) return;
-  showView("chat");
-  addUser("继续任务" + (goal ? "：" + goal : ""));
-  const turn = addAssistant();
-  turn.goal = goal;
-  await streamTurn(`/api/tasks/${encodeURIComponent(taskId)}/resume`, {}, turn);
+  if (chatTransitionPending || chatTransitionUncertain) { hintToast("对话状态尚未确认，请先重新读取当前对话。"); return; }
+  if (taskResumePending || taskResumeUncertain) return;
+  taskResumePending = true; taskResumeControls();
+  let sent = false;
+  try {
+    if (!await stopFirst()) return;
+    chatViewRevision++;
+    showView("chat");
+    addUser("继续任务" + (goal ? "：" + goal : ""));
+    const turn = addAssistant();
+    turn.goal = goal; turn.isResume = true;
+    sent = true;
+    const result = await streamTurn(`/api/tasks/${encodeURIComponent(taskId)}/resume`, {}, turn);
+    if (!result.gotDone && !result.rejected) {
+      taskResumeUncertain = true;
+      $("#task-resume-feedback").hidden = false;
+      $("#task-resume-status").textContent = "继续任务的结果未确认，任务可能仍在进行。请检查任务状态和实际结果后再决定是否重试。";
+      hintToast("继续任务结果不明，请先到任务页检查");
+    }
+  } catch (e) {
+    if (sent) {
+      taskResumeUncertain = true; $("#task-resume-feedback").hidden = false;
+      $("#task-resume-status").textContent = "继续任务的结果未确认，请检查任务状态和实际结果后再决定是否重试。";
+    }
+    hintToast(sent ? "任务结果不明，请先检查" : "未能开始继续任务，请重试");
+  } finally { taskResumePending = false; taskResumeControls(); }
 }
 
 function autoGrow() { const t = $("#input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 220) + "px"; }
@@ -2326,14 +2860,32 @@ document.querySelectorAll(".nav").forEach((b) => { if (!b.title) b.title = b.que
 $("#stop").addEventListener("click", () => api("/api/stop", {}).catch(() => {}));
 document.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => send(c.dataset.prompt)));
 
+// 切换对话不会清空输入框：先说明草稿和附件会跟着过去，避免发错对象。
+function confirmDraftCarry() {
+  const parts = [];
+  if ($("#input").value) parts.push("文字");
+  if (pendingImages.length || pendingFiles.length) parts.push("附件");
+  const notes = [];
+  if (parts.length) notes.push(`还有未发送的${parts.join("和")}。切换后会保留在输入框中，可能发到另一段对话。`);
+  if (document.querySelector("#messages .added-note[data-state=uncertain]"))
+    notes.push("有发送状态不明的补充，切换后提示可能不再显示，请先记录或复制内容。");
+  return !notes.length || confirm(notes.join("\n") + "\n\n要继续切换吗？");
+}
 $("#new-chat").addEventListener("click", async () => {
-  if (!await stopFirst()) return;
+  if (!chatTransitionBegin()) return;
+  let sent = false;
   try {
-    await api("/api/reset", {});
+    if (!confirmDraftCarry() || !await stopFirst()) return;
+    chatListRevision++; sent = true;
+    const result = await api("/api/reset", { expected_chat_id: currentChat }, undefined, 15000);
+    if (!result || typeof result.chat_id !== "string" || !result.chat_id) throw new Error("对话状态不完整");
+    currentChat = result.chat_id;
+    showHistory(false);
     clearMessages();
     showView("chat");
     loadChats();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { if (sent) chatTransitionFailed("新对话结果未确认。"); else toast(e.message, true); }
+  finally { chatTransitionEnd(); }
 });
 
 function clearMessages() {
@@ -2344,8 +2896,15 @@ function clearMessages() {
   setSubtitle("");
 }
 
-async function loadHistory() {
-  const r = await api("/api/history");
+async function loadHistory(snapshot = null) {
+  const revision = chatViewRevision;
+  const r = snapshot || await api("/api/history");
+  if (!r || !Array.isArray(r.messages) || typeof r.chat_id !== "string") throw new Error("对话记录不完整");
+  if (!snapshot) {
+    if (revision !== chatViewRevision || chatTransitionPending || chatTransitionUncertain || running || voice.on || voiceStarting) return false;
+    clearMessages();
+  }
+  chatViewRevision++; chatListRevision++;
   currentChat = r.chat_id || "";
   r.messages.forEach((m, i) => {
     if (m.role === "user") { const row = addUser(m.content, false, m.images, m.files); if (m.heard) markHeard(row, m.heard); }
@@ -2386,11 +2945,14 @@ function addProactive(text, id, reminder) {
     : "她主动说的"), turn.row.firstChild);
 }
 async function pollFeed() {
-  if (feedBusy) return;
+  if (feedBusy || chatTransitionPending || chatTransitionUncertain) return;
+  const revision = chatViewRevision;
   feedBusy = true;
   try {
     const visible = document.visibilityState === "visible" ? 1 : 0;
     const r = await api(`/api/feed?after=${feedAfter}&visible=${visible}&tab=${feedTab}`);
+    if (revision !== chatViewRevision || chatTransitionPending || chatTransitionUncertain) return;
+    if (r.items.length) chatViewRevision++;
     for (const it of r.items) addProactive(it.text, it.id, it.reminder);
     feedAfter = Math.max(feedAfter, r.last || 0);
   } catch (_) { /* 后台关了：下次再试 */ } finally { feedBusy = false; }
@@ -2399,25 +2961,39 @@ setInterval(pollFeed, 15000);
 document.addEventListener("visibilitychange", pollFeed);
 
 // ================================================================ 记忆
-let memoryReq = 0;
+let memoryReq = 0, deletedReq = 0;
+let memoryActionPending = false, memoryActionUncertain = false;
+function memoryActionControls() {
+  document.querySelectorAll(".memory-record-action").forEach((b) => { b.disabled = memoryActionPending || memoryActionUncertain; });
+  $("#memory-action-refresh").hidden = !memoryActionUncertain;
+  $("#memory-action-refresh").disabled = memoryActionPending;
+}
+let memoryAutoKnown = false, memoryAutoPending = false, memoryAutoUncertain = false, memoryAutoRevision = 0;
+function memoryAutoControls() {
+  $("#memory-auto").disabled = !memoryAutoKnown || memoryAutoPending || memoryAutoUncertain;
+  $("#memory-auto-check").hidden = !memoryAutoUncertain;
+  $("#memory-auto-check").disabled = memoryAutoPending;
+}
 let memAll = [];                 // 全部记忆（新的在前），每条带 info：来龙去脉
-const memState = { tab: "about", shown: 0, query: "" };
+const memState = { tab: "about", shown: 0, query: "", targetId: null };
 async function loadMemories() {
-  const my = ++memoryReq;            // 连续刷新时只显示最后一次的结果，避免重复
+  const my = ++memoryReq, autoRevision = memoryAutoRevision; // 忽略旧列表及旧开关状态
   try {
     const r = await api("/api/memories");
-    if (my !== memoryReq) return;
-    renderKeeper(r.keeper);
+    if (my !== memoryReq) return false;
+    renderKeeper(r.keeper, autoRevision === memoryAutoRevision && !memoryAutoPending && !memoryAutoUncertain);
     memAll = r.memories;
     renderMemoryPage();
-  } catch (e) { toast(e.message, true); }
-  loadDeleted();
+    return await loadDeleted();
+  } catch (e) { toast(e.message, true); return false; }
 }
 
 // 最近删除（12-05 他定的：本机删掉的留 30 天，能找回，过了 30 天彻底删掉；不上云端）
 async function loadDeleted() {
+  const my = ++deletedReq;
   let r;
-  try { r = await api("/api/memories/recently-deleted"); } catch (_) { return; }
+  try { r = await api("/api/memories/recently-deleted"); } catch (_) { return false; }
+  if (my !== deletedReq) return false;
   const items = r.items || [];
   $("#mem-deleted").hidden = !items.length;
   $("#mem-deleted-count").textContent = items.length ? `${items.length} 条` : "";
@@ -2428,20 +3004,45 @@ async function loadDeleted() {
     const body = el("div", "");
     body.append(el("span", "", d.content));
     body.append(el("small", "hint", `${fmtTime(d.at)} 删除${d.why ? `（${d.why}）` : ""} · ${d.days_left} 天后彻底删除`));
-    const btn = el("button", "small", "找回");
-    btn.type = "button";
-    btn.addEventListener("click", async () => {
-      btn.disabled = true;
-      try {
-        await postJson(`/api/memories/recently-deleted/${encodeURIComponent(d.id)}/take-back`, {});
-        toast("已找回，记忆里又有这一条了");
-        loadMemories();
-      } catch (e) { toast(e.message, true); btn.disabled = false; }
-    });
+    const btn = el("button", "small memory-record-action", "找回");
+    btn.type = "button"; btn.disabled = memoryActionPending || memoryActionUncertain;
+    btn.addEventListener("click", () => memoryRecordAction("找回", async () => {
+      await postJson(`/api/memories/recently-deleted/${encodeURIComponent(d.id)}/take-back`, {});
+      toast("已找回，记忆里又有这一条了");
+    }));
     row.append(body, btn);
     box.append(row);
   }
+  return true;
 }
+
+async function memoryRecordAction(label, fn) {
+  if (memoryActionPending || memoryActionUncertain) return;
+  memoryActionPending = true; memoryReq++; deletedReq++; memoryActionControls();
+  const feedback = $("#memory-action-feedback"), status = $("#memory-action-status");
+  feedback.hidden = false; status.textContent = `正在${label}…`;
+  let completed = false;
+  try {
+    const result = await fn();
+    if (result === false) { feedback.hidden = true; return; }
+    completed = true;
+    if (!await loadMemories()) throw new Error("刷新失败");
+    status.textContent = `“${label}”已完成，记忆列表已更新。`;
+  } catch (_) {
+    memoryActionUncertain = true;
+    status.textContent = completed ? `“${label}”已完成，但列表未能更新。请重新读取。` : `“${label}”结果未确认，可能已执行或仍在进行。请先重新读取并检查，再决定是否重试。`;
+  } finally { memoryActionPending = false; memoryActionControls(); }
+}
+$("#memory-action-refresh").addEventListener("click", async () => {
+  if (memoryActionPending || !memoryActionUncertain) return;
+  memoryActionPending = true; memoryActionControls(); $("#memory-action-status").textContent = "正在重新读取…";
+  const loaded = await loadMemories();
+  if (loaded) {
+    memoryActionUncertain = false;
+    $("#memory-action-status").textContent = "已读取此刻的记忆状态；若之前的请求仍在处理中，状态可能再次变化，请稍后再检查。";
+  } else $("#memory-action-status").textContent = "读取失败，状态仍未确认，请稍后重试。";
+  memoryActionPending = false; memoryActionControls();
+});
 
 // 一条记忆现在是什么情况：active 在用 / merged 被合并 / corrected 被更正（newer：有更新的说法）/ denied 你否定的
 function memState_(m) { return (m.info && m.info.state) || (m.status === "active" ? "active" : "denied"); }
@@ -2483,6 +3084,7 @@ function skyShow(m) {
   const byId = Object.fromEntries(memAll.map((x) => [x.id, x]));
   const card = renderMemory(m, byId, true);
   card.classList.add("open");
+  card.querySelector(".m-content").setAttribute("aria-expanded", "true");
   box.append(card);
   $("#sky-card").hidden = false;
   skyNav();
@@ -2562,18 +3164,20 @@ function renderMemoryPage() {
   for (const m of active) counts[tabOf(m)] = (counts[tabOf(m)] || 0) + 1;
   if (!counts[memState.tab] && active.length) memState.tab = (MEM_TABS.find((t) => counts[t[0]]) || MEM_TABS[0])[0];
   const kinds = $("#mem-kinds");
+  const focusedKind = kinds.contains(document.activeElement) ? document.activeElement.dataset.tab : null;
   kinds.innerHTML = "";
   for (const [id, label] of MEM_TABS) {
     if (!counts[id]) continue;
     const b = el("button", "mem-kind" + (!q && memState.tab === id ? " active" : ""));
-    b.type = "button"; b.setAttribute("role", "tab"); b.dataset.tab = id;
+    b.type = "button"; b.setAttribute("aria-pressed", String(!q && memState.tab === id)); b.dataset.tab = id;
     b.append(el("span", "", label), el("b", "", String(counts[id])));
     b.addEventListener("click", () => {
-      memState.tab = id; memState.shown = 0;
-      if (memState.query) { memState.query = ""; $("#mem-search").value = ""; }
+      clearTimeout(memSearchTimer);
+      memState.tab = id; memState.shown = 0; memState.query = ""; memState.targetId = null; $("#mem-search").value = "";
       renderMemoryPage();
     });
     kinds.append(b);
+    if (id === focusedKind) b.focus({ preventScroll: true });
   }
   // 这一类一句话说明 + 要紧的数字（她猜的有几条：最该他看一眼的）
   const tab = MEM_TABS.find((t) => t[0] === memState.tab) || MEM_TABS[0];
@@ -2585,7 +3189,7 @@ function renderMemoryPage() {
   // 列表
   const list = $("#memory-list");
   list.innerHTML = "";
-  const items = oldest(q ? active.filter((m) => memMatches(m, q)) : inTab);
+  const items = oldest(memState.targetId !== null ? active.filter((m) => m.id === memState.targetId) : q ? active.filter((m) => memMatches(m, q)) : inTab);
   if (!active.length && !old.length) {
     const e = el("div", "card empty-list mem-empty");
     e.append(el("b", "", "她还不记得你的事"),
@@ -2600,14 +3204,17 @@ function renderMemoryPage() {
     sec.dataset.kind = q ? "search" : tab[0];
     if (q) {
       const head = el("header", "mem-group-head");
-      head.append(el("h3", "", `找到 ${items.length} 条`));
+      head.append(el("h3", "", memState.targetId !== null ? "选中的记忆" : `找到 ${items.length} 条`));
       sec.append(head);
     }
     const limit = Math.max(MEM_PAGE, memState.shown);
     if (items.length > limit) {
       const more = el("button", "mem-more", `更早（还有 ${items.length - limit} 条）`);
       more.type = "button";
-      more.addEventListener("click", () => { memState.shown = limit + MEM_PAGE; renderMemoryPage(); });
+      more.addEventListener("click", () => {
+        memState.shown = limit + MEM_PAGE; renderMemoryPage();
+        $("#memory-list .memory .m-content")?.focus();
+      });
       sec.append(more);
     }
     const box = el("div", "mem-rows");
@@ -2625,6 +3232,7 @@ function renderMemoryPage() {
 let memSearchTimer = null;
 $("#mem-search").addEventListener("input", (e) => {
   clearTimeout(memSearchTimer);
+  memState.targetId = null;
   memSearchTimer = setTimeout(() => { memState.query = e.target.value; memState.shown = 0; renderMemoryPage(); }, 120);
 });
 
@@ -2633,9 +3241,11 @@ const NOT_ABOUT_YOU = ["lesson", "episode", "self", "knowledge"];            // 
 const SELF_RETIRED = ["做到了或不用了：", "她后来说："];        // 她自己收起来的“她自己”（selfhood.py）
 const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加", evolve: "自己练习学到", outing: "自己上网学到" };
 
-function renderKeeper(k) {
+function renderKeeper(k, updateAuto = false) {
   if (!k) return;
-  $("#memory-auto").checked = !!k.enabled;
+  if (updateAuto && typeof k.enabled === "boolean") {
+    $("#memory-auto").checked = k.enabled; memoryAutoKnown = true; memoryAutoControls();
+  }
   const s = $("#memory-auto-status");
   s.classList.toggle("neg", !!k.last_error);
   if (k.running) s.textContent = "正在整理…";
@@ -2646,42 +3256,50 @@ function renderKeeper(k) {
   if (k.merge_error && !k.running) s.textContent += `${s.textContent ? " · " : ""}上次合并没成功：${k.merge_error}`;
 }
 
-async function organizeMemories(includeOld, btn) {
-  btn.disabled = true;
-  const s = $("#memory-auto-status");
-  s.classList.remove("neg"); s.textContent = "正在整理…";
-  try {
-    const r = await api("/api/memories/organize", { include_old: includeOld });
-    if (!r.ok) toast("整理没成功：" + r.error, true);
-    else {
-      const learned = r.added.filter((a) => a.kind === "lesson").length;
-      toast(r.added.length || r.corrected.length
-        ? `记下 ${r.added.length - learned} 条，更正 ${r.corrected.length} 条` + (learned ? `，从你的纠正里学到 ${learned} 条做事方法` : "")
-        : (r.turns ? "看过了，没有新的需要记住" : "没有需要整理的聊天"));
-    }
-  } catch (e) { toast(e.message, true); }
-  btn.disabled = false;
-  loadMemories();
+let memoryWorkPending = false, memoryWorkUncertain = false;
+function memoryWorkControls() {
+  for (const id of ["memory-organize", "memory-organize-old", "memory-merge"]) $("#" + id).disabled = memoryWorkPending || memoryWorkUncertain;
+  $("#memory-work-reviewed").hidden = !memoryWorkUncertain;
 }
-$("#memory-organize").addEventListener("click", (e) => organizeMemories(false, e.currentTarget));
-$("#memory-organize-old").addEventListener("click", (e) => organizeMemories(true, e.currentTarget));
-$("#memory-merge").addEventListener("click", async (e) => {
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  const s = $("#memory-auto-status");
-  s.classList.remove("neg"); s.textContent = "正在查找重复…";
-  try {
-    const r = await api("/api/memories/merge", {});
-    if (!r.ok) toast("合并没成功：" + r.error, true);
-    else toast(r.merged.length ? `合并了 ${r.merged.length} 组（旧的都留着，可以拆开）` : "看过了，没有需要合并的");
-    renderKeeper(r.keeper);
-  } catch (err) { toast(err.message, true); }
-  btn.disabled = false;
-  loadMemories();
+$("#memory-work-reviewed").addEventListener("click", () => {
+  memoryWorkUncertain = false; memoryWorkControls();
+  $("#memory-work-notice").textContent = "请检查整理结果后，再决定是否操作。";
+  $("#memory-organize").focus();
 });
+async function memoryWork(mode) {
+  if (memoryWorkPending || memoryWorkUncertain) return;
+  memoryWorkPending = true; memoryWorkControls();
+  const notice = $("#memory-work-notice");
+  notice.textContent = mode === "merge" ? "正在查找重复…" : "正在整理…";
+  try {
+    const r = await api(mode === "merge" ? "/api/memories/merge" : "/api/memories/organize", mode === "merge" ? {} : { include_old: mode === "old" });
+    if (!r.ok) {
+      memoryWorkUncertain = true;
+      notice.textContent = "操作未完成，可能已有部分结果。请检查记忆和整理状态后再决定是否重试：" + (r.error || "原因不明");
+    } else if (mode === "merge") {
+      notice.textContent = r.merged.length ? `合并了 ${r.merged.length} 组（旧的都留着，可以拆开）` : "看过了，没有需要合并的。";
+    } else {
+      const learned = r.added.filter((a) => a.kind === "lesson").length;
+      notice.textContent = r.added.length || r.corrected.length
+        ? `记下 ${r.added.length - learned} 条，更正 ${r.corrected.length} 条` + (learned ? `，从你的纠正里学到 ${learned} 条做事方法` : "")
+        : (r.turns ? "看过了，没有新的需要记住。" : "没有需要整理的聊天。");
+    }
+  } catch (err) {
+    memoryWorkUncertain = true;
+    notice.textContent = "结果未确认，任务可能仍在进行或已有部分结果。请检查记忆和整理状态后再决定是否重试。";
+  } finally {
+    memoryWorkPending = false; memoryWorkControls(); loadMemories();
+  }
+}
+$("#memory-organize").addEventListener("click", () => memoryWork("recent"));
+$("#memory-organize-old").addEventListener("click", () => memoryWork("old"));
+$("#memory-merge").addEventListener("click", () => memoryWork("merge"));
 // ----- 按意思找记忆（向量服务）
-let meaningInfo = null;
-function setMeaningResult(text, cls) { const r = $("#mn-result"); r.textContent = text; r.className = "test-result " + (cls || ""); }
+let meaningInfo = null, meaningDirty = false, meaningPending = false, meaningRevision = 0, meaningLoadRevision = 0, meaningSelected = "";
+function setMeaningResult(text, cls) { const r = $("#mn-result"); r.textContent = text; r.className = "test-result " + (cls || ""); r.title = ""; }
+function meaningButtons() { $("#mn-save").disabled = $("#mn-test").disabled = meaningPending || !meaningInfo; }
+function meaningEdited() { meaningDirty = true; meaningRevision++; setMeaningResult("有未保存的编辑。", "warn"); }
+
 function meaningStatusText(m) {
   if (!m.enabled) return [m.problem ? `现在只按关键词找：${m.problem}` : "现在只按关键词找", "warn"];
   if (m.error) return [`上次没成功，暂时只按关键词找：${m.error}`, "neg"];
@@ -2695,7 +3313,7 @@ function renderMeaning(keepSelection) {
   sel.innerHTML = "";
   for (const p of m.providers) { const o = document.createElement("option"); o.value = p.id; o.textContent = p.name; sel.append(o); }
   sel.value = current || m.provider;
-  if (!keepSelection) { $("#mn-url").value = m.base_url || ""; $("#mn-model").value = m.model || ""; }
+  if (!keepSelection) { $("#mn-url").value = m.base_url || ""; $("#mn-model").value = m.model || ""; $("#mn-key").value = ""; meaningSelected = sel.value; }
   updateMeaningForm();
   if (!keepSelection) { const [t, c] = meaningStatusText(m); setMeaningResult(t, c); }
 }
@@ -2704,7 +3322,6 @@ function updateMeaningForm() {
   $("#mn-custom").hidden = p.id !== "custom";
   const showKey = !!p.key_env && p.id !== "off";
   $("#mn-key-field").hidden = !showKey;
-  $("#mn-key").value = "";
   const link = $("#mn-key-link");
   link.hidden = !p.key_url; if (p.key_url) link.href = p.key_url;
   const shared = { SILICONFLOW_API_KEY: "语音、聊天模型里填过硅基流动的 Key 也算", OPENAI_API_KEY: "聊天模型里填过 OpenAI 的 Key 也算" }[p.key_env] || "";
@@ -2712,41 +3329,74 @@ function updateMeaningForm() {
   $("#mn-key-hint").textContent = p.key_saved ? `已保存 ${p.key_masked}（${shared || "不改就留空"}）` : (shared ? `还没有 Key。${shared}` : "");
 }
 async function loadMeaning() {
-  try { meaningInfo = await api("/api/memory/meaning"); renderMeaning(false); }
-  catch (e) { setMeaningResult("读取设置失败：" + e.message, "neg"); }
-}
-async function saveMeaning() {
-  const r = await api("/api/memory/meaning", { provider: $("#mn-provider").value, base_url: $("#mn-url").value.trim(),
-    model: $("#mn-model").value.trim(), api_key: $("#mn-key").value.trim() });
-  meaningInfo = r.meaning; renderMeaning(false);
-  return r.meaning;
-}
-$("#mn-provider").addEventListener("change", () => updateMeaningForm());
-$("#mn-save").addEventListener("click", async () => {
+  const request = ++meaningLoadRevision, revision = meaningRevision;
   try {
-    const m = await saveMeaning();
-    if (m.enabled) setMeaningResult("已保存。可以点“测试”看看效果。", "ok");
-    else setMeaningResult("已保存。" + (m.provider === "off" ? "现在只按关键词找。" : "还差一步：" + m.problem), "warn");
-  } catch (e) { setMeaningResult(e.message, "neg"); }
+    const info = await api("/api/memory/meaning");
+    if (request !== meaningLoadRevision || revision !== meaningRevision || meaningDirty || meaningPending) return;
+    meaningInfo = info; renderMeaning(false); meaningButtons();
+  } catch (e) { if (request === meaningLoadRevision && !meaningDirty && !meaningPending) setMeaningResult("读取设置失败：" + e.message, "neg"); }
+}
+for (const id of ["mn-url", "mn-model", "mn-key"]) $("#" + id).addEventListener("input", meaningEdited);
+$("#mn-provider").addEventListener("change", () => {
+  if ($("#mn-key").value && !confirm("切换服务会清除尚未保存的 Key。确定切换吗？")) { $("#mn-provider").value = meaningSelected; return; }
+  $("#mn-key").value = ""; meaningSelected = $("#mn-provider").value; meaningEdited(); updateMeaningForm();
 });
-$("#mn-test").addEventListener("click", async () => {
-  const btn = $("#mn-test");
-  btn.disabled = true; setMeaningResult("正在测试…", "");
+async function meaningAction(test) {
+  if (meaningPending || !meaningInfo) return;
+  const revision = meaningRevision;
+  const body = { provider: $("#mn-provider").value, base_url: $("#mn-url").value.trim(),
+    model: $("#mn-model").value.trim(), api_key: $("#mn-key").value.trim() };
+  meaningPending = true; meaningLoadRevision++; meaningButtons(); setMeaningResult(test ? "正在保存并测试…" : "正在保存…", "");
+  let saved = false;
   try {
-    const m = await saveMeaning();
+    const r = await api("/api/memory/meaning", body);
+    saved = true; meaningInfo = r.meaning;
+    if (meaningRevision !== revision) { meaningDirty = true; setMeaningResult("之前的设置已保存，当前编辑尚未保存。", "warn"); return; }
+    meaningDirty = false; renderMeaning(false);
+    const m = r.meaning;
+    if (!test) { setMeaningResult(m.enabled ? "已保存。可以点“测试”看看效果。" : "已保存。" + (m.provider === "off" ? "现在只按关键词找。" : "还差一步：" + m.problem), m.enabled ? "ok" : "warn"); return; }
     if (!m.enabled) { setMeaningResult("还不能测试：" + m.problem, "warn"); return; }
-    const r = await api("/api/memory/meaning/test", {});
-    if (!r.ok) { setMeaningResult("测试没成功：" + r.error, "neg"); return; }
-    const [a, b] = r.pairs;
-    setMeaningResult(`可用（${r.ms} 毫秒）`, a.score > b.score ? "ok" : "warn");
-    $("#mn-result").title = `“${r.query}”和“${a.text}”相近度 ${a.score}，和“${b.text}”只有 ${b.score}——意思相近的分数更高`;
-  } catch (e) { setMeaningResult(e.message, "neg"); }
-  finally { btn.disabled = false; }
-});
+    const result = await api("/api/memory/meaning/test", {});
+    if (meaningRevision !== revision) { setMeaningResult("设置已变化，之前的测试结果不适用于当前编辑。", "warn"); return; }
+    if (!result.ok) { setMeaningResult("测试没成功：" + result.error, "neg"); return; }
+    const [a, b] = result.pairs;
+    setMeaningResult(`可用（${result.ms} 毫秒）`, a.score > b.score ? "ok" : "warn");
+    $("#mn-result").title = `“${result.query}”和“${a.text}”相近度 ${a.score}，和“${b.text}”只有 ${b.score}——意思相近的分数更高`;
+  } catch (e) {
+    if (saved) setMeaningResult("设置已保存，但测试未完成。" + (meaningDirty ? "当前编辑尚未保存。" : "") + e.message, "neg");
+    else if (meaningDirty || meaningRevision !== revision) setMeaningResult("保存结果未确认，当前编辑仍保留。请检查已保存设置后再操作：" + e.message, "neg");
+    else setMeaningResult("保存结果未确认，请检查已保存设置后再操作：" + e.message, "neg");
+  } finally { meaningPending = false; meaningButtons(); }
+}
+$("#mn-save").addEventListener("click", () => meaningAction(false));
+$("#mn-test").addEventListener("click", () => meaningAction(true));
+meaningButtons();
 
 $("#memory-auto").addEventListener("change", async (e) => {
-  try { renderKeeper((await api("/api/memory/auto", { enabled: e.target.checked })).keeper); }
-  catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+  if (memoryAutoPending || memoryAutoUncertain || !memoryAutoKnown) return;
+  const enabled = e.target.checked;
+  memoryAutoPending = true; memoryAutoRevision++; memoryReq++; memoryAutoControls();
+  $("#memory-auto-notice").textContent = "正在保存开关状态…";
+  try {
+    const r = await api("/api/memory/auto", { enabled });
+    if (!r.keeper || typeof r.keeper.enabled !== "boolean") throw new Error("没有返回开关状态");
+    renderKeeper(r.keeper, true); $("#memory-auto-notice").textContent = "开关状态已保存。";
+  } catch (err) {
+    memoryAutoUncertain = true;
+    $("#memory-auto-notice").textContent = "保存结果未确认，当前显示不一定是实际状态。请重新读取后再操作。";
+  } finally { memoryAutoPending = false; memoryAutoControls(); }
+});
+$("#memory-auto-check").addEventListener("click", async () => {
+  if (memoryAutoPending || !memoryAutoUncertain) return;
+  memoryAutoPending = true; memoryAutoRevision++; memoryReq++; memoryAutoControls();
+  $("#memory-auto-notice").textContent = "正在读取开关状态…";
+  try {
+    const r = await api("/api/memories");
+    if (!r.keeper || typeof r.keeper.enabled !== "boolean") throw new Error("没有返回开关状态");
+    memoryAutoUncertain = false; renderKeeper(r.keeper, true);
+    $("#memory-auto-notice").textContent = "已读取此刻的开关状态。若之前的请求仍在处理中，状态可能再次变化，请稍后再检查。";
+  } catch (err) { $("#memory-auto-notice").textContent = "读取失败，状态仍未确认。请稍后重试。"; }
+  finally { memoryAutoPending = false; memoryAutoControls(); }
 });
 
 function memWho(m) {
@@ -2773,7 +3423,10 @@ function renderMemory(m, byId = {}, showKind = false) {
   const card = el("div", "memory" + (state !== "active" ? " negated " + state : ""));
   card.dataset.id = m.id;
   const body = el("div", "m-body");
-  body.append(el("div", "m-content", m.content));
+  const content = el("button", "m-content", m.content);
+  content.type = "button";
+  content.setAttribute("aria-expanded", "false");
+  body.append(content);
   const meta = el("div", "m-meta");
   // 一行里只摆要紧的：是不是她猜的（不对就该否定）、什么时候记的、合并 / 更正过；“你说的 · 自动整理”这类来历点开再看
   const guess = m.source === "agent_inferred" && !NOT_ABOUT_YOU.includes(m.kind);
@@ -2798,7 +3451,12 @@ function renderMemory(m, byId = {}, showKind = false) {
   const toolNote = (m.tags || []).some((t) => t.startsWith("tool:"));     // 她做事时自己摸索的工具经验（detours.py）
   body.append(meta);
   // 点这一行展开：依据、来历、否定（以前每行都摆着“否定”和“依据和来历”）
-  body.addEventListener("click", (e) => { if (!e.target.closest("a, button") && !getSelection().toString()) card.classList.toggle("open"); });
+  body.addEventListener("click", (e) => {
+    if ((e.target === content || !e.target.closest("a, button")) && !getSelection().toString()) {
+      card.classList.toggle("open");
+      content.setAttribute("aria-expanded", String(card.classList.contains("open")));
+    }
+  });
   const more = body;
   const inner = el("div", "m-more-body m-more");
   if (m.evidence) inner.append(el("div", "m-evidence", toolNote ? `那次：${m.evidence}` : m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”`
@@ -2820,9 +3478,9 @@ function renderMemory(m, byId = {}, showKind = false) {
 
   const acts = el("div", "m-acts");
   const act = (label, title, fn) => {
-    const b = el("button", "ghost small", label);
-    b.type = "button"; b.title = title;
-    b.addEventListener("click", async () => { try { if ((await fn()) !== false) loadMemories(); } catch (e) { toast(e.message, true); } });
+    const b = el("button", "ghost small memory-record-action", label);
+    b.type = "button"; b.title = title; b.disabled = memoryActionPending || memoryActionUncertain;
+    b.addEventListener("click", () => memoryRecordAction(label, fn));
     acts.append(b);
   };
   if (state === "active") {
@@ -2852,17 +3510,43 @@ function renderMemory(m, byId = {}, showKind = false) {
   return card;
 }
 
+let memoryAddPending = false, memoryAddUncertain = false, memoryAddRevision = 0;
+for (const id of ["memory-content", "memory-kind"]) {
+  $("#" + id).addEventListener("input", () => { memoryAddRevision++; });
+  $("#" + id).addEventListener("change", () => { memoryAddRevision++; });
+}
+function memoryAddControls() {
+  $("#memory-submit").disabled = memoryAddPending || memoryAddUncertain;
+  $("#memory-add-reviewed").hidden = !memoryAddUncertain;
+}
+$("#memory-add-reviewed").addEventListener("click", () => {
+  memoryAddUncertain = false; memoryAddControls();
+  $("#memory-add-status").textContent = "请核对内容后再决定是否提交，避免重复记住。";
+  $("#memory-content").focus();
+});
 $("#memory-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const content = $("#memory-content").value.trim();
+  if (memoryAddPending || memoryAddUncertain) return;
+  const raw = $("#memory-content").value, content = raw.trim(), kind = $("#memory-kind").value;
   if (!content) return;
+  const revision = memoryAddRevision, search = $("#mem-search").value, tab = memState.tab;
+  memoryAddPending = true; memoryAddControls(); $("#memory-add-status").textContent = "正在记住…";
   try {
-    await api("/api/memories", { content, tags: [], kind: $("#memory-kind").value });
-    $("#memory-content").value = "";
-    memState.tab = tabOf({ kind: $("#memory-kind").value }); memState.shown = 0;   // 记下的那一类直接给他看
-    toast("记住了");
+    await api("/api/memories", { content, tags: [], kind });
+    const unchanged = revision === memoryAddRevision && $("#memory-content").value === raw && $("#memory-kind").value === kind;
+    if (unchanged) $("#memory-content").value = "";
+    if (unchanged && $("#mem-search").value === search && memState.tab === tab) {
+      clearTimeout(memSearchTimer); memState.query = ""; memState.targetId = null; $("#mem-search").value = "";
+      memState.tab = tabOf({ kind }); memState.shown = 0;
+    }
+    $("#memory-add-status").textContent = unchanged ? "已记住。" : "之前的内容已记住，当前编辑尚未提交。";
     loadMemories();
-  } catch (err) { toast(err.message, true); }
+  } catch (err) {
+    memoryAddUncertain = true;
+    $("#memory-add-status").textContent = `结果未确认，可能已经记住。请先检查记忆列表，再决定是否重新提交。上次提交：${content}`;
+    toast("记忆提交结果未确认，请先检查列表：" + err.message, true);
+    loadMemories();
+  } finally { memoryAddPending = false; memoryAddControls(); }
 });
 
 // ================================================================ Skills / MCP
@@ -2871,29 +3555,79 @@ const skillOpen = new Set();        // 展开了“详情”的 Skill
 const MCP_STATUS = { connected: ["已连接", "ok"], connecting: ["连接中", "warn"], error: ["连接失败", "neg"], disabled: ["已停用", ""],
   login: ["要登录", "warn"] };
 // 网页登录（OAuth）的“去登录 ↗”：在浏览器里打开平台的授权页，他点“允许”后平台跳回远黛
+function externalLink(a, url) {
+  try { const u = new URL(url); if (!["http:", "https:"].includes(u.protocol)) throw new Error("不支持的链接"); a.href = u.href; a.removeAttribute("aria-disabled"); a.removeAttribute("title"); return true; }
+  catch (_) { a.removeAttribute("href"); a.setAttribute("aria-disabled", "true"); a.title = "链接无效或不受支持"; return false; }
+}
 function loginLink(url, name) {
   const a = el("a", "primary small login-link", `去登录${name ? " " + name : ""} ↗`);
-  a.href = url; a.target = "_blank"; a.rel = "noopener";
+  externalLink(a, url); a.target = "_blank"; a.rel = "noopener noreferrer";
   return a;
 }
 
-var mcpBase = null;          // 框里的配置是基于哪一版读到的（保存时带上，文件在别处改过就不覆盖）
-var mcpDirty = false;        // 框里有没保存的修改
+var mcpBase = null;          // 保存时带上读取过的版本，避免覆盖其他地方的修改
+var mcpDirty = false;
+var mcpSaving = false, mcpReconnectPending = false, mcpQueued = false, mcpConflict = false, mcpLoadRevision = 0, mcpInspectedText = null;
 var extPoll = 0;
-async function loadMcpConfig(force) {
+function mcpConflictControls(show) {
+  $("#mcp-show-disk").hidden = !show; $("#mcp-read-disk").hidden = !show; $("#mcp-keep-edit").hidden = !show;
+  if (!show) { mcpInspectedText = null; $("#mcp-disk-box").hidden = true; $("#mcp-disk-text").value = ""; }
+}
+function mcpNeedsReview(message) {
+  mcpConflict = true; mcpQueued = false; mcpConflictControls(true);
+  $("#mcp-path").textContent = message;
+}
+async function loadMcpConfig() {
+  const revision = ++mcpLoadRevision;
   const c = await api("/api/mcp/config");
-  if (force || !mcpDirty) { $("#mcp-config").value = c.text; mcpDirty = false; mcpBase = c.text; }
-  $("#mcp-path").textContent = "保存在 " + c.path;
+  if (revision !== mcpLoadRevision || mcpSaving || mcpReconnectPending) return;
+  if (!mcpDirty && !mcpConflict) {
+    $("#mcp-config").value = c.text; mcpBase = c.text; mcpDirty = false;
+    $("#mcp-path").textContent = "保存在 " + c.path;
+  } else if (mcpBase === null && mcpDirty) {
+    mcpNeedsReview("读取前已有编辑，请先核对磁盘版本；当前编辑仍保留。若确认已合并，可选择保留编辑。");
+  }
 }
-async function loadExtensions(withConfig) {
+let skillInfo = null;
+let skillKnown = false, skillPending = false, skillUncertain = false, skillChecking = false, skillChecked = false, skillRevision = 0;
+function skillControls() {
+  const blocked = !skillKnown || skillPending || skillUncertain || skillChecking;
+  $("#skill-install").disabled = blocked;
+  document.querySelectorAll(".skill-action").forEach((b) => { b.disabled = blocked; });
+  $("#skill-check").hidden = !skillUncertain;
+  $("#skill-check").disabled = skillPending || skillChecking;
+  $("#skill-reviewed").hidden = !skillUncertain;
+  $("#skill-reviewed").disabled = !skillChecked || skillPending || skillChecking;
+}
+function extensionsValid(info) { return info && Array.isArray(info.skills) && info.mcp && Array.isArray(info.mcp.servers); }
+async function loadExtensions(withConfig, recover = false) {
+  if (withConfig) loadMcpConfig().catch((e) => toast(e.message, true));
+  if (skillPending || skillChecking || (skillUncertain && !recover)) return;
+  const revision = ++skillRevision;
+  if (recover) { skillChecking = true; skillChecked = false; skillControls(); }
   try {
-    renderExtensions(await api("/api/extensions"));
-    if (withConfig) await loadMcpConfig(false);
-  } catch (e) { toast(e.message, true); }
+    const info = await api("/api/extensions", undefined, undefined, 15000);
+    if (revision !== skillRevision || skillPending) return;
+    if (!extensionsValid(info)) throw new Error("技能和工具状态不完整");
+    skillKnown = true; renderExtensions(info);
+    if (recover) { skillChecked = true; $("#skill-status").textContent = "已读取当前列表，请检查技能、历史版本及工具登录状态；先前操作可能仍在处理。"; }
+  } catch (e) {
+    if (revision === skillRevision && (!skillKnown || recover)) { skillUncertain = true; $("#skill-status").textContent = "读取失败，状态未确认；请重新读取。"; }
+  } finally { if (recover) skillChecking = false; skillControls(); }
 }
+function renderExternalExtensions(info) {
+  if (!skillPending && !skillUncertain && !skillChecking && extensionsValid(info)) { skillRevision++; skillKnown = true; renderExtensions(info); skillControls(); }
+}
+$("#skill-check").addEventListener("click", () => loadExtensions(false, true));
+$("#skill-reviewed").addEventListener("click", () => {
+  if (!skillUncertain || !skillChecked || skillPending || skillChecking) return;
+  skillUncertain = false; skillChecked = false; skillControls();
+  $("#skill-status").textContent = "请核对后再操作；先前的请求仍可能稍后完成。";
+});
 $("#mcp-config").addEventListener("input", () => { mcpDirty = true; });
 
 function renderExtensions(info) {
+  skillInfo = info;
   const sl = $("#skill-list");
   sl.innerHTML = "";
   $("#skill-count").textContent = info.skills.length ? `${info.skills.length} 个` : "";
@@ -2922,24 +3656,25 @@ function renderExtensions(info) {
     if (!on) card.classList.add("off");
     const btns = el("div", "skill-btns");
     const btn = el("button", on ? "ghost small" : "primary small", on ? "停用" : "启用");
-    btn.addEventListener("click", async () => {
-      try { renderExtensions(await api(`/api/skills/${encodeURIComponent(s.name)}`, { enabled: !on })); }
-      catch (e) { toast(e.message, true); }
-    });
+    btn.classList.add("skill-action");
+    btn.addEventListener("click", () => skillAction(`/api/skills/${encodeURIComponent(s.name)}`, { enabled: !on }, btn, on ? "已停用" : "已启用"));
     const more = el("button", "ghost small skill-more", skillOpen.has(s.name) ? "收起" : "详情");
+    more.type = "button"; more.setAttribute("aria-expanded", String(open));
+    more.setAttribute("aria-label", `${open ? "收起" : "查看"} ${s.name} 的详情`);
     more.addEventListener("click", () => {
       if (skillOpen.has(s.name)) skillOpen.delete(s.name); else skillOpen.add(s.name);
-      loadExtensions(false);
+      renderExtensions(skillInfo);
     });
     btns.append(btn, more);
     if (open && s.installed_from) {
       const up = el("button", "ghost small", "更新");
+      up.classList.add("skill-action");
       up.title = "从 " + s.installed_from + " 下载最新版（旧版本保留在历史里）";
       up.addEventListener("click", () => skillAction(`/api/skills/${encodeURIComponent(s.name)}/update`, {}, up, "检查更新"));
       btns.append(up);
     }
     if (open && !s.read_only) {
-      const del = el("button", "ghost small danger", "删除");
+      const del = el("button", "ghost small danger skill-action", "删除");
       del.addEventListener("click", () => {
         if (!confirm(`删除“${s.name}”？可以在历史版本中恢复。`)) return;
         skillAction(`/api/skills/${encodeURIComponent(s.name)}/delete`, {}, del, "已删除");
@@ -2960,7 +3695,7 @@ function renderExtensions(info) {
     const row = el("div", "skill-fact skill-removed");
     row.append(el("span", "hint", `已删除：${r.name}（${r.at}${r.version ? "，版本 " + r.version : ""}）` +
       (r.note ? `——远黛替你拿掉的：${r.note}` : "")));
-    const b = el("button", "ghost small", "恢复");
+    const b = el("button", "ghost small skill-action", "恢复");
     b.addEventListener("click", () => skillAction(`/api/skills/${encodeURIComponent(r.name)}/restore`, { id: r.id }, b, "已恢复"));
     row.append(b);
     sl.append(row);
@@ -2990,17 +3725,17 @@ function renderExtensions(info) {
     card.append(body);
     if (s.oauth && s.status === "connected") {
       const out = el("button", "ghost small", "退出登录");
-      out.type = "button";
-      out.addEventListener("click", async () => {
+      out.type = "button"; out.classList.add("skill-action");
+      out.addEventListener("click", () => {
         if (!confirm(`退出 ${s.name} 的登录？之后要用得重新登录。`)) return;
-        try { const r = await api(`/api/mcp/oauth/${encodeURIComponent(s.name)}/logout`, {}); renderExtensions(r); toast(r.message); }
-        catch (e) { toast(e.message, true); }
+        skillAction(`/api/mcp/oauth/${encodeURIComponent(s.name)}/logout`, {}, out, "已退出登录");
       });
       card.append(out);
     }
     ml.append(card);
   }
   // 连接中的勤一点看；断开的远黛会自己重连，隔一会儿看一眼（只在这一页开着时）
+  skillControls();
   clearTimeout(extPoll);
   const wait = info.mcp.servers.some((s) => s.status === "connecting" || s.status === "login") ? 2000
     : info.mcp.servers.some((s) => s.status === "error") ? 8000 : 0;
@@ -3014,7 +3749,21 @@ $("#refresh-ext").addEventListener("click", () => loadExtensions(false));
 const CAT_STATE = { connected: ["已连上", "ok"], connecting: ["连接中…", "warn"], error: ["没连上", "neg"], disabled: ["已停用", ""],
   login: ["要登录", "warn"],
   on: ["已加上", "ok"], off: ["已停用", ""] };
+const catalogDrafts = new Map();
+let catalogPending = false, catalogUncertain = false, catalogChecking = false, catalogChecked = false, catalogRevision = 0;
+function catalogControls() {
+  document.querySelectorAll("#catalog-list .catalog-action, #catalog-runtime .catalog-action").forEach((b) => {
+    b.disabled = !!b.dataset.blocked || catalogPending || catalogUncertain || catalogChecking;
+  });
+  $("#catalog-check").hidden = !catalogUncertain;
+  $("#catalog-check").disabled = catalogPending || catalogChecking;
+  $("#catalog-reviewed").hidden = !catalogUncertain;
+  $("#catalog-reviewed").disabled = !catalogChecked || catalogPending || catalogChecking;
+}
 function renderCatalog(c) {
+  const focused = document.activeElement?.closest(".cat-item")?.dataset.id;
+  const activeInput = focused && document.activeElement.matches("input[data-catalog-secret]");
+  const selection = activeInput ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   const list = $("#catalog-list");
   list.innerHTML = "";
   const rt = $("#catalog-runtime");
@@ -3025,7 +3774,7 @@ function renderCatalog(c) {
     rt.append(el("span", "", `有几项需要先准备运行环境（${missing.map((m) => m[1]).join("、")}）。点一下会装进远黛自己的环境里，不改系统设置，大约要下载 30–60 MB。`));
     for (const [k, name] of missing) {
       const b = el("button", "ghost small go", "准备 " + name);
-      b.type = "button";
+      b.type = "button"; b.classList.add("catalog-action");
       b.addEventListener("click", () => catalogCall(`/api/ext/runtime/${k}`, b, "正在下载安装…"));
       rt.append(b);
     }
@@ -3034,7 +3783,8 @@ function renderCatalog(c) {
     // 一行一项：类型、名字、一句话说明、加上 / 拿掉；点这一行展开细节（试试怎么说、注意、Token、来源）
     const card = el("div", "cat-item" + (it.added ? " added" : "") + (it.advanced ? " advanced" : ""));
     card.dataset.id = it.id;
-    const top = el("div", "cat-top");
+    const top = el("button", "cat-top");
+    top.type = "button";
     top.append(el("span", "cat-type " + it.type, it.type === "skill" ? "Skill" : "MCP"), el("b", "", it.name));
     if (it.advanced) top.append(el("span", "badge warn", "进阶"));
     const st = it.added ? CAT_STATE[it.state] : null;
@@ -3056,6 +3806,8 @@ function renderCatalog(c) {
       const row = el("div", "cat-secret-row");
       secretInput = el("input");
       secretInput.type = "password"; secretInput.autocomplete = "off"; secretInput.spellcheck = false;
+      secretInput.dataset.catalogSecret = it.id; secretInput.value = catalogDrafts.get(it.id) || "";
+      secretInput.addEventListener("input", () => { if (secretInput.value) catalogDrafts.set(it.id, secretInput.value); else catalogDrafts.delete(it.id); });
       secretInput.placeholder = it.secret.saved ? `已保存${it.secret.label}；要换就粘贴新的` : `粘贴${it.secret.label}`;
       const link = el("a", "ghost small", `去拿 ${it.secret.label} ↗`);
       link.href = it.secret.url; link.target = "_blank"; link.rel = "noopener";
@@ -3064,7 +3816,7 @@ function renderCatalog(c) {
       let save = null;
       if (it.added) {
         save = el("button", "primary small", "保存");
-        save.type = "button";
+        save.type = "button"; save.classList.add("catalog-action");
         save.addEventListener("click", () => {
           if (!secretInput.value.trim()) { secretInput.focus(); hintToast(`先粘贴${it.secret.label}`); return; }
           catalogCall(`/api/ext/catalog/${it.id}/add`, save, "正在核对…", { secret: secretInput.value });
@@ -3072,7 +3824,7 @@ function renderCatalog(c) {
         row.append(save);
       }
       secretInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); (save || btnRef.el)?.click(); } });
-      if (fresh) box.append(el("p", "cat-steps", it.secret.steps), row);
+      if (fresh || catalogDrafts.has(it.id)) box.append(el("p", "cat-steps", it.secret.steps), row);
       else {
         const chg = el("button", "link", `${it.secret.label} 已保存 · 换一个`);
         chg.type = "button";
@@ -3095,14 +3847,14 @@ function renderCatalog(c) {
       more.append(note);
     }
     more.append(el("small", "hint cat-source", it.source));
-    const setOpen = (on) => { card.classList.toggle("open", on); if (on) catOpen.add(it.id); else catOpen.delete(it.id); };
-    if (catOpen.has(it.id) || (it.added && it.error) || it.conflict) card.classList.add("open");
+    const setOpen = (on) => { card.classList.toggle("open", on); top.setAttribute("aria-expanded", String(on)); if (on) catOpen.add(it.id); else catOpen.delete(it.id); };
+    setOpen(catOpen.has(it.id) || !!(it.added && it.error) || !!it.conflict);
     top.addEventListener("click", () => setOpen(!card.classList.contains("open")));
     const foot = el("div", "cat-foot");
     const btn = el("button", it.added ? "ghost small" : "primary small", it.added ? "拿掉" : "加上");
-    btn.type = "button";
+    btn.type = "button"; btn.classList.add("catalog-action");
     if (!it.added) btnRef.el = btn;
-    btn.disabled = !it.added && it.type === "mcp" && !!it.blocked;
+    if (!it.added && it.type === "mcp" && !!it.blocked) btn.dataset.blocked = "1";
     btn.addEventListener("click", () => {
       if (!it.added && it.advanced && !confirm(`${it.name}：${it.warn}\n\n确定加上吗？`)) return;
       if (!it.added && it.secret && !it.secret.saved && !secretInput.value.trim()) {
@@ -3120,13 +3872,43 @@ function renderCatalog(c) {
     card.append(top, foot, more);
     list.append(card);
   }
+  for (const [id, value] of catalogDrafts) {
+    if (c.items.some((item) => item.id === id && item.secret)) continue;
+    const row = el("div", "cat-item open"); row.dataset.id = id;
+    row.append(el("p", "hint", `“${id}”暂时不在列表中，未提交的 Token 草稿仍保留。`));
+    const input = el("input"); input.type = "password"; input.autocomplete = "off"; input.dataset.catalogSecret = id; input.value = value;
+    input.setAttribute("aria-label", `${id} 的 Token 草稿`);
+    input.addEventListener("input", () => { if (input.value) catalogDrafts.set(id, input.value); else catalogDrafts.delete(id); });
+    const discard = el("button", "ghost small", "丢弃草稿"); discard.type = "button";
+    discard.addEventListener("click", () => { catalogDrafts.delete(id); row.remove(); }); row.append(input, discard); list.append(row);
+  }
+  catalogControls();
+  if (activeInput) {
+    const input = [...list.querySelectorAll("input[data-catalog-secret]")].find((node) => node.dataset.catalogSecret === focused);
+    if (input && input.offsetParent) { input.focus(); if (selection) input.setSelectionRange(...selection); }
+  }
 }
 const catOpen = new Set();   // 展开着的推荐项（重新列出来时保持展开）
 // ---------- 她请你接入的平台（platforms.py）：对话框下面的卡片 + 设置里的列表 ----------
 function hostOf(url) { try { return new URL(url).host; } catch (_) { return url; } }
+const platformDrafts = new Map();
+let platformPending = false, platformUncertain = false, platformChecking = false, platformChecked = false, platformRevision = 0;
+function platformKey(id, env) { return JSON.stringify([id, env]); }
+function platformControls() {
+  document.querySelectorAll(".platform-action").forEach((b) => { b.disabled = platformPending || platformUncertain || platformChecking; });
+  document.querySelectorAll(".platform-recovery").forEach((node) => {
+    node.hidden = !platformUncertain;
+    node.querySelector(".platform-check").disabled = platformPending || platformChecking;
+    node.querySelector(".platform-reviewed").disabled = !platformChecked || platformPending || platformChecking;
+  });
+}
+function platformNotice(text) { document.querySelectorAll(".platform-recovery-status").forEach((node) => { node.textContent = text; }); }
 function renderPlatforms(p) {
   const box = $("#platform-asks");
-  box.innerHTML = "";
+  const oldInput = document.activeElement?.matches("input[data-platform-key]") ? document.activeElement : null;
+  const focusKey = oldInput?.dataset.platformKey, selection = oldInput ? [oldInput.selectionStart, oldInput.selectionEnd] : null;
+  const doneCards = [...box.querySelectorAll(".platform-local-done")];
+  box.replaceChildren(...doneCards);
   for (const a of p.asks) {
     const card = el("div", "platform-ask");
     card.dataset.id = a.id;
@@ -3134,7 +3916,7 @@ function renderPlatforms(p) {
     top.append(el("b", "", `她想${a.update ? "重新" : ""}接入 ${a.title}`));
     if (a.source) {
       const src = el("a", "pa-src", "她参考的说明 ↗");
-      src.href = a.source; src.target = "_blank"; src.rel = "noopener";
+      externalLink(src, a.source); src.target = "_blank"; src.rel = "noopener noreferrer";
       top.append(src);
     }
     card.append(top);
@@ -3151,13 +3933,16 @@ function renderPlatforms(p) {
       head.append(el("span", "", s.label));
       if (s.url) {
         const go = el("a", "ghost small", `去拿 ${s.label} ↗`);
-        go.href = s.url; go.target = "_blank"; go.rel = "noopener";
+        externalLink(go, s.url); go.target = "_blank"; go.rel = "noopener noreferrer";
         head.append(go);
       }
       row.append(head);
       if (s.steps) row.append(el("p", "cat-steps", s.steps));
       const inp = el("input");
       inp.type = "password"; inp.autocomplete = "off"; inp.spellcheck = false;
+      const key = platformKey(a.id, s.env); inp.dataset.platformKey = key; inp.value = platformDrafts.get(key) || "";
+      inp.setAttribute("aria-label", `${a.title} 的 ${s.label}`);
+      inp.addEventListener("input", () => { if (inp.value) platformDrafts.set(key, inp.value); else platformDrafts.delete(key); });
       inp.placeholder = s.saved ? `已保存；要换就粘贴新的` : `把 ${s.label} 粘贴到这里（只存在这台电脑上，她看不到）`;
       inputs[s.env] = inp;
       row.append(inp);
@@ -3165,15 +3950,15 @@ function renderPlatforms(p) {
     }
     const foot = el("div", "pa-foot");
     const no = el("button", "ghost small", "不要");
-    no.type = "button";
-    no.addEventListener("click", () => platformCall(`/api/platforms/${a.id}/reject`, {}, no, "…"));
+    no.type = "button"; no.classList.add("platform-action");
+    no.addEventListener("click", () => platformCall(`/api/platforms/${encodeURIComponent(a.id)}/reject`, {}, no, "…"));
     const yes = el("button", "primary small", a.oauth ? "同意，去登录" : "同意并接入");
-    yes.type = "button";
+    yes.type = "button"; yes.classList.add("platform-action");
     yes.addEventListener("click", () => {
       const missing = a.secrets.find((s) => !s.saved && !inputs[s.env].value.trim());
       if (missing) { inputs[missing.env].focus(); return hintToast(`先粘贴 ${missing.label}`); }
       const secrets = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value.trim()]).filter(([, v]) => v));
-      platformCall(`/api/platforms/${a.id}/approve`, { secrets }, yes, a.oauth ? "正在准备登录…" : "正在接入…", a.title);
+      platformCall(`/api/platforms/${encodeURIComponent(a.id)}/approve`, { secrets }, yes, a.oauth ? "正在准备登录…" : "正在接入…", a.title);
     });
     foot.append(no, yes);
     card.append(foot);
@@ -3190,14 +3975,26 @@ function renderPlatforms(p) {
     if (n.trust && n.trust.length) card.append(el("p", "pa-trust", `她查过来源：${n.trust.join(" · ")}`));
     const foot = el("div", "pa-foot");
     const rm = el("button", "ghost small", "拿掉");
-    rm.type = "button";
+    rm.type = "button"; rm.classList.add("platform-action");
     rm.addEventListener("click", () => platformCall(`/api/platforms/owned/${encodeURIComponent(n.name)}/remove`, {}, rm, "正在拿掉…"));
     const ok = el("button", "primary small", "知道了");
-    ok.type = "button";
-    ok.addEventListener("click", () => platformCall(`/api/platforms/${n.id}/seen`, {}, ok, "…"));
+    ok.type = "button"; ok.classList.add("platform-action");
+    ok.addEventListener("click", () => platformCall(`/api/platforms/${encodeURIComponent(n.id)}/seen`, {}, ok, "…"));
     foot.append(rm, ok);
     card.append(foot);
     box.append(card);
+  }
+  for (const [key, value] of platformDrafts) {
+    const [id, env] = JSON.parse(key);
+    if (p.asks.some((ask) => ask.id === id && ask.secrets.some((secret) => secret.env === env))) continue;
+    const card = el("div", "platform-ask");
+    card.append(el("p", "hint", `接入请求 ${id} 暂时不在列表中；${env} 的未提交草稿仍保留。`));
+    const inp = el("input"); inp.type = "password"; inp.autocomplete = "off"; inp.dataset.platformKey = key; inp.value = value;
+    inp.setAttribute("aria-label", `${env} 的 Token 草稿`);
+    inp.addEventListener("input", () => { if (inp.value) platformDrafts.set(key, inp.value); else platformDrafts.delete(key); });
+    const discard = el("button", "ghost small", "丢弃草稿"); discard.type = "button";
+    discard.addEventListener("click", () => { platformDrafts.delete(key); card.remove(); box.hidden = !box.children.length; });
+    card.append(inp, discard); box.append(card);
   }
   box.hidden = !box.children.length;
   const list = $("#platform-owned");
@@ -3222,7 +4019,7 @@ function renderPlatforms(p) {
     if (o.login_url) body.append(loginLink(o.login_url, o.title));
     row.append(body);
     const rm = el("button", "ghost small", "拿掉");
-    rm.type = "button";
+    rm.type = "button"; rm.classList.add("platform-action");
     rm.addEventListener("click", () => {
       if (!confirm(`移除 ${o.title} 及其 Token？`)) return;
       platformCall(`/api/platforms/owned/${encodeURIComponent(o.name)}/remove`, {}, rm, "正在拿掉…");
@@ -3230,12 +4027,18 @@ function renderPlatforms(p) {
     row.append(rm);
     list.append(row);
   }
+  platformControls();
+  if (focusKey) {
+    const input = [...box.querySelectorAll("input[data-platform-key]")].find((node) => node.dataset.platformKey === focusKey);
+    if (input && input.offsetParent) { input.focus(); input.setSelectionRange(...selection); }
+  }
 }
 // 同意之后：接好了 → “让她接着做”；要网页登录 → “去登录 ↗”，等他登录好了再变成“让她接着做”
 function platformDone(title, r) {
   const box = $("#platform-asks");
-  box.querySelector(`.platform-ask.done[data-name="${r.name}"]`)?.remove();
-  const done = el("div", "platform-ask done");
+  const prior = [...box.querySelectorAll(".platform-local-done")].find((node) => node.dataset.name === r.name);
+  if (prior) { clearInterval(prior.poll); prior.remove(); }
+  const done = el("div", "platform-ask done platform-local-done");
   done.dataset.name = r.name;
   const msg = el("p", "", r.message);
   done.append(msg);
@@ -3256,7 +4059,7 @@ function platformDone(title, r) {
       try { p = await api("/api/platforms"); } catch (_) { return; }
       const o = p.owned.find((it) => it.name === r.name);
       if (!o) return close();
-      if (o.login_url && o.login_url !== link.href) link.href = o.login_url;      // 过期重给的新链接
+      if (o.login_url && o.login_url !== link.href) externalLink(link, o.login_url);      // 过期重给的新链接
       if (o.status === "connected") {
         clearInterval(done.poll);
         msg.textContent = `${title} 登录好了，连上了（${o.tools} 个功能）`;
@@ -3268,81 +4071,117 @@ function platformDone(title, r) {
         msg.className = "hint err";
       }
     }, 2000);
-  } else {
+  } else if (r.ok) {
     foot.append(go);
   }
   done.append(foot);
   box.append(done); box.hidden = false;
 }
-async function loadPlatforms() {
-  try { renderPlatforms(await api("/api/platforms")); } catch (_) { /* 下次再说 */ }
+function platformViewValid(p) { return p && Array.isArray(p.asks) && Array.isArray(p.owned) && Array.isArray(p.notices); }
+async function loadPlatforms(recover = false) {
+  if (platformPending || platformChecking || (platformUncertain && !recover)) return;
+  const revision = ++platformRevision;
+  if (recover) { platformChecking = true; platformChecked = false; platformControls(); }
+  try {
+    const p = await api("/api/platforms", undefined, undefined, 15000);
+    if (revision !== platformRevision || platformPending) return;
+    if (!platformViewValid(p)) throw new Error("接入状态不完整");
+    renderPlatforms(p);
+    if (recover) { platformChecked = true; platformNotice("已读取当前状态，请核对卡片、已接入列表及登录状态。之前的请求可能仍在处理。"); }
+  } catch (_) { if (recover) platformNotice("读取失败，结果仍未确认，请稍后重试。"); }
+  finally { if (recover) platformChecking = false; platformControls(); }
 }
+document.querySelectorAll(".platform-check").forEach((b) => b.addEventListener("click", () => loadPlatforms(true)));
+document.querySelectorAll(".platform-reviewed").forEach((b) => b.addEventListener("click", () => {
+  if (!platformUncertain || !platformChecked || platformChecking || platformPending) return;
+  platformUncertain = false; platformChecked = false; platformControls();
+  $("#platform-result").textContent = "请核对后再操作；之前的请求仍可能稍后完成。";
+}));
 async function platformCall(url, body, btn, busyText, title) {
-  const label = btn.textContent;
-  btn.disabled = true; btn.textContent = busyText;
+  if (platformPending || platformUncertain || platformChecking) return;
+  const label = btn.textContent, cardId = btn.closest(".platform-ask")?.dataset.id;
+  const submitted = new Map();
+  if (cardId && body.secrets) for (const env of Object.keys(body.secrets)) {
+    const key = platformKey(cardId, env); if (platformDrafts.has(key)) submitted.set(key, platformDrafts.get(key));
+  }
+  platformPending = true; platformRevision++; platformControls(); btn.textContent = busyText;
   try {
     const r = await api(url, body);
+    if (!platformViewValid(r) || typeof r.ok !== "boolean") throw new Error("返回状态不完整");
+    if (r.ok) for (const [key, value] of submitted) if (platformDrafts.get(key) === value) platformDrafts.delete(key);
     renderPlatforms(r);
     const out = $("#platform-result");
     if (out) { out.textContent = r.message || ""; out.className = "hint " + (r.ok ? "ok" : "err"); }
     toast(r.message || "好了", r.ok === false);
     if (title) platformDone(title, r);
-
     loadExtensions(false);
-  } catch (e) {
-    toast(e.message, true);
-    btn.disabled = false; btn.textContent = label;
-    const card = btn.closest(".platform-ask");
-    if (card) {
-      card.querySelector(".cat-error")?.remove();
-      card.insertBefore(el("p", "hint err cat-error", e.message), card.querySelector(".pa-foot"));
-    }
-  }
+  } catch (_) {
+    platformUncertain = true; platformChecked = false;
+    platformNotice("操作结果未确认，可能仍在后台处理；请读取并核对状态，Token 草稿仍保留。");
+    toast("接入操作结果未确认，请先核对。", true);
+  } finally { platformPending = false; if (btn.isConnected) btn.textContent = label; platformControls(); }
 }
 
-async function loadCatalog() {
-  try { renderCatalog(await api("/api/ext/catalog")); } catch (e) { $("#catalog-result").textContent = e.message; }
+async function loadCatalog(recover = false) {
+  if (catalogPending || catalogChecking || (catalogUncertain && !recover)) return;
+  const revision = ++catalogRevision;
+  if (recover) { catalogChecking = true; catalogChecked = false; catalogControls(); }
+  try {
+    const r = await api("/api/ext/catalog", undefined, undefined, 15000);
+    if (revision !== catalogRevision || catalogPending) return;
+    if (!r || !Array.isArray(r.items) || !r.runtimes) throw new Error("扩展状态不完整");
+    renderCatalog(r);
+    if (recover) { catalogChecked = true; $("#catalog-result").textContent = "已读取当前状态，请核对扩展、Token 和运行环境；之前的操作可能仍在后台完成。"; }
+  } catch (e) { $("#catalog-result").textContent = recover ? "读取失败，结果仍未确认，请重试。" : e.message; }
+  finally { if (recover) catalogChecking = false; catalogControls(); }
 }
+$("#catalog-check").addEventListener("click", () => loadCatalog(true));
+$("#catalog-reviewed").addEventListener("click", () => {
+  if (!catalogUncertain || !catalogChecked || catalogChecking || catalogPending) return;
+  catalogUncertain = false; catalogChecked = false; catalogControls();
+  $("#catalog-result").textContent = "请核对后再操作；之前的请求仍可能稍后完成。";
+});
 async function catalogCall(url, btn, busyText, body = {}) {
-  const label = btn.textContent;
-  btn.disabled = true; btn.textContent = busyText;
-  const out = $("#catalog-result");
-  out.className = "hint"; out.textContent = "";
+  if (catalogPending || catalogUncertain || catalogChecking) return;
+  const label = btn.textContent, cardId = btn.closest(".cat-item")?.dataset.id;
+  catalogPending = true; catalogRevision++; catalogControls(); btn.textContent = busyText;
+  const out = $("#catalog-result"); out.className = "hint"; out.textContent = busyText;
   try {
     const r = await api(url, body);
+    if (!r || !Array.isArray(r.items) || !r.runtimes || typeof r.ok !== "boolean") throw new Error("返回状态不完整");
+    if (r.ok && cardId && body.secret && catalogDrafts.get(cardId) === body.secret) catalogDrafts.delete(cardId);
     renderCatalog(r);
-    out.textContent = r.message || "";
-    out.className = "hint " + (r.ok ? "ok" : "err");
+    out.textContent = r.message || ""; out.className = "hint " + (r.ok ? "ok" : "err");
     toast(r.message || "好了", !r.ok);
-    loadExtensions(false);
-    loadMcpConfig(false).catch(() => {});
+    loadExtensions(false); loadMcpConfig(false).catch(() => {});
   } catch (e) {
-    out.textContent = e.message; out.className = "hint err";
-    toast(e.message, true);
-    btn.disabled = false; btn.textContent = label;
-    // 错误写在这一项上，一直留着（只弹一下提示，容易以为“加上又消失了”）
-    const card = btn.closest(".cat-item");
-    if (card) {
-      card.querySelector(".cat-error")?.remove();
-      card.insertBefore(el("p", "hint err cat-error", "没加上：" + e.message), card.querySelector(".cat-foot"));
-    }
-  }
+    catalogUncertain = true; catalogChecked = false;
+    out.textContent = "操作结果未确认，可能仍在后台进行；请先读取并核对状态，Token 草稿仍保留。"; out.className = "hint err";
+    toast(out.textContent, true);
+  } finally { catalogPending = false; if (btn.isConnected) btn.textContent = label; catalogControls(); }
 }
 
 async function skillAction(path, body, button, doneText) {
-  if (button) button.disabled = true;
+  if (!skillKnown || skillPending || skillUncertain || skillChecking) return;
+  skillPending = true; skillRevision++; skillControls();
+  $("#skill-status").textContent = "正在处理，请稍候…";
   try {
     const r = await api(path, body);
+    if (!extensionsValid(r)) throw new Error("返回状态不完整");
     renderExtensions(r);
     if (r.result) {
       const inst = r.result.installed || [];
       const words = { new: "新装", updated: "已更新", same: "已经是最新" };
       const lines = inst.map((i) => `${i.name}（${words[i.action] || i.action}）`);
       const skipped = (r.result.skipped || []).map((x) => `${x.path}：${x.reason}`);
-      toast((lines.length ? lines.join("、") : "没有装上任何 Skill") + (skipped.length ? "；跳过 " + skipped.join("；") : ""), !lines.length);
-    } else if (doneText) toast(doneText);
-  } catch (e) { toast(e.message, true); }
-  finally { if (button) button.disabled = false; }
+      const msg = (lines.length ? lines.join("、") : "没有装上任何 Skill") + (skipped.length ? "；跳过 " + skipped.join("；") : "");
+      $("#skill-status").textContent = msg; toast(msg, !lines.length);
+    } else { $("#skill-status").textContent = r.message || doneText || "已完成。"; if (r.message || doneText) toast(r.message || doneText); }
+  } catch (_) {
+    skillUncertain = true; skillChecked = false;
+    $("#skill-status").textContent = "操作结果未确认，可能仍在后台处理；请重新读取并核对，安装地址仍保留。";
+    toast("技能或工具操作结果未确认，请先核对。", true);
+  } finally { skillPending = false; skillControls(); }
 }
 
 $("#skill-install").addEventListener("click", async () => {
@@ -3354,7 +4193,7 @@ $("#skill-install").addEventListener("click", async () => {
   b.textContent = "安装";
 });
 
-let skillEvalTimer = null;
+let skillEvalTimer = null, skillEvalStatus = null, skillEvalPending = "", skillEvalUncertain = false, skillEvalChecked = false, skillEvalChecking = false, skillEvalRevision = 0;
 async function loadSkillDetail(name, panel) {
   let d;
   try { d = await api(`/api/skills/${encodeURIComponent(name)}`); } catch (e) { panel.textContent = e.message; return; }
@@ -3390,7 +4229,7 @@ async function loadSkillDetail(name, panel) {
     for (const h of d.history.slice(0, 10)) {
       const row = el("div", "skill-fact");
       row.append(el("span", "", `${h.at}　${reasons[h.reason] || h.reason}${h.version ? "　版本 " + h.version : ""}　指纹 ${h.fingerprint}`));
-      const b = el("button", "ghost small", "换回这一版");
+      const b = el("button", "ghost small skill-action", "换回这一版");
       b.addEventListener("click", () => {
         if (!confirm("换回这一版？现在这份会先保存进历史，可以再换回来。")) return;
         skillAction(`/api/skills/${encodeURIComponent(name)}/restore`, { id: h.id }, b, "已换回");
@@ -3398,6 +4237,7 @@ async function loadSkillDetail(name, panel) {
       row.append(b);
       panel.append(row);
     }
+    skillControls();
   }
 
   // 评估
@@ -3408,39 +4248,72 @@ async function loadSkillDetail(name, panel) {
   }
   if (d.evals.error) { panel.append(el("div", "hint err", "评估用例有问题：" + d.evals.error)); return; }
   panel.append(el("div", "hint", `${d.evals.count} 个用例。每个用例“装了这个 Skill（用不用由她自己判断，和平时一样）”和“没装”各做一遍（共 ${d.evals.count * 2} 次，都在临时文件夹里做，不碰你的文件），再由评分员逐条核对。会花模型额度；评估的是这个 Skill，不影响远黛的记忆和做法。`));
+  const view = el("div", "skill-eval-view"); view.dataset.skill = name;
   const row = el("div", "ext-actions");
   const run = el("button", "primary small skill-eval-run", "一键评估");
-  const stop = el("button", "ghost small", "停止");
-  const status = el("span", "hint skill-eval-status", "");
-  row.append(run, stop, status);
-  panel.append(row);
-  const out = el("div", "skill-eval-result");
-  panel.append(out);
-  if (d.eval_reports.length) showSkillReport(name, d.eval_reports[0].id, out);
-  run.addEventListener("click", async () => {
-    try { await api(`/api/skills/${encodeURIComponent(name)}/evals/run`, {}); } catch (e) { return toast(e.message, true); }
-    pollSkillEval(name, status, out, run);
+  const stop = el("button", "ghost small skill-eval-stop", "停止");
+  const check = el("button", "ghost small skill-eval-check", "检查评估状态");
+  const reviewed = el("button", "ghost small skill-eval-reviewed", "已核对，允许操作");
+  for (const b of [run, stop, check, reviewed]) b.type = "button";
+  const status = el("span", "hint skill-eval-status", ""); status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
+  row.append(run, stop, check, reviewed, status); view.append(row);
+  const out = el("div", "skill-eval-result"); view.append(out); panel.append(view);
+  if (d.eval_reports.length) { out.dataset.report = d.eval_reports[0].id; showSkillReport(name, d.eval_reports[0].id, out); }
+  run.addEventListener("click", () => skillEvalAction(name, false));
+  stop.addEventListener("click", () => skillEvalAction(name, true));
+  check.addEventListener("click", () => pollSkillEval(true));
+  reviewed.addEventListener("click", () => {
+    if (!skillEvalUncertain || !skillEvalChecked || skillEvalPending || skillEvalChecking) return;
+    skillEvalUncertain = false; skillEvalChecked = false; skillEvalRender("请核对后再操作；之前的请求仍可能稍后完成。");
+    pollSkillEval();
   });
-  stop.addEventListener("click", () => api("/api/skill-evals/stop", {}).catch(() => {}));
-  pollSkillEval(name, status, out, run, true);
+  skillEvalRender(); pollSkillEval();
 }
-
-async function pollSkillEval(name, statusEl, out, runBtn, once) {
-  clearTimeout(skillEvalTimer);
-  let st;
-  try { st = await api("/api/skill-evals/status"); } catch (_) { return; }
-  if (!document.body.contains(statusEl)) return;
-  if (st.running) {
-    runBtn.disabled = true;
-    statusEl.textContent = st.skill === name ? `评估中 ${st.index}/${st.total}：${st.current || "准备中"}` : `正在评估 ${st.skill}，等它结束`;
-    skillEvalTimer = setTimeout(() => pollSkillEval(name, statusEl, out, runBtn), 1500);
-    return;
+function skillEvalRender(note = "") {
+  const st = skillEvalStatus;
+  for (const view of document.querySelectorAll(".skill-eval-view")) {
+    const name = view.dataset.skill, running = !!st?.running, same = running && st.skill === name;
+    const blocked = !!skillEvalPending || skillEvalUncertain || skillEvalChecking || !st;
+    view.querySelector(".skill-eval-run").disabled = blocked || running;
+    view.querySelector(".skill-eval-stop").disabled = blocked || !same || !st.run_id;
+    const check = view.querySelector(".skill-eval-check"), reviewed = view.querySelector(".skill-eval-reviewed");
+    check.hidden = !!st && !skillEvalUncertain; check.disabled = !!skillEvalPending || skillEvalChecking;
+    reviewed.hidden = !skillEvalUncertain; reviewed.disabled = !skillEvalChecked || !!skillEvalPending || skillEvalChecking;
+    const status = view.querySelector(".skill-eval-status");
+    status.textContent = note || (skillEvalPending ? "请求处理中…" : skillEvalUncertain ? (skillEvalChecked ? "已读取状态，请核对；先前请求仍可能稍后完成。" : "请求结果未确认，请检查状态与报告。")
+      : !st ? "评估状态未读到，请检查。" : running ? (same ? `评估中 ${st.index}/${st.total}：${st.current || "准备中"}` : `正在评估 ${st.skill}，等它结束`)
+      : st.skill === name && st.error ? "评估出错：" + st.error : st.skill === name ? (st.aborted ? `评估停止了（${st.aborted}）` : "评估完成") : "");
+    const out = view.querySelector(".skill-eval-result");
+    if (st && !running && st.skill === name && st.report_id && out.dataset.report !== st.report_id) { out.dataset.report = st.report_id; showSkillReport(name, st.report_id, out); }
   }
-  runBtn.disabled = false;
-  if (st.skill !== name || once) return;
-  if (st.error) { statusEl.textContent = "评估出错：" + st.error; return; }
-  statusEl.textContent = st.aborted ? `评估停止了（${st.aborted}）` : "评估完成";
-  if (st.report_id) showSkillReport(name, st.report_id, out);
+}
+async function pollSkillEval(recover = false) {
+  clearTimeout(skillEvalTimer);
+  if (!document.querySelector(".skill-eval-view") || skillEvalPending || skillEvalChecking || (skillEvalUncertain && !recover)) return;
+  const revision = ++skillEvalRevision;
+  if (recover) { skillEvalChecking = true; skillEvalChecked = false; skillEvalRender(); }
+  try {
+    const st = await api("/api/skill-evals/status", undefined, undefined, 15000);
+    if (revision !== skillEvalRevision || skillEvalPending) return;
+    if (!st || typeof st.running !== "boolean" || (st.running && (typeof st.skill !== "string" || typeof st.run_id !== "string" || !st.run_id))) throw new Error("状态不完整");
+    skillEvalStatus = st; if (recover && skillEvalUncertain) skillEvalChecked = true;
+  } catch (_) { if (revision === skillEvalRevision) { skillEvalStatus = null; skillEvalChecked = false; } }
+  finally {
+    if (recover) skillEvalChecking = false;
+    skillEvalRender();
+    if (!skillEvalUncertain && skillEvalStatus?.running && document.querySelector(".skill-eval-view")) skillEvalTimer = setTimeout(() => pollSkillEval(), 1500);
+  }
+}
+async function skillEvalAction(name, stop) {
+  const st = skillEvalStatus;
+  if (!st || skillEvalPending || skillEvalUncertain || skillEvalChecking || (stop ? !st.running || st.skill !== name || !st.run_id : st.running)) return;
+  skillEvalPending = stop ? "stop" : "start"; skillEvalRevision++; clearTimeout(skillEvalTimer); skillEvalRender();
+  try {
+    const r = await api(stop ? "/api/skill-evals/stop" : `/api/skills/${encodeURIComponent(name)}/evals/run`, stop ? {expected_run_id: st.run_id} : {});
+    if (!r || r.ok !== true || (!stop && (typeof r.run_id !== "string" || !r.run_id))) throw new Error("返回状态不完整");
+    skillEvalStatus = null;
+  } catch (_) { skillEvalUncertain = true; skillEvalChecked = false; }
+  finally { skillEvalPending = ""; skillEvalRender(); if (!skillEvalUncertain) pollSkillEval(); }
 }
 
 async function showSkillReport(name, id, out) {
@@ -3485,40 +4358,93 @@ $("#open-skills").addEventListener("click", async () => {
   } catch (e) { toast(e.message, true); }
 });
 async function mcpAction(path, body, btn, doneText) {
+  if (mcpSaving || mcpReconnectPending) { $("#mcp-path").textContent = "请等当前 MCP 操作完成。"; return; }
+  mcpReconnectPending = true; mcpLoadRevision++;
   btn.disabled = true;
   const old = btn.textContent;
   btn.textContent = "连接中…首次需下载，约 1 分钟";
   try {
-    renderExtensions(await api(path, body));
+    renderExternalExtensions(await api(path, body));
     toast(doneText);
-    await loadMcpConfig(true);
     loadCatalog();
-  } catch (e) {
-    toast(e.message, true);
-    if (path === "/api/mcp/config" && /别处改过/.test(e.message)) await loadMcpConfig(true).catch(() => {});
-  } finally { btn.disabled = false; btn.textContent = old; }
+  } catch (e) { toast("连接结果未确认，请先查看服务状态：" + e.message, true); }
+  finally {
+    mcpReconnectPending = false; btn.disabled = false; btn.textContent = old;
+    if (mcpQueued && !mcpConflict) { mcpQueued = false; mcpAutoSave(); }
+    else if (!mcpDirty && !mcpConflict) loadMcpConfig().catch(() => {});
+  }
 }
-// 配置框：改完点到别处就自动保存、连上（不用点“保存”；她在回答也行，没改的服务不会被打断）。格式不对先不存，框下面说哪里不对
+// 改完点到别处自动保存；连接期间的后续修改排队，冲突时保留文本而不是强制重读覆盖。
 async function mcpAutoSave() {
   const box = $("#mcp-config"), note = $("#mcp-path");
   const text = box.value;
-  if (!mcpDirty || text.trim() === (mcpBase || "").trim()) return;
+  if (!mcpDirty) return;
+  if (mcpConflict) { note.textContent = "配置需要先核对磁盘版本；当前编辑仍保留。"; return; }
+  if (mcpSaving || mcpReconnectPending) { mcpQueued = true; note.textContent = "当前操作完成后会保存新的编辑。"; return; }
+  if (mcpBase === null) { mcpNeedsReview("还没有可靠的磁盘基准，请先核对磁盘版本；当前编辑仍保留。"); return; }
+  if (text.trim() === mcpBase.trim()) { mcpDirty = false; note.textContent = "没有未保存的修改。"; return; }
   if (text.trim()) {
     try { JSON.parse(text); } catch (e) { note.textContent = "格式还不对，先没保存：" + e.message; return; }
   }
-  note.textContent = "已保存，连接中…首次需下载，约 1 分钟";
+  const base = mcpBase;
+  mcpSaving = true; mcpLoadRevision++;
+  note.textContent = "正在保存并连接…首次需下载，约 1 分钟";
   try {
-    renderExtensions(await api("/api/mcp/config", { text, base: mcpBase }));
-    if (box.value === text) await loadMcpConfig(true); else mcpBase = text;   // 连接时他又改了：别冲掉
+    const info = await api("/api/mcp/config", { text, base });
+    mcpBase = text.trim();
+    mcpDirty = box.value.trim() !== mcpBase;
+    renderExternalExtensions(info);
+    note.textContent = mcpDirty ? "提交的配置已保存；新的编辑尚未保存。" : "已保存并连接。";
     toast("已保存并连接");
     loadCatalog();
   } catch (e) {
-    toast(e.message, true);
-    if (/别处改过/.test(e.message)) await loadMcpConfig(true).catch(() => {});
-    else note.textContent = "没保存：" + e.message;
+    if (e.status === 409) mcpNeedsReview("配置在别处改过，本次未保存；当前编辑仍保留，请先核对磁盘版本。");
+    else if (!e.status || e.status >= 500) mcpNeedsReview("保存结果未确认，可能已经写入；当前编辑仍保留，请先核对磁盘版本再操作。");
+    else { mcpQueued = false; note.textContent = "没有保存：" + e.message; }
+  } finally {
+    mcpSaving = false;
+    if (mcpQueued && !mcpConflict) { mcpQueued = false; mcpAutoSave(); }
   }
 }
+function mcpDisplayDisk(disk) {
+  mcpInspectedText = disk.text; $("#mcp-disk-text").value = disk.text; $("#mcp-disk-box").hidden = false;
+  $("#mcp-path").textContent = "磁盘版本在下方只读框中；当前编辑仍保留，请自行核对并合并。";
+}
+async function mcpInspectDisk() {
+  if (mcpSaving || mcpReconnectPending || !mcpConflict) return;
+  const revision = ++mcpLoadRevision;
+  try {
+    const disk = await api("/api/mcp/config");
+    if (revision === mcpLoadRevision && !mcpSaving && !mcpReconnectPending && mcpConflict) mcpDisplayDisk(disk);
+  } catch (e) { $("#mcp-path").textContent = "读取磁盘版本失败，当前编辑仍保留：" + e.message; }
+}
+async function mcpReviewDisk(keepEdit) {
+  if (mcpSaving || mcpReconnectPending) return;
+  const note = $("#mcp-path"), revision = ++mcpLoadRevision;
+  try {
+    const disk = await api("/api/mcp/config");
+    if (revision !== mcpLoadRevision || mcpSaving || mcpReconnectPending) return;
+    if (keepEdit && (mcpInspectedText === null || mcpInspectedText.trim() !== disk.text.trim())) {
+      mcpDisplayDisk(disk); note.textContent = "请先查看下方最新磁盘版本并自行合并，再点“核对后保留编辑”。"; return;
+    }
+    const question = keepEdit ? "请先自行合并磁盘上的变化。确认后会保留当前文本作为编辑，下一次保存将用它替换磁盘版本。确定已核对吗？"
+      : "读取磁盘版本会丢弃当前编辑。确定已经备份或不需要这些修改吗？";
+    if (!confirm(question)) return;
+    mcpBase = disk.text; mcpConflict = false; mcpConflictControls(false);
+    if (keepEdit) {
+      mcpDirty = $("#mcp-config").value.trim() !== mcpBase.trim();
+      note.textContent = mcpDirty ? "已保留编辑；确认内容后点“保存当前编辑”。" : "当前编辑与磁盘版本一致。";
+    } else {
+      $("#mcp-config").value = disk.text; mcpDirty = false;
+      note.textContent = "已读取磁盘版本。保存在 " + disk.path;
+    }
+  } catch (e) { note.textContent = "读取磁盘版本失败，当前编辑仍保留：" + e.message; }
+}
 $("#mcp-config").addEventListener("change", mcpAutoSave);
+$("#mcp-save").addEventListener("click", mcpAutoSave);
+$("#mcp-show-disk").addEventListener("click", mcpInspectDisk);
+$("#mcp-read-disk").addEventListener("click", () => mcpReviewDisk(false));
+$("#mcp-keep-edit").addEventListener("click", () => mcpReviewDisk(true));
 $("#mcp-reload").addEventListener("click", (e) => mcpAction("/api/mcp/reload", {}, e.currentTarget, "已重新连接"));
 
 // ================================================================ 任务
@@ -3579,9 +4505,11 @@ function eventText(e) {
 // 一件事一行：说了什么（最多两行）、状态（做完的不写）、时间、动手几步；过程点“过程”再看
 // 界面 F（曦光 v5）：每件事一颗星（在做的呼吸、等你的主色、做完的淡）+ 说了什么；列过计划的多一行
 // “第几步 / 共几步 · 眼下这一步”和一条进度条（在做的呼吸、流光；停着的静止）
+let taskDetailId = 0;
 function renderTask(t) {
   const live = t.status === "running";
   const card = el("div", "memory task x-task" + (live ? " live" : t.resumable && t.status !== "dismissed" ? " waiting" : ""));
+  card.dataset.taskId = t.task_id;
   const body = el("div", "m-body");
   const goal = el("div", "m-content task-goal");
   goal.append(el("span", "xstar"), el("span", "task-goal-text", t.goal || "（空）"));
@@ -3613,13 +4541,18 @@ function renderTask(t) {
   }
   if (t.workbench) body.append(benchLine(t));
   const events = el("div", "task-event-box");
+  events.id = `task-events-${++taskDetailId}`; events.hidden = true;
+  sum.setAttribute("aria-controls", events.id);
   body.append(events);
-  detail.addEventListener("toggle", async () => {
-    events.hidden = !detail.open;
-    if (!detail.open || detail.dataset.loaded) return;
-    detail.dataset.loaded = "1";
+  let detailState = "idle";
+  async function readTaskEvents() {
+    if (detailState === "loading" || detailState === "loaded") return;
+    detailState = "loading"; events.setAttribute("aria-busy", "true");
+    events.replaceChildren();
+    const status = el("div", "hint", "正在读取过程…"); status.setAttribute("role", "status"); events.append(status);
     try {
       const d = await api(`/api/tasks/${encodeURIComponent(t.task_id)}`);
+      if (!card.isConnected) return;
       const ol = el("ol", "event-list");
       for (const e of d.events) {
         const li = el("li");
@@ -3627,25 +4560,38 @@ function renderTask(t) {
         ol.append(li);
       }
       if (d.sequence_problems.length) ol.append(el("li", "err", "记录不完整：" + d.sequence_problems.join("；")));
-      events.append(ol);
-    } catch (e) { events.append(el("div", "hint err", e.message)); }
+      events.replaceChildren();
+      if (ol.children.length) events.append(ol);
+      else events.append(el("div", "hint", "暂无过程记录。"));
+      detailState = "loaded";
+    } catch (e) {
+      if (!card.isConnected) return;
+      detailState = "error"; events.replaceChildren();
+      const message = el("div", "hint err", "过程读取失败：" + e.message); message.setAttribute("role", "status");
+      const retry = el("button", "ghost small", "重新读取过程"); retry.type = "button";
+      retry.addEventListener("click", () => { sum.focus({ preventScroll: true }); readTaskEvents(); });
+      events.append(message, retry);
+    } finally { events.removeAttribute("aria-busy"); }
+  }
+  detail.addEventListener("toggle", () => {
+    events.hidden = !detail.open;
+    if (detail.open && detailState === "idle") readTaskEvents();
   });
   card.append(body);
   const acts = el("div", "task-acts");
   if (t.resumable && t.status !== "dismissed") {
-    const b = el("button", "ghost small go", "继续");
+    const b = el("button", "ghost small go task-resume", "继续");
+    b.disabled = taskResumePending || taskResumeUncertain;
     b.addEventListener("click", () => resumeTask(t.task_id, t.goal));
-    const drop = el("button", "ghost small", "不做了");
+    const drop = el("button", "ghost small task-dismiss", "不做了");
+    drop.disabled = taskDismissPending || taskDismissUncertain;
     drop.title = "不做了（记录保留在“已完成”）";
     drop.addEventListener("click", () => dismissTask(`/api/tasks/${encodeURIComponent(t.task_id)}/dismiss`, drop));
     acts.append(b, drop);
   } else if (t.status === "running") {
-    const b = el("button", "ghost small", "停下");
-    b.addEventListener("click", async () => {
-      b.disabled = true; b.textContent = "正在停…";
-      try { await api("/api/stop", {}); } catch (e) { toast(e.message, true); }
-      setTimeout(loadTasks, 1500);
-    });
+    const b = el("button", "ghost small task-stop", "停下");
+    b.disabled = taskStopPending || taskStopUncertain;
+    b.addEventListener("click", () => stopTask(t.task_id));
     acts.append(b);
   }
   if (acts.children.length) card.append(acts);
@@ -3668,30 +4614,101 @@ function benchLine(t) {
   else if ((w.saved || []).length) parts.push("改过的文件已经放回原样");
   box.append(el("span", "", parts.join("；") || "动过你的项目"));
   if (w.undoable && t.status !== "running") {
-    const b = el("button", "ghost small", "撤回改动");
+    const b = el("button", "ghost small task-undo", "撤回改动");
     b.title = "撤销这次修改，文件恢复原状";
-    b.addEventListener("click", async () => {
-      if (!confirm("撤回她这次对你项目的改动？")) return;
-      b.disabled = true; b.textContent = "正在撤回…";
-      try {
-        const r = await api(`/api/tasks/${encodeURIComponent(t.task_id)}/workbench/undo`, {});
-        toast(r.ok ? "撤回了" : "有的没撤回：" + r.problems.join("；"), !r.ok);
-        t.workbench = r.workbench;
-        box.replaceWith(benchLine(t));
-      } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = "撤回改动"; }
-    });
+    b.disabled = taskUndoPending || taskUndoUncertain;
+    b.addEventListener("click", () => taskUndo(t));
     box.append(b);
   }
   return box;
 }
 
-async function dismissTask(url, btn) {
-  btn.disabled = true;
+let taskStopPending = false, taskStopUncertain = false;
+function taskStopControls() {
+  document.querySelectorAll(".task-stop").forEach((b) => { b.disabled = taskStopPending || taskStopUncertain; });
+  $("#task-stop-reviewed").hidden = !taskStopUncertain;
+}
+$("#task-stop-reviewed").addEventListener("click", () => {
+  taskStopUncertain = false; taskStopControls();
+  $("#task-stop-status").textContent = "请检查任务状态后再决定是否操作。";
+});
+async function stopTask(taskId) {
+  if (taskStopPending || taskStopUncertain) return;
+  taskStopPending = true; taskReq++; taskStopControls();
+  $("#task-stop-feedback").hidden = false; const status = $("#task-stop-status");
+  status.textContent = "正在请求停止这项任务…";
   try {
-    const r = await api(url, {});
-    if (r.dismissed !== undefined) toast(`放下了 ${r.dismissed} 件（记录都在“已完成”里）`);
-    await loadTasks(); loadTaskBadge();
-  } catch (e) { toast(e.message, true); btn.disabled = false; }
+    await api(`/api/tasks/${encodeURIComponent(taskId)}/stop`, {});
+    status.textContent = "停止请求已发出，任务可能需要一些时间才能停下；请刷新查看状态。";
+    loadTasks();
+  } catch (e) {
+    if (e.status === 409) {
+      status.textContent = "未发送停止请求：无法确认这项任务仍在前台运行，请刷新查看。";
+      loadTasks();
+    } else {
+      taskStopUncertain = true;
+      status.textContent = "停止请求结果未确认，任务可能仍在运行。请先检查任务状态再决定是否重试。";
+    }
+  } finally { taskStopPending = false; taskStopControls(); }
+}
+
+let taskUndoPending = false, taskUndoUncertain = false;
+function taskUndoControls() {
+  document.querySelectorAll(".task-undo").forEach((b) => { b.disabled = taskUndoPending || taskUndoUncertain; });
+  $("#task-undo-reviewed").hidden = !taskUndoUncertain;
+}
+$("#task-undo-reviewed").addEventListener("click", () => {
+  taskUndoUncertain = false; taskUndoControls();
+  $("#task-undo-status").textContent = "请确认项目文件和任务记录后，再决定是否撤回。";
+});
+async function taskUndo(t) {
+  if (taskUndoPending || taskUndoUncertain) return;
+  if (!confirm("撤回她这次对你项目的改动？")) return;
+  taskUndoPending = true; taskReq++; taskUndoControls();
+  const feedback = $("#task-undo-feedback"), status = $("#task-undo-status");
+  feedback.hidden = false; status.textContent = `正在撤回：${t.goal || "这项任务"}…`;
+  let completed = false;
+  try {
+    const r = await api(`/api/tasks/${encodeURIComponent(t.task_id)}/workbench/undo`, {});
+    if (!r.ok) {
+      taskUndoUncertain = true;
+      status.textContent = `撤回可能只完成了一部分。请检查项目文件和任务记录：${(r.problems || []).join("；")}`;
+      loadTasks(); return;
+    }
+    completed = true;
+    if (!await loadTasks()) throw new Error("刷新失败");
+    status.textContent = "撤回已完成，任务列表已更新。";
+  } catch (_) {
+    taskUndoUncertain = true;
+    status.textContent = completed ? "撤回已完成，但任务列表未能更新。请检查项目文件和任务记录。" : "撤回结果未确认，操作可能已执行或仍在进行。请检查项目文件和任务记录后再决定是否重试。";
+  } finally { taskUndoPending = false; taskUndoControls(); }
+}
+
+let taskDismissPending = false, taskDismissUncertain = false;
+function taskDismissControls() {
+  document.querySelectorAll(".task-dismiss").forEach((b) => { b.disabled = taskDismissPending || taskDismissUncertain; });
+  $("#task-dismiss-reviewed").hidden = !taskDismissUncertain;
+}
+$("#task-dismiss-reviewed").addEventListener("click", () => {
+  taskDismissUncertain = false; taskDismissControls();
+  $("#task-dismiss-status").textContent = "请检查任务记录后再决定是否操作。";
+});
+async function dismissTask(url, btn, ids = null) {
+  if (taskDismissPending || taskDismissUncertain) return;
+  taskDismissPending = true; taskReq++; taskDismissControls();
+  const feedback = $("#task-dismiss-feedback"), status = $("#task-dismiss-status");
+  feedback.hidden = false; status.textContent = "正在放下任务…";
+  let completed = false;
+  try {
+    const r = await api(url, ids === null ? {} : { task_ids: ids });
+    completed = true;
+    if (!await loadTasks()) throw new Error("刷新失败");
+    status.textContent = r.dismissed !== undefined ? `放下了 ${r.dismissed} 件（记录在“已完成”里）` + (r.skipped ? `；${r.skipped} 件已不在待处理列表中。` : "。") : "已放下，记录在“已完成”里。";
+    loadTaskBadge();
+  } catch (_) {
+    taskDismissUncertain = true;
+    status.textContent = completed ? "操作已完成，但任务列表未能更新，请先检查任务记录。" : "操作结果未确认，可能已有任务被放下。请先检查任务记录，再决定是否重试。";
+  } finally { taskDismissPending = false; taskDismissControls(); }
 }
 
 // 做完的按日子分组：今天 / 昨天 / 这周 / 某年某月
@@ -3713,7 +4730,7 @@ function dayLabel(t) {
   if (t >= start - 6 * 86400) return "这周";
   return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
 }
-let taskReq = 0, taskDone = [], taskDoneTotal = 0, unfinishedOpen = false;
+let taskReq = 0, taskDone = [], taskDoneTotal = 0, taskDoneOffset = 0, taskMorePending = false, unfinishedOpen = false;
 const UNFINISHED_PREVIEW = 3;
 let taskData = null;
 // 她在做的事：① 正在做 ② 等你决定（没做完、可以继续的）③ 赚钱（另一张卡）④ 做过的事（收起来，按日子分）
@@ -3738,10 +4755,12 @@ function renderTaskGroups() {
     const head = el("header", "mem-group-head");
     head.append(el("h3", "", "等你决定"), el("span", "count", String(r.unfinished.length)), el("span", "hint", "未完成"));
     if (r.unfinished.length > 1) {
-      const all = el("button", "ghost small", "全部不做了");
-      all.type = "button";
+      const all = el("button", "ghost small task-dismiss", "全部不做了");
+      all.type = "button"; all.disabled = taskDismissPending || taskDismissUncertain;
       all.addEventListener("click", () => {
-        if (confirm(`放下这 ${r.unfinished.length} 件未完成的任务？记录会保留。`)) dismissTask("/api/tasks/dismiss-unfinished", all);
+        if (taskDismissPending || taskDismissUncertain) return;
+        const ids = r.unfinished.map((t) => t.task_id);
+        if (confirm(`放下这 ${ids.length} 件未完成的任务？记录会保留。`)) dismissTask("/api/tasks/dismiss-unfinished", all, ids);
       });
       head.append(all);
     }
@@ -3775,18 +4794,41 @@ function renderTaskGroups() {
     list.append(renderTask(t));
   }
   const more = $("#tasks-more");
-  more.hidden = taskDone.length >= taskDoneTotal;
-  more.textContent = `更早（还有 ${taskDoneTotal - taskDone.length} 件）`;
+  more.hidden = taskDoneOffset >= taskDoneTotal;
+  more.textContent = `更早（还有 ${Math.max(0, taskDoneTotal - taskDoneOffset)} 件）`;
 }
 async function loadTasks(append = false) {
-  const my = ++taskReq;
-  let r;
-  try { r = await api(`/api/tasks/overview?offset=${append ? taskDone.length : 0}&limit=20&work=1`); } catch (e) { return toast(e.message, true); }
-  if (my !== taskReq) return;
-  taskData = r;
-  taskDone = append ? taskDone.concat(r.done) : r.done;
-  taskDoneTotal = r.done_total;
-  renderTaskGroups();
+  if (append && taskMorePending) return false;
+  const my = ++taskReq, offset = append ? taskDoneOffset : 0;
+  const more = $("#tasks-more"), status = $("#tasks-load-status");
+  if (append) { taskMorePending = true; more.setAttribute("aria-disabled", "true"); status.textContent = "正在读取更早的任务…"; }
+  try {
+    const r = await api(`/api/tasks/overview?offset=${offset}&limit=20&work=1`);
+    if (my !== taskReq) return false;
+    const focusedMore = append && document.activeElement === more;
+    const seen = new Set(append ? taskDone.map((t) => t.task_id) : []);
+    const fresh = r.done.filter((t) => { if (seen.has(t.task_id)) return false; seen.add(t.task_id); return true; });
+    taskData = r;
+    taskDone = append ? taskDone.concat(fresh) : fresh;
+    taskDoneOffset = offset + r.done.length;
+    taskDoneTotal = r.done_total;
+    renderTaskGroups();
+    if (append) {
+      status.textContent = fresh.length ? `已读取 ${fresh.length} 件更早的任务。` : "没有更多新记录。任务列表可能已变化，请刷新。";
+      if (focusedMore && more.hidden) {
+        const first = [...document.querySelectorAll("#task-list .task")].find((c) => fresh.some((t) => t.task_id === c.dataset.taskId));
+        const goal = first?.querySelector(".task-goal");
+        if (goal) { goal.tabIndex = -1; goal.focus({ preventScroll: true }); }
+        else $("#task-history > summary").focus({ preventScroll: true });
+      }
+    } else status.textContent = "";
+    return true;
+  } catch (e) {
+    if (my === taskReq) { if (append) status.textContent = "读取失败，请重试。"; toast(e.message, true); }
+    return false;
+  } finally {
+    if (append) { taskMorePending = false; more.setAttribute("aria-disabled", "false"); }
+  }
 }
 $("#tasks-more").addEventListener("click", () => loadTasks(true));
 $("#tasks-refresh").addEventListener("click", () => { loadTasks(); loadMoney(); });
@@ -3862,7 +4904,17 @@ async function loadMoney() {
 }
 
 // ---------- 能力评估 ----------
-let evalTimer = null;
+let evalTimer = null, evalActionState = null, evalActionPending = "", evalActionUncertain = false, evalActionChecking = false, evalActionChecked = false, evalActionRevision = 0, evalOwnAvailable = false;
+const evalStartIds = ["eval-run", "eval-memory", "eval-memory-big", "eval-talk", "eval-browser", "eval-own"];
+function evalActionControls() {
+  const blocked = !evalActionState || !!evalActionPending || evalActionUncertain || evalActionChecking || !!evalActionState.running;
+  for (const id of evalStartIds) $("#" + id).disabled = blocked || (id === "eval-own" && !evalOwnAvailable);
+  $("#eval-stop").disabled = !evalActionState?.running || !evalActionState.run_id || !!evalActionPending || evalActionUncertain || evalActionChecking;
+  $("#eval-action-check").hidden = !evalActionUncertain;
+  $("#eval-action-check").disabled = !!evalActionPending || evalActionChecking;
+  $("#eval-action-reviewed").hidden = !evalActionUncertain;
+  $("#eval-action-reviewed").disabled = !evalActionChecked || !!evalActionPending || evalActionChecking;
+}
 function evalResultRow(r) {
   const card = el("div", "memory eval-row");
   const body = el("div", "m-body");
@@ -3924,15 +4976,35 @@ function repairTests(t) {
   const line = t.split("\n")[0];
   return /\bpassed\b/.test(line) && !/\b(failed|error)/.test(line) ? "全部测试都过了" : line;
 }
-async function loadRepairs() {
+let repairPending = false, repairUncertain = false, repairChecking = false, repairChecked = false, repairRevision = 0, repairDiffLoading = 0;
+function repairControls() {
+  document.querySelectorAll(".repair-action").forEach((b) => { b.disabled = repairPending || repairUncertain || repairChecking; });
+  $("#repair-check").hidden = !repairUncertain; $("#repair-check").disabled = repairPending || repairChecking;
+  $("#repair-reviewed").hidden = !repairUncertain; $("#repair-reviewed").disabled = !repairChecked || repairPending || repairChecking;
+  if (repairUncertain) $("#repair-card").hidden = false;
+}
+async function loadRepairs(recover = false) {
+  if (repairPending || repairChecking || (repairUncertain && !recover) || (repairDiffLoading && !recover)) return;
+  const revision = ++repairRevision;
+  if (recover) { repairChecking = true; repairChecked = false; repairControls(); }
   let r;
-  try { r = await api("/api/self_repair"); } catch (_) { $("#repair-card").hidden = true; return; }
-  const items = r.items || [];
+  try {
+    r = await api("/api/self_repair", undefined, undefined, 15000);
+    if (revision !== repairRevision || repairPending || (repairDiffLoading && !recover)) return;
+    if (!r || !Array.isArray(r.items)) throw new Error("修复状态不完整");
+    if (recover) { repairChecked = true; $("#repair-action-status").textContent = "已读取当前记录，请核对项目文件、Git 状态和修复记录；之前请求可能仍在处理。"; }
+  } catch (_) {
+    if (recover) { $("#repair-action-status").textContent = "读取失败，结果仍未确认；请检查项目文件和 Git 状态后重试。"; }
+    return;
+  } finally { if (recover) repairChecking = false; repairControls(); }
+  const openDiffs = new Map([...document.querySelectorAll("#repair-card .repair-item")].filter((card) => !card.querySelector(".repair-diff").hidden).map((card) => [card.dataset.repairKey, card.querySelector(".repair-diff").textContent]));
+  const focused = document.activeElement?.closest(".repair-item"), focusKey = focused?.dataset.repairKey, focusLabel = focused ? document.activeElement.textContent : "";
+  const items = r.items;
   const waiting = items.filter((x) => x.status === "proposed");
   const queued = items.filter((x) => ["queued", "working"].includes(x.status));
   const old = items.filter((x) => !["proposed", "queued", "working"].includes(x.status));
   // 什么都没有、也没在修：整张卡不摆（12-04 只摆有内容的东西）
-  $("#repair-card").hidden = !items.length && !r.running && !r.unavailable;
+  $("#repair-card").hidden = !repairUncertain && !items.length && !r.running && !r.unavailable;
   $("#repair-count").hidden = !waiting.length;
   $("#repair-count").textContent = waiting.length ? `${waiting.length} 个等你同意` : "";
   $("#repair-hint").hidden = !waiting.length;
@@ -3941,7 +5013,8 @@ async function loadRepairs() {
     : queued.length ? `还有 ${queued.length} 个毛病记着，她空闲时修` : (!waiting.length ? "没有等你同意的改动。" : "");
   const row = (x) => {
     const gone = ["discarded", "undone", "failed"].includes(x.status);
-    const card = el("div", "memory" + (gone ? " negated" : ""));
+    const card = el("div", "memory repair-item" + (gone ? " negated" : ""));
+    card.dataset.repairKey = JSON.stringify([x.id, x.updated, x.status]);
     const body = el("div", "m-body");
     body.append(el("div", "m-content", x.problem));
     if (x.answer) body.append(el("div", "hint", x.answer));
@@ -3953,29 +5026,28 @@ async function loadRepairs() {
     if (x.tests) { const t = el("span", "", repairTests(x.tests)); t.title = x.tests.split("\n")[0]; meta.append(t); }
     body.append(meta);
     const diff = el("pre", "repair-diff");
-    diff.hidden = true;
+    diff.hidden = !openDiffs.has(card.dataset.repairKey);
+    if (!diff.hidden) diff.textContent = openDiffs.get(card.dataset.repairKey);
+    diff.tabIndex = 0; diff.setAttribute("role", "region"); diff.setAttribute("aria-label", "程序改动内容，可横向滚动");
     body.append(diff);
     card.append(body);
     const acts = el("div", "task-acts");
     const act = (label, cls, path, ok) => {
-      const b = el("button", cls, label);
-      b.addEventListener("click", async () => {
-        b.disabled = true;
-        try {
-          const res = await api(path, { id: x.id });
-          toast(ok);
-          if (res.restart) { staleDismissed = false; checkStale(); }      // 程序文件变了：顶上会出“立即重启”
-        } catch (e) { toast(e.message, true); }
-        await loadRepairs();
-      });
+      const b = el("button", cls + " repair-action", label); b.type = "button";
+      b.addEventListener("click", () => repairAction(path, x.id, ok));
       acts.append(b);
     };
     if (x.files && x.files.length) {
       const see = el("button", "ghost small", "看改动");
+      see.type = "button"; see.textContent = diff.hidden ? "看改动" : "收起改动"; see.setAttribute("aria-expanded", String(!diff.hidden));
       see.addEventListener("click", async () => {
-        if (!diff.hidden) { diff.hidden = true; return; }
-        try { diff.textContent = (await api("/api/self_repair/" + x.id)).patch || "（没有）"; diff.hidden = false; }
-        catch (e) { toast(e.message, true); }
+        if (!diff.hidden) { diff.hidden = true; see.textContent = "看改动"; see.setAttribute("aria-expanded", "false"); return; }
+        see.disabled = true; repairDiffLoading++;
+        try {
+          diff.textContent = (await api("/api/self_repair/" + encodeURIComponent(x.id))).patch || "（没有）";
+          diff.hidden = false; see.textContent = "收起改动"; see.setAttribute("aria-expanded", "true");
+        } catch (e) { toast(e.message, true); }
+        finally { repairDiffLoading--; see.disabled = false; }
       });
       acts.append(see);
     }
@@ -3995,12 +5067,39 @@ async function loadRepairs() {
   $("#repair-old-box").hidden = !old.length;
   $("#repair-old-count").textContent = old.length ? `${old.length} 个` : "";
   old.forEach((x) => ob.append(row(x)));
+  repairControls();
+  if (focusKey) {
+    const card = [...document.querySelectorAll("#repair-card .repair-item")].find((node) => node.dataset.repairKey === focusKey);
+    [...(card?.querySelectorAll("button") || [])].find((b) => b.textContent === focusLabel && !b.disabled)?.focus();
+  }
+}
+$("#repair-check").addEventListener("click", () => loadRepairs(true));
+$("#repair-reviewed").addEventListener("click", () => {
+  if (!repairUncertain || !repairChecked || repairPending || repairChecking) return;
+  repairUncertain = false; repairChecked = false; repairControls();
+  $("#repair-action-status").textContent = "请核对项目文件和 Git 状态后再操作；之前的请求仍可能稍后完成。";
+});
+async function repairAction(path, id, ok) {
+  if (repairPending || repairUncertain || repairChecking) return;
+  repairPending = true; repairRevision++; repairControls(); $("#repair-action-status").textContent = "正在处理程序改动…";
+  try {
+    const res = await api(path, {id}, undefined, 30000);
+    if (!res || res.ok !== true || !res.item || res.item.id !== id) throw new Error("返回状态不完整");
+    $("#repair-action-status").textContent = ok; toast(ok);
+    if (res.restart) { staleDismissed = false; checkStale(); }
+  } catch (_) {
+    repairUncertain = true; repairChecked = false;
+    $("#repair-action-status").textContent = "操作结果未确认，可能已修改程序或 Git 状态。请先检查项目文件、Git 和修复记录；之前请求可能仍在处理。";
+    toast("程序改动结果未确认，请先核对。", true);
+  } finally { repairPending = false; repairControls(); if (!repairUncertain) loadRepairs(); }
 }
 
 // 每日体检（checkup.py）：有问题的排前面；每项一句话说明查的是什么（点开看）
 function renderHealth(r) {
   const list = $("#health-list");
-  if (!list || !r || !r.items) return;
+  if (!list || !r || !Array.isArray(r.items)) return;
+  const open = new Set([...list.querySelectorAll("details[open]")].map((row) => row.dataset.healthKey));
+  const focus = document.activeElement?.closest(".health-row")?.dataset.healthKey;
   $("#health-overall").textContent = r.label + (r.counts && (r.counts.bad || r.counts.warn)
     ? `：${r.counts.bad ? r.counts.bad + " 项出问题" : ""}${r.counts.bad && r.counts.warn ? "，" : ""}${r.counts.warn ? r.counts.warn + " 项要注意" : ""}` : "");
   $("#health-overall").className = "health-" + r.overall;
@@ -4008,7 +5107,7 @@ function renderHealth(r) {
   list.innerHTML = "";
   const order = { bad: 0, warn: 1, ok: 2, idle: 3 };
   for (const it of [...r.items].sort((x, y) => order[x.status] - order[y.status])) {
-    const row = el("details", "health-row health-" + it.status);
+    const row = el("details", "health-row health-" + it.status); row.dataset.healthKey = String(it.key); row.open = open.has(row.dataset.healthKey);
     const sum = el("summary");
     sum.append(el("span", "health-dot"), el("span", "health-title", it.title), el("span", "health-value", it.value),
       el("span", "badge" + (it.status === "bad" ? " err" : it.status === "warn" ? " warn" : ""), it.label));
@@ -4017,24 +5116,66 @@ function renderHealth(r) {
     row.append(el("div", "hint", "查什么：" + it.why));
     list.append(row);
   }
+  if (focus) [...list.querySelectorAll(".health-row")].find((row) => row.dataset.healthKey === focus)?.querySelector("summary")?.focus();
 }
-async function loadHealth() {
-  try { renderHealth(await api("/api/checkup")); } catch (e) { /* 体检拿不到不影响这页别的 */ }
+let healthKnown = false, healthPending = false, healthUncertain = false, healthChecking = false, healthChecked = false, healthRevision = 0;
+function healthControls() {
+  $("#health-run").disabled = !healthKnown || healthPending || healthUncertain || healthChecking;
+  $("#health-check").hidden = !healthUncertain; $("#health-check").disabled = healthPending || healthChecking;
+  $("#health-reviewed").hidden = !healthUncertain; $("#health-reviewed").disabled = !healthChecked || healthPending || healthChecking;
 }
+function healthValid(r) { return r && Array.isArray(r.items) && typeof r.at === "number"; }
+async function loadHealth(recover = false) {
+  if (healthPending || healthChecking || (healthUncertain && !recover)) return;
+  const revision = ++healthRevision;
+  if (recover) { healthChecking = true; healthChecked = false; healthControls(); }
+  try {
+    const r = await api("/api/checkup", undefined, undefined, 15000);
+    if (revision !== healthRevision || healthPending) return;
+    if (!healthValid(r)) throw new Error("体检结果不完整");
+    healthKnown = true; renderHealth(r);
+    if (recover) { healthChecked = true; $("#health-action-status").textContent = "已读取最新体检。请核对时间和内容；之前的检查可能稍后完成。"; }
+  } catch (_) {
+    if (revision === healthRevision && (!healthKnown || recover)) { healthUncertain = true; $("#health-action-status").textContent = "读取体检失败，状态未确认，请重新读取。"; }
+  } finally { if (recover) healthChecking = false; healthControls(); }
+}
+$("#health-check").addEventListener("click", () => loadHealth(true));
+$("#health-reviewed").addEventListener("click", () => {
+  if (!healthUncertain || !healthChecked || healthPending || healthChecking) return;
+  healthUncertain = false; healthChecked = false; healthControls();
+  $("#health-action-status").textContent = "请核对时间后再查；之前的检查仍可能稍后完成。";
+});
 $("#health-run").addEventListener("click", async () => {
-  $("#health-run").disabled = true;
-  try { renderHealth(await api("/api/checkup/run", {})); toast("查完了"); }
-  catch (e) { toast(e.message, true); } finally { $("#health-run").disabled = false; }
+  if (!healthKnown || healthPending || healthUncertain || healthChecking) return;
+  healthPending = true; healthRevision++; healthControls(); $("#health-action-status").textContent = "正在体检…";
+  try {
+    const r = await api("/api/checkup/run", {}, undefined, 30000);
+    if (!healthValid(r)) throw new Error("体检结果不完整");
+    renderHealth(r); $("#health-action-status").textContent = "体检完成。"; toast("查完了");
+  } catch (_) {
+    healthUncertain = true; healthChecked = false; $("#health-action-status").textContent = "体检结果未确认，请先读取并核对；之前的检查可能仍在处理。";
+  } finally { healthPending = false; healthControls(); }
 });
 
-async function loadEvals() {
-  loadRepairs();
-  loadHealth();
+async function loadEvals(recover = false) {
+  loadRepairs(); loadHealth();
+  if (evalActionPending || evalActionChecking || (evalActionUncertain && !recover)) return;
+  const revision = ++evalActionRevision, learnRevision = learnUndoRevision;
+  if (recover) { evalActionChecking = true; evalActionChecked = false; evalActionControls(); }
   let r;
-  try { r = await api("/api/evals"); } catch (e) { return toast(e.message, true); }
+  try {
+    r = await api("/api/evals", undefined, undefined, 15000);
+    if (revision !== evalActionRevision || evalActionPending) return;
+    if (!r || !r.suite || !Array.isArray(r.reports) || !r.status || typeof r.status.running !== "boolean" || (r.status.running && !r.status.run_id)) throw new Error("评估状态不完整");
+    evalActionState = r.status;
+    if (recover) { evalActionChecked = true; $("#eval-action-status").textContent = "已读取当前状态，请核对进度和历史报告；先前请求可能仍在处理。"; }
+  } catch (e) {
+    if (revision === evalActionRevision && (!evalActionState || recover)) { evalActionUncertain = true; $("#eval-action-status").textContent = "读取失败，评估状态仍未确认，请重试。"; }
+    return;
+  } finally { if (recover) evalActionChecking = false; evalActionControls(); }
   $("#eval-count").textContent = r.suite.count ? `（${r.suite.count} 个任务）` : "";
   if (r.status && r.status.running) $("#dev-evals").open = true;      // 正在跑：打开给他看进度
-  renderEvolve(r.evolve);
+  if (learnRevision === learnUndoRevision) renderEvolve(r.evolve);
   if (r.suite.error) $("#eval-progress").textContent = r.suite.error;
   else renderEvalStatus(r.status);
   const hist = $("#eval-history");
@@ -4062,21 +5203,51 @@ async function loadEvals() {
     row.append(body);
     hist.append(row);
   }
+  evalActionControls();
   clearTimeout(evalTimer);
-  if (r.status && r.status.running) evalTimer = setTimeout(loadEvals, 1500);
+  if (r.status && r.status.running && !evalActionUncertain) evalTimer = setTimeout(() => loadEvals(), 1500);
 }
 
-$("#eval-run").addEventListener("click", async () => {
-  $("#eval-run").disabled = true;
+async function evalAction(stop, body = {}) {
+  const st = evalActionState;
+  if (!st || evalActionPending || evalActionUncertain || evalActionChecking || (stop ? !st.running || !st.run_id : st.running)) return;
+  if (!stop && !state.configured) { hintToast("先选一个模型吧"); showView("settings"); return; }
+  evalActionPending = stop ? "stop" : "start"; evalActionRevision++; clearTimeout(evalTimer); evalActionControls();
+  $("#eval-action-status").textContent = stop ? "正在请求停止…" : "正在请求开始评估…";
   try {
-    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
-    await api("/api/evals/run", { planning: !$("#eval-noplan").checked });
-    await loadEvals();
-  } catch (e) { toast(e.message, true); } finally { $("#eval-run").disabled = false; }
+    const r = await api(stop ? "/api/evals/stop" : "/api/evals/run", stop ? {expected_run_id: st.run_id} : body, undefined, 15000);
+    if (!r || r.ok !== true || (!stop && (typeof r.run_id !== "string" || !r.run_id))) throw new Error("返回状态不完整");
+    evalActionState = null; $("#eval-action-status").textContent = stop ? "已请求停止，正在读取状态。" : "已请求评估，正在读取状态。";
+  } catch (e) {
+    if (e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 409) {
+      $("#eval-action-status").textContent = e.message; evalActionState = null;
+    } else {
+      evalActionUncertain = true; evalActionChecked = false;
+      $("#eval-action-status").textContent = "评估请求结果未确认，请先读取并核对状态；之前的请求可能仍在处理。";
+    }
+  } finally { evalActionPending = ""; evalActionControls(); if (!evalActionUncertain) loadEvals(); }
+}
+$("#eval-action-check").addEventListener("click", () => loadEvals(true));
+$("#eval-action-reviewed").addEventListener("click", () => {
+  if (!evalActionUncertain || !evalActionChecked || evalActionPending || evalActionChecking) return;
+  evalActionUncertain = false; evalActionChecked = false; evalActionControls();
+  $("#eval-action-status").textContent = "请核对后再操作；之前的请求仍可能稍后完成。";
+  if (evalActionState?.running) { clearTimeout(evalTimer); evalTimer = setTimeout(() => loadEvals(), 1500); }
 });
+$("#eval-run").addEventListener("click", () => evalAction(false, {planning: !$("#eval-noplan").checked}));
 // 她平时做得怎么样（evolve.py）：真实成绩 + 她自己出的题
+let trialUndoPending = false, trialUndoUncertain = false;
+let learnUndoPending = false, learnUndoUncertain = false, learnUndoChecking = false, learnUndoChecked = false, learnUndoRevision = 0;
+function learnUndoControls() {
+  const blocked = learnUndoPending || learnUndoUncertain || learnUndoChecking || trialUndoPending || trialUndoUncertain;
+  document.querySelectorAll(".learn-undo-action").forEach((b) => { b.disabled = blocked; });
+  document.querySelectorAll(".trial-undo-action").forEach((b) => { b.disabled = blocked; });
+  $("#learn-undo-check").hidden = !learnUndoUncertain; $("#learn-undo-check").disabled = learnUndoPending || learnUndoChecking;
+  $("#learn-undo-reviewed").hidden = !learnUndoUncertain; $("#learn-undo-reviewed").disabled = !learnUndoChecked || learnUndoPending || learnUndoChecking;
+  if (learnUndoUncertain) $("#evolve-learned-box").hidden = false;
+}
 function renderEvolve(ev) {
-  if (!ev) return;
+  if (!ev || trialUndoPending || trialUndoUncertain || learnUndoPending || learnUndoUncertain || learnUndoChecking) return;
   const w = ev.week, score = $("#evolve-score");
   score.innerHTML = "";
   // 一句话结果；细的（没做完几件、出错几件、复盘）收成一行小字
@@ -4116,28 +5287,49 @@ function renderEvolve(ev) {
     const head = `🧪 ${memDate(tr.at)}${ab ? "同题 A/B" : "新模型试用"}：${tr.model} `
       + (ab ? `和现任 ${ab.incumbent} 各跑 ${tr.n} 道同题（只按程序判分）：它对 ${ab.cand} 道、现任对 ${ab.inc} 道`
         : `试了她的 ${tr.n} 道旧题（现在模型都做对过）过了 ${tr.passed} 道`);
-    const tail = tr.switched ? "——更好，已自动换到日常模型" : tr.worse ? "——比现在差，直说；配置没动" : "——不比现在差；换不换你定";
+    const tail = tr.switch_error ? `——${tr.switch_error}` : tr.switch_pending ? "——切换结果尚未确认，请检查实际模型" : tr.switched ? "——更好，已保存切换，可能要等当前回答结束后生效" : tr.worse ? "——比现在差，直说；配置没动" : "——不比现在差；换不换你定";
     score.append(el("div", "hint", head + tail));
   }
   if (ev.trial_undo) {
     const row = el("div", "hint", `↩️ 刚自动换过模型：${ev.trial_undo.model}（${memDate(ev.trial_undo.at)}）`);
     const undo = el("button", "ghost small", "撤回这次换模型");
-    undo.type = "button";
-    undo.onclick = async () => {
-      try {
-        const r = await api("/api/evolve/undo", { id: "trial-switch" });
-        toast(r && r.switch && "restored" in r.switch ? `已恢复成 ${r.switch.restored || "原来的设置"}` : "没有可撤回的");
-        await loadEvals();
-      } catch (e) { toast(String(e && e.message || e)); }
+    undo.type = "button"; undo.classList.add("trial-undo-action");
+    const status = el("span", "hint", ""); status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
+    const review = el("button", "ghost small", "已检查，允许再次操作"); review.type = "button"; review.hidden = true;
+    review.onclick = () => {
+      if (trialUndoPending) return;
+      trialUndoUncertain = false; review.hidden = true; undo.disabled = false; learnUndoControls();
+      status.textContent = "请根据实际模型和撤回记录决定是否再操作。"; undo.focus();
     };
-    row.append(undo);
+    undo.onclick = async () => {
+      if (trialUndoPending || trialUndoUncertain || learnUndoPending || learnUndoUncertain || learnUndoChecking) return;
+      trialUndoPending = true; undo.disabled = true; learnUndoControls(); status.textContent = "正在撤回…";
+      try {
+        const r = await api("/api/evolve/undo", { id: "trial-switch" }, undefined, 15000);
+        const result = r && r.switch;
+        if (result && result.uncertain) {
+          trialUndoUncertain = true; status.textContent = result.message || "撤回结果未确认，请先检查当前模型。";
+        } else if (result && result.conflict) {
+          status.textContent = result.message || "模型设置已变化，未撤回。";
+        } else if (result && "restored" in result) {
+          toast(result.applied === false ? `已保存恢复成 ${result.restored || "原来的设置"}，将在当前回答结束后生效` : `已恢复成 ${result.restored || "原来的设置"}`); trialUndoPending = false; await loadEvals();
+        } else {
+          status.textContent = "没有可撤回的记录。"; trialUndoPending = false; await loadEvals();
+        }
+      } catch (_) {
+        trialUndoUncertain = true; status.textContent = "撤回结果未确认，请检查当前模型；之前的请求可能稍后生效。";
+      } finally {
+        trialUndoPending = false; undo.disabled = trialUndoUncertain; review.hidden = !trialUndoUncertain; learnUndoControls();
+      }
+    };
+    row.append(undo, review, status);
     score.append(row);
   }
   if ((ev.trial_pending || []).length) {
     score.append(el("div", "hint", `⏳ 待试的新模型：${ev.trial_pending.join("、")}（趁她空闲考她的旧题）`));
   }
   const stt = ev.status || {};
-  $("#eval-own").disabled = !ev.count;
+  evalOwnAvailable = !!ev.count; evalActionControls();
   $("#evolve-actions").hidden = !ev.count;
   $("#evolve-cases-box").hidden = !ev.count && !stt.pending;
   const passed = (ev.cases || []).filter((c) => c.runs && c.last_passed).length;
@@ -4167,8 +5359,8 @@ function renderEvolve(ev) {
     const row = el("div", "memory");
     const body = el("div", "m-body");
     const title = el("div", "m-content", c.title);
-    title.title = (c.source === "self" ? "她自己回看时发现的：" : "那次的问题：") + c.problem;
     body.append(title);
+    if (c.problem) body.append(el("div", "hint evolve-reason", (c.source === "self" ? "她回看时发现：" : "那次的问题：") + c.problem));
     const meta = el("div", "m-meta");
     if (!c.runs) meta.append(el("span", "", "还没考过"));
     else meta.append(el("span", "badge " + (c.last_passed ? "ok" : "neg"), c.last_passed ? "过了" : "没过"),
@@ -4185,9 +5377,10 @@ const STUDY_TEXT = { learned: "练过，学会了", already: "练过，已经会
 let evolveTimer = null;
 const LEARNED_SHOWN = 5;
 function renderLearned(changes) {
+  const focused = document.activeElement?.closest(".learned-row")?.dataset.changeId;
   const box = $("#evolve-learned"), oldBox = $("#evolve-learned-old");
   box.innerHTML = ""; oldBox.innerHTML = "";
-  $("#evolve-learned-box").hidden = !changes.length;
+  $("#evolve-learned-box").hidden = !changes.length && !learnUndoUncertain;
   if (!changes.length) return;
   // 还在用的、最近的几条摆出来；更早的和已经撤回 / 改掉的收进“更早的”
   const byTime = [...changes].sort((a, b) => (b.at || 0) - (a.at || 0));
@@ -4199,13 +5392,13 @@ function renderLearned(changes) {
   for (const c of top.concat(rest)) {
     const target = top.includes(c) ? box : oldBox;
     const gone = c.undone || c.retired;
-    const row = el("div", "memory" + (gone ? " negated" : ""));
+    const row = el("div", "memory learned-row" + (gone ? " negated" : "")); row.dataset.changeId = c.id;
     const body = el("div", "m-body");
     if (c.kind === "retire") body.append(el("div", "m-content", "改掉了：" + c.dropped.join("；")));
     else if (c.kind === "skill") body.append(el("div", "m-content", `写了一个技能 ${c.skill}：${c.content}`));
     else body.append(el("div", "m-content", c.content));
     if (c.kind === "revise" && c.dropped.length) body.append(el("div", "hint", "换掉了以前学的：" + c.dropped.join("；")));
-    if (c.why) body.title = (c.kind === "retire" ? "为什么：" : "那次错在：") + c.why;
+    if (c.why) body.append(el("div", "hint evolve-reason", (c.kind === "retire" ? "为什么：" : "那次错在：") + c.why));
     const meta = el("div", "m-meta");
     meta.append(el("span", "", memDate(c.at)));
     if (c.case_title) meta.append(el("span", "", `从“${c.case_title}”${c.kind === "retire" ? "发现的" : "学的"}`));
@@ -4217,69 +5410,66 @@ function renderLearned(changes) {
     body.append(meta);
     row.append(body);
     if (!gone) {
-      const undo = el("button", "ghost small", "撤回");
+      const undo = el("button", "ghost small learn-undo-action", "撤回"); undo.type = "button";
       undo.title = "她会自行纠正，撤回可以立即生效";
-      undo.addEventListener("click", async () => {
-        undo.disabled = true;
-        try { await api("/api/evolve/undo", { id: c.id }); toast("撤回了"); }
-        catch (e) { toast(e.message, true); }
-        await loadEvals();
-      });
+      undo.addEventListener("click", () => learnUndo(c.id));
       row.append(undo);
     }
     target.append(row);
   }
+  learnUndoControls();
+  if (focused) [...document.querySelectorAll(".learned-row")].find((row) => row.dataset.changeId === focused)?.querySelector("button:not(:disabled)")?.focus();
 }
-$("#eval-own").addEventListener("click", async () => {
-  $("#eval-own").disabled = true;
+async function readLearned(expectId = null) {
+  if (learnUndoChecking || (learnUndoPending && !expectId)) return;
+  const revision = ++learnUndoRevision; learnUndoChecking = true; learnUndoChecked = false; learnUndoControls();
   try {
-    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
-    await api("/api/evals/run", { suite: "own" });
-  } catch (e) { toast(e.message, true); }
-  await loadEvals();        // 按钮能不能点由题目数决定（renderEvolve）
+    const r = await api("/api/evolve", undefined, undefined, 15000);
+    if (revision !== learnUndoRevision || !r || !Array.isArray(r.changes)) throw new Error("学习记录不完整");
+    renderLearned(r.changes);
+    if (expectId && r.changes.some((c) => c.id === expectId && c.undone)) {
+      learnUndoUncertain = false; $("#learn-undo-status").textContent = "已撤回并读取学习记录。";
+    } else {
+      learnUndoUncertain = true; learnUndoChecked = true;
+      $("#learn-undo-status").textContent = "已读取最近的学习记录。请同时核对记忆、技能状态；记录只显示最近 20 条，之前请求仍可能稍后生效。";
+    }
+  } catch (_) {
+    learnUndoUncertain = true; learnUndoChecked = false;
+    $("#learn-undo-status").textContent = "读取失败，撤回状态仍未确认。请检查记忆与技能，稍后重试。";
+  } finally { learnUndoChecking = false; learnUndoControls(); }
+}
+$("#learn-undo-check").addEventListener("click", () => readLearned());
+$("#learn-undo-reviewed").addEventListener("click", () => {
+  if (!learnUndoUncertain || !learnUndoChecked || learnUndoPending || learnUndoChecking) return;
+  learnUndoUncertain = false; learnUndoChecked = false; learnUndoControls();
+  $("#learn-undo-status").textContent = "请核对记忆与技能后再操作；之前的请求仍可能稍后生效。";
 });
-$("#eval-memory").addEventListener("click", async () => {
-  $("#eval-memory").disabled = true;
+async function learnUndo(id) {
+  if (learnUndoPending || learnUndoUncertain || learnUndoChecking || trialUndoPending || trialUndoUncertain) return;
+  learnUndoPending = true; learnUndoRevision++; learnUndoControls(); $("#learn-undo-status").textContent = "正在撤回…";
   try {
-    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
-    await api("/api/evals/run", { suite: "memory" });
-    await loadEvals();
-  } catch (e) { toast(e.message, true); } finally { $("#eval-memory").disabled = false; }
-});
-$("#eval-talk").addEventListener("click", async () => {
-  $("#eval-talk").disabled = true;
-  try {
-    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
-    await api("/api/evals/run", { suite: "talk" });
-    await loadEvals();
-  } catch (e) { toast(e.message, true); } finally { $("#eval-talk").disabled = false; }
-});
-$("#eval-browser").addEventListener("click", async () => {
-  $("#eval-browser").disabled = true;
-  try {
-    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
-    await api("/api/evals/run", { suite: "browser" });
-    await loadEvals();
-  } catch (e) { toast(e.message, true); } finally { $("#eval-browser").disabled = false; }
-});
-$("#eval-memory-big").addEventListener("click", async () => {
-  $("#eval-memory-big").disabled = true;
-  try {
-    if (!state.configured) { hintToast("先选一个模型吧"); return showView("settings"); }
-    await api("/api/evals/run", { suite: "memory_big" });
-    await loadEvals();
-  } catch (e) { toast(e.message, true); } finally { $("#eval-memory-big").disabled = false; }
-});
-$("#eval-stop").addEventListener("click", async () => {
-  try { await api("/api/evals/stop", {}); toast("当前任务做完后停止"); } catch (e) { toast(e.message, true); }
-});
+    const r = await api("/api/evolve/undo", {id}, undefined, 15000);
+    if (!r || r.ok !== true || !r.change || r.change.id !== id || !r.change.undone) throw new Error("返回状态不完整");
+    await readLearned(id);
+  } catch (e) {
+    learnUndoUncertain = true; learnUndoChecked = false;
+    $("#learn-undo-status").textContent = e.status === 409 ? e.message : "撤回结果未确认，部分记忆或技能可能已变化；请先核对，之前请求仍可能稍后完成。";
+  } finally { learnUndoPending = false; learnUndoControls(); }
+}
+for (const [id, suite] of [["eval-own", "own"], ["eval-memory", "memory"], ["eval-talk", "talk"], ["eval-browser", "browser"], ["eval-memory-big", "memory_big"]]) {
+  $("#" + id).addEventListener("click", () => evalAction(false, {suite}));
+}
+$("#eval-stop").addEventListener("click", () => evalAction(true));
 
 // ================================================================ 启动
 // 检查后台是不是旧版本（例如拉取更新后没关掉之前的黑色窗口）
-let staleDismissed = false;
+let staleDismissed = false, restartPending = false, restartUncertain = false, restartChecking = false;
+let restartPid = 0, restartTimer = 0, restartPolls = 0, restartReady = false, restartReviewed = false;
 async function checkStale() {
+  if (restartPending || restartUncertain || restartChecking || restartReady) return;
   try {
     const r = await api("/api/ping");
+    if (restartPending || restartUncertain || restartChecking || restartReady) return;
     const stale = (!r.version || r.stale) && !staleDismissed;
     $("#stale-banner").hidden = !stale;
     if (!stale) return;
@@ -4295,12 +5485,26 @@ async function checkStale() {
 window.addEventListener("focus", checkStale);
 
 // 开发者改好的新版本（updates.py）：后台隔几个小时 git fetch 一次；有新的在顶上说一声，他点了才更新
-async function postYd(path) {
-  const r = await fetch(path, { method: "POST", headers: { "X-Yuandai": "1" } });
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : `请求失败（${r.status}）`);
-  return d;
+async function postYd(path, timeoutMs = 0) {
+  const ac = timeoutMs ? new AbortController() : null, timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : null;
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "X-Yuandai": "1" }, ...(ac ? {signal: ac.signal} : {}) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(typeof d.detail === "string" ? d.detail : `请求失败（${r.status}）`); e.status = r.status; throw e; }
+    return d;
+  } finally { if (timer) clearTimeout(timer); }
 }
+let updatePending = false, updateUncertain = false, updateChecking = false, updateChecked = false, updateWaiting = false, updateRevision = 0, updateJobId = "", updatePid = 0, updateTimer = null, updateExpectRestart = false, updatePolls = 0;
+function updateControls() {
+  const blocked = updatePending || updateUncertain || updateChecking || updateWaiting;
+  $("#update-now").disabled = blocked; $("#update-pill").disabled = blocked;
+  $("#update-check").disabled = blocked;
+  $("#update-action-check").hidden = !updateUncertain && !updateWaiting;
+  $("#update-action-check").disabled = updatePending || updateChecking;
+  $("#update-action-reviewed").hidden = !updateUncertain;
+  $("#update-action-reviewed").disabled = !updateChecked || updatePending || updateChecking || updateWaiting;
+}
+function updateNotice(text) { $("#update-action-status").textContent = text; if (updateUncertain || updateWaiting) $("#update-tip-how").textContent = text + " 请在设置中核对。"; }
 function renderUpdates(r) {
   const st = $("#update-state");
   if (!r.ok) { st.textContent = r.why || ""; $("#update-pill").hidden = true; $("#update-now").hidden = true; return; }
@@ -4323,7 +5527,9 @@ function renderUpdates(r) {
   }
 }
 async function checkUpdates(fetchNew = false) {
-  try { const r = fetchNew ? await postYd("/api/updates/check") : await api("/api/updates"); renderUpdates(r); return r; }
+  if (updatePending || updateUncertain || updateWaiting || updateChecking) return null;
+  const revision = ++updateRevision;
+  try { const r = fetchNew ? await postYd("/api/updates/check", 120000) : await api("/api/updates", undefined, undefined, 15000); if (revision !== updateRevision || updatePending) return null; renderUpdates(r); return r; }
   catch (e) { if (fetchNew) toast(e.message, true); return null; }
 }
 // 12-02：以前每次窗口拿到焦点都查一次——Windows 上 git 弹黑框抢走焦点、黑框关掉焦点回来又查，弹了几百个。
@@ -4346,28 +5552,80 @@ function updateLabel(btn) {
   const how = $("#update-tip-how"), orig = how.textContent;
   return { get: () => orig, set: (t) => { how.textContent = t; btn.classList.toggle("busy", t !== orig); } };
 }
-async function applyUpdate(btn) {
-  const lab = updateLabel(btn), label = lab.get();
-  const view = { set textContent(t) { lab.set(t); }, get textContent() { return label; },
-                 set disabled(v) { btn.disabled = v; }, get disabled() { return btn.disabled; } };
-  btn.disabled = true; lab.set("正在更新…");
+async function updateInspect() {
+  if (updatePending || updateChecking) return;
+  clearTimeout(updateTimer); updateChecking = true; updateChecked = false; updateControls();
   try {
-    const r = await postYd("/api/updates/apply");
-    if (r.later) {             // 她在回答：说完这句服务端自己更新、重启，这里等着新的远黛起来就刷新
-      toast(r.message);
-      lab.set("她说完这句就更新");
-      if (r.restart) { await waitForNewProcess(r.pid, view); return; }
-      btn.disabled = false; lab.set(label); return;
+    const p = await api("/api/ping", undefined, undefined, 15000);
+    if (!p || !p.pid || !("update_activity" in p)) throw new Error("状态不完整");
+    const job = p.update_activity, active = job && ["queued", "running"].includes(job.phase);
+    if (updateJobId && (!job || job.id !== updateJobId) && (!updatePid || p.pid === updatePid)) updateUncertain = true;
+    if (updateExpectRestart && updatePid && p.pid !== updatePid) {
+      updateWaiting = false; updateUncertain = true; updateExpectRestart = false;
+      updateNotice("检测到远黛已重启，请核对版本；刷新页面前先复制未保存的内容。");
     }
-    // 12-02 他说“每次都更新两次”：以前更新完还要再点一次“立即重启”。现在更新好了直接重启（她正在回答就等一下再点）
-    if (r.restart && await restartNow(view, "更新好了，正在重启…")) return;
-    toast(r.message || "更新好了");
-    lab.set(label);
-    $("#update-pill").hidden = true;
-    staleDismissed = false; checkStale();          // 自己重启不了：顶上会出“立即重启”
-    checkUpdates();
-  } catch (e) { toast(e.message, true); }
-  btn.disabled = false; lab.set(label);
+    if (active) {
+      updateWaiting = true;
+      updateNotice(job.phase === "queued" ? "更新已排队，等当前回答结束。" : "更新仍在处理，请勿再次操作。");
+      updateTimer = setTimeout(updateInspect, 3000);
+    } else if (updateExpectRestart && updatePid === p.pid && ++updatePolls < 20) {
+      updateWaiting = true; updateNotice("更新已完成，正在等待进程重启；请勿再次更新。");
+      updateTimer = setTimeout(updateInspect, 3000);
+    } else {
+      if (updateExpectRestart) { updateUncertain = true; updateExpectRestart = false; }
+      updateWaiting = false;
+      const version = await api("/api/updates", undefined, undefined, 15000);
+      if (!version || typeof version.ok !== "boolean") throw new Error("版本状态不完整");
+      renderUpdates(version);
+      if (updateUncertain) {
+        updateChecked = true;
+        updateNotice(`${job ? `当前记录：${job.phase === "done" ? "已结束" : "未完成"}${job.message ? "，" + job.message : ""}。` : "当前进程没有更新记录。"}请核对版本、程序文件及安装状态；先前请求可能稍后生效。`);
+      } else {
+        updateNotice(job?.message || "更新操作已结束，请核对版本和重启状态。");
+      }
+    }
+  } catch (_) {
+    updateWaiting = false; updateUncertain = true; updateChecked = false;
+    updateNotice("读取更新状态失败；请检查版本、程序文件和安装状态后重试。先前请求可能仍在处理。");
+  } finally { updateChecking = false; updateControls(); }
+}
+$("#update-action-check").addEventListener("click", updateInspect);
+$("#update-action-reviewed").addEventListener("click", () => {
+  if (!updateUncertain || !updateChecked || updatePending || updateChecking || updateWaiting) return;
+  updateUncertain = false; updateChecked = false; updateControls();
+  $("#update-action-status").textContent = "请核对版本和安装状态后再操作；之前的请求仍可能稍后生效。";
+  $("#update-tip-how").textContent = "点击更新，几秒后重新打开。不点也会在空闲时自动更新。";
+});
+async function applyUpdate(btn) {
+  if (updatePending || updateUncertain || updateChecking || updateWaiting) return;
+  const lab = updateLabel(btn), label = lab.get();
+  updatePending = true; updateJobId = ""; updatePid = 0; updateExpectRestart = false; updateRevision++; updateControls(); lab.set("正在更新…"); updateNotice("正在请求更新…");
+  try {
+    const r = await postYd("/api/updates/apply", 60000);
+    if (!r || r.ok !== true || typeof r.job_id !== "string" || !r.job_id) throw new Error("更新结果不完整");
+    updateJobId = r.job_id; updatePid = r.pid || 0;
+    updatePolls = 0;
+    if (r.later) {
+      toast(r.message); updateWaiting = true; updateExpectRestart = !!r.restart;
+      updateNotice("更新已排队，等当前回答结束。");
+    } else if (r.restart) {
+      const restart = await postYd("/api/restart", 15000);
+      if (!restart || restart.ok !== true) throw new Error("重启结果不完整");
+      updateWaiting = true; updateExpectRestart = true; updateNotice("已请求重启，正在检查进程；请保留未保存的内容。");
+    } else {
+      toast(r.message || "更新好了"); $("#update-pill").hidden = true;
+      updateNotice(r.message || "更新已完成，请核对当前版本。"); staleDismissed = false; checkStale();
+    }
+  } catch (_) {
+    updateUncertain = true; updateChecked = false;
+    updateNotice("更新结果未确认，可能仍在处理或已经改变程序；请检查版本、安装和 Git 状态。");
+    toast("更新结果未确认，请先核对。", true);
+  } finally {
+    updatePending = false; lab.set(label); updateControls();
+    if (updateUncertain || updateWaiting) updateNotice($("#update-action-status").textContent);
+    if (updateWaiting && !updateUncertain) updateTimer = setTimeout(updateInspect, 1000);
+    else if (!updateUncertain) checkUpdates();
+  }
 }
 $("#update-pill").addEventListener("click", () => applyUpdate($("#update-pill")));
 
@@ -4397,62 +5655,85 @@ $("#update-now").addEventListener("click", () => applyUpdate($("#update-now")));
 
 $("#stale-close").addEventListener("click", () => { staleDismissed = true; $("#stale-banner").hidden = true; });
 
-// 重启远黛、等新版本起来再刷新页面。重启不了（不是双击启动的、她正在回答）返回 false
-async function restartNow(btn, label) {
-  btn.disabled = true; btn.textContent = label || "正在重启…";
+// 重启结果不明时不能立即重发；等待期间不得自动刷新掉草稿。
+function restartNotice(text) {
+  $("#stale-banner").hidden = false;
+  $("#stale-how").textContent = text;
+  $("#stale-restart").hidden = restartPending || restartUncertain || restartReady;
+  $("#stale-restart").disabled = restartChecking;
+  $("#stale-check").hidden = !(restartUncertain || restartPending);
+  $("#stale-check").disabled = restartChecking;
+  $("#stale-reviewed").hidden = !restartReviewed || restartReady;
+  $("#stale-reviewed").disabled = restartChecking;
+  $("#stale-reload").hidden = !restartReady;
+}
+async function inspectRestart(auto = false) {
+  if (restartChecking || !restartPid || restartReady) return;
+  clearTimeout(restartTimer); restartChecking = true;
+  restartNotice("正在检查重启状态；请保留未保存的内容。");
   try {
-    const r = await fetch("/api/restart", { method: "POST", headers: { "X-Yuandai": "1" } });
-    if (!r.ok) {
-      const d = await r.json().catch(() => ({}));
-      throw new Error(d.detail || `重启失败（${r.status}）`);
+    const p = await api("/api/ping", undefined, undefined, 10000);
+    if (!p || !p.pid) throw new Error("状态不完整");
+    if (p.pid !== restartPid) {
+      restartPending = false; restartUncertain = false; restartReady = true;
+      restartNotice("检测到进程已重启。请先保存草稿并核对未确认的操作，再手动刷新页面。");
+    } else {
+      restartPending = true; restartUncertain = true; restartReviewed = true;
+      restartNotice("仍是原来的进程；重启请求可能还在排队或未生效。请核对后再决定，旧请求仍可能迟到。");
     }
-    const d = await r.json().catch(() => ({}));
-    if (d.later) {             // 她在回答：说完这句再重启
-      btn.textContent = "她说完这句就重启";
-      await waitForNewProcess(d.pid, btn);
-      return true;
+  } catch (_) {
+    restartPending = true; restartUncertain = true; restartReviewed = false;
+    restartNotice("暂时读不到进程状态，重启可能仍在进行；请保留草稿并稍后检查。");
+  } finally {
+    restartChecking = false; $("#stale-check").disabled = false; $("#stale-reviewed").disabled = false;
+    if (auto && !restartReady && ++restartPolls < 120) restartTimer = setTimeout(() => inspectRestart(true), 3000);
+  }
+}
+async function restartNow() {
+  if (restartPending || restartUncertain || restartChecking || restartReady) return;
+  restartChecking = true; restartNotice("正在读取当前进程…");
+  try {
+    const before = await api("/api/ping", undefined, undefined, 10000);
+    if (!before || !before.pid) throw new Error("进程状态不完整，尚未请求重启");
+    restartPid = before.pid; restartPending = true; restartUncertain = true; restartReviewed = false; restartPolls = 0;
+    restartNotice("正在请求重启；请保留未保存的内容。");
+    try {
+      const result = await postYd("/api/restart", 15000);
+      if (!result || result.ok !== true) throw new Error("结果不完整");
+      restartNotice(result.later ? "已请求说完后重启，正在检查进程。" : "已请求重启，正在检查进程。");
+    } catch (_) {
+      restartNotice("重启结果未确认，可能已经排队或正在进行；请勿重复请求。");
     }
   } catch (e) {
-    toast(e.message, true); return false;
+    restartNotice(e.message || "读取失败，尚未请求重启。");
+  } finally {
+    restartChecking = false;
+    if (restartPid && restartUncertain) restartTimer = setTimeout(() => inspectRestart(true), 1000);
+    else restartNotice($("#stale-how").textContent);
   }
-  await waitForRestart(btn);
-  return true;
 }
-// 等“说完这句再重启”：旧的远黛还开着、版本也对，只能看进程号换没换
-async function waitForNewProcess(oldPid, btn) {
-  for (let i = 0; i < 1800; i++) {
-    await new Promise((res) => setTimeout(res, 2000));
-    try {
-      const p = await (await fetch("/api/ping", { cache: "no-store" })).json();
-      if (p.pid && p.pid !== oldPid) { location.reload(); return; }
-    } catch (_) { /* 正在重启 */ }
-  }
-  btn.disabled = false; btn.textContent = "重启超时，请关闭远黛后重新打开";
-}
-$("#stale-restart").addEventListener("click", async () => {
-  const btn = $("#stale-restart");
-  if (!await restartNow(btn)) { btn.disabled = false; btn.textContent = "立即重启远黛"; }
+$("#stale-restart").addEventListener("click", restartNow);
+$("#stale-check").addEventListener("click", () => inspectRestart(false));
+$("#stale-reviewed").addEventListener("click", () => {
+  if (!restartReviewed || restartChecking || restartReady || !confirm("旧重启请求仍可能稍后生效。确认已核对并允许再次请求吗？")) return;
+  clearTimeout(restartTimer); restartPending = false; restartUncertain = false; restartReviewed = false; restartPid = 0;
+  restartNotice("请谨慎操作：之前的重启请求仍可能稍后生效。");
 });
-
-// 等新版本起来再刷新页面（第一次需要安装新组件时可能要一两分钟）
-async function waitForRestart(btn) {
-  for (let i = 0; i < 240; i++) {
-    await new Promise((res) => setTimeout(res, 1000));
-    try {
-      const p = await (await fetch("/api/ping", { cache: "no-store" })).json();
-      if (p.version && !p.stale) { location.reload(); return; }
-    } catch (_) { /* 还在重启 */ }
-    if (i === 8) btn.textContent = "正在重启…";
+$("#stale-reload").addEventListener("click", () => {
+  if (!restartReady) return;
+  if (uiPrefsReloadBlocked()) {
+    restartNotice("仍有草稿、进行中或未确认的操作。请先保存并核对，再刷新页面。"); return;
   }
-  btn.textContent = "重启超时，请关闭远黛后重新打开";
-}
+  location.reload();
+});
 
 
 // ================================================================ 语音对话
 // 浏览器 ⇄ 远黛 之间用 WebRTC 传声音（浏览器会对它做回声消除，外放时远黛不会被自己的声音打断），
 // 对话记录通过同一连接里的数据通道推过来，格式和打字聊天一样。
 let voiceInfo = null;
-const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false, rows: {} };   // rows：电话里说完的回答（等着换成语音条）
+const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false, rows: {} };
+let voiceStarting = false;   // rows：电话里说完的回答（等着换成语音条）
 const VOICE_STATES = {
   connecting: "正在连接…", listening: "正在听，请说话", hearing: "正在听你说…",
   thinking: "远黛在想…", speaking: "远黛在说话（你开口可以打断她）",
@@ -4659,12 +5940,22 @@ function voiceSupportProblem() {
 }
 
 async function startVoice(first = "", how = "button", t0 = performance.now()) {
-  if (voice.on) return;
+  if (voice.on || voiceStarting) return;
+  if (chatTransitionPending || chatTransitionUncertain || voiceOperationUncertain || voiceSettingsChecking) {
+    if (how !== "always") hintToast("对话或语音设置尚未确认，请先重新读取并核对。");
+    return;
+  }
+  chatViewRevision++;
+  voiceStarting = true;
+  try { await startVoiceConnection(first, how, t0); }
+  finally { voiceStarting = false; }
+}
+async function startVoiceConnection(first, how, t0) {
   voice.timing = { how, first: !!first, t0, ms: {}, sent: false };
   stopWake();                                       // 通话时麦克风给通话用
   if (!state || !state.configured) { hintToast("先选一个模型吧"); showView("settings"); return; }
   let info;
-  try { info = voiceInfo = await api("/api/voice"); } catch (e) { toast(e.message, true); return; }
+  try { info = voiceInfo = await api("/api/voice", undefined, undefined, 15000); } catch (e) { toast(e.message, true); return; }
   callMark("info");
   if (!info.installed) {
     hintToast("语音组件还没装好，请在“设置 → 语音对话”里点“安装语音组件”。");
@@ -4976,7 +6267,7 @@ const wake = { on: false, stream: null, ctx: null, node: null, floor: 0.01, fram
   quiet: 0, sending: false, unlocked: false };
 
 function wakeWanted() {
-  return !!(voiceInfo && voiceInfo.settings && voiceInfo.settings.wake && !voiceInfo.wake_why) && !voice.on;
+  return !!(voiceInfo && voiceInfo.settings && voiceInfo.settings.wake && !voiceInfo.wake_why) && !voice.on && !voiceOperationUncertain && !voiceSettingsChecking;
 }
 
 let wakePrepTimer = 0;
@@ -4989,7 +6280,13 @@ function updateWakeHint() {
   // 听名字的小模型在下载：隔一会儿再看，下好了就开始听
   clearTimeout(wakePrepTimer);
   if (startMode() === "wake" && why && voiceInfo.wake_preparing) wakePrepTimer = setTimeout(async () => {
-    try { voiceInfo = await api("/api/voice"); } catch (_) { /* 下次再看 */ }
+    if (voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking) return;
+    const revision = voiceSettingsRevision;
+    try {
+      const info = await api("/api/voice");
+      if (revision !== voiceSettingsRevision || voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking) return;
+      voiceInfo = info;
+    } catch (_) { /* 下次再看 */ }
     updateWakeHint();
     syncWake();
   }, 1500);
@@ -5059,7 +6356,7 @@ function updateStartHints() {
 // 一直在线：窗口开着、她闲着就自动接通；你自己挂了就不再自动接（换设置或者重新打开窗口后才接）
 let alwaysTry = 0, alwaysFails = 0;
 function syncAlways() {
-  if (startMode() !== "always" || voice.on || voice.userHung || voiceSupportProblem()) return;
+  if (startMode() !== "always" || voice.on || voiceStarting || chatTransitionPending || chatTransitionUncertain || voiceOperationUncertain || voiceSettingsChecking || voice.userHung || voiceSupportProblem()) return;
   const info = voiceInfo;                          // 接不通的情况（没选模型、语音组件没好）不自动试：不然每次都弹提示、跳到设置
   if (!state || !state.configured || !info || !info.installed || (info.problems || []).length) return;
   if (alwaysFails >= 3) return;                    // 连着三次没接通（麦克风被占……）：先不试了，按“语音”或者换设置再来
@@ -5157,30 +6454,46 @@ function keyHint(env) {
   return masked ? `已保存（${masked}），不改就留空。` + (/SILICONFLOW|GROQ|OPENAI/.test(env) ? "和模型服务里同一家的 Key 是共用的。" : "") : "";
 }
 
+// 保存中的字段按编辑版本分别保护：识别和朗读互不清空对方的草稿。
+const VOICE_STT_FIELDS = ["v-stt", "v-stt-url", "v-stt-model", "v-stt-key"];
+const VOICE_TTS_FIELDS = ["v-tts", "v-tts-url", "v-tts-model", "v-tts-voice-text", "v-tts-key"];
+const VOICE_BASIC_FIELDS = ["v-turn-wait", "v-chat-voice", "v-autoplay", "v-start", "v-ready", "v-quality"];
+const voiceDraftFields = new Map(); let voiceDraftRevision = 0;
+for (const id of [...VOICE_STT_FIELDS, ...VOICE_TTS_FIELDS, ...VOICE_BASIC_FIELDS]) {
+  const mark = () => voiceDraftFields.set(id, ++voiceDraftRevision);
+  $("#" + id).addEventListener("input", mark);
+  $("#" + id).addEventListener("change", mark);
+}
+function voiceDraftSnapshot(ids) { return new Map(ids.map((id) => [id, voiceDraftFields.get(id)])); }
+function clearSavedVoiceDraft(snapshot) {
+  for (const [id, revision] of snapshot) if (voiceDraftFields.get(id) === revision) voiceDraftFields.delete(id);
+}
+function hasVoiceDraft(ids) { return ids.some((id) => voiceDraftFields.has(id)); }
 function renderVoiceForm() {
   const info = voiceInfo, s = info.settings;
-  if (!voiceInstalling) {
+  if (!voiceInstalling && !voiceInstallUncertain) {
     $("#voice-install").hidden = info.installed;
     $("#voice-install-text").textContent = info.installed ? "" :
       "语音组件还没装好（缺少：" + info.missing.join("、") + "）。点“安装语音组件”，在这里直接安装（约 80 MB），下面会显示进度。";
   }
-  fillSelect($("#v-stt"), info.stt_providers, s.stt);
-  fillSelect($("#v-tts"), info.tts_providers, s.tts);
-  $("#v-stt-url").value = s.stt_base_url || "";
-  $("#v-stt-model").value = s.stt_model || "";
-  $("#v-tts-url").value = s.tts_base_url || "";
-  $("#v-tts-model").value = s.tts_model || "";
-  $("#v-tts-voice-text").value = s.tts === "custom" ? (s.tts_voice || "") : "";
-  $("#v-stt-key").value = ""; $("#v-tts-key").value = "";
+  if (!voiceDraftFields.has("v-stt")) fillSelect($("#v-stt"), info.stt_providers, s.stt);
+  if (!voiceDraftFields.has("v-tts")) fillSelect($("#v-tts"), info.tts_providers, s.tts);
+  if (!voiceDraftFields.has("v-stt-url")) $("#v-stt-url").value = s.stt_base_url || "";
+  if (!voiceDraftFields.has("v-stt-model")) $("#v-stt-model").value = s.stt_model || "";
+  if (!voiceDraftFields.has("v-tts-url")) $("#v-tts-url").value = s.tts_base_url || "";
+  if (!voiceDraftFields.has("v-tts-model")) $("#v-tts-model").value = s.tts_model || "";
+  if (!voiceDraftFields.has("v-tts-voice-text")) $("#v-tts-voice-text").value = s.tts === "custom" ? (s.tts_voice || "") : "";
+  if (!voiceDraftFields.has("v-stt-key")) $("#v-stt-key").value = "";
+  if (!voiceDraftFields.has("v-tts-key")) $("#v-tts-key").value = "";
   const waits = info.turn_waits || [];
-  fillSelect($("#v-turn-wait"), waits, s.turn_wait);
+  if (!voiceDraftFields.has("v-turn-wait")) fillSelect($("#v-turn-wait"), waits, s.turn_wait);
   updateTurnWaitHint();
-  fillSelect($("#v-chat-voice"), info.chat_voices || [], s.chat_voice);
+  if (!voiceDraftFields.has("v-chat-voice")) fillSelect($("#v-chat-voice"), info.chat_voices || [], s.chat_voice);
   updateChatVoiceHint();
-  $("#v-autoplay").checked = s.autoplay !== false;
-  fillSelect($("#v-start"), info.start_modes || [], s.start || (s.wake ? "wake" : "hotkey"));
-  fillSelect($("#v-ready"), info.ready_modes || [], s.ready || "warm");
-  if (document.activeElement !== $("#v-hangup")) $("#v-hangup").value = (s.hangup_words || []).join("，");
+  if (!voiceDraftFields.has("v-autoplay")) $("#v-autoplay").checked = s.autoplay !== false;
+  if (!voiceDraftFields.has("v-start")) fillSelect($("#v-start"), info.start_modes || [], s.start || (s.wake ? "wake" : "hotkey"));
+  if (!voiceDraftFields.has("v-ready")) fillSelect($("#v-ready"), info.ready_modes || [], s.ready || "warm");
+  if (!voiceDraftFields.has("v-hangup") && document.activeElement !== $("#v-hangup")) $("#v-hangup").value = (s.hangup_words || []).join("，");
   updateStartHints();
   updateWakeHint();
   const nr = $("#v-note-result");
@@ -5188,7 +6501,7 @@ function renderVoiceForm() {
   if (info.design_example) $("#vd-desc").placeholder = "例如：" + info.design_example;
   if (info.design_line_example) $("#vd-line").placeholder = "例如：" + info.design_line_example;
   if (info.design_count) $("#vd-count").textContent = info.design_count;
-  fillSelect($("#v-quality"), info.qualities || [], s.tts_quality);
+  if (!voiceDraftFields.has("v-quality")) fillSelect($("#v-quality"), info.qualities || [], s.tts_quality);
   updateQualityHint();
   $("#v-stt-now").textContent = info.stt_now ? "现在用：" + info.stt_now : "";
   updateVoiceForm();
@@ -5237,15 +6550,23 @@ async function playVoice(tts, voiceId, btn, result) {
   } finally { btn.disabled = false; btn.textContent = old; }
 }
 
+let localTtsNode = null, remoteHostBaseline = "", remoteHostDirty = false, remoteHostRevision = 0, remoteTtsPending = false, remoteTtsUncertain = false, remoteTtsChecked = false;
+const voiceRenameDrafts = new Map(), voiceRenameOrphans = new Set(); let voiceRenameRevision = 0;
+const voiceRenameKey = (provider, id) => JSON.stringify([provider, id]);
 function renderVoicePick() {
   // 只列上面选中的朗读模型的声音（2026-12-01 他说页面太长：以前三家的声音全摊开）；改名、参考录音、删掉收在“⋯”里
   const info = voiceInfo, box = $("#voice-pick");
   if (!box || !info) return;
+  const focused = document.activeElement?.classList?.contains("voice-rename") && box.contains(document.activeElement) ? document.activeElement : null;
+  const focusKey = focused?.dataset.draftKey, selection = focused ? [focused.selectionStart, focused.selectionEnd] : null;
   box.innerHTML = "";
   const s = info.settings, pid = $("#v-tts").value;
   const slot = $("#voice-local-slot");
-  slot.innerHTML = "";
-  if (pid === "local") slot.append(localTtsBox());
+  if (pid === "local") {
+    if (!localTtsNode) localTtsNode = localTtsBox();
+    if (localTtsNode.parentNode !== slot) slot.append(localTtsNode);
+    setTimeout(updateLocalTts, 0);
+  } else if (localTtsNode && localTtsNode.parentNode === slot) localTtsNode.remove();
   const voices = info.voices[pid] || [];
   if (!voices.length) return;
   const list = el("div", "voice-list");
@@ -5255,38 +6576,59 @@ function renderVoicePick() {
     const row = el("div", "voice-row" + (using ? " using" : ""));
     const nameEl = el("span", "voice-name", v.name);
     if (mine) nameEl.append(el("span", "voice-tag", "你做的"));
-    if (v.designed && v.line) nameEl.append(el("small", "hint voice-line", `念的话：${v.line}`));
+    if (v.designed && v.line) nameEl.append(el("small", "hint voice-sample-line", `念的话：${v.line}`));
     row.append(nameEl);
     const play = el("button", "ghost small", "▶"); play.type = "button";
     play.title = v.designed && v.line ? "用这个声音念你写的那句话" : "听她用这个声音说一句";
+    play.setAttribute("aria-label", `试听 ${v.name}`);
     play.addEventListener("click", () => playVoice(pid, v.id, play, $("#v-result")));
-    row.append(play);
-    if (using) row.append(el("span", "voice-using", "正在用"));
+    const actions = el("div", "voice-actions");
+    actions.append(play);
+    row.append(actions);
+    if (using) actions.append(el("span", "voice-using", "正在用"));
     else {
       const use = el("button", "primary small", "用这个"); use.type = "button";
       use.addEventListener("click", async () => {
+        const snapshot = voiceDraftSnapshot(["v-tts"]);
         try {
-          const r = await api("/api/voice/use", { tts: pid, voice: v.id });
-          voiceInfo = r.voice; renderVoiceForm();
+          const r = await queueVoiceOperation(async () => {
+            const result = await api("/api/voice/use", { tts: pid, voice: v.id });
+            voiceInfo = result.voice;
+            return result;
+          });
+          clearSavedVoiceDraft(snapshot);
+          renderVoiceForm();
           setVoiceResult(`已切换为 ${v.name}。` + (r.voice.problems.length ? "还差一步：" + r.voice.problems[0] : ""),
             r.voice.problems.length ? "warn" : "ok");
         } catch (e) { setVoiceResult(e.message, "neg"); }
       });
-      row.append(use);
+      actions.append(use);
     }
     if (mine) {
-      const moreBtn = el("button", "ghost small", "⋯"); moreBtn.type = "button"; moreBtn.title = "改名、删掉";
-      const more = el("div", "voice-more"); more.hidden = true;
+      const draftKey = voiceRenameKey(pid, v.id);
+      const moreBtn = el("button", "ghost small", "⋯"); moreBtn.type = "button"; moreBtn.title = "改名、删掉"; moreBtn.setAttribute("aria-label", `${v.name}的更多操作`);
+      const more = el("div", "voice-more"); more.hidden = !voiceRenameDrafts.has(draftKey) && focusKey !== draftKey;
       moreBtn.addEventListener("click", () => { more.hidden = !more.hidden; });
-      row.append(moreBtn);
-      const input = el("input", "voice-rename"); input.value = v.name; input.maxLength = 30; input.placeholder = "新名字";
-      const ren = el("button", "small", "改名"); ren.type = "button";
+      actions.append(moreBtn);
+      const input = el("input", "voice-rename"); input.value = voiceRenameDrafts.get(draftKey)?.value ?? v.name; input.maxLength = 30; input.placeholder = "新名字"; input.dataset.draftKey = draftKey; input.disabled = !!voiceSavesPending;
+      input.addEventListener("input", () => {
+        if (input.value === v.name) voiceRenameDrafts.delete(draftKey);
+        else voiceRenameDrafts.set(draftKey, { value: input.value, revision: ++voiceRenameRevision });
+      });
+      const ren = el("button", "small voice-rename-action", "改名"); ren.type = "button";
+      ren.disabled = !!voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking;
       const doRename = async () => {
         const name = input.value.trim();
-        if (!name || name === v.name) return;
+        if (!name || name === v.name || voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking || voiceDesignPending || voiceClonePending) return;
+        const revision = voiceRenameDrafts.get(draftKey)?.revision;
         try {
-          const r = await api("/api/voice/rename", { tts: pid, voice: v.id, name });
-          voiceInfo = r.voice; renderVoiceForm(); setVoiceResult(`改好了：“${name}”。`, "ok");
+          const r = await queueVoiceOperation(async () => {
+            const result = await api("/api/voice/rename", { tts: pid, voice: v.id, name }, undefined, 15000);
+            if (!result || !result.voice || !result.voice.settings || !result.voice.voices) throw new Error("状态不完整");
+            voiceInfo = result.voice; return result;
+          });
+          if (voiceRenameDrafts.get(draftKey)?.revision === revision) voiceRenameDrafts.delete(draftKey);
+          renderVoiceForm(); setVoiceResult(voiceRenameDrafts.has(draftKey) ? `已改为“${name}”；新的名称草稿还未保存。` : `改好了：“${name}”。`, "ok");
         } catch (e) { setVoiceResult(e.message, "neg"); }
       };
       ren.addEventListener("click", doRename);
@@ -5306,12 +6648,18 @@ function renderVoicePick() {
         });
         more.append(raw);
       }
-      const del = el("button", "ghost small", "删掉"); del.type = "button";
+      const del = el("button", "ghost small voice-delete-action", "删掉"); del.type = "button";
+      del.disabled = !!voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking;
       del.addEventListener("click", async () => {
-        if (!confirm(`删掉“${v.name}”这个声音？`)) return;
+        if (voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking || voiceDesignPending || voiceClonePending) return;
+        if (!confirm(`删掉“${v.name}”这个声音？${voiceRenameDrafts.has(draftKey) ? "尚未保存的名称草稿也会丢弃。" : ""}`)) return;
         try {
-          const r = await api(v.designed ? "/api/voice/design/delete" : "/api/voice/clone/delete", { tts: pid, voice: v.id });
-          voiceInfo = r.voice; renderVoiceForm(); setVoiceResult(`删掉了“${v.name}”。`, "ok");
+          await queueVoiceOperation(async () => {
+            const result = await api(v.designed ? "/api/voice/design/delete" : "/api/voice/clone/delete", { tts: pid, voice: v.id }, undefined, 120000);
+            if (!result || !result.voice || !result.voice.settings || !result.voice.voices) throw new Error("状态不完整");
+            voiceInfo = result.voice; return result;
+          });
+          voiceRenameDrafts.delete(draftKey); renderVoiceForm(); setVoiceResult(`删掉了“${v.name}”。`, "ok");
         } catch (e) { setVoiceResult(e.message, "neg"); }
       });
       more.append(del);
@@ -5321,6 +6669,10 @@ function renderVoicePick() {
     list.append(row);
   }
   box.append(list);
+  if (focusKey) {
+    const restored = [...box.querySelectorAll(".voice-rename")].find(e => e.dataset.draftKey === focusKey);
+    if (restored) { restored.focus({ preventScroll: true }); restored.setSelectionRange(...selection); }
+  }
 }
 
 // 本机朗读（VoxCPM2，在这台电脑的显卡上跑）：第一次要下载模型、做她的声音，这里显示进度
@@ -5385,20 +6737,52 @@ function remoteTtsBox() {
     "在实例的“子网 → 安全列表”里加一条入站规则：源 0.0.0.0/0，TCP，目标端口 8443。",
     "把实例的公网 IP 填到下面，点“连接”。连上后会测一次速度：够快的话打电话也用它，太慢就只用于语音条，打电话用 Edge。",
   ]) steps.append(el("li", "", s));
-  const status = el("small", "hint"); status.id = "v-remote-status";
+  const status = el("small", "hint"); status.id = "v-remote-status"; status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
   const mk = el("button", "small", "生成安装脚本"), cp = el("button", "small", "复制脚本"), renew = el("button", "small", "换一套密码");
   const script = document.createElement("textarea"); script.id = "v-remote-script"; script.readOnly = true; script.rows = 6; script.hidden = true;
   cp.hidden = true; renew.hidden = true;
   const host = document.createElement("input"); host.id = "v-remote-host"; host.placeholder = "服务器公网 IP，例如 140.238.1.2";
+  host.setAttribute("aria-label", "朗读服务器公网 IP");
+  host.addEventListener("input", () => { remoteHostRevision++; remoteHostDirty = host.value !== remoteHostBaseline; });
   const go = el("button", "small", "连接"), speed = el("button", "small", "测速度"), off = el("button", "small", "不用服务器了");
   go.id = "v-remote-go"; speed.id = "v-remote-speed"; off.id = "v-remote-off"; mk.id = "v-remote-make";
   const row1 = el("div", "row"), row2 = el("div", "row");
   row1.append(mk, cp, renew); row2.append(host, go, speed, off);
-  box.append(sum, steps, row1, script, row2, status);
+  const check = el("button", "small", "重新读取服务器设置"), acknowledge = el("button", "small", "已核对，继续操作");
+  check.type = acknowledge.type = "button"; check.id = "v-remote-check"; acknowledge.id = "v-remote-ack";
+  box.append(sum, steps, row1, script, row2, status, check, acknowledge);
+  const syncControls = () => {
+    for (const button of [mk, cp, renew, go, speed, off]) button.disabled = remoteTtsPending || remoteTtsUncertain;
+    check.hidden = acknowledge.hidden = !remoteTtsUncertain;
+    check.disabled = remoteTtsPending;
+    acknowledge.disabled = remoteTtsPending || !remoteTtsChecked;
+  };
+  check.addEventListener("click", async () => {
+    if (remoteTtsPending) return;
+    remoteTtsPending = true; syncControls();
+    try {
+      const r = await api("/api/voice/remote");
+      remoteTtsChecked = true;
+      if (!remoteHostDirty) { remoteHostBaseline = r.host || ""; host.value = remoteHostBaseline; }
+      status.textContent = `当前地址：${r.host || "未连接"}；脚本${r.made ? "已生成" : "未生成"}。请核对服务器上实际安装的密码及连接情况；旧请求仍可能迟到。`;
+    } catch (e) { status.textContent = "读取失败：" + e.message; }
+    finally { remoteTtsPending = false; syncControls(); }
+  });
+  acknowledge.addEventListener("click", () => {
+    if (!remoteTtsChecked || remoteTtsPending) return;
+    remoteTtsUncertain = false; remoteTtsChecked = false; status.textContent = "已核对，请按需重新显示脚本或操作。"; syncControls();
+  });
+  syncControls();
   const run = async (b, fn) => {
-    b.disabled = true; status.textContent = "…";
-    try { await fn(); } catch (e) { status.textContent = e.message; }
-    finally { b.disabled = false; }
+    if (remoteTtsPending || remoteTtsUncertain) return;
+    remoteTtsPending = true;
+    syncControls();
+    status.textContent = "…";
+    try { await fn(); } catch (e) {
+      remoteTtsUncertain = true; remoteTtsChecked = false;
+      script.value = ""; script.hidden = true; cp.hidden = true; renew.hidden = true;
+      status.textContent = "结果未确认：" + e.message + "。请重新读取并核对；旧请求仍可能迟到。";
+    } finally { remoteTtsPending = false; syncControls(); }
   };
   const getScript = async (fresh) => {
     if (fresh && !confirm("换一套密码后，服务器上要重新运行一次新脚本才能用。确定吗？")) return;
@@ -5408,9 +6792,11 @@ function remoteTtsBox() {
   };
   const refresh = async (r) => {
     try { voiceInfo = await api("/api/voice"); } catch (_e) { /* 下次再看 */ }
+    status.textContent = "";
     renderVoiceForm();
-    const s = $("#v-remote-status"); if (s && r && r.speed_error) s.textContent = r.speed_error;
-    const d = $("#v-tts-remote"); if (d) d.open = true;
+    updateLocalTts();
+    if (r && r.speed_error) status.textContent = r.speed_error;
+    box.open = true;
   };
   mk.addEventListener("click", () => run(mk, () => getScript(false)));
   renew.addEventListener("click", () => run(renew, () => getScript(true)));
@@ -5419,20 +6805,35 @@ function remoteTtsBox() {
     catch (_e) { script.select(); document.execCommand("copy"); status.textContent = "复制好了。"; }
   });
   go.addEventListener("click", () => run(go, async () => {
+    const value = host.value, revision = remoteHostRevision;
     status.textContent = "正在连接、测速度（CPU 合成一句话要几秒到一分钟）…";
-    await refresh(await api("/api/voice/remote/connect", { host: host.value }));
+    const result = await api("/api/voice/remote/connect", { host: value });
+    remoteHostBaseline = result.host || value;
+    if (revision === remoteHostRevision) host.value = remoteHostBaseline;
+    remoteHostDirty = host.value !== remoteHostBaseline;
+    await refresh(result);
+    if (remoteHostDirty) status.textContent += " 新输入的地址还未连接。";
   }));
   speed.addEventListener("click", () => run(speed, async () => {
     status.textContent = "正在测速度…";
     await refresh(await api("/api/voice/remote/speed", {}));
   }));
-  off.addEventListener("click", () => run(off, async () => { await api("/api/voice/remote/off", {}); await refresh(); }));
+  off.addEventListener("click", () => run(off, async () => {
+    const revision = remoteHostRevision;
+    await api("/api/voice/remote/off", {});
+    remoteHostBaseline = "";
+    if (revision === remoteHostRevision && !remoteHostDirty) host.value = "";
+    remoteHostDirty = host.value !== remoteHostBaseline;
+    await refresh();
+  }));
   return box;
 }
 function updateRemoteTts(rm) {
   const status = $("#v-remote-status"), host = $("#v-remote-host");
   if (!status) return;
-  if (host && !host.value && rm.host) host.value = rm.host;
+  if (host && !remoteHostDirty && !remoteTtsPending) {
+    remoteHostBaseline = rm.host || ""; host.value = remoteHostBaseline;
+  }
   $("#v-remote-speed").hidden = !rm.on; $("#v-remote-off").hidden = !rm.on;
   $("#v-remote-make").textContent = rm.made ? "显示安装脚本" : "生成安装脚本";
   if (rm.on && !$("#v-tts-remote").open) $("#v-tts-remote").open = true;
@@ -5443,17 +6844,45 @@ function updateRemoteTts(rm) {
     (rm.call_ok ? `说 1 秒话要合成 ${rm.rtf} 秒，打电话也用它。` : rm.call_why + "。");
 }
 
+// 生成表单不是设置：只保护尚未提交的输入和正在处理的录音，不把已接受的描述永久视为草稿。
+function voiceDesignForm() {
+  return { desc: $("#vd-desc").value, name: $("#vd-name").value, line: $("#vd-line").value,
+    use_style: $("#vd-use-style").checked, style: $("#vd-style").value };
+}
+const emptyVoiceDesign = JSON.stringify({ desc: "", name: "", line: "", use_style: true, style: "" });
+let submittedVoiceDesign = emptyVoiceDesign, voiceDesignPending = false, voiceClonePending = false;
+let voiceDesignUncertain = false, voiceDesignChecking = false, voiceDesignChecked = false;
+let voiceCloneUncertain = false, voiceCloneChecking = false, voiceCloneChecked = false;
+const voiceCloneRevisions = { "vc-file": 0, "vc-name": 0, "vc-text": 0 };
+for (const id of Object.keys(voiceCloneRevisions)) {
+  const mark = () => { voiceCloneRevisions[id]++; };
+  $("#" + id).addEventListener("input", mark);
+  $("#" + id).addEventListener("change", mark);
+}
+function hasVoiceCreationDraft() {
+  const design = JSON.stringify(voiceDesignForm());
+  return voiceDesignPending || voiceClonePending || voiceDesignUncertain || voiceDesignChecking || voiceCloneUncertain || voiceCloneChecking || (design !== emptyVoiceDesign && design !== submittedVoiceDesign) ||
+    !!($("#vc-file").files.length || $("#vc-name").value || $("#vc-text").value);
+}
+
 // 用一句话描述做她的声音（本机 VoxCPM2，免费）：后台做，做好了出现在上面的列表里
 let designTimer = null, designWas = false;
 function updateDesign() {
   const d = (voiceInfo && voiceInfo.design) || {}, res = $("#vd-result"), btn = $("#vd-make");
   clearTimeout(designTimer);
-  btn.disabled = !!d.running;
+  btn.disabled = !!d.running || voiceDesignPending || voiceDesignUncertain || voiceDesignChecking;
+  if (voiceDesignUncertain || voiceDesignChecking) return;
   if (d.running) {
     designWas = true;
     res.textContent = (d.progress || "正在做") + "（本机 VoxCPM2，每个半分钟到两分钟）…"; res.className = "test-result";
     designTimer = setTimeout(async () => {
-      try { voiceInfo = await api("/api/voice"); } catch (_e) { /* 下次再看 */ }
+      if (voiceDesignUncertain || voiceDesignPending || voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking) return;
+      const revision = voiceSettingsRevision;
+      try {
+        const info = await api("/api/voice");
+        if (voiceDesignUncertain || voiceDesignPending || voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking || revision !== voiceSettingsRevision) return;
+        voiceInfo = info;
+      } catch (_e) { /* 下次再看 */ }
       if (!(voiceInfo.design || {}).running) renderVoiceForm(); else updateDesign();
     }, 2000);
     return;
@@ -5467,25 +6896,153 @@ function updateDesign() {
     res.className = "test-result ok";
   } else if (d.error) { res.textContent = d.error; res.className = "test-result neg"; }
 }
+function voiceCreationControls() {
+  $("#vd-make").disabled = voiceDesignPending || voiceDesignUncertain || voiceDesignChecking || !!(voiceInfo && voiceInfo.design && voiceInfo.design.running);
+  $("#vd-check").hidden = !voiceDesignUncertain;
+  $("#vd-check").disabled = voiceDesignPending || voiceDesignChecking;
+  $("#vd-reviewed").hidden = !voiceDesignUncertain;
+  $("#vd-reviewed").disabled = !voiceDesignChecked || voiceDesignChecking || voiceDesignPending;
+  $("#vc-make").disabled = voiceClonePending || voiceCloneUncertain || voiceCloneChecking;
+  $("#vc-check").hidden = !voiceCloneUncertain;
+  $("#vc-check").disabled = voiceClonePending || voiceCloneChecking;
+  $("#vc-reviewed").hidden = !voiceCloneUncertain;
+  $("#vc-reviewed").disabled = !voiceCloneChecked || voiceCloneChecking || voiceClonePending;
+}
+async function checkVoiceCreation(kind) {
+  const design = kind === "design";
+  if (design ? (!voiceDesignUncertain || voiceDesignPending || voiceDesignChecking) : (!voiceCloneUncertain || voiceClonePending || voiceCloneChecking)) return;
+  if (design) voiceDesignChecking = true; else voiceCloneChecking = true;
+  voiceCreationControls();
+  const result = $(design ? "#vd-result" : "#vc-result");
+  try {
+    const info = await api("/api/voice", undefined, undefined, 15000);
+    if (!info || !info.voices || !Array.isArray(info.voices[design ? "local" : "siliconflow"]) || (design && (!info.design || typeof info.design.running !== "boolean"))) throw new Error("状态不完整");
+    const voices = info.voices[design ? "local" : "siliconflow"].filter(v => design ? v.designed : v.custom);
+    const names = voices.map(v => v.name || v.id).join("、") || "无";
+    if (design) { voiceDesignChecked = !info.design.running; if (voiceInfo) voiceInfo.design = info.design; }
+    else voiceCloneChecked = true;
+    result.textContent = `此刻${design && info.design.running ? "仍在制作；" : ""}声音列表：${names}。输入仍保留；之前的请求可能稍后完成，请核对后再决定是否重试。`;
+  } catch (_) {
+    if (design) voiceDesignChecked = false; else voiceCloneChecked = false;
+    result.textContent = "读取失败，制作结果仍未确认，请稍后重试。";
+  } finally {
+    if (design) voiceDesignChecking = false; else voiceCloneChecking = false;
+    voiceCreationControls();
+  }
+}
+$("#vd-check").addEventListener("click", () => checkVoiceCreation("design"));
+$("#vc-check").addEventListener("click", () => checkVoiceCreation("clone"));
+$("#vd-reviewed").addEventListener("click", () => {
+  if (!voiceDesignUncertain || !voiceDesignChecked || voiceDesignChecking || voiceDesignPending) return;
+  voiceDesignUncertain = false; voiceDesignChecked = false; voiceCreationControls();
+  $("#vd-result").textContent = "请根据已检查的状态决定是否再做；之前的请求仍可能继续。";
+});
+$("#vc-reviewed").addEventListener("click", () => {
+  if (!voiceCloneUncertain || !voiceCloneChecked || voiceCloneChecking || voiceClonePending) return;
+  voiceCloneUncertain = false; voiceCloneChecked = false; voiceCreationControls();
+  $("#vc-result").textContent = "请根据已检查的声音列表决定是否再做；之前的请求仍可能继续。";
+});
 $("#vd-use-style").addEventListener("change", () => { $("#vd-style-field").hidden = !$("#vd-use-style").checked; });
 $("#vd-make").addEventListener("click", async () => {
+  if (voiceDesignPending || voiceDesignUncertain || voiceDesignChecking) return;
+  if (voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking) { $("#vd-result").textContent = "请先确认语音设置操作后再制作声音。"; return; }
   const res = $("#vd-result"), desc = $("#vd-desc").value.trim();
   if (!desc) { res.textContent = "先写一下想要什么样的声音。"; res.className = "test-result warn"; return; }
-  $("#vd-make").disabled = true;
+  const submitted = voiceDesignForm();
+  $("#vd-make").disabled = true; voiceDesignPending = true;
   try {
     const r = await api("/api/voice/design", {
-      desc, name: $("#vd-name").value.trim(), line: $("#vd-line").value.trim(),
-      use_style: $("#vd-use-style").checked, style: $("#vd-style").value.trim(),
-    });
+      desc, name: submitted.name.trim(), line: submitted.line.trim(),
+      use_style: submitted.use_style, style: submitted.style.trim(),
+    }, undefined, 15000);
+    if (!r || !r.voice || !r.voice.design || typeof r.voice.design.running !== "boolean") throw new Error("状态不完整");
+    submittedVoiceDesign = JSON.stringify(submitted);
     voiceInfo = r.voice; designWas = true; updateDesign();
-  } catch (e) { res.textContent = e.message; res.className = "test-result neg"; $("#vd-make").disabled = false; }
+  } catch (_) {
+    voiceDesignUncertain = true; voiceDesignChecked = false; clearTimeout(designTimer);
+    res.textContent = "制作结果未确认，请先检查声音制作状态；之前的请求可能仍在处理。"; res.className = "test-result neg";
+  } finally { voiceDesignPending = false; voiceCreationControls(); }
 });
+// 设置接口是整份覆盖，按用户操作顺序提交，并在发送时以最新已确认的服务配置为底。
+let voiceSaveQueue = Promise.resolve(), voiceSavesPending = 0, voiceOperationUncertain = false, voiceSettingsChecking = false, voiceSettingsRevision = 0;
+function voiceSettingsControls() {
+  $("#voice-settings-feedback").hidden = !voiceOperationUncertain && !voiceRenameOrphans.size;
+  $("#voice-orphan-discard").hidden = !voiceRenameOrphans.size;
+  $("#voice-orphan-discard").disabled = !!voiceSavesPending || voiceSettingsChecking || voiceOperationUncertain;
+  $("#voice-settings-check").hidden = !voiceOperationUncertain;
+  $("#voice-settings-check").disabled = !!voiceSavesPending || voiceSettingsChecking;
+  document.querySelectorAll(".voice-rename-action, .voice-delete-action").forEach(b => { b.disabled = !!voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking; });
+  document.querySelectorAll(".voice-rename").forEach(input => { input.disabled = !!voiceSavesPending; });
+}
+function queueVoiceOperation(operation) {
+  if (voiceOperationUncertain || voiceSettingsChecking) return Promise.reject(new Error("上次语音设置结果未确认，请先重新读取。"));
+  voiceSavesPending++; voiceSettingsRevision++; voiceSettingsControls();
+  const pending = voiceSaveQueue.then(async () => {
+    if (voiceOperationUncertain) throw new Error("之前的操作结果未确认，排队的修改没有发送。请先重新读取。");
+    try { return await operation(); }
+    catch (_) {
+      voiceOperationUncertain = true; stopWake();
+      $("#voice-settings-status").textContent = "语音设置或声音操作结果未确认，输入仍保留。请重新读取并核对；先前请求可能稍后生效。";
+      throw new Error("语音设置结果未确认，请先重新读取并核对。");
+    }
+  }).finally(() => { voiceSavesPending--; voiceSettingsControls(); });
+  voiceSaveQueue = pending.catch(() => {});
+  return pending;
+}
+$("#voice-settings-check").addEventListener("click", async () => {
+  if (!voiceOperationUncertain || voiceSavesPending || voiceSettingsChecking) return;
+  voiceSettingsChecking = true; voiceSettingsRevision++; voiceSettingsControls();
+  try {
+    const info = await api("/api/voice", undefined, undefined, 15000);
+    if (!info || !info.settings || typeof info.settings.stt !== "string" || typeof info.settings.tts !== "string" || !info.keys || !info.voices || !Array.isArray(info.problems)) throw new Error("状态不完整");
+    voiceInfo = info; voiceOperationUncertain = false;
+    const s = info.settings;
+    const mine = Object.values(info.voices || {}).flat().filter(v => v.custom || v.designed).map(v => v.name || v.id);
+    voiceRenameOrphans.clear();
+    for (const key of voiceRenameDrafts.keys()) {
+      const [provider, id] = JSON.parse(key);
+      if (!(info.voices[provider] || []).some(v => v.id === id)) voiceRenameOrphans.add(key);
+    }
+    const renameDrafts = [...voiceRenameDrafts.values()].map(d => d.value);
+    $("#voice-settings-status").textContent = `此刻识别：${s.stt}，地址 ${s.stt_base_url || "默认"}，模型 ${s.stt_model || "默认"}；朗读：${s.tts}，地址 ${s.tts_base_url || "默认"}，模型 ${s.tts_model || "默认"}，声音 ${s.tts_voice || "默认"}；等待 ${s.turn_wait}，语音条 ${s.chat_voice}，自动播放 ${s.autoplay ? "开" : "关"}，接通 ${s.start}，就绪 ${s.ready}，细度 ${s.tts_quality}，挂断口令 ${(s.hangup_words || []).join("、") || "无"}。Key 只显示掩码，不能确认明文。自制声音：${mine.join("、") || "无"}。${renameDrafts.length ? `未提交的名称草稿：${renameDrafts.join("、")}。` : ""}输入仍保留；先前请求可能稍后生效，请核对后再操作。`;
+    renderVoiceForm();
+    $("#voice-settings-feedback").hidden = false;
+  } catch (_) { voiceOperationUncertain = true; $("#voice-settings-status").textContent = "读取失败，语音设置仍未确认，请稍后重试。"; }
+  finally {
+    voiceSettingsChecking = false; voiceSettingsControls();
+    if (!voiceOperationUncertain) $("#voice-settings-feedback").hidden = false;
+  }
+});
+$("#voice-orphan-discard").addEventListener("click", () => {
+  if (!voiceRenameOrphans.size || voiceSavesPending || voiceSettingsChecking || voiceOperationUncertain) return;
+  if (!confirm("放弃已不存在声音的名称草稿？")) return;
+  for (const key of voiceRenameOrphans) voiceRenameDrafts.delete(key);
+  voiceRenameOrphans.clear(); voiceSettingsControls();
+});
+function queueVoiceSettings(body, providerFields = {}) {
+  const basicSnapshot = voiceDraftSnapshot(VOICE_BASIC_FIELDS);
+  const basicValues = { "v-turn-wait": body.turn_wait, "v-chat-voice": body.chat_voice, "v-autoplay": body.autoplay,
+    "v-start": body.start, "v-ready": body.ready, "v-quality": body.tts_quality };
+  for (const id of VOICE_BASIC_FIELDS) {
+    const current = id === "v-autoplay" ? $("#" + id).checked : $("#" + id).value;
+    if (basicValues[id] !== current) basicSnapshot.delete(id);
+  }
+  return queueVoiceOperation(async () => {
+    const s = voiceInfo.settings;
+    const r = await api("/api/voice/settings", { ...body,
+      stt: s.stt, stt_base_url: s.stt_base_url || "", stt_model: s.stt_model || "",
+      tts: s.tts, tts_voice: s.tts_voice || "", tts_base_url: s.tts_base_url || "", tts_model: s.tts_model || "",
+      ...providerFields }, undefined, 15000);
+    if (!r || !r.voice || !r.voice.settings) throw new Error("语音状态不完整");
+    voiceInfo = r.voice; clearSavedVoiceDraft(basicSnapshot);
+    return r;
+  });
+}
 async function saveChatVoice(msg, over = {}) {
   try {
-    const r = await api("/api/voice/settings", settingsBody(over));
-    voiceInfo = r.voice;
-    setVoiceResult(msg, "ok");
-  } catch (e) { setVoiceResult(e.message, "neg"); }
+    await queueVoiceSettings(settingsBody(over));
+    setVoiceResult(msg, "ok"); return true;
+  } catch (e) { setVoiceResult(e.message, "neg"); return false; }
 }
 $("#v-note-test").addEventListener("click", async () => {
   const btn = $("#v-note-test"), res = $("#v-note-result");
@@ -5507,8 +7064,9 @@ $("#v-start").addEventListener("change", async () => {
   const m = startMode();
   if (m !== "hotkey") await wakeUnlock();           // 这次点击就是用户手势：声音处理可以马上开始
   updateStartHints();
-  await saveChatVoice({ wake: "好了：叫她的名字就能叫醒她。", always: "好了：窗口开着时电话一直通着，想说就说。",
+  const saved = await saveChatVoice({ wake: "好了：叫她的名字就能叫醒她。", always: "好了：窗口开着时电话一直通着，想说就说。",
     hotkey: "好了：不听麦克风了；按 Ctrl+Alt+空格 或点“语音”叫她。" }[m] || "好了。");
+  if (!saved) return;
   voice.userHung = false; alwaysFails = 0;
   syncWake();
   syncAlways();
@@ -5517,10 +7075,38 @@ $("#v-ready").addEventListener("change", () => {
   updateStartHints();
   saveChatVoice($("#v-ready").value === "free" ? "好了：十分钟没用语音就把模型卸掉，省内存。" : "好了：模型一直留着，叫她马上就接。");
 });
-$("#v-hangup").addEventListener("change", () => {
-  const words = $("#v-hangup").value.split(/[,，、;；\s]+/).map((w) => w.trim()).filter(Boolean);
-  saveChatVoice(words.length ? "好了：电话里说“" + words.join("”或“") + "”就挂断，她手上的事照常做。" : "好了：不用口令，挂电话点线右边的按钮。", { hangup_words: words });
+let hangupSavingRevision = null;
+function hangupStatus(text, cls = "") {
+  const result = $("#v-hangup-result");
+  result.textContent = text; result.className = "test-result " + cls;
+}
+$("#v-hangup").addEventListener("input", () => {
+  voiceDraftFields.set("v-hangup", ++voiceDraftRevision);
+  $("#v-hangup-save").hidden = false;
+  hangupStatus("口令尚未保存。", "warn");
 });
+async function saveHangupWords() {
+  const revision = voiceDraftFields.get("v-hangup");
+  if (revision === undefined || revision === hangupSavingRevision) return;
+  const words = $("#v-hangup").value.split(/[,，、;；\s]+/).map((w) => w.trim()).filter(Boolean);
+  const snapshot = voiceDraftSnapshot(["v-hangup"]);
+  hangupSavingRevision = revision;
+  hangupStatus("正在保存口令…");
+  try {
+    await queueVoiceSettings(settingsBody({ hangup_words: words }));
+    clearSavedVoiceDraft(snapshot);
+    if (!voiceDraftFields.has("v-hangup")) {
+      $("#v-hangup-save").hidden = true;
+      hangupStatus(words.length ? "挂断口令已保存。" : "已关闭挂断口令。", "ok");
+    }
+  } catch (e) {
+    if (voiceDraftFields.get("v-hangup") === revision) hangupStatus("保存结果未确认，口令草稿已保留：" + e.message, "neg");
+  } finally {
+    if (hangupSavingRevision === revision) hangupSavingRevision = null;
+  }
+}
+$("#v-hangup").addEventListener("change", saveHangupWords);
+$("#v-hangup-save").addEventListener("click", saveHangupWords);
 $("#v-quality").addEventListener("change", () => {
   updateQualityHint();
   saveChatVoice("好了：她念得“" + $("#v-quality").selectedOptions[0].textContent + "”（从下一句起）。");
@@ -5528,34 +7114,42 @@ $("#v-quality").addEventListener("change", () => {
 $("#v-turn-wait").addEventListener("change", async () => {
   updateTurnWaitHint();
   try {
-    const r = await api("/api/voice/settings", settingsBody());
-    voiceInfo = r.voice;
+    await queueVoiceSettings(settingsBody());
     setVoiceResult("好了：下次打电话起，她按“" + $("#v-turn-wait").selectedOptions[0].textContent + "”等你说完。", "ok");
   } catch (e) { setVoiceResult(e.message, "neg"); }
 });
 
 $("#vc-make").addEventListener("click", async () => {
+  if (voiceClonePending || voiceCloneUncertain || voiceCloneChecking) return;
+  if (voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking) { $("#vc-result").textContent = "请先确认语音设置操作后再制作声音。"; return; }
   const file = $("#vc-file").files[0], res = $("#vc-result"), btn = $("#vc-make");
   if (!file) { res.textContent = "先选一个声音文件。"; res.className = "test-result warn"; return; }
-  btn.disabled = true; res.textContent = "正在做（要上传、听写，大概十几秒）…"; res.className = "test-result";
+  const revision = { ...voiceCloneRevisions }, name = $("#vc-name").value.trim(), text = $("#vc-text").value.trim();
+  btn.disabled = true; voiceClonePending = true; res.textContent = "正在做（要上传、听写，大概十几秒）…"; res.className = "test-result";
+  let sent = false;
   try {
     const audio = await new Promise((ok, bad) => {
       const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => bad(new Error("读不了这个文件")); fr.readAsDataURL(file);
     });
-    const r = await api("/api/voice/clone", { name: $("#vc-name").value.trim(), text: $("#vc-text").value.trim(), audio });
+    sent = true;
+    const r = await api("/api/voice/clone", { name, text, audio }, undefined, 120000);
+    if (!r || !r.voice || typeof r.name !== "string" || typeof r.text !== "string") throw new Error("结果不完整");
     voiceInfo = r.voice; renderVoiceForm();
     res.textContent = `做好了：“${r.name}”（用了 ${r.secs} 秒${r.cut ? "，太长只用了前面" : ""}；听写的是“${r.text.slice(0, 40)}”）。` +
       "在上面列表里点 ▶ 听听，喜欢就点“用这个”。";
     res.className = "test-result ok";
-    $("#vc-file").value = ""; $("#vc-name").value = ""; $("#vc-text").value = "";
-  } catch (e) { res.textContent = e.message; res.className = "test-result neg"; }
-  finally { btn.disabled = false; }
+    for (const id of Object.keys(revision)) if (voiceCloneRevisions[id] === revision[id]) $("#" + id).value = "";
+    if ($("#vc-file").files.length || $("#vc-name").value || $("#vc-text").value) res.textContent += " 新修改还保留在表单里。";
+  } catch (e) {
+    if (sent) { voiceCloneUncertain = true; voiceCloneChecked = false; }
+    res.textContent = sent ? "制作结果未确认，请先检查声音列表；之前的请求可能仍在处理。" : e.message; res.className = "test-result neg";
+  } finally { voiceClonePending = false; voiceCreationControls(); }
 });
 
 function updateVoiceForm() {
   const info = voiceInfo, s = info.settings;
-  const sp = info.stt_providers.find((p) => p.id === $("#v-stt").value);
-  const tp = info.tts_providers.find((p) => p.id === $("#v-tts").value);
+  const sp = info.stt_providers.find((p) => p.id === $("#v-stt").value) || { id: "" };
+  const tp = info.tts_providers.find((p) => p.id === $("#v-tts").value) || { id: "" };
   $("#v-stt-custom").hidden = sp.id !== "custom";
   $("#v-stt-key-field").hidden = sp.id === "local";
   renderLocalStt(sp.id === "local");
@@ -5576,7 +7170,7 @@ function updateVoiceForm() {
   $("#v-tts-save-row").hidden = !needsForm;
   $("#vd-box").hidden = !local;
   $("#vc-box").hidden = tp.id !== "siliconflow";
-  if (tp.id === "custom") $("#v-tts-voice-text").value = s.tts === "custom" ? (s.tts_voice || "") : "";
+  if (tp.id === "custom" && !voiceDraftFields.has("v-tts-voice-text")) $("#v-tts-voice-text").value = s.tts === "custom" ? (s.tts_voice || "") : "";
   renderVoicePick();
 }
 
@@ -5618,12 +7212,18 @@ $("#v-stt-local-btn").addEventListener("click", async () => {
 const FACE_STATE = { idle: "看着你", away: "在做自己的事", sleep: "睡着了", listening: "等你说话", hearing: "在听你说",
   thinking: "在想", speaking: "在说话" };
 const FACE_GESTURE = { laugh: "笑", shy: "害羞", pout: "嘟嘴", wave: "挥手", lean_in: "凑近" };
-let avatarTimer = null;
+let avatarTimer = null, avatarDirty = false, avatarEditRevision = 0, avatarSavePending = 0, avatarReadRevision = 0, avatarTestPending = false;
+let avatarSaveQueue = Promise.resolve(), avatarUncertain = false, avatarChecking = false, avatarTestUncertain = false;
+["#av-enabled", "#av-host", "#av-port", "#av-subject", "#av-body-port", "#av-delay", "#av-head"].forEach((selector) => {
+  const mark = () => { avatarDirty = true; avatarEditRevision++; };
+  $(selector).addEventListener("input", mark);
+  $(selector).addEventListener("change", mark);
+});
 
 function renderAvatar(info) {
   const a = info.settings;
-  $("#av-enabled").checked = a.enabled;
-  if (document.activeElement?.closest?.("#avatar-card") == null) {
+  if (!avatarDirty && document.activeElement?.closest?.("#avatar-card") == null) {
+    $("#av-enabled").checked = a.enabled;
     $("#av-host").value = a.host; $("#av-port").value = a.port; $("#av-subject").value = a.subject;
     $("#av-body-port").value = a.body_port;
     $("#av-delay").value = a.lip_delay_ms; $("#av-head").value = a.head_motion;
@@ -5655,13 +7255,18 @@ function bodyText(b) {
   return t;
 }
 
+async function refreshAvatar(reportError = false) {
+  if (avatarSavePending || avatarTestPending || avatarUncertain || avatarChecking) return;
+  const revision = ++avatarReadRevision;
+  try { const info = await api("/api/avatar"); if (revision === avatarReadRevision && !avatarSavePending && !avatarTestPending) renderAvatar(info); }
+  catch (e) { if (reportError && revision === avatarReadRevision && !avatarSavePending && !avatarTestPending) $("#av-status").textContent = "读取 UE5 形象设置失败：" + e.message; }
+}
 async function loadAvatar() {
-  try { renderAvatar(await api("/api/avatar")); }
-  catch (e) { $("#av-status").textContent = "读取 UE5 形象设置失败：" + e.message; }
+  await refreshAvatar(true);
   clearInterval(avatarTimer);
   avatarTimer = setInterval(async () => {
     if (!$("#view-settings").classList.contains("active")) { clearInterval(avatarTimer); return; }
-    try { renderAvatar(await api("/api/avatar")); } catch (_) { /* 下次再试 */ }
+    await refreshAvatar();
   }, 2000);
 }
 
@@ -5674,31 +7279,94 @@ function avatarBody() {
 
 function setAvatarResult(text, cls) { const r = $("#av-result"); r.textContent = text; r.className = "test-result " + cls; }
 
-async function saveAvatar() {
-  const info = await api("/api/avatar/settings", avatarBody());
-  renderAvatar(info);
-  return info;
+function avatarControls() {
+  $("#av-save").disabled = avatarUncertain || avatarChecking;
+  $("#av-enabled").disabled = avatarUncertain || avatarChecking;
+  $("#av-test").disabled = avatarTestPending || avatarUncertain || avatarChecking || avatarTestUncertain;
+  $("#av-test-reviewed").hidden = !avatarTestUncertain;
+  $("#av-test-reviewed").disabled = avatarTestPending || avatarUncertain || avatarChecking;
+  $("#av-check").hidden = !avatarUncertain;
+  $("#av-check").disabled = !!avatarSavePending || avatarTestPending || avatarChecking;
+}
+function saveAvatar() {
+  if (avatarUncertain || avatarChecking) return Promise.reject(new Error("保存结果未确认，请先重新读取形象设置。"));
+  const revision = avatarEditRevision, body = avatarBody();
+  avatarSavePending++; avatarReadRevision++;
+  const pending = avatarSaveQueue.then(async () => {
+    if (avatarUncertain) throw new Error("之前的保存结果未确认，排队的修改没有发送；请重新读取并检查草稿。");
+    try {
+      const info = await api("/api/avatar/settings", body, undefined, 15000);
+      if (!info || !info.settings || typeof info.settings.enabled !== "boolean") throw new Error("状态不完整");
+      if (revision === avatarEditRevision) avatarDirty = false;
+      renderAvatar(info);
+      return info;
+    } catch (_) {
+      avatarUncertain = true; avatarDirty = true;
+      throw new Error("保存结果未确认，草稿已保留；请重新读取并核对。");
+    }
+  }).finally(() => { avatarSavePending--; avatarControls(); });
+  avatarSaveQueue = pending.catch(() => {});
+  return pending;
 }
 
 $("#av-enabled").addEventListener("change", async () => {
-  try { const info = await saveAvatar(); setAvatarResult(info.settings.enabled ? "已打开。" : "已关闭。", "ok"); }
+  const revision = avatarEditRevision;
+  try { const info = await saveAvatar(); setAvatarResult(revision !== avatarEditRevision ? "已保存提交的设置；新的修改尚未保存。" : info.settings.enabled ? "已打开。" : "已关闭。", "ok"); }
   catch (e) { setAvatarResult(e.message, "neg"); }
 });
 $("#av-save").addEventListener("click", async () => {
-  try { await saveAvatar(); setAvatarResult("已保存。", "ok"); } catch (e) { setAvatarResult(e.message, "neg"); }
+  const revision = avatarEditRevision;
+  try { await saveAvatar(); setAvatarResult(revision === avatarEditRevision ? "已保存。" : "已保存提交的设置；新的修改尚未保存。", "ok"); } catch (e) { setAvatarResult(e.message, "neg"); }
 });
 $("#av-test").addEventListener("click", async () => {
+  if (avatarTestPending || avatarUncertain || avatarChecking || avatarTestUncertain) return;
+  avatarTestPending = true; avatarReadRevision++; avatarControls();
+  let testSent = false;
   try {
-    if (!$("#av-enabled").checked) { $("#av-enabled").checked = true; }
-    await saveAvatar();
-    renderAvatar(await api("/api/avatar/test", {}));
-    setAvatarResult("她正在 UE 里笑着说一句话（大约 6 秒）。", "ok");
-  } catch (e) { setAvatarResult(e.message, "neg"); }
+    if (!$("#av-enabled").checked) { $("#av-enabled").checked = true; avatarDirty = true; avatarEditRevision++; }
+    const revision = avatarEditRevision;
+    const saved = await saveAvatar();
+    if (!saved.settings.enabled) { setAvatarResult("形象未打开，未发送测试；请检查设置。", "warn"); return; }
+    if (revision !== avatarEditRevision || avatarSavePending) {
+      setAvatarResult("设置已变化或仍在保存，未发送测试；请确认设置后再试。", "warn"); return;
+    }
+    testSent = true;
+    const info = await api("/api/avatar/test", {}, undefined, 15000);
+    if (revision === avatarEditRevision && !avatarSavePending) renderAvatar(info);
+    setAvatarResult(revision === avatarEditRevision && !avatarSavePending ? "她正在 UE 里笑着说一句话（大约 6 秒）。" : "测试请求已发送；新的设置修改尚待确认。", "ok");
+  } catch (e) {
+    if (testSent) avatarTestUncertain = true;
+    setAvatarResult(testSent ? "测试结果未确认，请先检查 UE 画面；之前的请求可能仍在处理。" : e.message, "neg");
+  } finally { avatarTestPending = false; avatarControls(); }
+});
+$("#av-test-reviewed").addEventListener("click", () => {
+  if (!avatarTestUncertain || avatarTestPending || avatarUncertain || avatarChecking) return;
+  avatarTestUncertain = false; avatarControls();
+  setAvatarResult("请根据 UE 画面决定是否再试；之前的请求可能仍在处理。", "warn");
+});
+$("#av-check").addEventListener("click", async () => {
+  if (!avatarUncertain || avatarChecking || avatarSavePending || avatarTestPending) return;
+  avatarChecking = true; avatarReadRevision++; avatarControls();
+  try {
+    const info = await api("/api/avatar", undefined, undefined, 15000);
+    if (!info || !info.settings || typeof info.settings.enabled !== "boolean") throw new Error("状态不完整");
+    renderAvatar(info); avatarUncertain = false;
+    setAvatarResult(`此刻：${info.settings.enabled ? "打开" : "关闭"}，地址 ${info.settings.host || "默认"}，端口 ${info.settings.port}，身体端口 ${info.settings.body_port}，主体 ${info.settings.subject}，延迟 ${info.settings.lip_delay_ms}，头部幅度 ${info.settings.head_motion}。草稿仍保留；先前请求可能稍后生效。`, "warn");
+  } catch (_) { setAvatarResult("读取失败，形象设置仍未确认，请稍后重试。", "neg"); }
+  finally { avatarChecking = false; avatarControls(); }
 });
 
 // ---------------------------------------------------------------- 摄像头与 Windows Hello（camera.py、hello.py）
 
-let camTimer = null, camInstalling = false;
+let camTimer = null, camInstalling = false, camInstallUncertain = false, camInstallChecked = false, camInstallChecking = false;
+let camDirty = false, camEditRevision = 0, camSavePending = 0, camReadRevision = 0;
+let camSaveQueue = Promise.resolve(), camPeekRevision = 0, camPeekLoading = false, camUncertain = false, camChecking = false;
+// 轮询只更新状态，不能在用户离开输入框后覆盖尚未保存的表单。
+["#cam-enabled", "#cam-source", "#cam-index", "#cam-mirror"].forEach((selector) => {
+  const mark = () => { camDirty = true; camEditRevision++; };
+  $(selector).addEventListener("input", mark);
+  $(selector).addEventListener("change", mark);
+});
 const CAM_SOURCE = { rgb: "普通摄像头", ir: "红外摄像头" };
 
 function minutesAgo(t) {
@@ -5708,13 +7376,14 @@ function minutesAgo(t) {
 
 function renderCamera(info) {
   const c = info.settings, s = info.status, comp = info.components;
-  $("#cam-enabled").checked = c.enabled;
-  if (document.activeElement?.closest?.("#eyes-card") == null) {
+  if (!c.enabled && (camPeekLoading || !$("#cam-snap").hidden)) closeCameraPeek();
+  if (!camDirty && document.activeElement?.closest?.("#eyes-card") == null) {
+    $("#cam-enabled").checked = c.enabled;
     $("#cam-source").value = c.source; $("#cam-index").value = c.index; $("#cam-mirror").checked = c.mirror;
   }
   const missing = !comp.installed;
-  $("#cam-install").hidden = !missing && !camInstalling;
-  if (missing) $("#cam-install-text").textContent = "要用摄像头，先装摄像头组件（约 50 MB，只装一次）：";
+  $("#cam-install").hidden = !missing && !camInstalling && !camInstallUncertain;
+  if (missing && !camInstalling && !camInstallUncertain) $("#cam-install-text").textContent = "要用摄像头，先装摄像头组件（约 50 MB，只装一次）：";
   let text;
   if (!c.enabled) text = "没有打开。";
   else if (s.error) text = `摄像头没开起来：${s.error}`;
@@ -5732,20 +7401,40 @@ function renderCamera(info) {
   $("#cam-status").textContent = text;
 }
 
+let helloKnown = false, helloPending = false, helloUncertain = false, helloTestUncertain = false, helloRevision = 0;
+function helloControls() {
+  $("#hello-enabled").disabled = !helloKnown || helloPending || helloUncertain;
+  $("#hello-test").disabled = helloPending || helloUncertain || helloTestUncertain;
+  $("#hello-check").hidden = helloKnown && !helloUncertain;
+  $("#hello-check").disabled = helloPending;
+  $("#hello-test-reviewed").hidden = !helloTestUncertain;
+  $("#hello-test-reviewed").disabled = helloPending || helloUncertain;
+}
+function helloValid(info) {
+  if (!info || !info.settings || typeof info.settings.enabled !== "boolean" || typeof info.available !== "boolean" || typeof info.reason !== "string") throw new Error("状态不完整");
+  return info;
+}
 function renderHello(info) {
   $("#hello-enabled").checked = info.settings.enabled;
   $("#hello-status").textContent = (info.available ? "Windows Hello：" : "Windows Hello 用不了：") + info.reason +
     (info.settings.enabled ? "。已打开：重要操作前会弹出确认。" : "。");
 }
 
+async function refreshCamera(reportError = false) {
+  if (camSavePending || camUncertain || camChecking) return;
+  const revision = ++camReadRevision;
+  try { const info = await api("/api/camera"); if (revision === camReadRevision && !camSavePending) renderCamera(info); }
+  catch (e) { if (reportError && revision === camReadRevision && !camSavePending) $("#cam-status").textContent = "读取摄像头设置失败：" + e.message; }
+}
 async function loadEyes() {
-  try { renderCamera(await api("/api/camera")); } catch (e) { $("#cam-status").textContent = "读取摄像头设置失败：" + e.message; }
-  try { renderHello(await api("/api/hello")); } catch (e) { $("#hello-status").textContent = "读取 Windows Hello 状态失败：" + e.message; }
+  const hello = loadHello();
+  await refreshCamera(true);
+  await hello;
   clearInterval(camTimer);
   camTimer = setInterval(async () => {
     if (!$("#view-settings").classList.contains("active")) { clearInterval(camTimer); return; }
-    try { renderCamera(await api("/api/camera")); } catch (_) { /* 下次再试 */ }
-    if (!$("#cam-snap").hidden) peekCamera(true);
+    await refreshCamera();
+    if (!$("#cam-snap").hidden && !camPeekLoading) peekCamera(true);
   }, 2000);
 }
 
@@ -5757,37 +7446,113 @@ function camBody() {
 
 function camResult(text, cls) { const r = $("#cam-result"); r.textContent = text; r.className = "test-result " + cls; }
 
-async function saveCamera() {
-  const info = await api("/api/camera/settings", camBody());
-  renderCamera(info);
-  return info;
+function camControls() {
+  $("#cam-save").disabled = camUncertain || camChecking;
+  $("#cam-enabled").disabled = camUncertain || camChecking;
+  $("#cam-peek").disabled = camUncertain || camChecking;
+  $("#cam-check").hidden = !camUncertain;
+  $("#cam-check").disabled = !!camSavePending || camChecking;
+}
+function saveCamera() {
+  if (camUncertain || camChecking) return Promise.reject(new Error("保存结果未确认，请先重新读取摄像头设置。"));
+  const revision = camEditRevision, body = camBody();
+  camSavePending++; camReadRevision++;
+  const pending = camSaveQueue.then(async () => {
+    if (camUncertain) throw new Error("之前的保存结果未确认，排队的修改没有发送；请重新读取并检查草稿。");
+    try {
+      const info = await api("/api/camera/settings", body, undefined, 15000);
+      if (!info || !info.settings || typeof info.settings.enabled !== "boolean") throw new Error("状态不完整");
+      if (revision === camEditRevision) camDirty = false;
+      renderCamera(info);
+      return info;
+    } catch (_) {
+      camUncertain = true; camDirty = true; closeCameraPeek();
+      throw new Error("保存结果未确认，草稿已保留；请重新读取并核对。");
+    }
+  }).finally(() => { camSavePending--; camControls(); });
+  camSaveQueue = pending.catch(() => {});
+  return pending;
 }
 
-async function peekCamera(quiet) {
+function closeCameraPeek() {
   const img = $("#cam-snap");
+  camPeekRevision++; camPeekLoading = false; img.hidden = true;
+  if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+  img.removeAttribute("src");
+}
+async function peekCamera(quiet) {
+  const img = $("#cam-snap"), revision = ++camPeekRevision;
+  camPeekLoading = true;
+  if (!quiet) camResult("正在获取画面…", "");
   try {
     const r = await fetch("/api/camera/snapshot?t=" + Date.now());
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `出错了（${r.status}）`);
-    const url = URL.createObjectURL(await r.blob());
+    const blob = await r.blob();
+    if (revision !== camPeekRevision) return;
+    const url = URL.createObjectURL(blob);
     if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
     img.src = url; img.hidden = false;
     if (!quiet) camResult("绿框 = 找到你、正看着屏幕；橙框 = 找到你、没看屏幕。再点一次收起。", "ok");
-  } catch (e) { img.hidden = true; if (!quiet) camResult(e.message, "neg"); }
+  } catch (e) {
+    if (revision === camPeekRevision) { closeCameraPeek(); if (!quiet) camResult(e.message, "neg"); }
+  } finally { if (revision === camPeekRevision) camPeekLoading = false; }
 }
 
 $("#cam-enabled").addEventListener("change", async () => {
-  try { const info = await saveCamera(); camResult(info.settings.enabled ? "已打开。" : "已关闭。", "ok"); if (!info.settings.enabled) $("#cam-snap").hidden = true; }
-  catch (e) { camResult(e.message, "neg"); }
+  const revision = camEditRevision;
+  try {
+    const info = await saveCamera();
+    camResult(revision !== camEditRevision ? "已保存提交的设置；新的修改尚未保存。" : info.settings.enabled ? "已打开。" : "已关闭。", "ok");
+    if (!info.settings.enabled) closeCameraPeek();
+  } catch (e) { camResult(e.message, "neg"); }
 });
 $("#cam-save").addEventListener("click", async () => {
-  try { await saveCamera(); camResult("已保存。", "ok"); } catch (e) { camResult(e.message, "neg"); }
+  const revision = camEditRevision;
+  try { await saveCamera(); camResult(revision === camEditRevision ? "已保存。" : "已保存提交的设置；新的修改尚未保存。", "ok"); }
+  catch (e) { camResult(e.message, "neg"); }
+});
+$("#cam-check").addEventListener("click", async () => {
+  if (!camUncertain || camChecking || camSavePending) return;
+  camChecking = true; camReadRevision++; camControls();
+  try {
+    const info = await api("/api/camera", undefined, undefined, 15000);
+    if (!info || !info.settings || typeof info.settings.enabled !== "boolean") throw new Error("状态不完整");
+    renderCamera(info); camUncertain = false;
+    camResult(`此刻：摄像头${info.settings.enabled ? "已打开" : "已关闭"}，来源 ${CAM_SOURCE[info.settings.source] || info.settings.source}，编号 ${info.settings.index}，镜像${info.settings.mirror ? "打开" : "关闭"}。草稿仍保留；先前请求可能稍后生效。`, "warn");
+  } catch (_) { camResult("读取失败，摄像头设置仍未确认，请稍后重试。", "neg"); }
+  finally { camChecking = false; camControls(); }
 });
 $("#cam-peek").addEventListener("click", async () => {
-  if (!$("#cam-snap").hidden) { $("#cam-snap").hidden = true; camResult("", ""); return; }
+  if (camUncertain || camChecking) return;
+  if (camPeekLoading || !$("#cam-snap").hidden) { closeCameraPeek(); camResult("", ""); return; }
   await peekCamera(false);
 });
+function camInstallControls() {
+  $("#cam-install-btn").disabled = camInstalling || camInstallUncertain || camInstallChecking;
+  $("#cam-install-check").hidden = !camInstallUncertain;
+  $("#cam-install-check").disabled = camInstallChecking;
+  $("#cam-install-reviewed").hidden = !camInstallUncertain;
+  $("#cam-install-reviewed").disabled = !camInstallChecked || camInstallChecking;
+  if (camInstallUncertain) $("#cam-install").hidden = false;
+}
+$("#cam-install-check").addEventListener("click", async () => {
+  if (!camInstallUncertain || camInstallChecking) return;
+  camInstallChecking = true; camInstallControls();
+  try {
+    const info = await api("/api/camera", undefined, undefined, 15000);
+    if (!info || !info.components || typeof info.components.installed !== "boolean") throw new Error("状态不完整");
+    camInstallChecked = true;
+    $("#cam-install-text").textContent = `此刻${info.components.installed ? "能找到" : "还找不到"}摄像头组件；之前的安装可能仍在运行，请确认安装已结束后再决定重试。`;
+  } catch (_) { camInstallChecked = false; $("#cam-install-text").textContent = "读取组件状态失败，安装结果仍未确认。"; }
+  finally { camInstallChecking = false; camInstallControls(); }
+});
+$("#cam-install-reviewed").addEventListener("click", () => {
+  if (!camInstallUncertain || !camInstallChecked || camInstallChecking) return;
+  camInstallUncertain = false; camInstallChecked = false; camInstallControls();
+  $("#cam-install-text").textContent = "请确认之前的安装已结束再重试；之前的请求仍可能继续。";
+});
 $("#cam-install-btn").addEventListener("click", async () => {
-  if (camInstalling) return;
+  if (camInstalling || camInstallUncertain || camInstallChecking) return;
   camInstalling = true;
   const btn = $("#cam-install-btn"), logBox = $("#cam-install-log"), msg = $("#cam-install-text");
   btn.disabled = true; btn.textContent = "正在安装……";
@@ -5814,31 +7579,71 @@ $("#cam-install-btn").addEventListener("click", async () => {
         }
       }
     }
-    if (!done) throw new Error("安装过程中连接断了，请再点一次“安装摄像头组件”。");
-  } catch (e) { done = { ok: false, message: e.message }; }
+    if (!done || typeof done.ok !== "boolean" || typeof done.message !== "string") throw new Error("安装结果不完整");
+  } catch (_) { camInstallUncertain = true; camInstallChecked = false; done = { ok: false, message: "安装结果未确认，后台可能仍在运行。请先检查组件状态和安装进程。" }; }
   camInstalling = false;
-  btn.disabled = false; btn.textContent = "安装摄像头组件";
+  btn.textContent = "安装摄像头组件"; camInstallControls();
   if (done.ok) { toast(done.message); await loadEyes(); }
   else { msg.textContent = done.message; msg.classList.add("neg"); }
 });
 
 function helloResult(text, cls) { const r = $("#hello-result"); r.textContent = text; r.className = "test-result " + cls; }
+async function loadHello(recover = false) {
+  if (helloPending || (helloUncertain && !recover)) return;
+  const revision = ++helloRevision, wasUncertain = helloUncertain;
+  helloPending = true; helloControls();
+  try {
+    const info = helloValid(await api("/api/hello", undefined, undefined, 15000));
+    if (revision !== helloRevision) return;
+    renderHello(info); helloKnown = true; helloUncertain = false;
+    if (wasUncertain) helloResult(`此刻 Windows Hello 确认为${info.settings.enabled ? "打开" : "关闭"}；先前请求可能稍后生效，请核对后再操作。`, "warn");
+    else if (recover) helloResult("已读取 Windows Hello 设置。", "ok");
+  } catch (_) {
+    if (revision === helloRevision) {
+      if (!helloKnown) $("#hello-status").textContent = "读取 Windows Hello 状态失败。";
+      helloResult("读取失败，Windows Hello 设置未确认，请稍后重试。", "neg");
+      helloUncertain = true;
+    }
+  } finally { helloPending = false; helloControls(); }
+}
+$("#hello-check").addEventListener("click", () => loadHello(true));
+$("#hello-test-reviewed").addEventListener("click", () => {
+  if (!helloTestUncertain || helloPending || helloUncertain) return;
+  helloTestUncertain = false; helloControls();
+  helloResult("请先检查系统确认窗口；之前的测试可能仍在处理。", "warn");
+});
 $("#hello-test").addEventListener("click", async () => {
+  if (helloPending || helloUncertain || helloTestUncertain) return;
+  helloPending = true; helloRevision++; helloControls();
   helloResult("请看 Windows Hello 弹出的窗口……", "");
-  try { const r = await api("/api/hello/test", {}); renderHello(r); helloResult(r.ok ? "通过了：" + r.message : "没通过：" + r.message, r.ok ? "ok" : "neg"); }
-  catch (e) { helloResult(e.message, "neg"); }
+  try {
+    const r = helloValid(await api("/api/hello/test", {}, undefined, 120000));
+    if (typeof r.ok !== "boolean" || typeof r.message !== "string") throw new Error("结果不完整");
+    renderHello(r); helloKnown = true; helloResult(r.ok ? "通过了：" + r.message : "没通过：" + r.message, r.ok ? "ok" : "neg");
+  } catch (_) { helloTestUncertain = true; helloResult("测试结果未确认，请先检查系统确认窗口；之前的测试可能仍在处理。", "neg"); }
+  finally { helloPending = false; helloControls(); }
 });
 $("#hello-enabled").addEventListener("change", async (ev) => {
+  if (!helloKnown || helloPending || helloUncertain) return;
   const want = ev.target.checked;
   ev.target.checked = !want;          // 确认通过了才改
+  helloPending = true; helloRevision++; helloControls();
   helloResult("请看 Windows Hello 弹出的窗口……", "");
-  try { renderHello(await api("/api/hello/settings", { enabled: want })); helloResult(want ? "已打开。" : "已关闭。", "ok"); }
-  catch (e) { helloResult(e.message, "neg"); }
+  try {
+    const info = helloValid(await api("/api/hello/settings", { enabled: want }, undefined, 120000));
+    renderHello(info); helloResult(info.settings.enabled === want ? (want ? "已打开。" : "已关闭。") : "收到的状态与请求不同，请核对当前设置。", info.settings.enabled === want ? "ok" : "warn");
+  } catch (_) { helloUncertain = true; helloResult("设置结果未确认，请重新读取并核对；之前的确认可能仍在处理。", "neg"); }
+  finally { helloPending = false; helloControls(); }
 });
 
 async function loadVoice() {
-  try { voiceInfo = await api("/api/voice"); renderVoiceForm(); }
-  catch (e) { $("#v-result").textContent = "读取语音设置失败：" + e.message; $("#v-result").className = "test-result neg"; }
+  if (voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking) return;
+  const revision = ++voiceSettingsRevision;
+  try {
+    const info = await api("/api/voice");
+    if (revision !== voiceSettingsRevision || voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking) return;
+    voiceInfo = info; renderVoiceForm();
+  } catch (e) { if (revision === voiceSettingsRevision) { $("#v-result").textContent = "读取语音设置失败：" + e.message; $("#v-result").className = "test-result neg"; } }
 }
 
 // 存设置：以现在保存着的为底，只改传进来的（换声音提醒、语音条这些开关不会把没保存的半截模型设置一起存了）
@@ -5864,29 +7669,33 @@ function ttsFormBody() {
 function setVoiceResult(text, cls) { const r = $("#v-result"); r.textContent = text; r.className = "test-result " + cls; }
 
 async function saveVoice() {
-  const r = await api("/api/voice/settings", ttsFormBody());
-  voiceInfo = r.voice; renderVoiceForm();
+  const snapshot = voiceDraftSnapshot(VOICE_TTS_FIELDS);
+  const body = ttsFormBody();
+  const r = await queueVoiceSettings(body, { tts: body.tts, tts_voice: body.tts_voice, tts_base_url: body.tts_base_url, tts_model: body.tts_model, tts_key: body.tts_key });
+  clearSavedVoiceDraft(snapshot);
+  renderVoiceForm();
   return r.voice;
 }
 
 $("#v-stt").addEventListener("change", () => updateVoiceForm());
 $("#v-tts").addEventListener("change", () => updateVoiceForm());
 $("#v-stt-save").addEventListener("click", async () => {
-  const res = $("#v-stt-result");
+  const res = $("#v-stt-result"), snapshot = voiceDraftSnapshot(VOICE_STT_FIELDS);
   try {
-    const r = await api("/api/voice/settings", settingsBody({
-      stt: $("#v-stt").value, stt_base_url: $("#v-stt-url").value.trim(), stt_model: $("#v-stt-model").value.trim(),
-      stt_key: $("#v-stt-key").value.trim(),
-    }));
+    const fields = { stt: $("#v-stt").value, stt_base_url: $("#v-stt-url").value.trim(), stt_model: $("#v-stt-model").value.trim(),
+      stt_key: $("#v-stt-key").value.trim() };
+    const r = await queueVoiceSettings(settingsBody(), fields);
+    clearSavedVoiceDraft(snapshot);
     voiceInfo = r.voice; renderVoiceForm();
     const p = r.voice.problems.find((x) => x.includes("识别"));
-    res.textContent = p ? "已保存。还差一步：" + p : "已保存。"; res.className = "test-result " + (p ? "warn" : "ok");
+    res.textContent = hasVoiceDraft(VOICE_STT_FIELDS) ? "已保存提交的设置；新的修改尚未保存。" : p ? "已保存。还差一步：" + p : "已保存。"; res.className = "test-result " + (p ? "warn" : "ok");
   } catch (e) { res.textContent = e.message; res.className = "test-result neg"; }
 });
 $("#v-save").addEventListener("click", async () => {
   try {
     const info = await saveVoice();
-    if (info.problems.length) setVoiceResult("已保存。还差一步：" + info.problems[0], "warn");
+    if (hasVoiceDraft(VOICE_TTS_FIELDS)) setVoiceResult("已保存提交的设置；新的修改尚未保存。", "warn");
+    else if (info.problems.length) setVoiceResult("已保存。还差一步：" + info.problems[0], "warn");
     else setVoiceResult("已保存", "ok");
   } catch (e) { setVoiceResult(e.message, "neg"); }
 });
@@ -5905,12 +7714,37 @@ $("#v-preview").addEventListener("click", async () => {
     const a = new Audio(url);
     a.onended = () => URL.revokeObjectURL(url);
     await a.play().catch(() => {});
-    setVoiceResult("正在播放试听（设置已保存）。", "ok");
+    setVoiceResult(hasVoiceDraft(VOICE_TTS_FIELDS) ? "正在播放试听（提交的设置已保存，新的修改尚未保存）。" : "正在播放试听（设置已保存）。", "ok");
   } catch (e) { setVoiceResult(e.message, "neg"); }
   finally { btn.disabled = false; }
 });
-let voiceInstalling = false;
+let voiceInstalling = false, voiceInstallUncertain = false, voiceInstallChecked = false, voiceInstallChecking = false;
+function voiceInstallControls() {
+  $("#voice-install-btn").disabled = voiceInstalling || voiceInstallUncertain || voiceInstallChecking;
+  $("#voice-install-check").hidden = !voiceInstallUncertain;
+  $("#voice-install-check").disabled = voiceInstallChecking;
+  $("#voice-install-reviewed").hidden = !voiceInstallUncertain;
+  $("#voice-install-reviewed").disabled = !voiceInstallChecked || voiceInstallChecking;
+  if (voiceInstallUncertain) $("#voice-install").hidden = false;
+}
+$("#voice-install-check").addEventListener("click", async () => {
+  if (!voiceInstallUncertain || voiceInstallChecking) return;
+  voiceInstallChecking = true; voiceInstallControls();
+  try {
+    const info = await api("/api/voice", undefined, undefined, 15000);
+    if (!info || typeof info.installed !== "boolean") throw new Error("状态不完整");
+    voiceInstallChecked = true;
+    $("#voice-install-text").textContent = `此刻${info.installed ? "能找到" : "还找不到"}语音组件；之前的安装可能仍在运行，请确认安装已结束后再决定重试。`;
+  } catch (_) { voiceInstallChecked = false; $("#voice-install-text").textContent = "读取组件状态失败，安装结果仍未确认。"; }
+  finally { voiceInstallChecking = false; voiceInstallControls(); }
+});
+$("#voice-install-reviewed").addEventListener("click", () => {
+  if (!voiceInstallUncertain || !voiceInstallChecked || voiceInstallChecking) return;
+  voiceInstallUncertain = false; voiceInstallChecked = false; voiceInstallControls();
+  $("#voice-install-text").textContent = "请确认之前的安装已结束再重试；之前的请求仍可能继续。";
+});
 $("#voice-install-btn").addEventListener("click", async () => {
+  if (voiceInstalling || voiceInstallUncertain || voiceInstallChecking) return;
   const btn = $("#voice-install-btn"), logBox = $("#voice-install-log"), msg = $("#voice-install-text");
   btn.disabled = true; btn.textContent = "正在安装…"; voiceInstalling = true;
   logBox.hidden = false; logBox.textContent = "";
@@ -5936,10 +7770,10 @@ $("#voice-install-btn").addEventListener("click", async () => {
         }
       }
     }
-    if (!done) throw new Error("安装过程中连接断了，请再点一次“安装语音组件”。");
-  } catch (e) { done = { ok: false, message: e.message }; }
+    if (!done || typeof done.ok !== "boolean" || typeof done.message !== "string") throw new Error("安装结果不完整");
+  } catch (_) { voiceInstallUncertain = true; voiceInstallChecked = false; done = { ok: false, message: "安装结果未确认，后台可能仍在运行。请先检查组件状态和安装进程。" }; }
   voiceInstalling = false;
-  btn.disabled = false; btn.textContent = "安装语音组件";
+  btn.textContent = "安装语音组件"; voiceInstallControls();
   if (done.ok) {
     toast(done.message);
     await loadVoice();
@@ -5958,7 +7792,7 @@ function lsGet(k, d) { try { return localStorage.getItem(k) ?? d; } catch (_) { 
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* 存不了就算了 */ } saveUiPrefsSoon(); }
 // 界面偏好也跟着账号走（12-04 他：“我设置过的所有设置都同步到我账号”）：浏览器里存的 yuandai-* / yd-* 也存一份到远黛的数据目录，
 // 云端账号会带上它（cloud_settings.py 的“界面偏好”）。换电脑登录后这边发现服务器上的比浏览器里的新，就套上并刷新一次页面。
-let uiPrefsTimer = 0, uiPrefsSeen = 0;
+let uiPrefsTimer = 0, uiPrefsSeen = 0, uiPrefsRetryTimer = 0, uiPrefsDeferredBase = null;
 function uiPrefsNow() {
   const out = {};
   try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^(yuandai-|yd-)/.test(k) && k !== "yd-prefs-at") out[k] = localStorage.getItem(k); } } catch (_) { /* 无痕模式 */ }
@@ -5967,6 +7801,7 @@ function uiPrefsNow() {
 function saveUiPrefsSoon() {
   clearTimeout(uiPrefsTimer);
   uiPrefsTimer = setTimeout(async () => {
+    if (uiPrefsDeferredBase) { saveUiPrefsSoon(); return; } // 等较新的服务端偏好读取完，避免旧设置先覆盖它
     try {
       const r = await api("/api/ui-prefs", { prefs: uiPrefsNow() });
       if (r && r.at) localStorage.setItem("yd-prefs-at", String(r.at));
@@ -5975,17 +7810,55 @@ function saveUiPrefsSoon() {
 }
 async function loadUiPrefs() {
   let d;
-  try { d = await api("/api/ui-prefs"); } catch (_) { return; }
+  try { d = await api("/api/ui-prefs"); } catch (_) { if (uiPrefsDeferredBase) deferUiPrefs(); return; }
   const mine = uiPrefsNow(), seen = Number(lsGet("yd-prefs-at", "0")) || 0;
-  if (!d || !d.at || !d.prefs) { if (Object.keys(mine).length) saveUiPrefsSoon(); return; }
-  if (d.at <= seen) { if (JSON.stringify(mine) !== JSON.stringify(d.prefs)) saveUiPrefsSoon(); return; }   // 浏览器里的更新：存上去
-  let changed = false;
+  if (!d || !d.at || !d.prefs) {
+    if (uiPrefsDeferredBase) { deferUiPrefs(); return; }
+    if (Object.keys(mine).length) saveUiPrefsSoon(); return;
+  }
+  if (d.at <= seen) {
+    uiPrefsDeferredBase = null;
+    if (uiPrefsRetryTimer) { clearTimeout(uiPrefsRetryTimer); uiPrefsRetryTimer = 0; }
+    if (JSON.stringify(mine) !== JSON.stringify(d.prefs)) saveUiPrefsSoon(); return;
+  }   // 浏览器里的更新：存上去
+  const prefs = { ...d.prefs }; let localEdits = false;
+  if (uiPrefsDeferredBase) {
+    // 等待期间用户主动更改的本机设置优先；下次启动会把差异同步回去。
+    for (const [k, v] of Object.entries(mine)) if (uiPrefsDeferredBase[k] !== v) { prefs[k] = v; localEdits = true; }
+  }
+  let changed;
+  try { changed = Object.entries(prefs).some(([k, v]) => localStorage.getItem(k) !== v); } catch (_) { return; }
+  // 后台拉到偏好时不能靠浏览器弹窗保护草稿：没有用户激活时浏览器可能直接刷新。
+  if (changed && uiPrefsReloadBlocked()) {
+    if (!uiPrefsDeferredBase) uiPrefsDeferredBase = mine;
+    deferUiPrefs(); return;
+  }
   try {
-    for (const [k, v] of Object.entries(d.prefs)) if (localStorage.getItem(k) !== v) { localStorage.setItem(k, v); changed = true; }
+    for (const [k, v] of Object.entries(prefs)) if (localStorage.getItem(k) !== v) localStorage.setItem(k, v);
     localStorage.setItem("yd-prefs-at", String(d.at));
   } catch (_) { return; }
-  if (changed) location.reload();               // 天色、首页、沉浸模式这些在页面一开始就读了：刷新一次才全部换上
+  uiPrefsDeferredBase = null;
+  if (uiPrefsRetryTimer) { clearTimeout(uiPrefsRetryTimer); uiPrefsRetryTimer = 0; }
+  if (changed) refreshUiPrefsPage();           // 天色、首页、沉浸模式在页面一开始读
+  else if (localEdits) saveUiPrefsSoon();
 }
+function hasKnownFormDraft() {
+  return !!(libCheckPending || libCheckUncertain || libCheckChecking || restartPending || restartUncertain || restartChecking || healthPending || healthUncertain || healthChecking || updatePending || updateUncertain || updateWaiting || updateChecking || learnUndoPending || learnUndoUncertain || learnUndoChecking || repairPending || repairUncertain || repairChecking || evalActionPending || evalActionUncertain || evalActionChecking || skillEvalPending || skillEvalUncertain || skillEvalChecking || skillPending || skillUncertain || skillChecking || $("#skill-url").value.trim() || platformPending || platformUncertain || platformChecking || platformDrafts.size || catalogPending || catalogUncertain || catalogChecking || catalogDrafts.size || outingSettingPending || outingSettingUncertain || outingSettingChecking || outingGoPending || outingGoUncertain || outingGoChecking || chatTransitionPending || chatTransitionUncertain || modelSwitchPending || modelSwitchUncertain || favoriteBusy || favoriteUncertain || trialUndoPending || trialUndoUncertain || poolPending || poolUncertain || strongerPending || strongerUncertain || paintKeyPending || paintTestPending || paintTestUncertain || paintDrafts.size || paintUncertain.size || $("#paint-prompt").value !== paintPromptBaseline || needsRefreshBlocked() || taskStopPending || taskStopUncertain || taskResumePending || taskResumeUncertain || taskDismissPending || taskDismissUncertain || taskUndoPending || taskUndoUncertain || memoryActionPending || memoryActionUncertain || memoryWorkPending || memoryWorkUncertain || memoryAutoPending || memoryAutoUncertain || memoryAddPending || memoryAddUncertain || meaningDirty || meaningPending || mcpSaving || mcpReconnectPending || mcpConflict || netSavePending || netCheckPending || netUncertain || netChecking || avatarSavePending || avatarTestPending || avatarUncertain || avatarChecking || avatarTestUncertain || helloPending || helloUncertain || helloTestUncertain || voiceInstalling || voiceInstallUncertain || voiceInstallChecking || camInstalling || camInstallUncertain || camInstallChecking || camSavePending || camUncertain || camChecking || brainOperationPending || brainSavePending || brainDraftFields.size || mgBusy || mgSaveUncertain || mgHasInputDraft() || wsPathDirty || wsTidyDirty || wsPending || wsPicking || wsTidying || wsUncertain || wsChecking || wsTidyUncertain || modelSettingsPending || modelSettingsUncertain || modelSettingsDirty() || remoteHostDirty || remoteTtsPending || remoteTtsUncertain || hasVoiceCreationDraft() || voiceRenameDrafts.size || voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking || voiceDraftFields.size || avatarDirty || camDirty || netDirty || $("#memory-content").value ||
+    (mcpDirty && $("#mcp-config").value.trim() !== (mcpBase || "").trim()));
+}
+function uiPrefsReloadBlocked() {
+  return !!($("#input").value || pendingImages.length || pendingFiles.length || hasKnownFormDraft() || addedRequests.size || running || voice.on
+    || document.querySelector("#messages .added-note[data-state=uncertain]"));
+}
+function deferUiPrefs() {
+  if (uiPrefsRetryTimer) return;
+  uiPrefsRetryTimer = setTimeout(() => {
+    uiPrefsRetryTimer = 0;
+    if (uiPrefsReloadBlocked()) deferUiPrefs();
+    else loadUiPrefs();                     // 重新读取，避免套用等待期间过期的设置
+  }, 2000);
+}
+function refreshUiPrefsPage() { location.reload(); }
 setTimeout(loadUiPrefs, 800);
 // 天色（曦光 H）：跟着时间（auto），或固定成一天四时里的一个（night / day / morning / noon）。
 // 以前的“一直白天 / 一直夜里”（a / b）第一次打开时换成“一直白昼 / 一直守夜”
@@ -6421,7 +8294,43 @@ async function refreshCostLine() {
 }
 
 // ================================================================ 以前的对话（左边栏）
-let currentChat = "";
+let currentChat = "", chatListRevision = 0, chatViewRevision = 0, chatTransitionPending = false, chatTransitionUncertain = false;
+function chatTransitionControls() {
+  const blocked = chatTransitionPending || chatTransitionUncertain;
+  $("#new-chat").disabled = blocked;
+  $("#send").disabled = blocked;
+  $("#chat-transition-notice").hidden = !chatTransitionUncertain;
+  $("#chat-transition-check").disabled = chatTransitionPending;
+  document.querySelectorAll("#history-list .h-open, #history-list .h-del").forEach(b => { b.disabled = blocked; });
+}
+function chatTransitionBegin() {
+  if (chatTransitionPending || chatTransitionUncertain) return false;
+  if (!currentChat) { chatTransitionFailed("当前对话尚未读取。"); chatTransitionControls(); return false; }
+  if (voice.on || voiceStarting || away.turn) { hintToast("请先结束语音通话，并等通话里的任务完成，再切换或删除对话。"); return false; }
+  if (taskResumePending) { hintToast("正在继续任务，请等操作结束后再切换对话。"); return false; }
+  chatViewRevision++; chatListRevision++;
+  chatTransitionPending = true; chatTransitionControls(); return true;
+}
+function chatTransitionEnd() { chatTransitionPending = false; chatTransitionControls(); }
+function chatTransitionFailed(message) {
+  chatTransitionUncertain = true;
+  $("#chat-transition-status").textContent = message + "请先重新读取并核对；之前的请求可能稍后完成。";
+  toast(message, true);
+}
+$("#chat-transition-check").addEventListener("click", async () => {
+  if (!chatTransitionUncertain || chatTransitionPending || !confirmDraftCarry()) return;
+  chatTransitionPending = true; chatTransitionControls();
+  try {
+    const history = await api("/api/history", undefined, undefined, 15000);
+    if (!history || typeof history.chat_id !== "string" || !Array.isArray(history.messages)) throw new Error("对话记录不完整");
+    clearMessages(); await loadHistory(history);
+    chatTransitionUncertain = false;
+    $("#chat-transition-status").textContent = "已读取当前对话；之前的请求仍可能稍后完成，请核对后再发送。";
+    hintToast($("#chat-transition-status").textContent);
+    loadChats();
+  } catch (_) { $("#chat-transition-status").textContent = "读取失败，当前对话仍未确认，请稍后重试。"; }
+  finally { chatTransitionEnd(); }
+});
 function agoText(t) {
   const d = new Date(t * 1000), now = new Date();
   if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
@@ -6429,8 +8338,11 @@ function agoText(t) {
   return days < 7 ? `${Math.max(1, days)} 天前` : `${d.getMonth() + 1}/${d.getDate()}`;
 }
 async function loadChats() {
+  const revision = ++chatListRevision;
+  if (chatTransitionUncertain) return;
   let r;
   try { r = await api("/api/chats"); } catch (_) { return; }
+  if (revision !== chatListRevision || chatTransitionUncertain || !r || !Array.isArray(r.chats)) return;
   currentChat = r.current || currentChat;
   const box = $("#history-list");
   box.innerHTML = "";
@@ -6450,27 +8362,42 @@ async function loadChats() {
     item.append(open, del);
     box.append(item);
   }
+  chatTransitionControls();
 }
 async function openChat(id) {
-  if (running && id === currentChat) { showView("chat"); return; }
-  if (!await stopFirst()) return;
-  if (id === currentChat) { showView("chat"); return; }
+  if (!chatTransitionBegin()) return false;
+  let sent = false;
   try {
-    await api(`/api/chats/${encodeURIComponent(id)}/open`, {});
+    if (id !== currentChat && !confirmDraftCarry()) return false;
+    if (running && id === currentChat) { showView("chat"); return true; }
+    if (!await stopFirst()) return false;
+    if (id === currentChat) { showView("chat"); return true; }
+    chatListRevision++; sent = true;
+    await api(`/api/chats/${encodeURIComponent(id)}/open`, { expected_chat_id: currentChat }, undefined, 15000);
+    // 读取成功后才替换当前消息，避免读取失败丢失可见内容。
+    const history = await api("/api/history", undefined, undefined, 15000);
+    if (!history || typeof history.chat_id !== "string" || !Array.isArray(history.messages)) throw new Error("对话记录不完整");
     clearMessages();
-    await loadHistory();
+    await loadHistory(history);
     showView("chat");
     loadChats();
-  } catch (e) { toast(e.message, true); }
+    return true;
+  } catch (e) { if (sent) chatTransitionFailed("切换结果未确认。"); else toast(e.message, true); return false; }
+  finally { chatTransitionEnd(); }
 }
 async function deleteChat(c) {
-  if (!confirm(`删除对话“${c.title}”？此操作不可恢复，记忆不受影响。`)) return;
-  if (c.id === currentChat && !await stopFirst()) return;
+  if (!chatTransitionBegin()) return;
+  let sent = false;
   try {
-    const r = await api(`/api/chats/${encodeURIComponent(c.id)}/delete`, {});
+    if (!confirm(`删除对话“${c.title}”？此操作不可恢复，记忆不受影响。`)) return;
+    if (c.id === currentChat && (!confirmDraftCarry() || !await stopFirst())) return;
+    chatListRevision++; sent = true;
+    const r = await api(`/api/chats/${encodeURIComponent(c.id)}/delete`, { expected_chat_id: currentChat }, undefined, 15000);
+    if (!r || typeof r.current !== "string") throw new Error("对话状态不完整");
     if (c.id === currentChat) { clearMessages(); currentChat = r.current; }
     loadChats();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { if (sent) chatTransitionFailed("删除结果未确认。"); else toast(e.message, true); }
+  finally { chatTransitionEnd(); }
 }
 
 // ================================================================ “她在做的事”上的小红点：没做完、可以继续的任务
@@ -6489,27 +8416,42 @@ setInterval(() => { if (document.visibilityState === "visible" && !running) load
 // 交接（ventures.py）：她做项目卡在要他本人做的事（注册、登录、验证码、回答一个问题）时列在右上角。
 // “现在去做”：在她用的浏览器里打开那一页（登录会留在她的浏览器里）；“做好了”：她马上接着做，不等他歇 10 分钟
 const needsSeen = new Set(JSON.parse(localStorage.getItem("needsSeen") || "[]"));
-let needsOpen = false;
+let needsOpen = false, needsReq = 0;
+const needsDrafts = new Map(), needsPending = new Set(), needsUncertain = new Set();
+function needsHasDraft() { return [...needsDrafts.values()].some((v) => v.length > 0); }
+function needsRefreshBlocked() { return needsHasDraft() || needsPending.size > 0 || needsUncertain.size > 0; }
+function needsRefreshNotice() {
+  const note = $("#needs-refresh-note"); note.hidden = !needsRefreshBlocked();
+  note.textContent = note.hidden ? "" : "有未发送的回复或未确认的操作，暂缓刷新交接列表。";
+}
+const needDraftKey = (venture, id) => JSON.stringify([venture, id]);
 function needKey(n) { return `${n.venture}/${n.id}`; }
 // 设置同步冲突（cloud_settings.py ASK_ON_CONFLICT）：Key、外部服务、平台在两台电脑上都改过，等他点一下用哪份。
 // 也放在“要你做的事”里：平时不出现，只有冲突时才有一行、两个按钮
 function syncAskHtml(a) {
   const when = (t) => (t ? fmtTime(t) : "");
+  const localExists = a.local_exists !== false;
   return `
-    <div class="need" data-ask="${escapeHtml(a.name)}">
+    <div class="need" data-ask="${escapeHtml(a.name)}" data-cloud-at="${escapeHtml(String(a.cloud_at || 0))}" data-local-at="${escapeHtml(String(a.local_at || 0))}" data-local-exists="${localExists}" data-device="${escapeHtml(a.device || "")}" data-token="${escapeHtml(a.token || "")}">
       <small>设置同步</small>
-      <b>${escapeHtml(a.label)}在两台电脑上都改过，用哪一份？</b>
-      <small>这台电脑${a.local_at ? `：${when(a.local_at)} 改的` : ""}；云端${a.device ? `（${escapeHtml(a.device)}）` : ""}${a.cloud_at ? `：${when(a.cloud_at)} 改的` : ""}。没选的那份会先备份。</small>
+      <b>${escapeHtml(a.label)}的本机与云端版本需要核对，用哪一份？</b>
+      <small>${localExists ? `这台电脑${a.local_at ? `：${when(a.local_at)} 改的` : ""}` : "这台电脑的文件已不存在，不能选择本机版本"}；云端${a.device ? `（${escapeHtml(a.device)}）` : ""}${a.cloud_at ? `：${when(a.cloud_at)} 改的` : ""}。${localExists ? "选择云端时，本机原来的文件会先备份。" : "选择云端后会重新创建文件。"}</small>
       <div class="need-actions">
-        <button class="primary ask-keep" data-keep="local">用这台电脑的</button>
-        <button class="ask-keep" data-keep="cloud">用云端的</button>
+        <button type="button" class="primary ask-keep" data-keep="local" ${localExists ? "" : "disabled"}>用这台电脑的</button>
+        <button type="button" class="ask-keep" data-keep="cloud">用云端的</button>
+        <button type="button" class="ask-review" hidden>重新读取冲突</button>
       </div>
+      <small class="ask-status hint" role="status" aria-live="polite"></small>
     </div>`;
 }
 async function loadNeeds() {
+  const my = ++needsReq;
   let r, asks = [];
   try { r = await api("/api/ventures/needs"); } catch (_) { return; }
-  try { asks = (await api("/api/pi/settings/asks")).items || []; } catch (_) { /* 没登录云端：没有冲突 */ }
+  try { asks = (await api("/api/pi/settings/asks")).items || []; } catch (_) { return; }
+  if (my !== needsReq) return;
+  if (needsRefreshBlocked()) { needsRefreshNotice(); return; }
+  needsRefreshNotice();
   const items = r.items || [];
   const total = items.length + asks.length;
   $("#needs-card").hidden = !total;
@@ -6518,54 +8460,151 @@ async function loadNeeds() {
   $("#needs-count").textContent = String(total);
   const list = $("#needs-list");
   list.hidden = !needsOpen;
+  $("#needs-head").setAttribute("aria-expanded", String(needsOpen));
   if (list.contains(document.activeElement)) return;                       // 他正在写回复：先不刷新
   list.innerHTML = asks.map(syncAskHtml).join("") + items.map((n) => `
-    <div class="need" data-v="${escapeHtml(n.venture)}" data-n="${escapeHtml(n.id)}">
+    <div class="need" data-v="${escapeHtml(n.venture)}" data-n="${escapeHtml(n.id)}" data-snapshot="${escapeHtml(JSON.stringify([n.t ?? null, n.what || "", n.why || "", n.url || ""]))}">
       <small>${escapeHtml(n.title)}${n.minutes ? ` · 大概 ${n.minutes} 分钟` : ""}</small>
       <b>${escapeHtml(n.what)}</b>
       ${n.why ? `<small>${escapeHtml(n.why)}</small>` : ""}
-      <input type="text" placeholder="${n.url ? "想跟她说的（可以不写）" : "回复她"}">
+      <input type="text" aria-label="${n.url ? "想跟她说的（可以不写）" : "回复她"}" placeholder="${n.url ? "想跟她说的（可以不写）" : "回复她"}">
       <div class="need-actions">
-        ${n.url ? `<button class="primary need-go">现在去做</button>` : ""}
-        <button class="${n.url ? "" : "primary "}need-done">${n.url ? "做好了" : "回复她"}</button>
+        ${n.url ? `<button type="button" class="primary need-go">现在去做</button>` : ""}
+        <button type="button" class="${n.url ? "" : "primary "}need-done">${n.url ? "做好了" : "回复她"}</button>
+        <button type="button" class="need-check" hidden>重新读取交接状态</button>
+        <button type="button" class="need-reviewed" hidden disabled>已核对，继续</button>
       </div>
+      <small class="need-status hint" role="status" aria-live="polite"></small>
     </div>`).join("");
+  list.querySelectorAll(".need[data-v][data-n]").forEach((box) => {
+    const input = box.querySelector("input");
+    input.value = needsDrafts.get(needDraftKey(box.dataset.v, box.dataset.n)) || "";
+  });
   items.forEach((n) => needsSeen.add(needKey(n)));
   asks.forEach((a) => needsSeen.add("ask/" + a.name + "/" + a.cloud_at));
   localStorage.setItem("needsSeen", JSON.stringify([...needsSeen].slice(-200)));
 }
-$("#needs-head").addEventListener("click", () => { needsOpen = !needsOpen; $("#needs-list").hidden = !needsOpen; });
+$("#needs-head").addEventListener("click", () => {
+  needsOpen = !needsOpen; $("#needs-list").hidden = !needsOpen;
+  $("#needs-head").setAttribute("aria-expanded", String(needsOpen));
+});
+$("#needs-list").addEventListener("input", (e) => {
+  const box = e.target.closest(".need[data-v][data-n]");
+  if (box && e.target.matches("input")) {
+    const key = needDraftKey(box.dataset.v, box.dataset.n);
+    if (e.target.value) needsDrafts.set(key, e.target.value); else needsDrafts.delete(key);
+    needsRefreshNotice();
+  }
+});
 $("#needs-list").addEventListener("click", async (e) => {
   const btn = e.target.closest("button");
   const box = e.target.closest(".need");
   if (!btn || !box) return;
   if (box.dataset.ask) {
-    btn.disabled = true;
+    const key = "sync:" + box.dataset.ask, status = box.querySelector(".ask-status");
+    if (btn.classList.contains("ask-review")) {
+      if (needsPending.has(key)) return;
+      needsPending.add(key); needsReq++; btn.disabled = true; status.textContent = "正在重新读取冲突…";
+      try {
+        const fresh = (await api("/api/pi/settings/asks")).items || [];
+        const current = fresh.find((a) => a.name === box.dataset.ask);
+        needsUncertain.delete(key);
+        if (current) {
+          const template = document.createElement("template"); template.innerHTML = syncAskHtml(current).trim();
+          const updated = template.content.firstElementChild; box.replaceWith(updated);
+          updated.querySelector(".ask-status").textContent = "已重新读取，请核对后选择。";
+          updated.querySelector(".ask-keep:not(:disabled)").focus({ preventScroll: true });
+        } else { box.remove(); $("#needs-head").focus({ preventScroll: true }); }
+      } catch (_) { status.textContent = "读取失败，状态仍未确认，请稍后重试。"; }
+      finally { needsPending.delete(key); btn.disabled = false; needsRefreshNotice(); if (!needsRefreshBlocked()) loadNeeds(); }
+      return;
+    }
+    if (!btn.classList.contains("ask-keep") || needsPending.has(key) || needsUncertain.has(key)) return;
+    needsPending.add(key); needsReq++; needsRefreshNotice();
+    box.querySelectorAll(".ask-keep").forEach((b) => { b.disabled = true; });
+    status.textContent = "正在核对冲突…";
+    let sent = false;
     try {
-      await postJson("/api/pi/settings/resolve", { name: box.dataset.ask, keep: btn.dataset.keep });
-      toast(btn.dataset.keep === "local" ? "已用这台电脑的，云端也换成了这份" : "已用云端的，这台电脑原来的那份已备份");
+      const fresh = (await api("/api/pi/settings/asks")).items || [];
+      const current = fresh.find((a) => a.name === box.dataset.ask);
+      if (!current || !current.token || current.token !== box.dataset.token || String(current.cloud_at || 0) !== box.dataset.cloudAt || String(current.local_at || 0) !== box.dataset.localAt || String(current.local_exists !== false) !== box.dataset.localExists || String(current.device || "") !== box.dataset.device) {
+        needsUncertain.add(key); status.textContent = "冲突已变化，请重新读取后再选择。"; return;
+      }
+      sent = true; status.textContent = "正在保存选择…";
+      await postJson("/api/pi/settings/resolve", { name: box.dataset.ask, keep: btn.dataset.keep, token: box.dataset.token });
+      toast(btn.dataset.keep === "local" ? "已用这台电脑的，云端也换成了这份" : box.dataset.localExists === "false" ? "已用云端的，重新创建了本机文件" : "已用云端的，这台电脑原来的那份已备份");
       box.remove();
-      loadNeeds();
-    } catch (err) { toast(err.message, true); btn.disabled = false; }
+    } catch (_) {
+      needsUncertain.add(key);
+      status.textContent = sent ? "选择结果未确认，可能已经应用或设置已经变化。请先检查实际设置；若冲突已变化，请在云端记忆中同步设置后重新读取。" : "无法核对冲突，尚未提交选择。请重新读取后再试。";
+    } finally {
+      needsPending.delete(key); box.querySelector(".ask-review").hidden = !needsUncertain.has(key);
+      box.querySelectorAll(".ask-keep").forEach((b) => { b.disabled = needsUncertain.has(key) || (b.dataset.keep === "local" && box.dataset.localExists === "false"); });
+      needsRefreshNotice(); if (!needsRefreshBlocked()) loadNeeds();
+    }
     return;
   }
-  const body = { venture: box.dataset.v, need: box.dataset.n, text: box.querySelector("input").value.trim() };
-  const label = btn.textContent;
-  btn.disabled = true;
-  try {
-    if (btn.classList.contains("need-go")) {
-      btn.textContent = "正在打开…";
-      await postJson("/api/ventures/needs/open", body);
-      toast("已打开她的浏览器。请完成注册、登录或验证码，然后点“做好了”。");
-    } else {
-      if (!box.querySelector(".need-go") && !body.text) { hintToast("先写一句回复"); return; }
-      const r = await postJson("/api/ventures/needs/done", body);
-      toast(r.message || "记下了");
-      box.remove();
-      loadNeeds();
+  const key = needDraftKey(box.dataset.v, box.dataset.n), input = box.querySelector("input"), status = box.querySelector(".need-status");
+  if (btn.classList.contains("need-check")) {
+    if (!needsUncertain.has(key) || needsPending.has(key)) return;
+    needsPending.add(key); needsReq++; btn.disabled = true;
+    const reviewed = box.querySelector(".need-reviewed"); reviewed.disabled = true;
+    status.textContent = "正在重新读取交接状态…";
+    try {
+      const current = ((await api("/api/ventures/needs")).items || []).find(n => n.venture === box.dataset.v && n.id === box.dataset.n);
+      const same = current && JSON.stringify([current.t ?? null, current.what || "", current.why || "", current.url || ""]) === box.dataset.snapshot;
+      box.dataset.reviewState = same ? "same" : "changed";
+      status.textContent = same ? "这件事仍在等待。请核对实际回复和浏览器；旧请求仍可能迟到。" : "这件事已不在待办中或内容已变化。请先复制保存回复草稿，并核对实际情况；旧请求仍可能迟到。";
+      reviewed.textContent = same ? "已核对，允许再次操作" : "已保存草稿，关闭这条";
+      reviewed.disabled = false;
+    } catch (_) { status.textContent = "读取失败，状态仍未确认，请稍后重试。"; }
+    finally { needsPending.delete(key); btn.disabled = false; needsRefreshNotice(); }
+    return;
+  }
+  if (btn.classList.contains("need-reviewed")) {
+    if (btn.disabled || needsPending.has(key) || !box.dataset.reviewState) return;
+    needsUncertain.delete(key); btn.hidden = true; box.querySelector(".need-check").hidden = true;
+    if (box.dataset.reviewState === "changed") {
+      needsDrafts.delete(key); box.remove(); $("#needs-head").focus({ preventScroll: true });
+      needsRefreshNotice(); if (!needsRefreshBlocked()) loadNeeds(); return;
     }
-  } catch (err) { toast(err.message, true); }
-  finally { btn.disabled = false; btn.textContent = label; }
+    delete box.dataset.reviewState; status.textContent = "已核对，请谨慎决定是否再次操作。";
+    box.querySelectorAll(".need-go, .need-done").forEach((b) => { b.disabled = false; }); needsRefreshNotice(); return;
+  }
+  if (needsPending.has(key) || needsUncertain.has(key)) return;
+  const body = { venture: box.dataset.v, need: box.dataset.n, text: input.value.trim() };
+  const opening = btn.classList.contains("need-go");
+  if (!opening && !box.querySelector(".need-go") && !body.text) { hintToast("先写一句回复"); return; }
+  const snapshot = input.value;
+  needsPending.add(key); needsReq++; needsRefreshNotice(); input.disabled = true;
+  box.querySelectorAll(".need-go, .need-done").forEach((b) => { b.disabled = true; });
+  status.textContent = opening ? "正在打开…" : "正在提交…";
+  try {
+    if (opening) {
+      await postJson("/api/ventures/needs/open", body);
+      status.textContent = "已打开她的浏览器。完成操作后再点“做好了”。";
+    } else {
+      const r = await postJson("/api/ventures/needs/done", body);
+      if (input.value !== snapshot) {
+        needsDrafts.set(key, input.value); needsUncertain.add(key);
+        status.textContent = "之前的回复已提交，当前编辑未发送。请先复制保存并检查实际状态。";
+      } else {
+        needsDrafts.delete(key); status.textContent = r.message || "记下了";
+        toast(r.message || "记下了"); box.remove();
+      }
+    }
+  } catch (err) {
+    needsUncertain.add(key);
+    status.textContent = opening ? "打开结果未确认，请先检查浏览器再决定是否重试。" : "提交结果未确认，可能已提交或开始处理。请检查实际状态后再决定是否重试。";
+  } finally {
+    needsPending.delete(key); input.disabled = false;
+    box.querySelector(".need-reviewed").hidden = !needsUncertain.has(key);
+    box.querySelector(".need-reviewed").disabled = true;
+    box.querySelector(".need-check").hidden = !needsUncertain.has(key);
+    delete box.dataset.reviewState;
+    box.querySelectorAll(".need-go, .need-done").forEach((b) => { b.disabled = needsUncertain.has(key); });
+    needsRefreshNotice(); if (!needsRefreshBlocked()) loadNeeds();
+  }
 });
 async function postJson(path, body) {
   const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Yuandai": "1" }, body: JSON.stringify(body) });
@@ -6603,6 +8642,7 @@ function piAgo(t) {
   const s = Math.max(0, Math.round(Date.now() / 1000 - t));
   return s < 60 ? "刚刚" : s < 3600 ? `${Math.round(s / 60)} 分钟前` : fmtTime(t);
 }
+let piSetupInitialized = false;
 function renderPI(d) {
   piInfo = d;
   const status = $("#pi-status");
@@ -6627,9 +8667,11 @@ function renderPI(d) {
   if (d.migration && d.migration.at && d.signed_in) text += ` 第一次登录时搬上去 ${d.migration.memories} 条原有记忆${d.migration.backup ? `，备份在 data/pi/backup/${d.migration.backup}` : ""}。`;
   status.textContent = text; status.className = "pi-status " + cls;
   $("#pi-setup").hidden = d.signed_in;
-  $("#pi-key-how").open = !d.key_saved;
+  if (!piSetupInitialized) { $("#pi-key-how").open = !d.key_saved; piSetupInitialized = true; }
   // 12-04 起 Key 写在程序里（默认项目）：Key 这一步收起来，只给要换别的项目的人
   $("#pi-key-summary").textContent = d.key_builtin ? "用别的 Supabase 项目（一般不用管）" : "第一步：填 Publishable key（只要填一次）";
+  $("#pi-default-how").hidden = !!d.key_builtin;
+  $("#pi-custom-how").hidden = !d.key_builtin;
   $("#pi-key-hint").hidden = !!d.key_builtin;
   const ss = d.settings_sync, line = $("#pi-settings");
   if (d.signed_in && ss) {
@@ -6749,7 +8791,28 @@ if (window.yuandaiReport) window.yuandaiReport("ready", `页面加载完成（${
 
 // ================================================================ 本机大脑（远黛自己运行 llama.cpp）
 let brainTimer = null;
-let brainFilled = false;
+let brainFilled = false, brainSavePending = false, brainOperationPending = false, brainReadRevision = 0, brainDraftRevision = 0;
+let brainDisabledBefore = null;
+function brainBeginOperation() {
+  if (brainOperationPending) return false;
+  brainOperationPending = true; brainReadRevision++;
+  brainDisabledBefore = new Map();
+  const controls = $("#brain-card").querySelectorAll("#brain-enabled, #brain-thinking, #brain-save, #brain-restart, #brain-retune, #brain-download, #brain-get-model, #brain-models .brain-model-acts button, #brain-models .brain-model-acts input");
+  for (const control of controls) { brainDisabledBefore.set(control, control.disabled); control.disabled = true; }
+  return true;
+}
+function brainEndOperation() {
+  if (brainDisabledBefore) for (const [control, disabled] of brainDisabledBefore) control.disabled = disabled;
+  brainDisabledBefore = null; brainOperationPending = false;
+}
+const BRAIN_FORM_FIELDS = ["brain-gguf", "brain-engine", "brain-mtp", "brain-vision", "brain-yield", "brain-extra"];
+const brainDraftFields = new Map();
+function markBrainDraft(id) { brainDraftFields.set(id, ++brainDraftRevision); }
+for (const id of BRAIN_FORM_FIELDS) {
+  const mark = () => markBrainDraft(id);
+  $("#" + id).addEventListener("input", mark);
+  $("#" + id).addEventListener("change", mark);
+}
 function brainFact(label, value) {
   const row = el("div", "brain-fact");
   row.append(el("span", "hint", label), el("b", "", value));
@@ -6757,19 +8820,20 @@ function brainFact(label, value) {
 }
 function renderBrain(b) {
   const c = b.conf || {};
-  $("#brain-enabled").checked = !!c.enabled;
+  if (!brainOperationPending) $("#brain-enabled").checked = !!c.enabled;
   // 没开的时候只摆开关：“你能等多久”、想不想、自己指定、运行记录都是开了以后才有用的（12-04 他说这页东西多、不知道干嘛的）
   $("#brain-card").classList.toggle("off", !c.enabled);
   if (!brainFilled) {             // 只在第一次填表：之后刷新状态不覆盖他正在改的
-    $("#brain-gguf").value = c.gguf || "";
-    $("#brain-engine").value = c.engine || "";
+    if (!brainDraftFields.has("brain-gguf")) $("#brain-gguf").value = c.gguf || "";
+    if (!brainDraftFields.has("brain-engine")) $("#brain-engine").value = c.engine || "";
     $("#brain-thinking").value = b.thinking || "auto";
-    $("#brain-mtp").checked = c.mtp !== false;
-    $("#brain-vision").checked = c.vision !== false;
-    $("#brain-yield").checked = c.yield_to_heavy !== false;
-    $("#brain-extra").value = c.extra || "";
+    if (!brainDraftFields.has("brain-mtp")) $("#brain-mtp").checked = c.mtp !== false;
+    if (!brainDraftFields.has("brain-vision")) $("#brain-vision").checked = c.vision !== false;
+    if (!brainDraftFields.has("brain-yield")) $("#brain-yield").checked = c.yield_to_heavy !== false;
+    if (!brainDraftFields.has("brain-extra")) $("#brain-extra").value = c.extra || "";
     brainFilled = true;
   }
+  if (!brainOperationPending) $("#brain-thinking").value = b.thinking || "auto";
   $("#brain-status").dataset.state = b.status;
   $("#brain-state").textContent = b.status_text || b.status;
   $("#brain-error").textContent = b.note || b.error || "";
@@ -7207,12 +9271,18 @@ function renderBrainModels(b) {
       const use = el("button", "ghost small", "就用这个");
       use.type = "button";
       use.title = "不让她挑了，固定用这个（在“自己指定”里清空就恢复她自己挑）";
-      use.addEventListener("click", () => { $("#brain-gguf").value = m.path; brainAction("/api/brain", { gguf: m.path }, "好，固定用这个"); });
+      use.addEventListener("click", () => {
+        if (brainOperationPending) return;
+        if (brainDraftFields.has("brain-gguf") && $("#brain-gguf").value !== m.path && !confirm("这会替换尚未保存的模型文件路径，确定吗？")) return;
+        $("#brain-gguf").value = m.path; markBrainDraft("brain-gguf");
+        brainAction("/api/brain", { gguf: m.path }, "好，固定用这个", ["brain-gguf"]);
+      });
       acts.append(use);
     }
     const lab = el("label", "switch-line"), cb = el("input");
     cb.type = "checkbox"; cb.checked = ex.some((x) => x.toLowerCase() === m.path.toLowerCase());
     cb.addEventListener("change", () => {
+      if (brainOperationPending) { cb.checked = !cb.checked; return; }
       const next = ex.filter((x) => x.toLowerCase() !== m.path.toLowerCase());
       if (cb.checked) next.push(m.path);
       brainAction("/api/brain", { exclude: next }, cb.checked ? "她不会再用这个" : "她又可以用这个了");
@@ -7225,36 +9295,53 @@ function renderBrainModels(b) {
   });
 }
 async function loadBrain() {
-  try { renderBrain(await api("/api/brain")); } catch (e) { $("#brain-result").textContent = e.message; }
+  if (brainOperationPending) return;
+  const revision = ++brainReadRevision;
+  try { const info = await api("/api/brain"); if (revision === brainReadRevision && !brainOperationPending) renderBrain(info); }
+  catch (e) { if (revision === brainReadRevision && !brainOperationPending) $("#brain-result").textContent = e.message; }
 }
-async function brainAction(path, body, okText) {
-  const out = $("#brain-result");
+async function brainAction(path, body, okText, savedFields = []) {
+  const out = $("#brain-result"), savingForm = savedFields.length > 0;
+  if (!brainBeginOperation()) { out.textContent = "上一项本地模型操作还在进行，请稍等。"; return; }
+  const snapshot = new Map(savedFields.map((id) => [id, brainDraftFields.get(id)]));
+  if (savingForm) brainSavePending = true;
   out.textContent = "…"; out.className = "test-result";
   try {
-    renderBrain(await api(path, body === undefined ? {} : body));
-    out.textContent = okText; out.className = "test-result ok";
+    const info = await api(path, body === undefined ? {} : body);
+    for (const [id, revision] of snapshot) if (brainDraftFields.get(id) === revision) brainDraftFields.delete(id);
+    brainSavePending = false; brainEndOperation(); renderBrain(info);
+    out.textContent = savingForm && savedFields.some((id) => brainDraftFields.has(id)) ? "已保存提交的设置；新的修改尚未保存。" : okText;
+    out.className = "test-result ok";
     setTimeout(loadBrain, 1500);
-  } catch (e) { out.textContent = e.message; out.className = "test-result err"; toast(e.message, true); }
+  } catch (e) {
+    brainSavePending = false; brainEndOperation();
+    out.textContent = "操作结果未确认，请核对状态：" + e.message; out.className = "test-result err"; toast(out.textContent, true);
+    loadBrain();
+  } finally { if (brainOperationPending) { brainSavePending = false; brainEndOperation(); } }
 }
 $("#brain-enabled").addEventListener("change", async (e) => {
-  const out = $("#brain-result");
+  const out = $("#brain-result"), want = e.target.checked;
+  if (!brainBeginOperation()) { e.target.checked = !want; out.textContent = "上一项本地模型操作还在进行，请稍等。"; return; }
   out.textContent = "…"; out.className = "test-result";
   try {
-    const r = await api("/api/brain", { enabled: e.target.checked, thinking: $("#brain-thinking").value });
-    renderBrain(r);
+    const r = await api("/api/brain", { enabled: want, thinking: $("#brain-thinking").value });
+    if (typeof loadState === "function") { await loadState(); if (typeof updateSwitcher === "function") updateSwitcher(); }
+    brainEndOperation(); renderBrain(r);
     const sb = r.switched_back;
-    const msg = e.target.checked ? "打开了：她在准备"
+    const msg = want ? "打开了：她在准备"
       : sb ? `关掉了：已经帮你切回云端 ${sb.name} · ${sb.model}` : "关掉了（本来就不在用本机大脑）";
     out.textContent = msg; out.className = "test-result ok"; toast(msg);
-    if (typeof loadState === "function") { await loadState(); if (typeof updateSwitcher === "function") updateSwitcher(); }
     setTimeout(loadBrain, 1500);
-  } catch (er) { out.textContent = er.message; out.className = "test-result err"; toast(er.message, true); }
+  } catch (er) {
+    brainEndOperation(); out.textContent = "操作结果未确认，请核对状态：" + er.message; out.className = "test-result err"; toast(out.textContent, true);
+    loadBrain();
+  } finally { if (brainOperationPending) brainEndOperation(); }
 });
 $("#brain-thinking").addEventListener("change", (e) => brainAction("/api/brain", { thinking: e.target.value }, "已保存"));
 $("#brain-save").addEventListener("click", () => brainAction("/api/brain", {
   gguf: $("#brain-gguf").value.trim(), engine: $("#brain-engine").value.trim(), mtp: $("#brain-mtp").checked,
   vision: $("#brain-vision").checked, yield_to_heavy: $("#brain-yield").checked, extra: $("#brain-extra").value,
-}, "已保存"));
+}, "已保存", BRAIN_FORM_FIELDS));
 $("#brain-restart").addEventListener("click", () => brainAction("/api/brain/restart", {}, "正在重新启动"));
 $("#brain-retune").addEventListener("click", () => brainAction("/api/brain/retune", {}, "你离开 5 分钟以上时她会重新试"));
 $("#brain-download").addEventListener("click", () => brainAction("/api/brain/engine", {}, "开始更新"));
@@ -7271,13 +9358,19 @@ $("#brain-scan").addEventListener("click", async () => {
     list.hidden = false; out.textContent = "";
   } catch (e) { out.textContent = e.message; }
 });
-$("#brain-gguf-list").addEventListener("change", (e) => { if (e.target.value) $("#brain-gguf").value = e.target.value; });
+$("#brain-gguf-list").addEventListener("change", (e) => {
+  if (!e.target.value) return;
+  if (brainDraftFields.has("brain-gguf") && $("#brain-gguf").value !== e.target.value && !confirm("这会替换尚未保存的模型文件路径，确定吗？")) { e.target.value = ""; return; }
+  $("#brain-gguf").value = e.target.value; markBrainDraft("brain-gguf");
+});
 
 // ---------- 网络（net.py）：自己找代理、国内直连国外走代理、测一下各个网站
-function renderNetwork(n) {
-  $("#net-mode").value = n.mode || "auto";
-  if (document.activeElement !== $("#net-proxy")) $("#net-proxy").value = n.manual || "";
-  $("#net-proxy-field").hidden = $("#net-mode").value !== "manual";
+function renderNetwork(n, fillForm = true) {
+  if (fillForm) {
+    $("#net-mode").value = n.mode || "auto";
+    $("#net-proxy").value = n.manual || "";
+    $("#net-proxy-field").hidden = $("#net-mode").value !== "manual";
+  }
   const dot = $("#net-status");
   if (n.mode === "off") {
     $("#net-state").textContent = "不用代理"; $("#net-source").textContent = "全部直连"; dot.dataset.state = "";
@@ -7293,11 +9386,42 @@ function renderNetwork(n) {
 // ================================================================ 模型组（设置 → 模型组；顶栏模型面板上面一排）
 // 几个模型编成一组：日常对话用组时，同一段对话粘住同一个模型（对方的缓存还热），首字前出了问题悄悄换下一个；
 // 换了不打扰他，这里看得到经过（最近 50 次）和各模型实测的情况。组跟着设置同步，测速和记录只在这台电脑上。
-let mg = null;
+let mg = null, mgBusy = false, mgSaveUncertain = false, mgEpoch = 0, mgDisabledBefore = null;
+function mgHasInputDraft() {
+  return [...$("#mg-list").querySelectorAll("[data-mg-original]")].some((e) => e.value !== e.dataset.mgOriginal);
+}
+function mgCanStart() {
+  if (mgBusy || mgSaveUncertain) return false;
+  if (modelSwitchPending || modelSwitchUncertain || modelSettingsPending || modelSettingsUncertain) { $("#mg-result").textContent = "模型切换尚未确认，请先在顶栏重新读取状态。"; return false; }
+  if (mgHasInputDraft()) { $("#mg-result").textContent = "请先完成组名或比例的编辑，再进行其他操作。"; return false; }
+  return true;
+}
+function mgLockControls() {
+  if (mgDisabledBefore) return;
+  mgDisabledBefore = new Map();
+  for (const e of $("#mg-card").querySelectorAll("button, input, select")) {
+    if (e.id === "mg-reload") continue;
+    mgDisabledBefore.set(e, e.disabled); e.disabled = true;
+  }
+}
+function mgUnlockControls() {
+  if (!mgDisabledBefore) return;
+  for (const [e, disabled] of mgDisabledBefore) e.disabled = disabled;
+  mgDisabledBefore = null;
+}
+function mgMarkUncertain(e) {
+  mgSaveUncertain = true; $("#mg-reload").hidden = false;
+  $("#mg-result").textContent = "操作结果未确认，可能已经生效。请先重新读取并核对：" + e.message;
+  $("#mg-result").className = "test-result err";
+}
 const KIND_WORD = { main: "对话", background: "后台", coding: "做事", vision: "看图" };
 async function loadGroups() {
-  try { mg = await api("/api/model_groups"); } catch (e) { $("#mg-result").textContent = e.message; return; }
-  renderGroups();
+  if (mgBusy || mgSaveUncertain || mgHasInputDraft()) return;
+  const epoch = ++mgEpoch;
+  let next;
+  try { next = await api("/api/model_groups"); } catch (e) { if (epoch === mgEpoch) $("#mg-result").textContent = e.message; return; }
+  if (epoch !== mgEpoch || mgBusy || mgSaveUncertain || mgHasInputDraft()) return;
+  mg = next; renderGroups();
   loadRouteLog();
 }
 function mgSpeed(m) {
@@ -7306,7 +9430,7 @@ function mgSpeed(m) {
   if (m.tps) bits.push(`${Math.round(m.tps)} tok/秒`);
   return bits.join(" · ");
 }
-function mgMember(g, m, i) {
+function mgMember(g, m, i, groupIndex) {
   const row = el("div", "mg-member" + (m.enabled ? "" : " off"));
   const name = el("div", "mg-m-name");
   name.append(el("b", "", m.model), el("span", "hint", ` ${m.name || providerName(m.provider)}`));
@@ -7323,16 +9447,19 @@ function mgMember(g, m, i) {
   const tools = el("div", "mg-m-tools");
   if (g.mode === "weight") {
     const w = el("input", "mg-weight");
-    w.type = "number"; w.min = 1; w.max = 1000; w.value = m.weight || 1; w.title = "比例：数越大，用得越多";
+    w.setAttribute("aria-label", `${m.model} 的使用比例`);
+    w.type = "number"; w.min = 1; w.max = 1000; w.value = m.weight || 1; w.dataset.mgOriginal = w.value;
+    w.dataset.mgGroup = String(groupIndex); w.dataset.mgProvider = m.provider; w.dataset.mgModel = m.model;
+    w.title = "比例：数越大，用得越多";
     w.addEventListener("change", () => { g.members[i].weight = Math.max(1, parseInt(w.value, 10) || 1); mgSave(g); });
     tools.append(w);
   }
   if (g.mode === "order" && i > 0) {
-    const up = el("button", "ghost small", "↑"); up.type = "button"; up.title = "往前挪";
+    const up = el("button", "ghost small", "↑"); up.type = "button"; up.title = "往前挪"; up.setAttribute("aria-label", `把 ${m.model} 往前挪`);
     up.addEventListener("click", () => { const [x] = g.members.splice(i, 1); g.members.splice(i - 1, 0, x); mgSave(g); });
     tools.append(up);
   }
-  const rm = el("button", "ghost small", "×"); rm.type = "button"; rm.title = "从组里拿掉";
+  const rm = el("button", "ghost small", "×"); rm.type = "button"; rm.title = "从组里拿掉"; rm.setAttribute("aria-label", `从组里拿掉 ${m.model}`);
   rm.addEventListener("click", () => { g.members.splice(i, 1); mgSave(g); });
   tools.append(rm);
   row.append(tools);
@@ -7354,18 +9481,22 @@ function renderGroups() {
   for (const t of mg.templates) {
     const b = el("button", "ghost small", t.name); b.type = "button"; b.title = t.note;
     b.addEventListener("click", async () => {
-      try { mg = await api("/api/model_groups/template", { template: t.id }); renderGroups(); toast(`建好了“${t.name}”组`); } catch (e) { toast(e.message, true); }
+      if (!mgCanStart()) return;
+      mgBusy = true; mgEpoch++; mgLockControls();
+      try { mg = await api("/api/model_groups/template", { template: t.id }); mgUnlockControls(); renderGroups(); toast(`建好了“${t.name}”组`); }
+      catch (e) { mgMarkUncertain(e); }
+      finally { mgBusy = false; if (!mgSaveUncertain) mgUnlockControls(); }
     });
     tpl.append(b);
   }
   const list = $("#mg-list");
   list.innerHTML = "";
-  for (const g of mg.groups) {
+  for (const [groupIndex, g] of mg.groups.entries()) {
     const box = el("div", "mg-group" + (mg.main_group === g.id ? " active" : ""));
     const head = el("div", "mg-head");
-    const name = el("input", "mg-name"); name.value = g.name; name.maxLength = 30; name.title = "组名";
+    const name = el("input", "mg-name"); name.value = g.name; name.dataset.mgOriginal = name.value; name.dataset.mgGroup = String(groupIndex); name.maxLength = 30; name.title = "组名"; name.setAttribute("aria-label", "组名");
     name.addEventListener("change", () => { g.name = name.value.trim() || g.name; mgSave(g); });
-    const mode = el("select", "mg-mode");
+    const mode = el("select", "mg-mode"); mode.setAttribute("aria-label", `${g.name} 的选用方式`);
     for (const m of mg.modes) { const o = el("option", "", m.name); o.value = m.id; o.title = m.note; mode.append(o); }
     mode.value = g.mode;
     mode.addEventListener("change", () => { g.mode = mode.value; mgSave(g); });
@@ -7380,11 +9511,11 @@ function renderGroups() {
     box.append(head);
     const note = (mg.modes.find((m) => m.id === g.mode) || {}).note;
     if (note) box.append(el("div", "hint mg-note", note));
-    g.members.forEach((m, i) => box.append(mgMember(g, m, i)));
+    g.members.forEach((m, i) => box.append(mgMember(g, m, i, groupIndex)));
     const have = new Set(g.members.map((m) => `${m.provider}\n${m.model}`));
     const cands = mg.candidates.filter((c) => !have.has(`${c.provider}\n${c.model}`));
     if (cands.length && g.members.length < 12) {
-      const add = el("select", "mg-add");
+      const add = el("select", "mg-add"); add.setAttribute("aria-label", `给 ${g.name} 添加模型`);
       const first = el("option", "", "＋ 加一个模型…"); first.value = ""; add.append(first);
       cands.forEach((c, i) => { const o = el("option", "", `${c.model} · ${c.name}`); o.value = i; add.append(o); });
       add.addEventListener("change", () => {
@@ -7415,31 +9546,90 @@ function renderGroups() {
       tr.append(n, el("td", "", m.ttft != null ? `${m.ttft} 秒` : "—"), el("td", "", m.tps ? `${Math.round(m.tps)} tok` : "—"),
         el("td", "", m.ok_rate != null ? `${Math.round(m.ok_rate * 100)}%` : "—"), el("td", "", String(m.calls)),
         el("td", "", m.tier || "—"), el("td", m.skip ? "mg-skip" : "mg-ok", m.skip || "能用"));
+      ["模型", "首字", "每秒写", "成功", "次数", "档次", "现在"].forEach((label, i) => {
+        tr.children[i].setAttribute("data-label", label);
+      });
       table.append(tr);
     }
   }
 }
+// 其他组的文本框也可能还有没触发 change 的输入；整份保存前一并提交，不能在重绘时丢掉。
+function mgCollectInputDrafts() {
+  const changed = new Set();
+  for (const input of $("#mg-list").querySelectorAll("[data-mg-original]")) {
+    if (input.value === input.dataset.mgOriginal) continue;
+    const group = mg.groups[Number(input.dataset.mgGroup)];
+    if (!group) continue;
+    if (input.classList.contains("mg-name")) {
+      const value = input.value.trim() || group.name;
+      if (value !== group.name || input.value !== input.dataset.mgOriginal) { group.name = value; changed.add(group); }
+    } else {
+      const member = group.members.find((m) => m.provider === input.dataset.mgProvider && m.model === input.dataset.mgModel);
+      if (member) { member.weight = Math.max(1, parseInt(input.value, 10) || 1); changed.add(group); }
+    }
+  }
+  return changed;
+}
+function mgFocusedInput() {
+  const input = document.activeElement;
+  if (!input || !input.matches?.("#mg-list input[data-mg-original]")) return null;
+  const group = mg.groups[Number(input.dataset.mgGroup)];
+  return group ? { groupId: group.id, type: input.classList.contains("mg-name") ? "name" : "weight",
+    provider: input.dataset.mgProvider, model: input.dataset.mgModel } : null;
+}
+function mgRestoreInputFocus(focus) {
+  if (!focus || document.activeElement !== document.body || document.body.dataset.view !== "settings" ||
+      !$(".set-pane[data-pane=groups]").classList.contains("active")) return;
+  const index = mg.groups.findIndex((g) => g.id === focus.groupId);
+  if (index < 0) return;
+  const inputs = $("#mg-list").querySelectorAll(`[data-mg-group="${index}"]`);
+  const target = [...inputs].find((e) => focus.type === "name" ? e.classList.contains("mg-name") :
+    e.classList.contains("mg-weight") && e.dataset.mgProvider === focus.provider && e.dataset.mgModel === focus.model);
+  target?.focus({ preventScroll: true });
+}
 // 改了哪个组：整份存回去（他动过的组不再按模板自动更新）
 async function mgSave(g, remove) {
+  if (mgBusy || mgSaveUncertain) return;
+  const focus = mgFocusedInput(), drafts = mgCollectInputDrafts();
   const groups = mg.groups.filter((x) => !(remove && x.id === g.id)).map((x) => ({
-    id: x.id, name: x.name, mode: x.mode, ...(x === g ? {} : x.template ? { template: x.template } : {}),
+    id: x.id, name: x.name, mode: x.mode, ...(x === g || drafts.has(x) ? {} : x.template ? { template: x.template } : {}),
     members: x.members.map((m) => ({ provider: m.provider, model: m.model, weight: m.weight || 1 })),
   }));
-  try { mg = await api("/api/model_groups", { groups }); renderGroups(); $("#mg-result").textContent = ""; }
-  catch (e) { $("#mg-result").textContent = e.message; $("#mg-result").className = "test-result err"; }
+  mgBusy = true; mgEpoch++; mgLockControls();
+  const result = $("#mg-result"); result.textContent = "正在保存模型组…"; result.className = "test-result";
+  try {
+    const next = await api("/api/model_groups", { groups });
+    mg = next; mgUnlockControls(); renderGroups(); mgRestoreInputFocus(focus); result.textContent = [...drafts].some((group) => group !== g) ? "已保存，也保存了其他组尚未提交的名称或比例。" : "已保存。"; result.className = "test-result ok";
+  } catch (e) {
+    // 不能假定请求失败就没有写入，尤其新建组重发可能重复。
+    mgMarkUncertain(e);
+  } finally { mgBusy = false; if (!mgSaveUncertain) mgUnlockControls(); }
 }
+$("#mg-reload").addEventListener("click", async () => {
+  if (mgBusy || !mgSaveUncertain || !confirm("重新读取会丢弃页面上尚未确认的模型组编辑。确定吗？")) return;
+  mgBusy = true; mgEpoch++; $("#mg-reload").disabled = true;
+  try {
+    const next = await api("/api/model_groups");
+    mg = next; mgSaveUncertain = false; mgUnlockControls(); renderGroups();
+    $("#mg-reload").hidden = true; $("#mg-result").textContent = "已重新读取，请核对模型组。";
+  } catch (e) { $("#mg-result").textContent = "读取失败，未确认的编辑仍保留：" + e.message; }
+  finally { mgBusy = false; $("#mg-reload").disabled = false; }
+});
 async function mgUse(id) {
+  if (!mgCanStart()) return;
+  mgBusy = true; mgEpoch++; mgLockControls();
   try {
     const r = await api("/api/model_groups/use", { id });
-    mg = r; if ($("#mg-list")) renderGroups();
-    state = await api("/api/state");
+    const nextState = await api("/api/state");
+    mg = r; state = nextState; mgUnlockControls(); if ($("#mg-list")) renderGroups();
     updateSidebar(); updateSwitcher(); fillSettings();
     const g = id && mg.groups.find((x) => x.id === id);
     toast(r.applied === false ? `${AFTER_TURN}` : g ? `日常对话改用“${g.name}”组` : "改回单个模型");
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { mgMarkUncertain(e); }
+  finally { mgBusy = false; if (!mgSaveUncertain) mgUnlockControls(); }
 }
 $("#mg-new").addEventListener("click", () => {
-  if (!mg) return;
+  if (!mg || !mgCanStart()) return;
   mg.groups.push({ id: "", name: "我的组", mode: "order", members: [] });
   mgSave(mg.groups[mg.groups.length - 1]);
 });
@@ -7478,17 +9668,17 @@ async function loadSwitchGroups() {
   const box = $("#switch-groups");
   let r;
   try { r = await api("/api/model_groups"); } catch (_) { box.hidden = true; return; }
-  mg = r;
+  // 顶栏只读列表，不能替换设置页正在编辑或等待保存的 mg。
   box.innerHTML = "";
   box.hidden = !r.groups.length;
   if (!r.groups.length) return;
   box.append(el("span", "muted-note", "模型组"));
   for (const g of r.groups) {
     const b = el("button", "mchip" + (r.main_group === g.id ? " active" : ""), g.name);
-    b.type = "button";
+    b.type = "button"; b.disabled = modelSwitchPending || modelSwitchUncertain || modelSettingsPending || modelSettingsUncertain;
     const n = g.members.filter((m) => m.enabled).length;
     b.title = `${(r.modes.find((m) => m.id === g.mode) || {}).name || ""}：${g.members.map((m) => m.model).join("、") || "还没有模型"}（${n} 个能用）`;
-    b.addEventListener("click", (e) => { e.stopPropagation(); if (r.main_group === g.id) return; closeSwitcher(); mgUse(g.id); });
+    b.addEventListener("click", (e) => { e.stopPropagation(); if (r.main_group === g.id || modelSwitchPending || modelSwitchUncertain) return; closeSwitcher(); mgUse(g.id); });
     box.append(b);
   }
   const more = el("button", "link", "管理…"); more.type = "button";
@@ -7496,25 +9686,81 @@ async function loadSwitchGroups() {
   box.append(more);
 }
 
+let netEditRevision = 0, netDirty = false, netSavePending = 0, netReadRevision = 0, netCheckRevision = 0, netCheckPending = false;
+let netSaveQueue = Promise.resolve(), netKnown = false, netUncertain = false, netChecking = false;
+function netValid(n) {
+  if (!n || !["auto", "off", "manual"].includes(n.mode) || typeof n.manual !== "string") throw new Error("网络状态不完整");
+  return n;
+}
+function netControls() {
+  $("#net-save").disabled = !netKnown || netUncertain || netChecking;
+  $("#net-check").disabled = !netKnown || netUncertain || netChecking || !!netSavePending || netCheckPending;
+  $("#net-reload").hidden = netKnown && !netUncertain;
+  $("#net-reload").disabled = !!netSavePending || netChecking;
+}
+function netEdited() {
+  netEditRevision++; netDirty = true;
+  if (netCheckPending) $("#net-result").textContent = "正在测已保存的设置；当前修改尚未保存。";
+  else if (!$("#net-sites").hidden && !netSavePending) $("#net-result").textContent = "下方结果属于已保存设置；当前修改尚未保存。";
+}
+$("#net-mode").addEventListener("change", netEdited);
+$("#net-proxy").addEventListener("input", netEdited);
 async function loadNetwork() {
-  try { renderNetwork(await api("/api/network")); } catch (e) { $("#net-result").textContent = e.message; const b = $("#net-state"); if (b && b.textContent === "正在看…") b.textContent = "没看到（接口没响应：" + e.message + "）"; }
+  if (netSavePending || netCheckPending || netUncertain || netChecking) return;
+  const revision = netEditRevision, request = ++netReadRevision;
+  try {
+    const n = netValid(await api("/api/network", undefined, undefined, 60000));
+    if (request === netReadRevision && !netSavePending && !netUncertain && !netChecking) { netKnown = true; renderNetwork(n, !netDirty && revision === netEditRevision); netControls(); }
+  } catch (e) {
+    if (request !== netReadRevision || netSavePending) return;
+    if (!netKnown) netUncertain = true;
+    $("#net-result").textContent = netKnown ? e.message : "网络设置未读取，请重新读取后再操作。"; const b = $("#net-state"); if (b && b.textContent === "正在看…") b.textContent = "没看到（接口没响应：" + e.message + "）";
+    netControls();
+  }
 }
 function msText(v) { return v == null ? "连不上" : v < 1000 ? v + " 毫秒" : (v / 1000).toFixed(1) + " 秒"; }
 $("#net-mode").addEventListener("change", () => { $("#net-proxy-field").hidden = $("#net-mode").value !== "manual"; });
-$("#net-save").addEventListener("click", async () => {
-  const out = $("#net-result");
-  out.textContent = "…"; out.className = "test-result";
+$("#net-save").addEventListener("click", () => {
+  if (!netKnown || netUncertain || netChecking) return;
+  const out = $("#net-result"), revision = netEditRevision;
+  const body = { mode: $("#net-mode").value, proxy: $("#net-proxy").value.trim() };
+  netSavePending++; netReadRevision++; netCheckRevision++; netCheckPending = false;
+  $("#net-check").disabled = true; $("#net-sites").hidden = true;
+  out.textContent = "正在保存…"; out.className = "test-result";
+  const pending = netSaveQueue.then(async () => {
+    if (netUncertain) { out.textContent = "之前的保存结果未确认，排队的修改没有发送；请重新读取并检查草稿。"; out.className = "test-result err"; return; }
+    try {
+      const n = netValid(await api("/api/network", body, undefined, 60000));
+      if (revision === netEditRevision) netDirty = false;
+      renderNetwork(n, revision === netEditRevision);
+      out.textContent = revision === netEditRevision ? "已保存" : "已保存提交的设置；新的修改尚未保存"; out.className = "test-result ok";
+    } catch (_) { netUncertain = true; netDirty = true; out.textContent = "保存结果未确认，草稿已保留；请重新读取并核对。"; out.className = "test-result err"; }
+  }).finally(() => { netSavePending--; netControls(); });
+  netSaveQueue = pending.catch(() => {});
+});
+$("#net-reload").addEventListener("click", async () => {
+  if ((!netUncertain && netKnown) || netSavePending || netChecking) return;
+  netChecking = true; netReadRevision++; netCheckRevision++; netControls();
+  const out = $("#net-result"); out.textContent = "正在读取网络设置…";
   try {
-    renderNetwork(await api("/api/network", { mode: $("#net-mode").value, proxy: $("#net-proxy").value.trim() }));
-    out.textContent = "已保存"; out.className = "test-result ok";
-  } catch (e) { out.textContent = e.message; out.className = "test-result err"; }
+    const n = netValid(await api("/api/network", undefined, undefined, 60000));
+    renderNetwork(n, !netDirty); netKnown = true; netUncertain = false;
+    const names = {auto: "自动", off: "直连", manual: "手动代理"};
+    out.textContent = `此刻网络模式：${names[n.mode]}${n.mode === "manual" ? `，地址 ${n.manual || "空"}` : ""}；${netDirty ? "输入草稿仍保留；" : ""}先前请求若仍在处理中，设置可能再次变化。`;
+    out.className = "test-result";
+  } catch (_) { netUncertain = true; out.textContent = "读取失败，网络设置仍未确认，请稍后重试。"; out.className = "test-result err"; }
+  finally { netChecking = false; netControls(); }
 });
 $("#net-check").addEventListener("click", async () => {
   const out = $("#net-result"), table = $("#net-sites");
-  out.textContent = "正在测（十来秒）…"; out.className = "test-result";
+  if (!netKnown || netUncertain || netChecking || netSavePending || netCheckPending) return;
+  const request = ++netCheckRevision;
+  netCheckPending = true; netReadRevision++; $("#net-check").disabled = true;
+  out.textContent = "正在测已保存的设置（十来秒）…"; out.className = "test-result";
   try {
     const r = await api("/api/network/check", {});
-    renderNetwork(r);
+    if (request !== netCheckRevision || netSavePending) return;
+    renderNetwork(r, false); // 检测的是已保存的配置，不覆盖正在编辑的表单
     table.innerHTML = "";
     const head = el("tr");
     ["网站", "直连", "走代理", "她会怎么走"].forEach((t) => head.append(el("th", "", t)));
@@ -7523,15 +9769,17 @@ $("#net-check").addEventListener("click", async () => {
     r.sites.forEach((s) => {
       const tr = el("tr");
       const ok = s.route === "proxy" ? s.proxy != null : s.direct != null;
-      if (!ok && s.direct == null && s.proxy == null) bad++;
+      if (!ok) bad++;
       tr.append(el("td", "", s.name), el("td", s.direct == null ? "err" : "ok", msText(s.direct)),
-        el("td", s.proxy == null ? "err" : "ok", r.proxy ? msText(s.proxy) : "—"),
+        el("td", !r.proxy ? "" : s.proxy == null ? "err" : "ok", r.proxy ? msText(s.proxy) : "—"),
         el("td", "", s.route === "proxy" ? "走代理" : "直连"));
+      ["网站", "直连", "走代理", "她会怎么走"].forEach((label, i) => tr.children[i].setAttribute("data-label", label));
       table.append(tr);
     });
     table.hidden = false;
-    out.textContent = bad ? `${bad} 个网站两条路都连不上` : "都能连上"; out.className = "test-result " + (bad ? "err" : "ok");
-  } catch (e) { out.textContent = e.message; out.className = "test-result err"; }
+    out.textContent = (bad ? `${bad} 个网站按已保存的路线连不上` : "按已保存的路线都能连上") + (netDirty ? "；当前修改尚未保存。" : ""); out.className = "test-result " + (bad ? "err" : "ok");
+  } catch (e) { if (request === netCheckRevision && !netSavePending) { out.textContent = e.message; out.className = "test-result err"; } }
+  finally { if (request === netCheckRevision) { netCheckPending = false; netControls(); } }
 });
 
 // ================================================================ 远黛自己的窗口：没有标题栏（12-03 他说标题栏要隐藏，换成相近的颜色也不行）
@@ -7641,6 +9889,7 @@ function applyLetterSide(side) {
 function showHistory(on) {
   document.body.classList.toggle("history-open", !!on);
   $("#history-toggle").setAttribute("aria-expanded", on ? "true" : "false");
+  $("#mobile-history-toggle").setAttribute("aria-expanded", on ? "true" : "false");
   if (on) loadChats();
 }
 applyLetterSide(lsGet(LETTER_SIDE_KEY, "right"));
@@ -7651,6 +9900,7 @@ $("#letter-side").addEventListener("click", () => {
   applyLetterSide(side);
 });
 $("#history-toggle").addEventListener("click", () => showHistory(!document.body.classList.contains("history-open")));
+$("#mobile-history-toggle").addEventListener("click", () => showHistory(!document.body.classList.contains("history-open")));
 $("#letter-new").addEventListener("click", () => $("#new-chat").click());
 $("#history-list").addEventListener("click", (e) => { if (e.target.closest(".h-open")) showHistory(false); });
 
@@ -7703,7 +9953,7 @@ const OUTING_KIND = { news: "新闻", video: "视频", anime: "动漫", social: 
 function siteOf(u) { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (_) { return ""; } }
 function outingLink(u, label) {
   const a = el("a", "outing-src", label || siteOf(u) || u);
-  a.href = u; a.target = "_blank"; a.rel = "noopener noreferrer";
+  externalLink(a, u); a.target = "_blank"; a.rel = "noopener noreferrer";
   return a;
 }
 // 出错原文是给开发者看的（“RuntimeError: 连不上模型服务（重试 3 次后仍失败）：ConnectError: TLS…”）：只留前面那句人话
@@ -7746,36 +9996,116 @@ function renderOuting(r) {
   sec("跳过的", r.skipped, (li, it) => { li.append(el("span", "", it.what), el("span", "outing-why", "　" + it.why)); });
   return card;
 }
-async function loadOutings() {
-  let r;
-  try { r = await api("/api/outings?limit=12"); } catch (_) { return; }
-  try { const w = await api("/api/world"); $("#outing-on").checked = !w.settings || w.settings.outing !== false; } catch (_) { /* 读不到就不动 */ }
+let outingKnown = false, outingSettingPending = false, outingSettingUncertain = false, outingSettingChecking = false, outingSettingRevision = 0, outingWanted = null;
+let outingRunning = false, outingRunningKnown = false, outingListRevision = 0;
+let outingGoPending = false, outingGoUncertain = false, outingGoChecking = false, outingGoChecked = false;
+function outingControls() {
+  $("#outing-on").disabled = !outingKnown || outingSettingPending || outingSettingUncertain || outingSettingChecking || outingGoPending;
+  $("#outing-go").disabled = !outingKnown || outingSettingPending || outingSettingUncertain || outingSettingChecking || !outingRunningKnown || outingRunning || outingGoPending || outingGoUncertain || outingGoChecking;
+  $("#outing-setting-check").hidden = outingKnown && !outingSettingUncertain;
+  $("#outing-setting-check").disabled = outingSettingPending || outingSettingChecking;
+  $("#outing-go-check").hidden = !outingGoUncertain;
+  $("#outing-go-check").disabled = outingGoPending || outingGoChecking;
+  $("#outing-go-reviewed").hidden = !outingGoUncertain;
+  $("#outing-go-reviewed").disabled = !outingGoChecked || outingGoPending || outingGoChecking || outingRunning;
+}
+function outingWorldValid(w) {
+  if (!w || !w.settings || typeof w.settings.outing !== "boolean") throw new Error("上网开关状态不完整");
+  return w;
+}
+function outingListValid(r) {
+  if (!r || typeof r.running !== "boolean" || !Array.isArray(r.records)) throw new Error("上网状态不完整");
+  return r;
+}
+async function loadOutingSetting(recover = false) {
+  if (outingSettingPending || outingSettingChecking || (outingSettingUncertain && !recover)) return;
+  const revision = ++outingSettingRevision, wasUncertain = outingSettingUncertain;
+  outingSettingChecking = true; outingControls();
+  try {
+    const w = outingWorldValid(await api("/api/world", undefined, undefined, 15000));
+    if (revision !== outingSettingRevision) return;
+    $("#outing-on").checked = w.settings.outing; outingKnown = true; outingSettingUncertain = false;
+    if (wasUncertain) $("#outing-status").textContent = `此刻自主上网${w.settings.outing ? "已开启" : "已关闭"}${outingWanted === null ? "" : `；之前请求${outingWanted ? "开启" : "关闭"}`}。先前请求可能稍后生效，请核对。`;
+  } catch (_) {
+    if (revision === outingSettingRevision && (!outingKnown || recover)) { outingSettingUncertain = true; $("#outing-status").textContent = "读取上网开关失败，状态仍未确认，请重试。"; }
+  } finally { outingSettingChecking = false; outingControls(); }
+}
+function showOutings(r) {
   const note = r.running ? "她正在上网……" : (r.wish ? `她想上网：${r.wish}` : "") + (r.waiting && !r.running ? `${r.wish ? "（" : ""}${r.waiting === "她没想上网" ? "现在没想上网" : r.waiting}${r.wish ? "）" : ""}` : "");
   $("#outing-note").textContent = `今天上了 ${r.today}/${r.per_day} 次` + (note ? " · " + note : "") + "。学会的东西在“记忆”里，不对可以否定。";
   const list = $("#outing-list");
   // 房间页每次她走动都会重画（renderRoomSheet）：内容没变就不动；变了也把点开的那几张留着开着（12-06 他：卡片打开过一会儿自己缩起来）
   const sig = JSON.stringify(r.records.slice(0, 8));
-  if (list.dataset.sig === sig && list.childElementCount) { $("#outing-go").disabled = !!r.running; return; }
+  if (list.dataset.sig === sig && list.childElementCount) return;
   list.dataset.sig = sig;
   const open = new Set([...list.querySelectorAll("details.outing[open]")].map((d) => d.dataset.t));
   list.innerHTML = "";
   for (const x of r.records.slice(0, 8)) { const c = renderOuting(x); if (open.has(String(x.t))) c.open = true; list.append(c); }
   if (!r.records.length) list.append(el("p", "hint", "还没有上网记录。"));
-  $("#outing-go").disabled = !!r.running;
 }
+async function loadOutings() {
+  const setting = loadOutingSetting();
+  const revision = ++outingListRevision;
+  try {
+    const r = outingListValid(await api("/api/outings?limit=12", undefined, undefined, 15000));
+    if (revision === outingListRevision) {
+      showOutings(r);
+      if (!outingGoPending && !outingGoUncertain && !outingGoChecking) { outingRunning = r.running; outingRunningKnown = true; }
+      outingControls();
+    }
+  } catch (_) { if (revision === outingListRevision && !outingRunningKnown) { $("#outing-status").textContent = "读取上网状态失败，请稍后重新打开房间。"; outingControls(); } }
+  await setting;
+}
+$("#outing-setting-check").addEventListener("click", () => loadOutingSetting(true));
 $("#outing-on").addEventListener("change", async (e) => {
-  try { await api("/api/world/settings", { outing: e.target.checked }); loadOutings(); }
-  catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+  if (!outingKnown || outingSettingPending || outingSettingUncertain || outingSettingChecking || outingGoPending) return;
+  const want = e.target.checked; outingWanted = want; outingSettingPending = true; outingSettingRevision++; outingControls();
+  $("#outing-status").textContent = "正在保存上网开关…";
+  try {
+    const w = outingWorldValid(await api("/api/world/settings", { outing: want }, undefined, 15000));
+    e.target.checked = w.settings.outing;
+    $("#outing-status").textContent = w.settings.outing === want ? (want ? "自主上网已开启。" : "自主上网已关闭；已开始的上网不会因此立刻停止。") : "收到的开关状态与请求不同，请核对。";
+  } catch (_) { outingSettingUncertain = true; $("#outing-status").textContent = "上网开关结果未确认，之前请求可能仍在处理；请重新读取并核对。"; }
+  finally { outingSettingPending = false; outingControls(); }
 });
-$("#outing-go").addEventListener("click", async (e) => {
-  e.currentTarget.disabled = true;
-  try { await postJson("/api/outings/go", {}); toast("她去上网了，看完会回来"); }
-  catch (err) { hintToast(err.message); }   // 服务器拦下来的原话（“手上有别的事”这类）是说明，不是程序出错
-  setTimeout(loadOutings, 800);
+$("#outing-go-check").addEventListener("click", async () => {
+  if (!outingGoUncertain || outingGoPending || outingGoChecking) return;
+  outingGoChecking = true; outingListRevision++; outingControls();
+  try {
+    const r = outingListValid(await api("/api/outings?limit=12", undefined, undefined, 15000));
+    outingRunning = r.running; outingRunningKnown = true; outingGoChecked = !r.running; showOutings(r);
+    $("#outing-status").textContent = `此刻${r.running ? "正在上网" : "没有显示正在上网"}，今天记录 ${r.today}/${r.per_day}；请查看上网记录，先前请求仍可能稍后开始。`;
+  } catch (_) { outingGoChecked = false; $("#outing-status").textContent = "读取上网状态失败，结果仍未确认，请稍后重试。"; }
+  finally { outingGoChecking = false; outingControls(); }
+});
+$("#outing-go-reviewed").addEventListener("click", () => {
+  if (!outingGoUncertain || !outingGoChecked || outingGoPending || outingGoChecking || outingRunning) return;
+  outingGoUncertain = false; outingGoChecked = false; outingControls();
+  $("#outing-status").textContent = "请根据上网记录决定是否再试；之前的请求仍可能稍后开始。";
+});
+$("#outing-go").addEventListener("click", async () => {
+  if (!outingKnown || outingSettingPending || outingSettingUncertain || outingSettingChecking || !outingRunningKnown || outingRunning || outingGoPending || outingGoUncertain || outingGoChecking) return;
+  outingGoPending = true; outingListRevision++; outingControls();
+  $("#outing-status").textContent = "正在请求上网…";
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch("/api/outings/go", { method: "POST", headers: { "Content-Type": "application/json", "X-Yuandai": "1" }, body: "{}", signal: controller.signal });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status >= 400 && response.status < 500 && response.status !== 408) { $("#outing-status").textContent = typeof data.detail === "string" ? data.detail : "服务器没有开始上网。"; return; }
+      throw new Error("请求结果不明");
+    }
+    if (data.outcome !== "started") throw new Error("结果不完整");
+    outingRunning = true; outingRunningKnown = true; $("#outing-status").textContent = "已请求上网，看完会回来。";
+    setTimeout(loadOutings, 800);
+  } catch (_) {
+    outingGoUncertain = true; outingGoChecked = false;
+    $("#outing-status").textContent = "上网请求结果未确认，请先检查状态与记录；之前的请求可能仍在处理。";
+  } finally { clearTimeout(timer); outingGoPending = false; outingControls(); }
 });
 
 // Ctrl+K：一个框找所有东西——常用的事、设置的每一页、以前的对话、她记得的。↑↓ 选，回车去，Esc 关
-const pal = { items: [], shown: [], i: 0, chats: null, mems: null };
+const pal = { items: [], shown: [], i: 0, chats: null, mems: null, generation: 0, pending: 0, failed: false };
 function palBase() {
   const go = (v, tab) => () => showView(v, tab);
   const items = [
@@ -7793,20 +10123,37 @@ function palBase() {
   }
   return items;
 }
-function palFilter(q) {
+function palFilter(q, keepSelection = false) {
+  const selected = keepSelection ? pal.shown[pal.i] : null;
   q = q.trim().toLowerCase();
   const words = q.split(/\s+/).filter(Boolean);
   const all = pal.items.concat(pal.chats || [], pal.mems || []);
-  const hit = (it) => words.every((w) => (it[0] + " " + it[1]).toLowerCase().includes(w));
+  const hit = (it) => words.every((w) => ((it[3] || it[0]) + " " + it[1]).toLowerCase().includes(w));
   pal.shown = (q ? all.filter(hit) : pal.items.concat((pal.chats || []).slice(0, 5))).slice(0, 40);
-  pal.i = Math.min(pal.i, Math.max(0, pal.shown.length - 1));
+  const selectedIndex = selected ? pal.shown.indexOf(selected) : -1;
+  pal.i = selectedIndex >= 0 ? selectedIndex : Math.min(pal.i, Math.max(0, pal.shown.length - 1));
   const list = $("#pal-list");
   list.innerHTML = "";
-  if (!pal.shown.length) { list.append(el("div", "pal-empty", "没找到")); return; }
+  list.setAttribute("aria-busy", String(pal.pending > 0));
+  const status = $("#pal-status");
+  status.textContent = pal.pending ? "正在查找对话和记忆…" : pal.failed ? "部分对话或记忆暂时无法查找" : "";
+  status.hidden = !status.textContent;
+  if (!pal.shown.length) {
+    $("#pal-input").removeAttribute("aria-activedescendant");
+    if (!pal.pending && !pal.failed) { const empty = el("div", "pal-empty", "没找到"); empty.setAttribute("role", "status"); list.append(empty); }
+    return;
+  }
   pal.shown.forEach((it, k) => {
     const row = el("div", "pal-it" + (k === pal.i ? " on" : ""));
     row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(k === pal.i)); row.id = "pal-o" + k;
-    const t = el("span", "pal-t"); t.append(el("i", "xstar"), el("span", "", it[0]));
+    let label = it[0];
+    if (it[3] && it[3].length > 80) {
+      const content = it[3];
+      const match = words.map((w) => content.toLowerCase().indexOf(w)).find((i) => i >= 0);
+      const start = Math.max(0, (match ?? 0) - 20);
+      label = (start ? "…" : "") + content.slice(start, start + 80) + (start + 80 < content.length ? "…" : "");
+    }
+    const t = el("span", "pal-t"); t.append(el("i", "xstar"), el("span", "", label));
     row.append(t, el("small", "", it[1]));
     row.addEventListener("mousemove", () => { if (pal.i !== k) { pal.i = k; palMark(); } });
     row.addEventListener("click", () => palRun(k));
@@ -7817,7 +10164,8 @@ function palFilter(q) {
 function palMark() {
   document.querySelectorAll("#pal-list .pal-it").forEach((r, k) => { r.classList.toggle("on", k === pal.i); r.setAttribute("aria-selected", String(k === pal.i)); });
   const on = document.querySelector("#pal-list .pal-it.on"); if (on) on.scrollIntoView({ block: "nearest" });
-  $("#pal-input").setAttribute("aria-activedescendant", "pal-o" + pal.i);
+  if (on) $("#pal-input").setAttribute("aria-activedescendant", "pal-o" + pal.i);
+  else $("#pal-input").removeAttribute("aria-activedescendant");
 }
 function palRun(k) {
   const it = pal.shown[k];
@@ -7828,21 +10176,30 @@ function palRun(k) {
 async function openPal() {
   const d = $("#pal");
   if (d.open) { d.close(); return; }
-  pal.items = palBase(); pal.i = 0;
+  const generation = ++pal.generation;
+  pal.items = palBase(); pal.i = 0; pal.chats = null; pal.mems = null; pal.pending = 2; pal.failed = false;
   $("#pal-input").value = "";
   d.showModal();
   $("#pal-input").focus();
   palFilter("");
-  // 以前的对话、她记得的：打开时取一次（没取到就只找常用的和设置）
+  // 只更新本次打开的结果；失败时提示搜索范围不完整。
+  const isCurrent = () => d.open && generation === pal.generation;
+  const failed = () => { if (isCurrent()) pal.failed = true; };
+  const settled = () => { if (isCurrent()) { pal.pending--; palFilter($("#pal-input").value, true); } };
   api("/api/chats").then((r) => {
-    pal.chats = (r.chats || []).map((c) => [c.title, "以前的对话 · " + agoText(c.updated), () => { setMode("chat"); openChat(c.id); }]);
-    if (d.open) palFilter($("#pal-input").value);
-  }).catch(() => {});
+    if (!d.open || generation !== pal.generation) return;
+    pal.chats = (r.chats || []).map((c) => [c.title, "以前的对话 · " + agoText(c.updated), async () => { if (await openChat(c.id)) setMode("chat"); }]);
+  }).catch(failed).finally(settled);
   api("/api/memories").then((r) => {
-    pal.mems = (r.memories || []).filter((m) => memState_(m) === "active").map((m) => [m.content.length > 60 ? m.content.slice(0, 60) + "…" : m.content,
-      "记忆 · " + (MEMORY_KINDS[m.kind] || "其他"), () => { showView("memory"); memState.query = m.content.slice(0, 20); $("#mem-search").value = memState.query; renderMemoryPage(); }]);
-    if (d.open) palFilter($("#pal-input").value);
-  }).catch(() => {});
+    if (!d.open || generation !== pal.generation) return;
+    pal.mems = (r.memories || []).filter((m) => memState_(m) === "active").map((m) => [m.content,
+      "记忆 · " + (MEMORY_KINDS[m.kind] || "其他"), () => {
+        clearTimeout(memSearchTimer); memState.query = m.content; memState.shown = 0; memState.targetId = m.id;
+        $("#mem-search").value = memState.query;
+        skyOpen(false); $("#mem-listview").open = true;
+        showView("memory"); renderMemoryPage(); $("#mem-listview summary").focus();
+      }, m.content]);
+  }).catch(failed).finally(settled);
 }
 $("#pal-input").addEventListener("input", (e) => { pal.i = 0; palFilter(e.target.value); });
 $("#pal-input").addEventListener("keydown", (e) => {
@@ -7853,6 +10210,7 @@ $("#pal-input").addEventListener("keydown", (e) => {
     palMark();
   } else if (e.key === "Enter") { e.preventDefault(); palRun(pal.i); }
 });
+$("#pal-close").addEventListener("click", () => $("#pal").close());
 $("#pal").addEventListener("click", (e) => { if (e.target === $("#pal")) $("#pal").close(); });   // 点框外面关
 window.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); e.stopPropagation(); openPal(); }

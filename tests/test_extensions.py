@@ -699,3 +699,51 @@ def test_upload_tool_says_how_to_use_it(tmp_path):
     m.servers["browser"] = ServerState("browser", {"command": "npx"}, status="connected", tools=[tool])
     desc = m.tools()[0].description
     assert "browser_click" in desc and "File chooser" in desc and str((data / "media").resolve()) in desc
+
+
+def test_oauth_callback_cannot_overwrite_fast_connected_status(tmp_path):
+    """登录完成的事件循环先跑完时，回调线程不能把 connected 改回 connecting。"""
+    from yuandai.mcp_client import ServerState
+
+    manager = McpManager(tmp_path / "mcp.json", tmp_path / "logs", environ={})
+    state = ServerState(name="demo", spec={}, status="login", login_state="synthetic-state")
+
+    class ImmediateLoop:
+        def call_soon_threadsafe(self, callback):
+            callback()
+
+    class FastFuture:
+        def done(self):
+            return False
+
+        def set_result(self, result):
+            assert result.code == "synthetic-code"
+            state.status = "connected"  # 模拟另一线程已完成连接
+
+    state.login_wait = FastFuture()
+    manager.servers = {state.name: state}
+    manager._loop = ImmediateLoop()
+    assert manager.oauth_callback("synthetic-state", "synthetic-code") == "demo"
+    assert state.status == "connected"
+
+
+def test_oauth_callback_does_not_reopen_completed_future(tmp_path):
+    """过期的授权回调不能把已有结果重新改成连接中。"""
+    from yuandai.mcp_client import ServerState
+
+    manager = McpManager(tmp_path / "mcp.json", tmp_path / "logs", environ={})
+    state = ServerState(name="demo", spec={}, status="connected", login_state="synthetic-state")
+
+    class ImmediateLoop:
+        def call_soon_threadsafe(self, callback):
+            callback()
+
+    class CompletedFuture:
+        def done(self):
+            return True
+
+    state.login_wait = CompletedFuture()
+    manager.servers = {state.name: state}
+    manager._loop = ImmediateLoop()
+    assert manager.oauth_callback("synthetic-state", "synthetic-code") == "demo"
+    assert state.status == "connected"

@@ -936,8 +936,12 @@ class McpManager:
                 self._loop.call_soon_threadsafe(lambda f=fut, e=err: f.done() or f.set_exception(e))
             elif code:
                 res = AuthorizationCodeResult(code=code, state=login_state, iss=iss or None)
-                self._loop.call_soon_threadsafe(lambda f=fut, r=res: f.done() or f.set_result(r))
-                s.status = "connecting"
+                def resume(f=fut, r=res, state=s):
+                    if not f.done():
+                        # 状态和 Future 在同一事件循环更新；不能在唤醒后再从回调线程覆盖连接结果。
+                        state.status = "connecting"
+                        f.set_result(r)
+                self._loop.call_soon_threadsafe(resume)
             else:
                 return ""
             return s.name

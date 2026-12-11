@@ -223,9 +223,14 @@ def test_page_and_task_record_show_the_version(tmp_path, world, monkeypatch):
         st.busy = True                                                   # 她在回答：说完这句再更新（不报“等她忙完”）
         r = c.post("/api/updates/apply", headers={"X-Yuandai": "1"}).json()
         assert r["ok"] and r["later"] and head(home) != head(dev)
+        assert c.get("/api/ping").json()["update_activity"]["phase"] == "queued"
+        assert c.post("/api/updates/apply", headers={"X-Yuandai": "1"}).status_code == 409
+        assert c.post("/api/self_repair/discard", json={"id": "fixture"}).status_code == 409
+        assert len(st.after_turn) == 1
         st.busy = False
         st.turn_over()
         assert head(home) == head(dev) and not st.after_turn
+        assert c.get("/api/ping").json()["update_activity"]["phase"] == "done"
         pr(dev, 142, "再一个", "b.py", "y = 6\n")
         c.post("/api/updates/check", headers={"X-Yuandai": "1"})
         r = c.post("/api/updates/apply", headers={"X-Yuandai": "1"}).json()
@@ -253,6 +258,7 @@ def test_task_record_carries_the_version(tmp_path, monkeypatch):
 def test_installed_app_updates_itself_when_she_is_quiet():
     """2026-12-02 他问“为什么正常软件更新一次就行”：装好的远黛有新版时，他十分钟没说话、她也没在忙，就自己装上重开。"""
     import time as _time
+    import threading
     from types import SimpleNamespace
 
     from yuandai.server import AppState
@@ -267,7 +273,7 @@ def test_installed_app_updates_itself_when_she_is_quiet():
             return {"restart": True}
 
     def state(**kw):
-        st = SimpleNamespace(updates=FakeUp(), restart_fn=lambda: restarted.append(1), can_restart=lambda: True,
+        st = SimpleNamespace(lock=threading.Lock(), updates=FakeUp(), restart_fn=lambda: restarted.append(1), can_restart=lambda: True,
                              busy=False, repairing=False, updating=False, idle_for=lambda: 900.0,
                              voice_active=lambda: False, _update_tried_at=0.0, AUTO_UPDATE_IDLE=600.0)
         st.__dict__.update(kw)
@@ -289,3 +295,34 @@ def test_installed_app_updates_itself_when_she_is_quiet():
     assert AppState.auto_update_ready(st) is False                                   # 一小时内不再试
     st._update_tried_at = _time.time() - 3700
     assert AppState.auto_update_ready(st) is True
+
+
+def test_update_guard_serializes_automatic_and_manual_and_exposes_completion():
+    import threading
+    from types import SimpleNamespace
+    from yuandai.api import update_guard
+
+    st = SimpleNamespace(lock=threading.Lock(), updating=False, repairing=False, busy=True, after_turn=[])
+    seen = []
+    job = update_guard.begin(st, queued_callback=lambda rid: seen.append(rid))
+    assert job["phase"] == "queued" and st.updating and len(st.after_turn) == 1
+    with pytest.raises(update_guard.UpdateBusy):
+        update_guard.begin(st, queued_callback=lambda rid: None)
+    with pytest.raises(update_guard.UpdateBusy):
+        with update_guard.repair_decision(st):
+            pass
+    st.after_turn.pop()()
+    assert seen == [job["id"]]
+    update_guard.running(st, job["id"])
+    assert update_guard.activity(st)["phase"] == "running"
+    update_guard.finish(st, job["id"], error="模拟断线")
+    assert not st.updating and update_guard.activity(st)["phase"] == "failed"
+    st.busy = False
+    with update_guard.repair_decision(st):
+        with pytest.raises(update_guard.UpdateBusy):
+            update_guard.begin(st, auto=True)
+    auto = update_guard.begin(st, auto=True)
+    update_guard.finish(st, job["id"], {"message": "迟到结果"})
+    assert st.updating and update_guard.activity(st)["id"] == auto["id"]
+    update_guard.finish(st, auto["id"], {"message": "完成"})
+    assert not st.updating and update_guard.activity(st)["phase"] == "done"

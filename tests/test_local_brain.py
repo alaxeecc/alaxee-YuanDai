@@ -1380,6 +1380,114 @@ def test_one_switch_turns_it_on_and_switches_the_models(app_state, env):
     assert r.status_code == 200 and st.brain.status == lb.OFF
 
 
+def test_concurrent_brain_settings_do_not_overwrite_each_other(app_state, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+
+    st, client = app_state
+    writing = Event()
+    release = Event()
+    second_started = Event()
+    second_read = Event()
+    guard = Lock()
+    writes = []
+    original = cfg.write_local_settings
+    original_read = cfg.read_local_settings
+
+    def watched_read(*args, **kwargs):
+        if writing.is_set() and not release.is_set():
+            second_read.set()
+        return original_read(*args, **kwargs)
+
+    def delayed_write(local, path):
+        with guard:
+            writes.append(local.get("brain", {}).copy())
+            first = len(writes) == 1
+        if first:
+            writing.set()
+            assert release.wait(5), "test did not release the first write"
+        return original(local, path)
+
+    monkeypatch.setattr(cfg, "write_local_settings", delayed_write)
+    monkeypatch.setattr(cfg, "read_local_settings", watched_read)
+
+    def submit_second():
+        second_started.set()
+        return client.post("/api/brain", json={"vision": False})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(client.post, "/api/brain", json={"mtp": False})
+        try:
+            assert writing.wait(5)
+            second = pool.submit(submit_second)
+            assert second_started.wait(5)
+            assert not second_read.wait(0.3), "another save read stale settings during the first write"
+        finally:
+            release.set()
+        assert first.result(timeout=10).status_code == 200
+        assert second.result(timeout=10).status_code == 200
+    conf = cfg.read_local_settings(st.local_path)["brain"]
+    assert conf["mtp"] is False and conf["vision"] is False
+
+
+@pytest.mark.parametrize("first,second", [
+    (("/api/free_pool", {"enabled": False}), ("/api/model/auto-stronger", {"on": False})),
+    (("/api/model/auto-stronger", {"on": False}), ("/api/brain", {"mtp": False})),
+    (("/api/brain", {"mtp": False}), ("/api/free_pool", {"enabled": False})),
+])
+def test_model_setting_endpoints_serialize_shared_file(app_state, monkeypatch, first, second):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+
+    st, client = app_state
+    writing, release, second_started, second_read = Event(), Event(), Event(), Event()
+    guard = Lock()
+    original_write, original_read = cfg.write_local_settings, cfg.read_local_settings
+    writes = 0
+
+    def watched_read(*args, **kwargs):
+        if writing.is_set() and not release.is_set():
+            second_read.set()
+        return original_read(*args, **kwargs)
+
+    def delayed_write(local, path):
+        nonlocal writes
+        with guard:
+            writes += 1
+            initial = writes == 1
+        if initial:
+            writing.set()
+            assert release.wait(5), "test did not release first save"
+        return original_write(local, path)
+
+    monkeypatch.setattr(cfg, "write_local_settings", delayed_write)
+    monkeypatch.setattr(cfg, "read_local_settings", watched_read)
+
+    def send_second():
+        second_started.set()
+        return client.post(second[0], json=second[1])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(client.post, first[0], json=first[1])
+        try:
+            assert writing.wait(5)
+            b = pool.submit(send_second)
+            assert second_started.wait(5)
+            assert not second_read.wait(0.3), "different endpoint read stale settings during a save"
+        finally:
+            release.set()
+        assert a.result(timeout=10).status_code == 200
+        assert b.result(timeout=10).status_code == 200
+    local = original_read(st.local_path)
+    for path, _ in (first, second):
+        if path == "/api/free_pool":
+            assert local["free_pool"]["enabled"] is False
+        elif path == "/api/model/auto-stronger":
+            assert local["auto_stronger"] is False
+        else:
+            assert local["brain"]["mtp"] is False
+
+
 def test_brain_provider_is_listed(app_state):
     _, c = app_state
     assert "yuandai" in [p["id"] for p in c.get("/api/state").json()["providers"]]

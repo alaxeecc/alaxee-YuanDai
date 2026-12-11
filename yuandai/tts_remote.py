@@ -48,11 +48,9 @@ def load(root: Path) -> dict:
 
 
 def save(root: Path, d: dict) -> None:
-    p = state_path(root)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(p)
+    from .config import _atomic_write
+    text = json.dumps(d, ensure_ascii=False, indent=1)
+    _atomic_write(state_path(root), lambda f: f.write(text))
 
 
 def new_secret() -> dict:

@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -89,6 +90,7 @@ class Flips:
         self.root = Path(root)            # data/ventures
         self.clock = clock
         self._lock = threading.RLock()
+        self._watch_running: set[tuple[str, str]] = set()
         # 自动看价用的读取器（server 接上：page 用他装的浏览器自动化，json 直接请求）：reader(盯价) → 读到的那段文字；
         # 读不到就抛异常或返回“错误：…”。没接上时只能手动记。
         self.reader: Callable[[dict], str] | None = None
@@ -111,11 +113,9 @@ class Flips:
         return d
 
     def _save(self, vid: str, d: dict) -> None:
-        p = self.path(vid)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(p)
+        from .config import _atomic_write
+        text = json.dumps(d, ensure_ascii=False, indent=1)
+        _atomic_write(self.path(vid), lambda f: f.write(text))
 
     def used(self, vid: str) -> bool:
         return self.path(vid).exists()
@@ -159,13 +159,16 @@ class Flips:
             return "错误：url 写你看到这个价格的网页地址（没有出处的价格不算）"
         with self._lock:
             d = self._load(vid)
-            d["prices"].append({"item": item, "platform": platform, "side": side, "price": round(price, 4), "url": url,
-                                "note": _clean(note, 120), "t": round(self.clock(), 1)})
-            d["prices"] = d["prices"][-KEEP_PRICES:]
+            self._append_price(d, item, platform, side, price, url, note)
             self._save(vid, d)
             known = platform in d["fees"]
         return (f"记下了：「{item}」在「{platform}」{SIDE_TEXT[side]} {price:g} 元。"
                 + ("" if known else f"「{platform}」的手续费、锁定期还没记，算价差会当成 0，记得用 flip_fees 补上。"))
+
+    def _append_price(self, d: dict, item: str, platform: str, side: str, price: float, url: str, note: str) -> None:
+        d["prices"].append({"item": item, "platform": platform, "side": side, "price": round(price, 4), "url": url,
+                            "note": _clean(note, 120), "t": round(self.clock(), 1)})
+        d["prices"] = d["prices"][-KEEP_PRICES:]
 
     def _latest(self, d: dict, item: str, platform: str, side: str, after: float = 0.0, fresh: float = FRESH_HOURS) -> dict | None:
         now = self.clock()
@@ -395,12 +398,17 @@ class Flips:
             return f"错误：试读了一次没读到价格（读到的是：{raw or '空'}）。换个选择器 / 取值路径再试；不加。"
         with self._lock:
             d = self._load(vid)
+            if len(d["watch"]) >= WATCH_MAX:
+                return f"错误：一个项目最多盯 {WATCH_MAX} 个价，先 remove 掉没用的"
+            if any(x["item"] == item and x["platform"] == platform and x["side"] == side for x in d["watch"]):
+                return "这个价已经在盯了（要换网址或选择器先 remove 再加）"
             n = max([int(x["id"][1:]) for x in d["watch"]] + [0]) + 1
             now = self.clock()
-            d["watch"].append({**w, "id": f"w{n}", "added": round(now, 1), "next": round(now + every * 3600, 1),
+            d["watch"].append({**w, "id": f"w{n}", "generation": secrets.token_hex(12),
+                               "added": round(now, 1), "next": round(now + every * 3600, 1),
                                "fails": 0, "last": price, "last_t": round(now, 1), "error": ""})
+            self._append_price(d, item, platform, side, price, url, "自动看价")
             self._save(vid, d)
-        self.note_price(vid, item, platform, side, price, url, "自动看价")
         return (f"盯上了 [w{n}]：「{item}」在「{platform}」{SIDE_TEXT[side]}，刚读到 {price:g} 元（已记下）。"
                 f"以后程序每 {every:g} 小时自己读一次记下来，不用你再去看。")
 
@@ -436,28 +444,36 @@ class Flips:
 
     def watch_run(self, vid: str, wid: str) -> bool:
         """到点读一次。读到了记价格；读不到记一次失败，连着 WATCH_FAILS 次就停下等她修（提示里会说）。"""
-        d = self._load(vid)
-        w = next((x for x in d["watch"] if x["id"] == wid), None)
-        if w is None:
-            return False
-        price, raw = self._read(w)
-        now = self.clock()
+        key = (vid, wid)
         with self._lock:
-            d = self._load(vid)
-            w = next((x for x in d["watch"] if x["id"] == wid), None)
+            if key in self._watch_running:
+                return False
+            w = next((x for x in self._load(vid)["watch"] if x["id"] == wid), None)
             if w is None:
                 return False
-            w["next"] = round(now + w["every"] * 3600, 1)
-            if price is None:
-                w["fails"] = int(w.get("fails") or 0) + 1
-                w["error"] = raw[:200] or "没读到数字"
-                w["next"] = round(now + min(w["every"], 1) * 3600, 1)      # 读不到：一小时后再试
-            else:
-                w.update(fails=0, error="", last=price, last_t=round(now, 1))
-            self._save(vid, d)
-        if price is not None:
-            self.note_price(vid, w["item"], w["platform"], w["side"], price, w["url"], "自动看价")
-        return price is not None
+            snapshot = dict(w)
+            self._watch_running.add(key)
+        try:
+            price, raw = self._read(dict(snapshot))
+            now = self.clock()
+            with self._lock:
+                d = self._load(vid)
+                w = next((x for x in d["watch"] if x["id"] == wid), None)
+                if w != snapshot:
+                    return False
+                w["next"] = round(now + w["every"] * 3600, 1)
+                if price is None:
+                    w["fails"] = int(w.get("fails") or 0) + 1
+                    w["error"] = raw[:200] or "没读到数字"
+                    w["next"] = round(now + min(w["every"], 1) * 3600, 1)
+                else:
+                    w.update(fails=0, error="", last=price, last_t=round(now, 1))
+                    self._append_price(d, w["item"], w["platform"], w["side"], price, w["url"], "自动看价")
+                self._save(vid, d)
+            return price is not None
+        finally:
+            with self._lock:
+                self._watch_running.discard(key)
 
     # ---------- 给她看的、给他看的 ----------
     def brief(self, vid: str) -> str:

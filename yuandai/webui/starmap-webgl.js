@@ -682,7 +682,8 @@
     // 点开的星就落在没被挡住的地方。卡片收成一行时不用挪
     _viewShift: function (dt) {
       var card = this._root && this._root.querySelector("#sky-card"), want = 0;
-      if (card && !card.hidden && this.picked && !card.classList.contains("folded") && card.offsetWidth) want = (card.offsetWidth + 14) / 2;
+      // 窄屏卡片在下方，不能按右侧卡片的宽度左移，否则星会跑出画面。
+      if (card && !card.hidden && this.picked && !card.classList.contains("folded") && card.offsetWidth && !window.matchMedia("(max-width: 760px)").matches) want = (card.offsetWidth + 14) / 2;
       var cur = this._shift || 0, a = this._reduce ? 1 : 1 - Math.exp(-(dt || 0.016) / RATE);
       var next = Math.abs(want - cur) < 0.3 ? want : cur + (want - cur) * a;
       if (next === cur && this._shiftDone) return;

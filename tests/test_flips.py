@@ -264,3 +264,50 @@ def test_server_reads_due_prices_only_when_he_is_away(tmp_path):
         d["watch"][0]["next"] = 0
         store.flips._save(v["id"], d)
         assert st.flipwatch_once(force=True, wait=True)["outcome"] == "idle"              # 暂停的项目不读
+
+
+def test_watch_concurrent_add_rechecks_after_trial_read(tmp_path):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    f = Flips(tmp_path)
+    barrier = threading.Barrier(2)
+    def reader(_w):
+        barrier.wait(timeout=5)
+        return "12"
+    f.reader = reader
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: f.watch_add("v", "物品", "平台", "ask", URL, "page", ".p"), range(2)))
+    data = f._load("v")
+    assert len(data["watch"]) == 1 and len(data["prices"]) == 1
+    assert sum("盯上了" in result for result in results) == 1
+    assert sum("已经在盯" in result for result in results) == 1
+
+
+def test_removed_watch_late_result_cannot_update_replacement(tmp_path):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    f = Flips(tmp_path)
+    f.reader = lambda _w: "10"
+    f.watch_add("v", "物品", "平台", "ask", URL, "page", ".old")
+    entered, release = threading.Event(), threading.Event()
+    def reader(w):
+        if w["pick"] == ".old":
+            entered.set()
+            assert release.wait(5)
+            return "999"
+        return "20"
+    f.reader = reader
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(f.watch_run, "v", "w1")
+        try:
+            assert entered.wait(5)
+            assert f.watch_run("v", "w1") is False
+            f.watch_remove("v", "w1")
+            f.watch_add("v", "物品", "平台", "ask", URL, "page", ".new")
+        finally:
+            release.set()
+        assert future.result(timeout=5) is False
+    data = f._load("v")
+    assert data["watch"][0]["pick"] == ".new"
+    assert data["watch"][0]["last"] == 20
+    assert [p["price"] for p in data["prices"]] == [10, 20]

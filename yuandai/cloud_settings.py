@@ -25,9 +25,14 @@
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
+import secrets
 import socket
+import tempfile
+import threading
+from functools import wraps
 import time
 from pathlib import Path
 from typing import Callable
@@ -108,15 +113,24 @@ def sha(text: str) -> str:
 
 def _write(path: Path, text: str, private: bool) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".sync-tmp")
-    with open(tmp, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
-    if private:
-        try:
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass
-    os.replace(tmp, path)
+    if not private:
+        tmp = path.with_name(path.name + ".sync-tmp")
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp, path)
+        return
+    # mkstemp 创建时即限制权限，不能先以默认 umask 写入密钥再 chmod。
+    # 随机文件名和独占创建也避免沿用残留的临时文件或跟随同名链接。
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent,
+                                         prefix=f".{path.name}.", suffix=".sync-tmp", delete=False) as f:
+            tmp = Path(f.name)
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def _outgoing(name: str, text: str) -> str:
@@ -222,17 +236,27 @@ def write_folder(root: Path, body: str, prune: bool = True) -> None:
             p.rmdir()
 
 
+def _locked(method):
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self._sync_lock:
+            return method(self, *args, **kwargs)
+    return call
+
+
 class SettingsSync:
     def __init__(self, data_dir: Path, env_path: Path, on_applied: Callable[[list[str]], None] | None = None,
-                 device: str = "", clock: Callable[[], float] = time.time):
+                 device: str = "", clock: Callable[[], float] = time.time, local_settings_lock=None):
         self.data_dir = Path(data_dir)
         self.env_path = Path(env_path)
         self.root = self.data_dir / "pi"
         self.state_path = self.root / "settings_sync.json"
         self.on_applied = on_applied
+        self.local_settings_lock = local_settings_lock
         self.device = (device or socket.gethostname() or "")[:200]
         self.clock = clock
         self.status: dict = {"last": 0.0, "restored": [], "restored_at": 0.0, "pushed": [], "problems": []}
+        self._sync_lock = threading.RLock()
         self.asks: dict[str, dict] = {}                     # 等他选用哪份的（名字 → 两边的情况），每次同步重新算
 
     # ---------- 本机 ----------
@@ -251,6 +275,15 @@ class SettingsSync:
         except (OSError, UnicodeDecodeError) as e:
             self._problem(name, f"读不了本机的文件：{e}")
             return None, 0.0
+
+    def _local_guard(self, name: str):
+        # 只覆盖参加这些锁的同进程写入；不应在持锁时等待云端网络。
+        if name == "settings" and self.local_settings_lock is not None:
+            return self.local_settings_lock
+        if name == "env":
+            from .config import _env_write_lock
+            return _env_write_lock
+        return contextlib.nullcontext()
 
     def _put_local(self, name: str, body: str, merge: bool = False) -> None:
         p = self.path(name)
@@ -288,6 +321,7 @@ class SettingsSync:
                                    + [{"name": name, "text": text, "at": self.clock()}])[-10:]
 
     # ---------- 同步 ----------
+    @_locked
     def sync(self, client, force: bool = False) -> dict:
         """和云端对一遍。force = 一直在变的那几样也马上发（退出、点“立即同步”）。返回这次拉了 / 发了哪些。"""
         st = self._state()
@@ -297,17 +331,22 @@ class SettingsSync:
         push: list[tuple[str, str, str, int, bool]] = []      # 名字, 发的内容, 本机指纹, base_rev, force
         asks: dict[str, dict] = {}
         first: set[str] = set()
+        pull_snapshot: dict[str, str | None] = {}
         for name, _, _ in SYNCED:
             text, mtime = self.read(name)
             mine = st.get(name)
             c = cloud.get(name)
             lsha = sha(text) if text is not None else None
+            pull_snapshot[name] = lsha
             if c is None:
                 if text is not None:
                     push.append((name, _outgoing(name, text), lsha, 0, False))
                 continue
             if text is not None and sha(_outgoing(name, text)) == c["sha"]:
                 st[name] = {"rev": c["rev"], "local": lsha}           # 内容本来就一样：记下对上了
+                continue
+            if isinstance(mine, dict) and mine.get("pull_blocked"):
+                asks[name] = self._ask(name, c, mtime)
                 continue
             if mine is None or text is None:
                 pull.append(name)                                     # 新电脑 / 本机没有：用云端的
@@ -337,16 +376,24 @@ class SettingsSync:
                 name, body = x["name"], x.get("body")
                 if name not in pull or body is None or sha(body) != x.get("sha"):
                     continue
-                local, _ = self.read(name)
-                body = _incoming(name, body, local)
-                if local is not None and local != body:
-                    self._backup(name, local)
-                # 文件夹（技能）第一次和云端对上、本机已经有一些：两边合起来，不删本机独有的（合好的下次发上去）
-                merge = name in first and local is not None and name.endswith("_files")
-                if local != body:
-                    self._put_local(name, body, merge=merge)
-                    pulled.append(name)
-                st[name] = {"rev": x["rev"], "local": sha(body), "pushed_at": now}
+                with self._local_guard(name):
+                    local, local_mtime = self.read(name)
+                    current_sha = sha(local) if local is not None else None
+                    if current_sha != pull_snapshot[name]:
+                        # 获取云端期间本机又变了，不能按过期判断覆盖；保留选择直到用户处理。
+                        st[name] = {**(st.get(name) or {}), "pull_blocked": True}
+                        asks[name] = self._ask(name, x, local_mtime)
+                        self._problem(name, "读取云端期间本机文件发生变化，请核对冲突后选择。")
+                        continue
+                    body = _incoming(name, body, local)
+                    if local is not None and local != body:
+                        self._backup(name, local)
+                    # 文件夹（技能）第一次和云端对上、本机已经有一些：两边合起来，不删本机独有的（合好的下次发上去）
+                    merge = name in first and local is not None and name.endswith("_files")
+                    if local != body:
+                        self._put_local(name, body, merge=merge)
+                        pulled.append(name)
+                    st[name] = {"rev": x["rev"], "local": sha(body), "pushed_at": now}
         pushed: list[str] = []
         for name, body, lsha, base, frc in push:
             if len(body) > MAX_BODY:
@@ -382,15 +429,30 @@ class SettingsSync:
 
     def _ask(self, name: str, cloud: dict, mtime: float) -> dict:
         label = next(lb for n, _, lb in SYNCED if n == name)
+        text, mtime = self.read(name)
+        local_sha = sha(text) if text is not None else None
+        rev = int(cloud.get("rev") or 0)
+        old = self.asks.get(name) or {}
+        same = old.get("_local_sha") == local_sha and old.get("_rev") == rev
         return {"name": name, "label": label, "device": str(cloud.get("device") or ""),
-                "cloud_at": float(cloud.get("saved_at") or 0), "local_at": float(mtime or 0)}
+                "cloud_at": float(cloud.get("saved_at") or 0), "local_at": float(mtime or 0),
+                "local_exists": text is not None,
+                "token": old.get("token") if same and old.get("token") else secrets.token_urlsafe(24),
+                "_local_sha": local_sha, "_rev": rev}
 
-    def resolve(self, client, name: str, keep: str) -> dict:
+    @_locked
+    def resolve(self, client, name: str, keep: str, token: str | None = None) -> dict:
         """他点了用哪份：keep = "local"（这台电脑的发上去）/ "cloud"（云端的拉下来，本机原文先备份）。"""
         if name not in self.asks:
             raise ValueError("这一项现在没有冲突")
         if keep not in ("local", "cloud"):
             raise ValueError("keep 只能是 local 或 cloud")
+        ask = self.asks[name]
+        if token is not None and (not token.isascii() or not secrets.compare_digest(token, ask["token"])):
+            raise ValueError("冲突已变化，请重新读取后再选择")
+        local, _ = self.read(name)
+        if (sha(local) if local is not None else None) != ask.get("_local_sha"):
+            raise ValueError("本机设置已变化，请重新同步并核对冲突")
         st = self._state()
         now = self.clock()
         if keep == "cloud":
@@ -398,22 +460,27 @@ class SettingsSync:
             x = next((g for g in got if g.get("name") == name), None)
             if x is None or x.get("body") is None or sha(x["body"]) != x.get("sha"):
                 raise ValueError("云端那份读不到了，稍后再试")
-            local, _ = self.read(name)
-            body = _incoming(name, x["body"], local)
-            if local is not None and local != body:
-                self._backup(name, local)
-            self._put_local(name, body)
-            st[name] = {"rev": x["rev"], "local": sha(body), "pushed_at": now}
+            if int(x.get("rev") or 0) != ask["_rev"]:
+                raise ValueError("云端设置已变化，请重新同步并核对冲突")
+            with self._local_guard(name):
+                # 网络读取期间也可能有人修改本机文件；只在仍为已核对版本时继续。
+                local, _ = self.read(name)
+                if (sha(local) if local is not None else None) != ask.get("_local_sha"):
+                    raise ValueError("本机设置已变化，请重新同步并核对冲突")
+                body = _incoming(name, x["body"], local)
+                if local is not None and local != body:
+                    self._backup(name, local)
+                self._put_local(name, body)
+                st[name] = {"rev": x["rev"], "local": sha(body), "pushed_at": now}
             self.status.update(restored=[name], restored_at=now)
             if self.on_applied:
                 self.on_applied([name])
         else:
-            text, _ = self.read(name)
-            if text is None:
-                raise ValueError("这台电脑上没有这一项")
-            cur = {x["name"]: x for x in (client.rpc("pi_settings_list") or {}).get("settings", [])}.get(name) or {}
-            r = client.rpc("pi_settings_put", name=name, body=_outgoing(name, text), base_rev=int(cur.get("rev") or 0),
-                           device=self.device, force=True) or {}
+            if local is None:
+                raise ValueError("本机文件已不存在，无法选择本机版本")
+            text = local
+            r = client.rpc("pi_settings_put", name=name, body=_outgoing(name, text), base_rev=ask["_rev"],
+                           device=self.device, force=False) or {}
             if r.get("status") not in ("applied", "same"):
                 raise ValueError(f"云端没收下：{r.get('error') or r}")
             st[name] = {"rev": r["rev"], "local": sha(text), "pushed_at": now}
@@ -422,6 +489,7 @@ class SettingsSync:
         self.asks.pop(name, None)
         return {"name": name, "keep": keep}
 
+    @_locked
     def summary(self) -> dict:
         st = self._state()
         names = {n: label for n, _, label in SYNCED}
@@ -430,4 +498,4 @@ class SettingsSync:
                 "restored": [names.get(n, n) for n in self.status["restored"]],
                 "restored_at": self.status["restored_at"],
                 "problems": [{"label": names.get(p["name"], p["name"]), "text": p["text"]} for p in self.status["problems"]],
-                "asks": list(self.asks.values())}
+                "asks": [{k: v for k, v in ask.items() if not k.startswith("_")} for ask in self.asks.values()]}

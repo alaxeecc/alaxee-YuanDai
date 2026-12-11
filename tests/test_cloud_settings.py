@@ -324,3 +324,244 @@ def test_her_site_experience_and_what_she_always_remembers_follow_the_account(sh
     assert "添加图片" in (tmp_path / "B" / "sites.json").read_text(encoding="utf-8")
     assert core_b.is_core("k1"), "拉下来以后，已经在跑的那份也要认（不能拿内存里的旧的盖回去）"
     assert json.loads((tmp_path / "B" / "memory" / "core.json").read_text(encoding="utf-8"))["items"]["k1"]["by"] == "reminded"
+
+
+def test_conflict_resolution_requires_current_snapshot_and_cloud_revision(shim, tmp_path):
+    a, sa, _ = machine(shim, tmp_path / "A", first=True)
+    path_a, path_b = tmp_path / "A" / "mcp.json", tmp_path / "B" / "mcp.json"
+    write(path_a, '{"version":"initial"}')
+    sa.sync(a.client)
+    b, sb, _ = machine(shim, tmp_path / "B")
+    sb.sync(b.client)
+    write(path_a, '{"version":"cloud-one"}')
+    sa.sync(a.client)
+    write(path_b, '{"version":"local-one"}')
+    sb.sync(b.client)
+    ask = sb.summary()["asks"][0]
+    token = ask["token"]
+    assert "_local_sha" not in ask and "_rev" not in ask
+    sb.sync(b.client)
+    assert sb.summary()["asks"][0]["token"] == token
+
+    write(path_b, '{"version":"local-two"}')
+    with pytest.raises(ValueError, match="本机设置已变化"):
+        sb.resolve(b.client, "mcp", "cloud", token=token)
+    assert path_b.read_text(encoding="utf-8") == '{"version":"local-two"}'
+    sb.sync(b.client)
+    fresh = sb.summary()["asks"][0]["token"]
+    assert fresh != token
+    with pytest.raises(ValueError, match="冲突已变化"):
+        sb.resolve(b.client, "mcp", "local", token=token)
+
+    # 云端在用户确认后、提交前变更：数据库按基准版本拒绝覆盖。
+    original_rpc = b.client.rpc
+    def racing_rpc(rpc_name, **kwargs):
+        if rpc_name == "pi_settings_put":
+            cur = next(x for x in a.client.rpc("pi_settings_list")["settings"] if x["name"] == "mcp")
+            result = a.client.rpc("pi_settings_put", name="mcp", body='{"version":"cloud-two"}',
+                                  base_rev=cur["rev"], device="A", force=False)
+            assert result["status"] == "applied"
+        return original_rpc(rpc_name, **kwargs)
+    b.client.rpc = racing_rpc
+    try:
+        with pytest.raises(ValueError, match="云端没收下"):
+            sb.resolve(b.client, "mcp", "local", token=fresh)
+    finally:
+        b.client.rpc = original_rpc
+    remote = a.client.rpc("pi_settings_get", names=["mcp"], prev=False)["settings"][0]
+    assert remote["body"] == '{"version":"cloud-two"}'
+    assert path_b.read_text(encoding="utf-8") == '{"version":"local-two"}'
+    assert sb.summary()["asks"]  # 冲突未被错误清除
+
+
+def test_conflict_cloud_choice_rechecks_local_after_network_read(shim, tmp_path):
+    a, sa, _ = machine(shim, tmp_path / "A", first=True)
+    path_a, path_b = tmp_path / "A" / "mcp.json", tmp_path / "B" / "mcp.json"
+    write(path_a, '{"version":"initial"}')
+    sa.sync(a.client)
+    b, sb, _ = machine(shim, tmp_path / "B")
+    sb.sync(b.client)
+    write(path_a, '{"version":"cloud"}')
+    sa.sync(a.client)
+    write(path_b, '{"version":"local"}')
+    sb.sync(b.client)
+    token = sb.summary()["asks"][0]["token"]
+    original_rpc = b.client.rpc
+    def racing_rpc(name, **kwargs):
+        result = original_rpc(name, **kwargs)
+        if name == "pi_settings_get":
+            write(path_b, '{"version":"new-local"}')
+        return result
+    b.client.rpc = racing_rpc
+    try:
+        with pytest.raises(ValueError, match="本机设置已变化"):
+            sb.resolve(b.client, "mcp", "cloud", token=token)
+    finally:
+        b.client.rpc = original_rpc
+    assert path_b.read_text(encoding="utf-8") == '{"version":"new-local"}'
+    assert sb.summary()["asks"]
+
+
+@pytest.mark.parametrize("name,initial,cloud,updated", [
+    ("settings", "model: initial\n", "model: cloud\n", "model: edited\n"),
+    ("env", "KEY=initial\n", "KEY=cloud\n", "KEY=edited\n"),
+    ("mcp", '{"initial":true}', '{"cloud":true}', '{"edited":true}'),
+])
+@pytest.mark.parametrize("first_sync", [False, True])
+def test_automatic_pull_keeps_edits_during_network_read(shim, tmp_path, name, initial, cloud, updated, first_sync):
+    a, sa, _ = machine(shim, tmp_path / "A", first=True)
+    path_a = sa.path(name)
+    write(path_a, initial)
+    sa.sync(a.client)
+    b, sb, applied = machine(shim, tmp_path / "B")
+    path_b = sb.path(name)
+    if not first_sync:
+        sb.sync(b.client)
+        applied.clear()
+        write(path_a, cloud)
+        sa.sync(a.client)
+    else:
+        write(path_b, initial)
+        write(path_a, cloud)
+        sa.sync(a.client)
+    original = b.client.rpc
+
+    def racing_rpc(rpc_name, **kwargs):
+        result = original(rpc_name, **kwargs)
+        if rpc_name == "pi_settings_get" and name in kwargs.get("names", []):
+            write(path_b, updated)
+        return result
+
+    b.client.rpc = racing_rpc
+    try:
+        assert name not in sb.sync(b.client)["pulled"]
+    finally:
+        b.client.rpc = original
+    assert path_b.read_text(encoding="utf-8") == updated
+    assert name not in applied
+    assert any(a["name"] == name for a in sb.summary()["asks"])
+    # 重启同步器也不能把用户的新改动当作新机默认覆盖。
+    sb = cs.SettingsSync(tmp_path / "B", tmp_path / "B" / ".env")
+    assert name not in sb.sync(b.client)["pulled"]
+    ask = next(a for a in sb.summary()["asks"] if a["name"] == name)
+    assert path_b.read_text(encoding="utf-8") == updated
+    sb.resolve(b.client, name, "local", token=ask["token"])
+    assert path_b.read_text(encoding="utf-8") == updated
+    remote = a.client.rpc("pi_settings_get", names=[name], prev=False)["settings"][0]
+    assert remote["body"] == updated
+
+
+def test_automatic_pull_detects_file_deleted_during_fetch(shim, tmp_path):
+    a, sa, _ = machine(shim, tmp_path / "A", first=True)
+    write(sa.path("mcp"), '{"cloud":true}')
+    sa.sync(a.client)
+    b, sb, _ = machine(shim, tmp_path / "B")
+    target = sb.path("mcp")
+    write(target, '{"local":true}')
+    original = b.client.rpc
+
+    def racing_rpc(name, **kwargs):
+        result = original(name, **kwargs)
+        if name == "pi_settings_get" and "mcp" in kwargs.get("names", []):
+            target.unlink()
+        return result
+
+    b.client.rpc = racing_rpc
+    try:
+        assert "mcp" not in sb.sync(b.client)["pulled"]
+    finally:
+        b.client.rpc = original
+    assert not target.exists()
+    ask = next(a for a in sb.summary()["asks"] if a["name"] == "mcp")
+    assert ask["local_exists"] is False
+    with pytest.raises(ValueError, match="本机文件已不存在"):
+        sb.resolve(b.client, "mcp", "local", token=ask["token"])
+    sb.resolve(b.client, "mcp", "cloud", token=ask["token"])
+    assert target.read_text(encoding="utf-8") == '{"cloud":true}'
+
+
+@pytest.mark.parametrize("name", ["settings", "env"])
+@pytest.mark.parametrize("operation", ["pull", "resolve"])
+def test_cloud_replace_serializes_with_same_process_edits(shim, tmp_path, monkeypatch, name, operation):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+    from yuandai import config as cfg
+
+    a, sa, _ = machine(shim, tmp_path / "A", first=True)
+    initial = "model: initial\n" if name == "settings" else "KEY=initial\n"
+    cloud = "model: cloud\n" if name == "settings" else "KEY=cloud\n"
+    write(sa.path(name), initial)
+    sa.sync(a.client)
+    b, sb, _ = machine(shim, tmp_path / "B")
+    sb.local_settings_lock = Lock()
+    sb.sync(b.client)
+    write(sa.path(name), cloud)
+    sa.sync(a.client)
+    if operation == "resolve":
+        meta = next(x for x in b.client.rpc("pi_settings_list")["settings"] if x["name"] == name)
+        sb.asks[name] = sb._ask(name, meta, 0)
+        token = sb.asks[name]["token"]
+
+    entered, release, started, finished = (Event() for _ in range(4))
+    put = sb._put_local
+
+    def delayed_put(which, body, merge=False):
+        if which == name:
+            entered.set()
+            assert release.wait(5)
+        return put(which, body, merge=merge)
+
+    monkeypatch.setattr(sb, "_put_local", delayed_put)
+
+    def local_edit():
+        started.set()
+        if name == "settings":
+            with sb.local_settings_lock:
+                local = cfg.read_local_settings(sb.path(name))
+                local["local_edit"] = True
+                cfg.write_local_settings(local, sb.path(name))
+        else:
+            cfg.write_env_value(sb.path(name), "NEW", "retained")
+        finished.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        if operation == "pull":
+            cloud_task = pool.submit(sb.sync, b.client)
+        else:
+            cloud_task = pool.submit(sb.resolve, b.client, name, "cloud", token)
+        try:
+            assert entered.wait(5)
+            edit = pool.submit(local_edit)
+            assert started.wait(5)
+            assert not finished.wait(0.3), "edit crossed the cloud check/write boundary"
+        finally:
+            release.set()
+        cloud_task.result(timeout=10)
+        edit.result(timeout=10)
+    if name == "settings":
+        local = cfg.read_local_settings(sb.path(name))
+        assert local["model"] == "cloud" and local["local_edit"] is True
+    else:
+        assert cfg.read_env_file(sb.path(name)) == {"KEY": "cloud", "NEW": "retained"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX 权限位不能代表 Windows ACL")
+def test_private_sync_temp_is_private_before_replacement_and_on_failure(tmp_path, monkeypatch):
+    """临时文件写密钥时就不可被其他用户读取；替换失败不破坏旧文件或留下密钥。"""
+    import stat
+
+    dest = tmp_path / ".env"
+    dest.write_text("SYNTHETIC=old\n", encoding="utf-8")
+    seen = []
+
+    def fail(source, target):
+        seen.append(source)
+        assert stat.S_IMODE(source.stat().st_mode) == 0o600
+        assert source.read_text(encoding="utf-8") == "SYNTHETIC=new\n"
+        raise OSError("synthetic replace failure")
+
+    monkeypatch.setattr(cs.os, "replace", fail)
+    with pytest.raises(OSError, match="synthetic replace failure"):
+        cs._write(dest, "SYNTHETIC=new\n", private=True)
+    assert dest.read_text(encoding="utf-8") == "SYNTHETIC=old\n"
+    assert len(seen) == 1 and not seen[0].exists()

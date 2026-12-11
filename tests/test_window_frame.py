@@ -1,6 +1,8 @@
 """远黛窗口没有标题栏（window_frame.py）：页面右上角的三个按钮、顶上拖动。真窗口只在 Windows 上有，这里测逻辑。"""
 from __future__ import annotations
 
+import pytest
+
 from yuandai import native_window as nw
 from yuandai import window_frame as wf
 
@@ -179,3 +181,19 @@ def test_cursor_is_no_longer_hidden_by_the_page():
     assert "cursor: none" not in css                                     # 最大化后鼠标看不见：页面不再藏鼠标
     assert "function winProbe()" in js and 'yuandaiReport("window"' in js
     assert wf.cursor_probe(1) == {} or "error" in wf.cursor_probe(1) or "showing" in wf.cursor_probe(1)
+
+
+@pytest.mark.parametrize("work,scale", [
+    ((0, 0, 1920, 1040), 1.0),
+    ((0, 0, 1366, 728), 1.0),
+    ((-2560, 0, 0, 1392), 1.25),
+    ((0, 0, 3840, 2080), 2.0),
+])
+def test_default_window_respects_work_area_and_dpi(work, scale):
+    """首开保持 16:10 并居中；不同工作区和缩放不应把窗口放到屏幕之外。"""
+    left, top, right, bottom = work
+    x1, y1, x2, y2 = nw.default_rect(work, scale)
+    assert left <= x1 < x2 <= right and top <= y1 < y2 <= bottom
+    assert abs((x2 - x1) / (y2 - y1) - 1.6) < 0.01
+    assert abs((x1 + x2) - (left + right)) <= 1
+    assert abs((y1 + y2) - (top + bottom)) <= 1

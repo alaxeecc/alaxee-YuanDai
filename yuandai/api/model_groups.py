@@ -195,53 +195,56 @@ def build(st) -> APIRouter:
 
     @router.post("/api/model_groups")
     def groups_save(body: GroupsIn):
-        for g in body.groups:
-            if not isinstance(g, dict):
-                raise HTTPException(400, "组的格式不对")
-        save(body.groups)
-        return info()
+        with st.local_settings_lock:
+            for g in body.groups:
+                if not isinstance(g, dict):
+                    raise HTTPException(400, "组的格式不对")
+            save(body.groups)
+            return info()
 
     @router.post("/api/model_groups/template")
     def groups_template(body: TemplateIn):
-        t = G.TEMPLATES.get(body.template)
-        if t is None:
-            raise HTTPException(400, "没有这个模板")
-        members = G.from_template(body.template, candidates(st), st.health)
-        if not members:
-            raise HTTPException(400, "还没有能放进组的模型：先在 模型服务 里填好一家的 Key，或在顶栏收藏几个模型")
-        local = cfg.read_local_settings(st.local_path)
-        mine = G.clean(local.get("model_groups"))
-        names = {g["name"] for g in mine}
-        name = t["name"] if t["name"] not in names else next(f"{t['name']} {i}" for i in range(2, 99)
-                                                              if f"{t['name']} {i}" not in names)
-        mine.append({"id": G.new_id(), "name": name, "mode": t["mode"], "template": body.template, "members": members})
-        save(mine)
-        return info()
+        with st.local_settings_lock:
+            t = G.TEMPLATES.get(body.template)
+            if t is None:
+                raise HTTPException(400, "没有这个模板")
+            members = G.from_template(body.template, candidates(st), st.health)
+            if not members:
+                raise HTTPException(400, "还没有能放进组的模型：先在 模型服务 里填好一家的 Key，或在顶栏收藏几个模型")
+            local = cfg.read_local_settings(st.local_path)
+            mine = G.clean(local.get("model_groups"))
+            names = {g["name"] for g in mine}
+            name = t["name"] if t["name"] not in names else next(f"{t['name']} {i}" for i in range(2, 99)
+                                                                  if f"{t['name']} {i}" not in names)
+            mine.append({"id": G.new_id(), "name": name, "mode": t["mode"], "template": body.template, "members": members})
+            save(mine)
+            return info()
 
     @router.post("/api/model_groups/use")
     def groups_use(body: UseIn):
-        local = cfg.read_local_settings(st.local_path)
-        if not body.id:
-            local.pop("main_group", None)
+        with st.local_settings_lock:
+            local = cfg.read_local_settings(st.local_path)
+            if not body.id:
+                local.pop("main_group", None)
+                cfg.write_local_settings(local, st.local_path)
+                applied = st.apply_settings()
+                return {"ok": True, "applied": applied, **info()}
+            g = next((x for x in (st.settings.routes or {}).get("groups") or [] if x["id"] == body.id), None)
+            if g is None:
+                raise HTTPException(404, "没有这个组")
+            lead = next((m for m in g["members"] if m.get("enabled")), None)
+            if lead is None:
+                why = next((m.get("problem") for m in g["members"] if m.get("problem")), "") or "组里还没有模型"
+                raise HTTPException(400, f"这个组里没有能用的模型：{why}")
+            p = get_provider(lead["provider"], st.customs()) or {}
+            # 日常设置换成组里的第一个能用的（别处——价钱、顶栏、本机判断——照旧认得）；main_group 记着用的是组
+            local["provider"] = lead["provider"]
+            local["model"] = {**(local.get("model") or {}), "base_url": lead["base_url"], "model": lead["model"],
+                              "api_key_env": p.get("key_env", lead.get("key_env", ""))}
+            local["main_group"] = g["id"]
             cfg.write_local_settings(local, st.local_path)
             applied = st.apply_settings()
             return {"ok": True, "applied": applied, **info()}
-        g = next((x for x in (st.settings.routes or {}).get("groups") or [] if x["id"] == body.id), None)
-        if g is None:
-            raise HTTPException(404, "没有这个组")
-        lead = next((m for m in g["members"] if m.get("enabled")), None)
-        if lead is None:
-            why = next((m.get("problem") for m in g["members"] if m.get("problem")), "") or "组里还没有模型"
-            raise HTTPException(400, f"这个组里没有能用的模型：{why}")
-        p = get_provider(lead["provider"], st.customs()) or {}
-        # 日常设置换成组里的第一个能用的（别处——价钱、顶栏、本机判断——照旧认得）；main_group 记着用的是组
-        local["provider"] = lead["provider"]
-        local["model"] = {**(local.get("model") or {}), "base_url": lead["base_url"], "model": lead["model"],
-                          "api_key_env": p.get("key_env", lead.get("key_env", ""))}
-        local["main_group"] = g["id"]
-        cfg.write_local_settings(local, st.local_path)
-        applied = st.apply_settings()
-        return {"ok": True, "applied": applied, **info()}
 
     @router.get("/api/model_groups/log")
     def groups_log():

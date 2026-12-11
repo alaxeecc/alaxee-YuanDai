@@ -396,6 +396,108 @@ def test_chat_history_list_open_delete(env):
     assert c.post("/api/chats/cnope12345/open").status_code == 404
 
 
+def test_chat_transition_and_history_are_serialized(env, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    c, st = env["client"], env["state"]
+    st.agent._history.append({"role": "user", "content": "旧对话"})
+    old_id = st.chat_id
+    original = st.new_chat
+    midway, release = threading.Event(), threading.Event()
+
+    def paused_new_chat():
+        st.agent.reset()
+        midway.set()
+        assert release.wait(5)
+        original()
+
+    monkeypatch.setattr(st, "new_chat", paused_new_chat)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        future = pool.submit(c.post, "/api/reset", json={})
+        try:
+            assert midway.wait(5)
+            read = pool.submit(c.get, "/api/history")
+            time.sleep(.1)
+            assert not read.done(), "读取不应看到切换中的旧编号和空消息"
+        finally:
+            release.set()
+        response = future.result(timeout=5).json()
+        history = read.result(timeout=5).json()
+    assert response["chat_id"] != old_id
+    assert history["chat_id"] == response["chat_id"] and history["messages"] == []
+
+
+def test_chat_transition_rechecks_busy_after_wait(env, monkeypatch):
+    c, st = env["client"], env["state"]
+    old_id = st.chat_id
+    st.busy = True
+    monkeypatch.setattr(st, "wait_idle", lambda: True)  # 刚空闲又开始新任务
+    try:
+        assert c.post("/api/reset", json={}).status_code == 409
+        assert st.chat_id == old_id
+    finally:
+        st.busy = False
+    st.sharing = True
+    try:
+        assert c.post("/api/reset", json={}).status_code == 409
+        assert st.chat_id == old_id
+    finally:
+        st.sharing = False
+
+
+@pytest.mark.parametrize("action", ["open", "delete"])
+def test_chat_open_and_delete_recheck_busy_under_lock(env, monkeypatch, action):
+    c, st = env["client"], env["state"]
+    st.agent._history.append({"role": "user", "content": "保留的内容"})
+    st.save_session()
+    chat_id = st.chat_id
+    st.busy = True
+    monkeypatch.setattr(st, "wait_idle", lambda: True)
+    try:
+        response = c.post(f"/api/chats/{chat_id}/{action}", json={})
+        assert response.status_code == 409
+        assert st.chat_id == chat_id
+        assert st.chats.read(chat_id)["messages"][0]["content"] == "保留的内容"
+    finally:
+        st.busy = False
+
+
+@pytest.mark.parametrize("action", ["reset", "open", "delete"])
+def test_chat_transition_rejects_stale_current_identity(env, action):
+    c, st = env["client"], env["state"]
+    st.agent._history.append({"role": "user", "content": "第一段"})
+    st.save_session()
+    old_id = st.chat_id
+    current_id = c.post("/api/reset", json={"expected_chat_id": old_id}).json()["chat_id"]
+    st.agent._history.append({"role": "user", "content": "当前段"})
+    st.save_session()
+    url = "/api/reset" if action == "reset" else f"/api/chats/{old_id}/{action}"
+    response = c.post(url, json={"expected_chat_id": old_id})
+    assert response.status_code == 409
+    assert st.chat_id == current_id
+    assert st.agent.history[0]["content"] == "当前段"
+    assert st.chats.read(old_id)["messages"][0]["content"] == "第一段"
+
+
+def test_two_resets_with_same_expected_chat_only_one_succeeds(env):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    c, st = env["client"], env["state"]
+    old_id = st.chat_id
+    start = threading.Barrier(2)
+
+    def reset():
+        start.wait(timeout=5)
+        return c.post("/api/reset", json={"expected_chat_id": old_id})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [f.result(timeout=10) for f in [pool.submit(reset), pool.submit(reset)]]
+    assert sorted(r.status_code for r in results) == [200, 409]
+    assert st.chat_id == next(r.json()["chat_id"] for r in results if r.status_code == 200)
+
+
 # ---------------------------------------------------------------- 任务与评估
 
 def _sse(c, url, body=None):
@@ -1141,6 +1243,73 @@ def test_unfinished_tasks_can_be_dropped_and_stuck_ones_do_not_hang_forever(env)
     assert fresh.task_id in [t["task_id"] for t in r["running"]]
 
 
+def test_dismiss_unfinished_limits_action_to_confirmed_tasks(env):
+    c, st = env["client"], env["state"]
+    first = st.tasks.start("确认的任务"); first.update(status="stopped", tool_calls=1)
+    already_done = st.tasks.start("确认后已完成"); already_done.update(status="completed", tool_calls=1)
+    new = st.tasks.start("确认后新出现的任务"); new.update(status="failed", tool_calls=1)
+    result = c.post("/api/tasks/dismiss-unfinished", json={"task_ids": [first.task_id, already_done.task_id, first.task_id]}).json()
+    assert result == {"ok": True, "dismissed": 1, "skipped": 1}
+    assert st.tasks.meta(first.task_id)["status"] == "dismissed"
+    assert st.tasks.meta(already_done.task_id)["status"] == "completed"
+    assert st.tasks.meta(new.task_id)["status"] == "failed"
+    assert c.post("/api/tasks/dismiss-unfinished", json={"task_ids": []}).json()["dismissed"] == 0
+    assert st.tasks.meta(new.task_id)["status"] == "failed"
+
+
+def test_task_stop_only_targets_identified_current_foreground_task(env):
+    from yuandai.agent import StepRecord
+    c, st = env["client"], env["state"]
+    st.stop_event.clear()
+    st.record_active_task(StepRecord("task", {"task_id": "t-old"}))  # 空闲时不接受身份
+    assert c.post("/api/tasks/t-old/stop").status_code == 409
+    assert not st.stop_event.is_set()
+    st.busy = True
+    try:
+        assert c.post("/api/tasks/t-old/stop").status_code == 409  # 新一轮尚未报告身份
+        st.record_active_task(StepRecord("task", {"task_id": "t-new"}))
+        assert c.post("/api/tasks/t-old/stop").status_code == 409
+        assert not st.stop_event.is_set()
+        assert c.post("/api/tasks/t-new/stop").json() == {"ok": True}
+        assert st.stop_event.is_set()
+    finally:
+        st.busy = False
+        st.active_task_id = ""
+        st.stop_event.clear()
+
+
+def test_disconnected_stream_only_stops_its_own_running_job():
+    import queue
+    import threading
+    from types import SimpleNamespace
+    from yuandai.api.task_actions import stream_queue
+
+    first, second = object(), object()
+    st = SimpleNamespace(lock=threading.Lock(), busy=True, active_job=first, stop_event=threading.Event())
+    events = queue.Queue()
+    events.put({"type": "answer", "content": "模拟"})
+    stream = stream_queue(st, events, first)
+    assert "模拟" in next(stream)
+    stream.close()
+    assert st.stop_event.is_set()  # 自己还在运行时断开，仍请求停止
+
+    st.stop_event.clear()
+    events.put({"type": "answer"})
+    stream = stream_queue(st, events, first)
+    next(stream)
+    with st.lock:
+        st.active_job = second  # 旧连接清理前，新的聊天或电话工作已经开始
+    stream.close()
+    assert not st.stop_event.is_set()
+
+    events.put(None)
+    with st.lock:
+        st.busy = False
+        st.active_job = None
+    assert list(stream_queue(st, events, first)) == []
+    assert not st.stop_event.is_set()  # 正常结束后清理不污染下一轮
+
+
 def test_second_launch_asks_running_one_to_show_its_window(env):
     """又双击了一次图标：已经开着的远黛把自己的窗口拿出来，不再开第二个。"""
     import time as _t
@@ -1277,3 +1446,252 @@ def test_ab_auto_switch_and_one_click_undo(env):
     assert r["switch"]["restored"] == "deepseek-chat"
     assert st.settings.model == "deepseek-chat"
     assert c.get("/api/evals").json()["evolve"]["trial_undo"] is None
+
+
+def test_settings_conflict_resolution_api_requires_snapshot_token(env, monkeypatch):
+    from types import SimpleNamespace
+
+    c, st = env["client"], env["state"]
+    calls = []
+    class Settings:
+        def resolve(self, client, name, keep, token=None):
+            calls.append((name, keep, token))
+        def summary(self):
+            return {"asks": []}
+    monkeypatch.setattr(st.pi, "settings", Settings())
+    monkeypatch.setattr(st.pi, "client", SimpleNamespace(signed_in=True))
+    assert c.post("/api/pi/settings/resolve", json={"name": "mcp", "keep": "local"}).status_code == 422
+    assert calls == []
+    result = c.post("/api/pi/settings/resolve", json={"name": "mcp", "keep": "local", "token": "snapshot"})
+    assert result.status_code == 200 and calls == [("mcp", "local", "snapshot")]
+
+
+def test_trial_does_not_override_model_changed_during_comparison(env, monkeypatch):
+    c, st = env["client"], env["state"]
+    assert save(c, env["work"]).status_code == 200
+    ev, notices = st.evolver, []
+    monkeypatch.setattr(st, "_evolve_notify", notices.append)
+
+    def interrupted_trial(run, incumbent=None):
+        assert incumbent == "deepseek-chat"
+        switched = c.post("/api/switch", json={"provider": "deepseek", "model": "user-choice"})
+        assert switched.status_code == 200
+        rec = {"model": "candidate", "at": time.time(), "n": 2, "passed": 2, "worse": False,
+               "switched": True, "ab": {"incumbent": incumbent, "inc": 0, "cand": 2, "valid": 2}}
+        state = ev._state()
+        state["trials"] = [rec.copy()]
+        ev._save_state(state)
+        return rec
+
+    monkeypatch.setattr(ev, "run_model_trial", interrupted_trial)
+    result = st.trial_now()
+    assert result["switched"] is False and "未自动切换" in result["switch_error"]
+    assert st.settings.model == "user-choice"
+    assert read_local_settings(st.local_path)["model"]["model"] == "user-choice"
+    assert ev.trials()[-1]["switched"] is False
+    assert "未自动切换" in ev.trials()[-1]["switch_error"]
+    assert notices and "未自动切换" in notices[-1]
+
+
+def test_trial_reports_uncertain_when_write_succeeds_but_reload_fails(env, monkeypatch):
+    from yuandai import model_trial
+
+    c, st = env["client"], env["state"]
+    assert save(c, env["work"]).status_code == 200
+    ev, notices = st.evolver, []
+    monkeypatch.setattr(st, "_evolve_notify", notices.append)
+    monkeypatch.setattr(model_trial, "candidate_entry", lambda st, model: {
+        "provider": "deepseek", "base_url": "https://api.deepseek.com/v1", "key_env": "DEEPSEEK_API_KEY"})
+
+    def trial(run, incumbent=None):
+        rec = {"model": "candidate", "at": time.time(), "n": 2, "passed": 2, "worse": False,
+               "switched": True, "ab": {"incumbent": incumbent, "inc": 0, "cand": 2, "valid": 2}}
+        state = ev._state()
+        state["trials"] = [rec.copy()]
+        ev._save_state(state)
+        return rec
+
+    monkeypatch.setattr(ev, "run_model_trial", trial)
+    def fail_reload():
+        raise OSError("模拟套用失败")
+    monkeypatch.setattr(st, "apply_settings", fail_reload)
+    rec = st.trial_now()
+    assert not rec["switched"] and rec["switch_uncertain"]
+    assert "未确认" in rec["switch_error"] and "未确认" in notices[-1]
+    assert ev.trials()[-1]["switch_uncertain"] is True
+    assert read_local_settings(st.local_path)["model"]["model"] == "candidate"
+
+
+def test_trial_undo_does_not_overwrite_later_manual_choice(env, monkeypatch):
+    from yuandai import model_trial
+
+    client, st = env["client"], env["state"]
+    assert save(client, env["work"]).status_code == 200
+    monkeypatch.setattr(model_trial, "candidate_entry", lambda st, model: {
+        "provider": "deepseek", "base_url": "https://api.deepseek.com/v1", "key_env": "DEEPSEEK_API_KEY"})
+    assert model_trial.apply_switch(st, "candidate") is True
+    undo = st.evolver.trial_undo()
+    assert undo and undo["after"]["model"]["model"] == "candidate"
+    assert client.post("/api/switch", json={"provider": "deepseek", "model": "user-choice"}).status_code == 200
+    response = client.post("/api/evolve/undo", json={"id": "trial-switch"})
+    assert response.status_code == 200 and response.json()["switch"]["conflict"]
+    assert st.settings.model == "user-choice"
+    assert st.evolver.trial_undo() == undo
+
+
+def test_trial_undo_write_failure_is_uncertain_and_keeps_record(env, monkeypatch):
+    from yuandai import model_trial
+
+    client, st = env["client"], env["state"]
+    assert save(client, env["work"]).status_code == 200
+    monkeypatch.setattr(model_trial, "candidate_entry", lambda st, model: {
+        "provider": "deepseek", "base_url": "https://api.deepseek.com/v1", "key_env": "DEEPSEEK_API_KEY"})
+    assert model_trial.apply_switch(st, "candidate") is True
+    undo = st.evolver.trial_undo()
+    monkeypatch.setattr(st, "apply_settings", lambda: (_ for _ in ()).throw(OSError("模拟套用失败")))
+    response = client.post("/api/evolve/undo", json={"id": "trial-switch"})
+    assert response.status_code == 200 and response.json()["switch"]["uncertain"]
+    assert st.evolver.trial_undo() == undo
+    assert read_local_settings(st.local_path)["model"]["model"] == "deepseek-chat"
+    retry = client.post("/api/evolve/undo", json={"id": "trial-switch"}).json()["switch"]
+    assert retry["conflict"]
+
+
+def test_trial_undo_reports_when_application_is_deferred(env, monkeypatch):
+    from yuandai import model_trial
+
+    client, st = env["client"], env["state"]
+    assert save(client, env["work"]).status_code == 200
+    monkeypatch.setattr(model_trial, "candidate_entry", lambda st, model: {
+        "provider": "deepseek", "base_url": "https://api.deepseek.com/v1", "key_env": "DEEPSEEK_API_KEY"})
+    assert model_trial.apply_switch(st, "candidate") is True
+    st.busy = True
+    try:
+        result = client.post("/api/evolve/undo", json={"id": "trial-switch"}).json()["switch"]
+        assert result["restored"] == "deepseek-chat" and result["applied"] is False
+        assert st.reload_pending and read_local_settings(st.local_path)["model"]["model"] == "deepseek-chat"
+    finally:
+        st.busy = False
+        st.turn_over()
+
+
+def test_model_favorites_can_be_read_without_loading_models(env):
+    client = env["client"]
+    assert client.get("/api/models/favorites").json() == {"favorites": []}
+    response = client.post("/api/models/favorite", json={"provider": "deepseek", "model": "mock-model", "on": True})
+    assert response.status_code == 200
+    assert client.get("/api/models/favorites").json() == {"favorites": [{"provider": "deepseek", "model": "mock-model"}]}
+
+
+def test_eval_stop_is_bound_to_current_run(env, tmp_path, monkeypatch):
+    import threading
+    from yuandai import evals
+
+    c, st = env["client"], env["state"]
+    suite = tmp_path / "suite.yaml"
+    suite.write_text('version: 1\ntasks:\n  - {id: a, category: 测试, title: 测试, prompt: "测试", checks: [{answer_contains: ["ok"]}]}\n', encoding="utf-8")
+    st.eval_suite = suite
+    entered, release = threading.Event(), threading.Event()
+    stops = []
+    def run(*args, should_stop, **kwargs):
+        stops.append(should_stop); entered.set()
+        assert release.wait(3)
+        return {"results": [], "aborted": "stopped" if should_stop() else "", "summary": {}}
+    monkeypatch.setattr(evals, "run_suite", run)
+    try:
+        first = c.post("/api/evals/run").json()["run_id"]
+        assert entered.wait(2)
+        assert c.post("/api/evals/run").status_code == 409
+        assert c.post("/api/evals/stop", json={"expected_run_id": "other"}).status_code == 409
+        assert not stops[0]()
+        release.set()
+        for _ in range(100):
+            if not c.get("/api/evals").json()["status"]["running"]: break
+            time.sleep(.01)
+        else: pytest.fail("first evaluation did not finish")
+        entered.clear(); release.clear()
+        second = c.post("/api/evals/run").json()["run_id"]
+        assert second != first and entered.wait(2)
+        assert c.post("/api/evals/stop", json={"expected_run_id": first}).status_code == 409
+        assert not stops[1]()
+        assert c.post("/api/evals/stop", json={"expected_run_id": second}).status_code == 200
+        assert stops[1]()
+    finally:
+        release.set()
+
+
+def test_denied_permission_confirmation_does_not_write_key_or_settings(env, monkeypatch):
+    c, st, tmp = env["client"], env["state"], env["tmp"]
+    assert save(c, env["work"]).status_code == 200
+    local = read_local_settings(st.local_path)
+    local["hello"] = {"enabled": True}
+    write_local_settings(local, st.local_path)
+    before_local = st.local_path.read_bytes()
+    before_env = (tmp / ".env").read_bytes()
+    monkeypatch.setattr(st.hello, "verify", lambda _message: (False, "模拟取消"))
+    result = save(c, env["work"], api_key="sk-not-saved", permissions={"allow_shell": True})
+    assert result.status_code == 403
+    assert st.local_path.read_bytes() == before_local
+    assert (tmp / ".env").read_bytes() == before_env
+    assert st.settings.api_key == "sk-good-key-1234"
+
+
+def test_cannot_delete_pending_selected_custom_endpoint(env):
+    c, st = env["client"], env["state"]
+    assert save(c, env["work"], provider="custom", name="A", base_url="https://a.test/v1", model="a", api_key="sk-a").status_code == 200
+    result = save(c, env["work"], provider="custom", name="B", base_url="https://b.test/v1", model="b", api_key="sk-b", use=False).json()
+    b = next(p for p in customs_of(result["state"]) if p["name"] == "B")
+    local = read_local_settings(st.local_path)
+    local["provider"] = b["id"]
+    write_local_settings(local, st.local_path)
+    assert st.settings.provider != b["id"]
+    assert c.delete(f"/api/providers/{b['id']}").status_code == 409
+    assert any(p["id"] == b["id"] for p in read_local_settings(st.local_path)["custom_providers"])
+    assert read_env_file(st.env_path)[b["key_env"]] == "sk-b"
+
+
+def test_delete_provider_in_model_group_is_rejected(env):
+    c, st = env["client"], env["state"]
+    first = save(c, env["work"], provider="custom", name="组内接口", base_url="https://a.test/v1", model="a", api_key="sk-a").json()
+    provider = customs_of(first["state"])[0]
+    assert save(c, env["work"]).status_code == 200
+    groups = [{"name": "备用组", "members": [{"provider": provider["id"], "model": "a"}]}]
+    assert c.post("/api/model_groups", json={"groups": groups}).status_code == 200
+    before_local = st.local_path.read_bytes()
+    before_env = st.env_path.read_bytes()
+    r = c.delete(f"/api/providers/{provider['id']}")
+    assert r.status_code == 409 and "模型组" in r.json()["detail"]
+    assert st.local_path.read_bytes() == before_local and st.env_path.read_bytes() == before_env
+    assert c.post("/api/model_groups", json={"groups": []}).status_code == 200
+    assert c.delete(f"/api/providers/{provider['id']}").status_code == 200
+
+
+def test_delete_provider_preserves_key_shared_with_another_custom(env):
+    c, st = env["client"], env["state"]
+    assert save(c, env["work"]).status_code == 200
+    local = read_local_settings(st.local_path)
+    local["custom_providers"] = [
+        {"id": "c-a", "name": "A", "base_url": "https://a.test/v1", "key_env": "YUANDAI_KEY_SHARED"},
+        {"id": "c-b", "name": "B", "base_url": "https://b.test/v1", "key_env": "YUANDAI_KEY_SHARED"},
+    ]
+    write_local_settings(local, st.local_path)
+    write_env_value(st.env_path, "YUANDAI_KEY_SHARED", "shared-example")
+    assert c.delete("/api/providers/c-a").status_code == 200
+    assert read_env_file(st.env_path)["YUANDAI_KEY_SHARED"] == "shared-example"
+
+
+def test_stale_deleted_or_changed_custom_model_cannot_be_selected(env):
+    c, st = env["client"], env["state"]
+    added = save(c, env["work"], provider="custom", name="备用", base_url="https://old.example.test/v1", model="m", api_key="key", use=False).json()
+    pid = added["provider"]
+    assert save(c, env["work"], provider=pid, base_url="https://new.example.test/v1", model="m", api_key="", use=False).status_code == 200
+    before = st.local_path.read_bytes()
+    stale = {"provider": pid, "model": "m", "base_url": "https://old.example.test/v1"}
+    assert c.post("/api/switch", json=stale).status_code == 409
+    assert st.local_path.read_bytes() == before
+    assert c.delete(f"/api/providers/{pid}").status_code == 200
+    before = st.local_path.read_bytes()
+    assert c.post("/api/switch", json=stale).status_code == 409
+    assert c.post("/api/models/favorite", json={"provider": pid, "model": "m", "on": True}).status_code == 409
+    assert st.local_path.read_bytes() == before
+    assert c.post("/api/models/favorite", json={"provider": pid, "model": "m", "on": False}).status_code == 200

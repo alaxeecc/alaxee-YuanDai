@@ -235,14 +235,70 @@ def test_ledger_batch_two_cloud_sync_failures_are_recorded(monkeypatch):
 
 def test_ledger_batch_two_self_repair_result_is_recorded(tmp_path, monkeypatch):
     from types import SimpleNamespace
+    import threading
     from yuandai import server
     seen = []
     monkeypatch.setattr(health, "mark", lambda run, cap, outcome, why="", **d: seen.append((cap, outcome, d.get("result"))))
     for result, outcome in (("proposed", "used"), ("retry", "skipped"), ("failed", "failed")):
         rp = SimpleNamespace(due=lambda: {"id": "r1"}, run=lambda item, make, should_stop, allow_shell: {"outcome": result, "error": ""})
-        st = SimpleNamespace(repair=rp, agent=object(), busy=False, repairing=False, updating=False, venturing=False,
+        st = SimpleNamespace(lock=threading.Lock(), repair=rp, agent=object(), busy=False, repairing=False, updating=False, venturing=False,
                              latering=False, reviewing=False, evolver=None, eval_status={}, improve_status={},
                              idle_for=lambda: 10 ** 6, _repair_checked=0.0, settings=SimpleNamespace(allow_shell=False),
                              _repair_agent=None, repair_last={})
         assert server.AppState.repair_once(st, force=True, wait=True)["outcome"] == result
         assert seen[-1] == ("self_repair", outcome, result)
+
+
+def test_concurrent_first_reads_share_one_report_and_daily_tick_is_serialized(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from yuandai import diagnostics
+
+    entered, release = threading.Event(), threading.Event()
+    calls, shipped = [], []
+    clock = [NOW]
+    def memories():
+        calls.append(1); entered.set()
+        assert release.wait(3)
+        return 0
+    watch = health.HealthWatch(tmp_path / "health", lambda: [], memories, lambda: None, clock=lambda: clock[0])
+    monkeypatch.setattr(diagnostics, "event", lambda *args, **kwargs: shipped.append(1))
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(watch.latest_or_run)
+            assert entered.wait(2)
+            second = pool.submit(watch.latest_or_run)
+            release.set()
+            assert first.result(timeout=2) == second.result(timeout=2)
+        assert len(calls) == 1 and not shipped
+        clock[0] += health.EVERY + health.WARMUP + 1
+        entered.clear(); release.clear()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(watch.tick)
+            assert entered.wait(2)
+            second = pool.submit(watch.tick)
+            release.set()
+            assert first.result(timeout=2) is not None
+            assert second.result(timeout=2) is None
+        assert len(calls) == 2 and len(shipped) == 1
+    finally:
+        release.set()
+
+
+def test_checkup_failed_atomic_last_replace_preserves_previous_report(tmp_path, monkeypatch):
+    import os
+    import pytest
+    from yuandai import config
+
+    watch = health.HealthWatch(tmp_path / "health", lambda: [], lambda: 0, lambda: None, clock=lambda: NOW)
+    previous = watch.run(False)
+    replace = os.replace
+    def fail_last(src, dst):
+        if str(dst).endswith("last.json"):
+            raise OSError("模拟替换失败")
+        return replace(src, dst)
+    monkeypatch.setattr(config.os, "replace", fail_last)
+    with pytest.raises(OSError, match="模拟替换失败"):
+        watch.run(False)
+    assert watch.latest() == previous
+    assert not list(watch.root.glob(".*.tmp"))

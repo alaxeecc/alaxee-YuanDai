@@ -319,12 +319,14 @@ class MemoryKeeper:
                 self._timer = None
 
     # ---------- 整理 ----------
-    def process_pending(self) -> dict:
-        """整理所有还没整理的对话（每次最多 MAX_TURNS_PER_CALL 轮一批）。返回这次的结果。"""
+    def process_pending(self, *, include_old: bool = False) -> dict:
+        """整理还没整理的对话；include_old 在取得整理锁后从头开始。"""
         if not self._lock.acquire(blocking=False):
             return {"ok": False, "error": "正在整理中", "added": [], "corrected": []}
         self.running = True
         try:
+            if include_old:
+                self.rewind()
             total = {"ok": True, "error": "", "added": [], "corrected": [], "turns": 0}
             while True:
                 st = self._state()

@@ -35,16 +35,25 @@ def build(st) -> APIRouter:
         """顶栏模型按钮每半分钟问一次：本地模型现在实际开着哪个（她会自己换：试速度、显存不够、换更好的）。"""
         return st.brain.now() if st.brain is not None else {}
 
+    @router.get("/api/models/favorites")
+    def model_favorites():
+        local = cfg.read_local_settings(st.local_path)
+        favorites = local.get("model_favorites")
+        return {"favorites": [f for f in (favorites if isinstance(favorites, list) else [])
+                              if isinstance(f, dict) and isinstance(f.get("provider"), str)
+                              and isinstance(f.get("model"), str) and f["provider"] and f["model"]]}
+
     @router.get("/api/model/auto-stronger")
     def auto_stronger():
         return {"on": bool(st.settings.auto_stronger)}
 
     @router.post("/api/model/auto-stronger")
     def set_auto_stronger(body: StrongerBody):
-        local = cfg.read_local_settings(st.local_path)
-        local["auto_stronger"] = bool(body.on)
-        cfg.write_local_settings(local, st.local_path)
-        st.apply_settings()
-        return {"on": bool(st.settings.auto_stronger)}
+        with st.local_settings_lock:
+            local = cfg.read_local_settings(st.local_path)
+            local["auto_stronger"] = bool(body.on)
+            cfg.write_local_settings(local, st.local_path)
+            st.apply_settings()
+            return {"on": bool(st.settings.auto_stronger)}
 
     return router

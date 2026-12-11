@@ -182,3 +182,39 @@ def test_remote_api(tmp_path):
         srv.shutdown()
     r = c.post("/api/voice/remote/off").json()
     assert not r["on"] and r["made"]
+
+
+def test_remote_slow_measurement_cannot_restore_after_off(tmp_path, monkeypatch):
+    import threading
+    from fastapi.testclient import TestClient
+    from yuandai.server import AppState, create_app
+
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env", local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    client = TestClient(create_app(st), base_url="http://127.0.0.1:8765")
+    if st.tts is None:
+        pytest.skip("没有本机朗读")
+    tts_remote.save(st.tts.root, {"host": "1.2.3.4", "key": "test-key", "cert": "test-cert"})
+    entered, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(tts_remote, "probe", lambda *a, **kw: (True, ""))
+    def slow(*a, **kw):
+        entered.set()
+        assert release.wait(5)
+        return {"rtf": 0.5}
+    monkeypatch.setattr(tts_remote, "speed", slow)
+    results = []
+    thread = threading.Thread(target=lambda: results.append(client.post("/api/voice/remote/speed")))
+    thread.start()
+    try:
+        assert entered.wait(5)
+        assert client.post("/api/voice/remote/off").status_code == 200
+    finally:
+        release.set()
+        thread.join(5)
+    assert not thread.is_alive()
+    assert results[0].status_code == 409
+    assert "host" not in tts_remote.load(st.tts.root)
+    assert "rtf" not in tts_remote.load(st.tts.root)

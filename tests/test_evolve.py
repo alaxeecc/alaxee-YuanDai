@@ -1069,6 +1069,9 @@ def test_ab_auto_switch_program_only_and_ceiling_cases(tmp_path):
     assert rec is not None
     assert rec["ab"] == {"incumbent": "main-x", "inc": 2, "cand": 4, "valid": 4}
     assert rec["switched"] is True and rec["worse"] is False
+    assert ev.trials()[-1]["switched"] is False and ev.trials()[-1]["switch_pending"] is True
+    ev.record_trial_outcome({**rec, "switched": True})
+    assert ev.trials()[-1]["switched"] is True and "switch_pending" not in ev.trials()[-1]
     assert {m for m, _ in calls} == {"main-x", "new-x"}         # 新旧都跑了同一套
     titles = [t for m, t in calls if m == "new-x"]
     assert titles[:2] == ["错题0", "错题1"]                      # 错题在前：突破天花板
@@ -1171,3 +1174,43 @@ def test_daily_review_counts_originals_and_reports_variant_gauge(tmp_path):
     assert rec["variant_retested"] == 1 and rec["variant_passed"] == 0
     assert any("换" in line and "0 / 1" in line for line in told or []) or \
            any("换了数字" in line for line in told or [])
+
+
+def test_changes_recording_and_undo_are_serialized(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    monkeypatch.setattr("yuandai.evolve.time.time", lambda: 1234.0)
+    first = ev._log_change("lesson", None, memory_id="m1", content="第一条")
+    second = ev._log_change("lesson", None, memory_id="m2", content="第二条")
+    assert first["id"] != second["id"]
+    entered, release = threading.Event(), threading.Event()
+    def negate(mid, reason):
+        entered.set()
+        assert release.wait(3)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            undoing = pool.submit(ev.undo, first["id"], negate)
+            assert entered.wait(2)
+            adding = pool.submit(ev._log_change, "lesson", None, memory_id="m3", content="第三条")
+            assert not adding.done()
+            release.set()
+            assert undoing.result(timeout=2)["undone"]
+            new = adding.result(timeout=2)
+        assert {c["id"] for c in ev.changes()} == {first["id"], second["id"], new["id"]}
+    finally:
+        release.set()
+
+
+def test_undo_rejects_ambiguous_legacy_change_ids(tmp_path):
+    import pytest
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    a = ev._log_change("lesson", None, memory_id="one")
+    b = ev._log_change("lesson", None, memory_id="two")
+    b["id"] = a["id"]
+    ev._write_jsonl(ev.changes_path, [a, b])
+    calls = []
+    with pytest.raises(ValueError, match="同一编号"):
+        ev.undo(a["id"], lambda *args: calls.append(args))
+    assert not calls and all(not c.get("undone") for c in ev.changes())

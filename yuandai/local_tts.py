@@ -242,6 +242,8 @@ class LocalTTS:
         self.closing = False                    # 远黛要退出了：不再开
         self._hold = ("", 0.0)                  # 试听别的模型：(哪个, 到什么时候)，这段时间里 tick 不把它换掉
         # 朗读放在另一台服务器上（tts_remote.py）：填了地址就不在本机开引擎
+        self.remote_lock = threading.RLock()
+        self.remote_revision = 0
         self.remote_ok, self.remote_error, self._remote_at = False, "", 0.0
         self._voices_tried = False              # 升级后新加的预设声音：自动做过一次没有
         self.drop_old()
@@ -258,9 +260,14 @@ class LocalTTS:
     def check_remote(self) -> bool:
         """现在看一眼服务器（连不上的原因记在 remote_error）。"""
         from . import tts_remote
-        ok, why = tts_remote.probe(self.remote(), transport=self.transport)
-        self.remote_ok, self.remote_error, self._remote_at = ok, why, time.time()
-        return ok
+        with self.remote_lock:
+            snapshot, revision = self.remote(), self.remote_revision
+        ok, why = tts_remote.probe(snapshot, transport=self.transport)
+        with self.remote_lock:
+            if revision != self.remote_revision or snapshot != self.remote():
+                return False
+            self.remote_ok, self.remote_error, self._remote_at = ok, why, time.time()
+            return ok
 
     # ---------- 文件 ----------
     def drop_old(self) -> list[str]:
@@ -373,12 +380,14 @@ class LocalTTS:
     def remote_public(self) -> dict:
         """给网页看的服务器情况（不给密码和私钥）。"""
         from . import tts_remote
-        d = self.remote()
-        ok, why = tts_remote.call_ok(d)
-        return {"host": d.get("host", ""), "made": bool(d.get("key")), "on": self.remote_on(),
-                "ok": self.remote_ok if self.remote_on() else False, "error": self.remote_error if self.remote_on() else "",
-                "rtf": d.get("rtf"), "speed": d.get("speed") or {}, "call_ok": ok, "call_why": why,
-                "port": tts_remote.PORT}
+        with self.remote_lock:
+            d = self.remote()
+            on = bool(d.get("host") and d.get("key") and d.get("cert"))
+            ok, why = tts_remote.call_ok(d)
+            return {"host": d.get("host", ""), "made": bool(d.get("key")), "on": on,
+                    "ok": self.remote_ok if on else False, "error": self.remote_error if on else "",
+                    "rtf": d.get("rtf"), "speed": d.get("speed") or {}, "call_ok": ok, "call_why": why,
+                    "port": tts_remote.PORT}
 
     def voice_ready(self, voice: str) -> tuple[bool, str]:
         """这个声音现在能不能马上说（不能的话为什么）。"""

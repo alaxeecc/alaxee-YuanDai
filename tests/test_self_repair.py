@@ -376,3 +376,36 @@ def test_installed_build_with_crlf_files_can_apply_its_fix(tmp_path):
     rp.apply("fix001")
     assert (app / "calc.py").read_bytes() == FIXED.replace("\n", "\r\n").encode("utf-8")
     assert rp.get("fix001")["status"] == sr.APPLIED
+
+
+def test_repair_decisions_are_serialized_and_stale_queued_work_does_not_start(tmp_path, repo, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    rp, make_agent, *_ = make(tmp_path, repo, {})
+    rp.request("模拟第一条程序修复问题")
+    stale = rp.due()
+    rp.discard(stale["id"])
+    assert rp.run(stale, make_agent, lambda: False)["outcome"] == "idle"
+    assert rp.get(stale["id"])["status"] == sr.DISCARDED
+
+    rp.request("模拟另一条不同的修复问题")
+    item = rp.due()
+    rp._edit(item["id"], lambda x: x.update(status=sr.PROPOSED, files=["calc.py"], answer="模拟", tests="模拟"))
+    entered, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(rp, "prepare", lambda: (entered.set(), release.wait(3), "")[-1])
+    monkeypatch.setattr(sr.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0, stderr=""))
+    monkeypatch.setattr(rp, "_run_git", lambda *args, **kwargs: "fake-commit")
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            applying = pool.submit(rp.apply, item["id"])
+            assert entered.wait(2)
+            discarding = pool.submit(rp.discard, item["id"])
+            assert not discarding.done()
+            release.set()
+            assert applying.result(timeout=2)["status"] == sr.APPLIED
+            with pytest.raises(ValueError):
+                discarding.result(timeout=2)
+        assert rp.get(item["id"])["status"] == sr.APPLIED
+    finally:
+        release.set()
