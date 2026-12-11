@@ -817,8 +817,13 @@ async function loadFavorites(recover = false) {
 }
 function recentModels() {
   const s = state.settings;
-  return (state.recent || []).map((r) => libFind(r.provider, r.model) || { id: r.model, provider: r.provider, kind: "chat", base_url: r.base_url,
-    fav: favoriteKnown && favoriteValues.has(favoriteKey(r.provider, r.model)) })
+  return (state.recent || []).map((r) => {
+    const hit = libFind(r.provider, r.model);
+    // 清单已经读到了、里面却没有这个模型：说明它被删了（例如 Magpie 里删掉的组），不再造一个空壳挂在这里
+    if (!hit && lib) return null;
+    return hit || { id: r.model, provider: r.provider, kind: "chat", base_url: r.base_url,
+      fav: favoriteKnown && favoriteValues.has(favoriteKey(r.provider, r.model)) };
+  }).filter(Boolean)
     .filter((m, i, xs) => xs.findIndex((x) => x.provider === m.provider && x.id === m.id) === i)
     .filter((m) => !(m.provider === s.provider && m.id === s.model) || (state.recent || []).length > 1);
 }
