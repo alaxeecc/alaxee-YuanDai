@@ -23,7 +23,7 @@ import time
 import traceback
 from pathlib import Path
 
-from .tasks import TaskRun, TaskStore
+from .tasks import TaskRun, TaskStore, redact
 
 SOURCE = "program"
 EVENT = "program.error"
@@ -90,7 +90,9 @@ class Problems:
     def report(self, where: str, message: str, detail: str = "", kind: str = "error") -> bool:
         """记一个错。返回 True 表示这是今天第一次出现（记了详细的）。记录本身出错不往外抛。"""
         try:
-            return self._report(str(where or "?")[:200], str(message or "")[:1000], str(detail or "")[-4000:], kind)
+            # 先对完整文本脱敏，再截断；否则截断可能让密钥只剩一部分，事件记录时无法识别。
+            return self._report(redact(str(where or "?"))[:200], redact(str(message or ""))[:1000],
+                                redact(str(detail or ""))[-4000:], kind)
         except Exception:  # noqa: BLE001 — 记错的地方再出错，不能连累正在做的事
             return False
 

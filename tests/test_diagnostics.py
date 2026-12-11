@@ -98,6 +98,9 @@ def test_server_records_500s_and_page_script_errors(tmp_path):
     assert got[1]["count"] == 2 and "KeyError" in got[1]["message"]
     stores = state._cloud_task_stores()
     assert (state.problems.store, "program") in stores
+    synthetic = "sk-" + "a" * 40
+    c.post("/api/problem", json={"where": "page", "message": "x" * 994 + " " + synthetic})
+    assert "sk-" not in state.problems.recent()[0]["message"]
 
 
 def test_local_voice_and_brain_engine_failures_reach_the_cloud_record(tmp_path, monkeypatch):
@@ -159,3 +162,14 @@ def test_brain_report_carries_whether_her_voice_holds_the_card(tmp_path, monkeyp
     assert ev["type"] == "machine.brain"
     assert ev["data"]["voice"] == {"tts": "local", "local_want": "voxcpm2", "reserve_mib": 4400, "remote": False,
                                    "local_running": True}
+
+
+def test_diagnostics_redacts_recognized_secrets_before_truncation(tmp_path):
+    p = diag.Problems(tmp_path / "diagnostics")
+    synthetic = "sk-" + "a" * 40
+    p.report("x" * 194 + " " + synthetic, "x" * 994 + " " + synthetic,
+             synthetic + " " + "x" * 3994)
+    event = p.store.events(p.store.list()[0]["task_id"])[0]["data"]
+    for field in ("where", "message", "detail"):
+        assert "sk-" not in event[field]
+        assert "a" * 12 not in event[field]

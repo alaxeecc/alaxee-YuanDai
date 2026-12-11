@@ -2928,8 +2928,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         except Exception:  # noqa: BLE001
             body = {}
         body = body if isinstance(body, dict) else {}
-        where = "网页 " + str(body.get("where") or body.get("source") or "")[:120]
-        diag.report(where, str(body.get("message") or "")[:1000], str(body.get("stack") or "")[:4000], kind="page")
+        where = "网页 " + str(body.get("where") or body.get("source") or "")
+        diag.report(where, str(body.get("message") or ""), str(body.get("stack") or ""), kind="page")
         return {"ok": True}
 
     @app.get("/api/ping")

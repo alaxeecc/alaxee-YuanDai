@@ -68,3 +68,28 @@ def test_cloud_function_only_hands_out_scores():
     assert picked <= {"ts", "version", "exam_v", "model", "passed", "valid", "total", "complete"}
     assert not re.search(r"\b(DELETE|UPDATE|INSERT|DROP|TRUNCATE|ALTER)\b", body.upper())      # 只读
     assert "GRANT EXECUTE ON FUNCTION public.pi_exam_scores(integer) TO anon" in sql
+
+
+def test_ci_summary_distinguishes_missing_scores_from_comparison(tmp_path, monkeypatch):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    def offline():
+        raise OSError("synthetic")
+    monkeypatch.setattr(gate, "fetch", offline)
+    assert gate.main() == 0
+    assert "未验证" in summary.read_text(encoding="utf-8")
+    summary.write_text("", encoding="utf-8")
+    monkeypatch.setattr(gate, "fetch", lambda: [])
+    assert gate.main() == 0
+    assert "未验证" in summary.read_text(encoding="utf-8")
+    summary.write_text("", encoding="utf-8")
+    monkeypatch.setattr(gate, "fetch", lambda: [row("1.0.1", 18, 2), row("1.0.0", 18, 1)])
+    assert gate.main() == 0
+    assert "没有掉" in summary.read_text(encoding="utf-8")
+    assert "未验证" not in summary.read_text(encoding="utf-8")
+
+
+def test_ci_summary_write_failure_does_not_change_gate_policy(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "missing" / "summary"))
+    monkeypatch.setattr(gate, "fetch", lambda: [row("1.0.1", 10, 2), row("1.0.0", 18, 1)])
+    assert gate.main() == gate.BLOCK

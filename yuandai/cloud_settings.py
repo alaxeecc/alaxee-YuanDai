@@ -113,14 +113,8 @@ def sha(text: str) -> str:
 
 def _write(path: Path, text: str, private: bool) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not private:
-        tmp = path.with_name(path.name + ".sync-tmp")
-        with open(tmp, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
-        os.replace(tmp, path)
-        return
-    # mkstemp 创建时即限制权限，不能先以默认 umask 写入密钥再 chmod。
-    # 随机文件名和独占创建也避免沿用残留的临时文件或跟随同名链接。
+    # 不论内容是否私密，都独占创建随机临时文件，避免跟随残留的同名链接。
+    # 私密内容从创建时就限制权限；非私密内容也使用相同的保守权限。
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent,
