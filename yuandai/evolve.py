@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import shutil
 import tempfile
 import threading
@@ -1015,10 +1016,14 @@ class Evolver:
                 "strong_passed": strong_ok}
 
     def _log_change(self, kind: str, case: dict | None, **fields) -> dict:
+        with self._lock:
+            return self._log_change_locked(kind, case, **fields)
+
+    def _log_change_locked(self, kind: str, case: dict | None, **fields) -> dict:
         dropped = fields.pop("dropped", None) or []
         if "checked" in fields and getattr(self, "last_checked", None):
             fields.setdefault("checked_from", dict(self.last_checked))
-        change = {"id": f"chg-{int(time.time() * 1000)}", "at": time.time(), "kind": kind,
+        change = {"id": f"chg-{int(time.time() * 1000)}-{secrets.token_hex(8)}", "at": time.time(), "kind": kind,
                   "memory_id": fields.pop("memory_id", ""), "content": fields.pop("content", ""),
                   "case_id": case["id"] if case else "", "case_title": case["task"]["title"] if case else "",
                   "dropped": [{"id": i, "content": c} for i, c in dropped], **fields}
@@ -1265,6 +1270,8 @@ class Evolver:
         改掉的旧方法恢复、停用的技能重新启用。set_skill(name, enabled)。"""
         with self._lock:
             cs = self.changes()
+            if sum(c.get("id") == change_id for c in cs) > 1:
+                raise ValueError("多条历史改动使用了同一编号，无法安全撤回，请人工核对")
             for c in cs:
                 if c.get("id") == change_id:
                     if not c.get("undone"):
@@ -1504,9 +1511,31 @@ class Evolver:
         with self._lock:
             st = self._state()
             st["trial_pending"] = [m for m in (st.get("trial_pending") or []) if m != model]
-            st["trials"] = ((st.get("trials") or []) + [rec])[-20:]
+            # 试题只产生建议；真正写入配置发生在锁外，不能提前记成已切换。
+            saved_rec = {**rec, "switched": False, "switch_pending": True} if rec.get("switched") else rec
+            st["trials"] = ((st.get("trials") or []) + [saved_rec])[-20:]
             self._save_state(st)
         return rec
+
+    def record_trial_outcome(self, rec: dict) -> None:
+        """试用结束后的实际保存结果写回记录，不把建议切换当成已经切换。"""
+        with self._lock:
+            st = self._state()
+            trials = st.get("trials") or []
+            for item in reversed(trials):
+                if item.get("model") == rec.get("model") and item.get("at") == rec.get("at"):
+                    item["switched"] = bool(rec.get("switched"))
+                    item.pop("switch_pending", None)
+                    if rec.get("switch_uncertain"):
+                        item["switch_uncertain"] = True
+                    else:
+                        item.pop("switch_uncertain", None)
+                    if rec.get("switch_error"):
+                        item["switch_error"] = rec["switch_error"]
+                    else:
+                        item.pop("switch_error", None)
+                    self._save_state(st)
+                    break
 
     # ---------- 自动换模型的撤回（进化④ auto_any：+通知+一键撤回） ----------
     def trial_undo_set(self, rec: dict) -> None:

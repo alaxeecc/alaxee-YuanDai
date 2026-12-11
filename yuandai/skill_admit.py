@@ -14,6 +14,7 @@ mind 心跳（mind_once → tick）发现暂存就真跑 evals——用她出的
 from __future__ import annotations
 
 import json
+import secrets
 import shutil
 import threading
 import time
@@ -21,6 +22,10 @@ from pathlib import Path
 
 MAX_ATTEMPTS = 3
 _attempts: dict[str, int] = {}          # 每个暂存处重试了几次（同一时间只跑一个，普通 dict 就够）
+
+
+def new_run_id() -> str:
+    return secrets.token_hex(16)
 
 
 def stage_root(data_dir) -> Path:
@@ -59,7 +64,7 @@ def tick(st) -> dict:
         except (OSError, json.JSONDecodeError):
             return {"outcome": "broken"}
         st.skill_eval_stop.clear()
-        st.skill_eval_status = {"running": True, "skill": str(meta.get("name") or stage.name),
+        st.skill_eval_status = {"running": True, "run_id": new_run_id(), "skill": str(meta.get("name") or stage.name),
                                 "index": 0, "total": 0, "current": "准备暂存自测…", "report_id": "",
                                 "error": "", "summary": None}
     threading.Thread(target=_run_stage, args=(st, stage, meta), daemon=True, name="skill-admit").start()

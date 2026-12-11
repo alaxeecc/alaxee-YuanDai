@@ -149,17 +149,21 @@ async function run(viewport, label, full) {
       expect(await visible(".msg.assistant .verdict.ok"), "检查结果不可见");
     });
 
-    await step("对话：边想边显示思考过程，想完收起，回答里没有思考", async () => {
+    await step("对话：思考过程默认收起，可手动展开，回答里没有思考", async () => {
       await page.type("#input", "想一想再告诉我");
       await page.click("#send");
       await waitFor(async () => (await text(".msg.assistant:last-child .reasoning .r-body")).includes("第2步"), 8000, "思考过程没有边想边显示");
-      expect(await page.$eval(".msg.assistant:last-child .reasoning", (d) => d.open), "思考中的框应该是展开的");
+      expect(!(await page.$eval(".msg.assistant:last-child .reasoning", (d) => d.open)), "思考中的框应该默认收起");
+      await page.click(".msg.assistant:last-child .reasoning summary");
+      expect(await page.$eval(".msg.assistant:last-child .reasoning", (d) => d.open), "点击后思考框没有展开");
       await waitFor(async () => (await text(".msg.assistant:last-child .answer")).includes("答案是 42"), 10000, "没有收到回答");
       const body = await text(".msg.assistant:last-child .reasoning .r-body");
       expect(body.includes("第6步") && body.includes("再核对一遍"), "思考过程不完整：" + body);
       expect(!(await text(".msg.assistant:last-child .answer")).includes("第1步"), "回答里混进了思考过程");
-      expect(!(await page.$eval(".msg.assistant:last-child .reasoning", (d) => d.open)), "想完后思考框没有收起");
-      expect((await text(".msg.assistant:last-child .reasoning summary")).includes("思考过程"), "收起后的标题不对");
+      expect(await page.$eval(".msg.assistant:last-child .reasoning", (d) => d.open), "回答完成后不应覆盖手动展开的选择");
+      expect((await text(".msg.assistant:last-child .reasoning summary")).includes("思考过程"), "思考结束后的标题不对");
+      await page.click(".msg.assistant:last-child .reasoning summary");
+      expect(!(await page.$eval(".msg.assistant:last-child .reasoning", (d) => d.open)), "再次点击后思考框没有收起");
     });
 
     await step("对话：长回答里的表格显示成表格；房间字幕只放第一段", async () => {

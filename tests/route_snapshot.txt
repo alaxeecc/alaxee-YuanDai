@@ -32,7 +32,9 @@ GET /api/model/auto-stronger
 GET /api/model_groups
 GET /api/model_groups/log
 GET /api/models/all
+GET /api/models/check/status
 GET /api/models/current
+GET /api/models/favorites
 GET /api/mood
 GET /api/network
 GET /api/outings
@@ -164,6 +166,7 @@ POST /api/switch
 POST /api/tasks/dismiss-unfinished
 POST /api/tasks/{task_id}/dismiss
 POST /api/tasks/{task_id}/resume
+POST /api/tasks/{task_id}/stop
 POST /api/tasks/{task_id}/workbench/undo
 POST /api/test
 POST /api/ui-prefs

@@ -615,6 +615,7 @@
       if (this.hover && this.tip && !this.tip.hidden) this.placeTip(this.hover);   // 镜头在动：提示跟着星走
       if (!this.open) return;
       const serif = getComputedStyle(document.body).getPropertyValue("--serif") || "serif";
+      const sans = getComputedStyle(document.body).getPropertyValue("--font") || "sans-serif";
       ctx.textAlign = "center";
       // 星系、旋臂、月份的名字
       ctx.font = `500 12px ${serif}`;
@@ -646,7 +647,7 @@
       }
       // 点开一颗星：相关的星旁边标一句
       if (this.picked && this.near && k > 1.6) {
-        ctx.font = "12px sans-serif"; ctx.textAlign = "left";
+        ctx.font = `12px ${sans}`; ctx.textAlign = "left";
         let n = 0;
         for (const s of this.near) {
           if (s === this.picked || !this.on(s) || n >= 6) continue;
@@ -660,8 +661,13 @@
       if (!this.stars.length) {
         ctx.fillStyle = rgba(th.dust, 0.6); ctx.font = `500 15px ${serif}`;
         ctx.fillText("她还不记得你的事", this.w / 2, this.h / 2 - 6);
-        ctx.font = "12px sans-serif"; ctx.fillStyle = rgba(th.dust, 0.4);
-        ctx.fillText("聊天时说“记住……”，或者在下面写一件，这里就会亮起第一颗星", this.w / 2, this.h / 2 + 18);
+        ctx.font = `12px ${sans}`; ctx.fillStyle = rgba(th.dust, 0.4);
+        if (this.w < 500) {
+          ctx.fillText("聊天时说“记住……”，或在列表里添加。", this.w / 2, this.h / 2 + 18, Math.max(0, this.w - 32));
+          ctx.fillText("这里就会亮起第一颗星。", this.w / 2, this.h / 2 + 38, Math.max(0, this.w - 32));
+        } else {
+          ctx.fillText("聊天时说“记住……”，或者在下面写一件，这里就会亮起第一颗星", this.w / 2, this.h / 2 + 18);
+        }
       }
     },
 

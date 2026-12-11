@@ -33,7 +33,17 @@ import sys
 import threading
 import time
 from pathlib import Path
+from functools import wraps
 from typing import Any, Callable
+
+
+def _decision_locked(method):
+    """Serialize repair decisions and status transitions within this SelfRepair instance."""
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return call
 
 AUTO_PER_DAY = 2            # 她自己发现的问题，一天最多修几个（他说的不限）
 MAX_ATTEMPTS = 3            # 一个问题最多试几次（被他打断、模型出错……）
@@ -428,18 +438,22 @@ class SelfRepair:
             allow_shell: bool = False, minutes: float = SESSION_MINUTES) -> dict:
         """修一个问题：副本 → 她改 → 程序检查 + 跑测试 → 改动建议。返回这次的结果。"""
         rid = item["id"]
-        why = self.unavailable()
-        if why:
-            self._edit(rid, lambda x: x.update(status=FAILED, error=why))
-            return {"id": rid, "outcome": "unavailable", "error": why}
-        code = self.folder(rid) / "code"
-        why = self.prepare()             # 装好的程序：git、仓库、更新后再改上（下 git、第一次建仓库要一会儿）
-        if why:
-            return self._later(rid, code, why)
-        self.running = True
-        try:
+        with self._lock:
+            current = self.get(rid)
+            if self.running or current is None or current.get("status") != QUEUED:
+                return {"id": rid, "outcome": "idle", "reason": "修复已开始或状态已变化"}
             self._edit(rid, lambda x: x.update(status=WORKING, attempts=int(x.get("attempts") or 0) + 1,
                                                started=round(self.clock(), 1)))
+            self.running = True
+        code = self.folder(rid) / "code"
+        try:
+            why = self.unavailable()
+            if why:
+                self._edit(rid, lambda x: x.update(status=FAILED, error=why))
+                return {"id": rid, "outcome": "unavailable", "error": why}
+            why = self.prepare()             # 安装版先准备 git 和仓库
+            if why:
+                return self._later(rid, code, why)
             self._set("拿一份程序代码的副本")
             base = self._run_git("rev-parse", "HEAD").strip()
             self._drop_worktree(code)
@@ -486,8 +500,9 @@ class SelfRepair:
         except Exception as e:  # noqa: BLE001 — 出错不能拖垮 mind 线程
             return self._later(rid, code, f"{type(e).__name__}: {e}")
         finally:
-            self.running = False
-            self._set("")
+            with self._lock:
+                self.running = False
+                self._set("")
 
     def _fix(self, item: dict, code: Path, make_agent, should_stop, allow_shell: bool, minutes: float):
         agent = make_agent(code)
@@ -609,7 +624,10 @@ class SelfRepair:
             pass
 
     # ---------- 4. 他决定 ----------
+    @_decision_locked
     def apply(self, rid: str) -> dict:
+        if self.running:
+            raise ValueError("正在修程序，请等修完再操作")
         x = self.get(rid)
         if x is None:
             raise KeyError(rid)
@@ -635,6 +653,7 @@ class SelfRepair:
         self._record(x, "selfrepair.applied", {"commit": sha})
         return x
 
+    @_decision_locked
     def discard(self, rid: str) -> dict:
         x = self.get(rid)
         if x is None:
@@ -645,7 +664,10 @@ class SelfRepair:
         self._record(x, "selfrepair.discarded", {})
         return x
 
+    @_decision_locked
     def undo(self, rid: str) -> dict:
+        if self.running:
+            raise ValueError("正在修程序，请等修完再操作")
         x = self.get(rid)
         if x is None:
             raise KeyError(rid)
@@ -674,6 +696,7 @@ class SelfRepair:
             return False
         return r.returncode == 0
 
+    @_decision_locked
     def sync_one(self, rid: str) -> bool:
         x = self.get(rid)
         if x is None or x["status"] != PROPOSED or not self.already_in(rid):

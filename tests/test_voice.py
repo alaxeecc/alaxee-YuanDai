@@ -2387,3 +2387,35 @@ def test_status_after_talk_stays_thinking_while_busy():
     assert r._after_talk() == "listening"
     assert StatusReporter(lambda ev: None)._after_talk() == "listening"          # 没给 busy：照旧
     assert StatusReporter(lambda ev: None, busy=lambda: 1 / 0)._after_talk() == "listening"
+
+
+def test_clone_keeps_settings_changed_during_remote_request(env, monkeypatch):
+    import asyncio
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from yuandai import voice_clone
+
+    client = env["client"]
+    entered, release = threading.Event(), threading.Event()
+
+    async def fake_make(*args, **kwargs):
+        entered.set()
+        assert await asyncio.to_thread(release.wait, 5)
+        return {"id": "speech:test:voice", "secs": 5, "cut": False, "text": "测试"}
+
+    monkeypatch.setattr(voice_clone, "make_voice", fake_make)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(client.post, "/api/voice/clone", json={"audio": "mock", "name": "新声音"})
+        try:
+            assert entered.wait(5)
+            response = client.post("/api/voice/settings", json={"stt": "siliconflow", "tts": "edge", "tts_voice": "zh-CN-YunxiNeural"})
+            assert response.status_code == 200
+            assert client.post("/api/model/auto-stronger", json={"on": False}).status_code == 200
+        finally:
+            release.set()
+        assert future.result(timeout=10).status_code == 200
+    from yuandai.config import read_local_settings
+    local = read_local_settings(env["state"].local_path)
+    assert local["auto_stronger"] is False
+    assert local["voice"]["tts"] == "edge" and local["voice"]["tts_voice"] == "zh-CN-YunxiNeural"
+    assert any(v["id"] == "speech:test:voice" for v in local["voice"]["custom_voices"])

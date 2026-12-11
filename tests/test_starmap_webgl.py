@@ -387,3 +387,29 @@ def test_background_sea_moves_visibly():
     assert "vec3 p = position + vec3(sin(uTime * sp + aPhase)" in JS                    # 星尘在飘
     assert "owner._meteor" in JS and "M && !this._reduce" in JS                         # 流星；减少动态时不出
     assert "if (!reduce) L.pts.rotation.y += dtL * L.spin" in JS
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="没有 node")
+def test_mobile_bottom_card_does_not_shift_star_offscreen():
+    script = r"""
+global.window = global;
+global.document = { documentElement: { setAttribute() {}, dataset: {} }, getElementById: () => null,
+  addEventListener() {}, createElement: () => ({ getContext: () => null }) };
+global.localStorage = { getItem: () => "0", setItem() {} };
+require(JS_PATH);
+const sky = window.SkyWebgl;
+const card = { hidden: false, offsetWidth: 330, classList: { contains: () => false } };
+sky._root = { querySelector: () => card }; sky.picked = { id: 'm' }; sky._reduce = true;
+sky._w = 390; sky._h = 700;
+sky.camera = { clearViewOffset() {}, setViewOffset() {}, updateProjectionMatrix() {} };
+window.matchMedia = () => ({ matches: true });
+sky._viewShift(1); const mobile = sky._shift;
+window.matchMedia = () => ({ matches: false });
+sky._viewShift(1); const desktop = sky._shift;
+console.log(JSON.stringify({ mobile, desktop }));
+""".replace("JS_PATH", json.dumps(str(WEB / "starmap-webgl.js")))
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30, encoding="utf-8")
+    assert result.returncode == 0, result.stderr
+    values = json.loads(result.stdout)
+    assert values["mobile"] == 0
+    assert values["desktop"] == 172

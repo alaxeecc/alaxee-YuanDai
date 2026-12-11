@@ -154,8 +154,8 @@ def test_markdown_handles_what_cloud_models_actually_write():
     assert got["ol"].startswith('<ol start="3">')
     assert got["task"].count('type="checkbox"') == 2 and "checked" in got["task"] and "[x]" not in got["task"]
     assert got["quote"].count("<blockquote>") == 1 and got["quote"].count("<p>") == 2
-    assert '<pre data-lang="python"><code>print(&#39;&lt;b&gt;&#39;)</code></pre>' in got["fence"]
-    assert '<pre data-lang="js"><code>const a = 1;</code></pre>' in got["open_fence"]
+    assert '<pre data-lang="python" tabindex="0" role="region" aria-label="代码"><code>print(&#39;&lt;b&gt;&#39;)</code></pre>' in got["fence"]
+    assert '<pre data-lang="js" tabindex="0" role="region" aria-label="代码"><code>const a = 1;</code></pre>' in got["open_fence"]
     assert "<table>" in got["table"] and 'text-align:right' in got["table"]
     assert "<img" not in got["xss"] and 'href="javascript' not in got["xss"]
     assert "&quot;onmouseover" in got["xss"] and '" onmouseover' not in got["xss"]   # 引号转义了，跳不出 href

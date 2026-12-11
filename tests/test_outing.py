@@ -294,3 +294,22 @@ def test_life_and_share_prompts_know_about_real_browsing(tmp_path):
     assert w.urges()[0]["real"] and "（真的在网上看到的）" in w.life_context()["urges"][0]
     s = sh.Sharer(w)
     assert s.pending(time.time())
+
+
+def test_concurrent_browse_starts_only_one_session(env, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    st = env["state"]
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+    monkeypatch.setattr(st, "outing_blocked", lambda now, force=False: "正在上网" if st.outing else "")
+    monkeypatch.setattr(st, "_outing_session", lambda *args: (calls.append(1), entered.set(), release.wait(3), {"status": "done"})[-1])
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: st.browse_once(force=True), range(8)))
+        assert entered.wait(2)
+        assert sum(r["outcome"] == "started" for r in results) == 1
+        assert len(calls) == 1
+    finally:
+        release.set()

@@ -145,6 +145,24 @@ def test_tidy_button_and_project_folders(env):
     assert r["moved"] == 0 and r["why"] and (env["work"] / "README.md").exists()
 
 
+def test_tidy_refuses_an_outdated_folder_and_uses_the_checked_one(env, monkeypatch):
+    client, state, work = env["client"], env["state"], env["work"]
+    calls = []
+
+    def fake_tidy(root):
+        calls.append(root)
+        # 即使整理中设置改变，也只能处理进入时已经核对的目录。
+        state.settings.working_dir = env["default"]
+        return {"moved": 0, "skipped": 0, "why": ""}
+
+    monkeypatch.setattr(ws, "tidy_up", fake_tidy)
+    response = client.post("/api/workspace/tidy", json={"expected_path": str(env["default"])})
+    assert response.status_code == 409 and not calls
+    response = client.post("/api/workspace/tidy", json={"expected_path": str(work)})
+    assert response.status_code == 200 and calls == [work]
+    assert response.json()["state"]["path"] == str(env["default"])
+
+
 def test_the_work_folder_stays_with_this_computer_when_settings_sync():
     mine = yaml.safe_dump({"working_dir": "D:\\远黛的文件", "model": {"model": "a"}}, allow_unicode=True)
     up = yaml.safe_load(cs._outgoing("settings", mine))
@@ -157,3 +175,153 @@ def test_the_work_folder_stays_with_this_computer_when_settings_sync():
 def test_folder_names_are_safe():
     assert ws.folder_name('a/b:c*?"<>|', dt.date(2026, 12, 6)) == "2026-12-06 a b c"
     assert ws.folder_name("", dt.date(2026, 12, 6)) == "2026-12-06 这件事"
+
+
+@pytest.mark.parametrize("operation", ["workspace", "memory", "meaning", "pi", "voice", "avatar", "camera", "hello", "world"])
+def test_settings_saves_do_not_overwrite_model_changes(env, monkeypatch, operation):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, Lock
+
+    client, state = env["client"], env["state"]
+    writing, release, started, second_read = (Event() for _ in range(4))
+    if operation == "avatar":
+        monkeypatch.setattr(state, "_reload_avatar", lambda local: None)
+    elif operation == "camera":
+        monkeypatch.setattr(state, "_reload_camera", lambda local: None)
+    elif operation == "hello":
+        monkeypatch.setattr(state.hello, "verify", lambda message: (True, ""))
+    elif operation == "world":
+        monkeypatch.setattr(state, "_reload_world", lambda local, settings: None)
+        monkeypatch.setattr(state.world_hub, "push_if_changed", lambda: None)
+    guard = Lock()
+    original_write, original_read = cfg.write_local_settings, cfg.read_local_settings
+    count = 0
+
+    def read(*args, **kwargs):
+        if writing.is_set() and not release.is_set():
+            second_read.set()
+        return original_read(*args, **kwargs)
+
+    def write(local, path):
+        nonlocal count
+        with guard:
+            count += 1
+            first = count == 1
+        if first:
+            writing.set()
+            assert release.wait(5)
+        return original_write(local, path)
+
+    monkeypatch.setattr(cfg, "read_local_settings", read)
+    monkeypatch.setattr(cfg, "write_local_settings", write)
+    requests = {
+        "workspace": ("/api/workspace", {"tidy": True}),
+        "memory": ("/api/memory/auto", {"enabled": False}),
+        "meaning": ("/api/memory/meaning", {"provider": "siliconflow"}),
+        "pi": ("/api/pi/config", {"url": "", "key": ""}),
+        "voice": ("/api/voice/settings", {"stt": "siliconflow", "tts": "edge", "tts_voice": "zh-CN-YunxiNeural"}),
+        "avatar": ("/api/avatar/settings", {"enabled": False, "head_motion": False}),
+        "camera": ("/api/camera/settings", {"enabled": False, "mirror": True}),
+        "hello": ("/api/hello/settings", {"enabled": True}),
+        "world": ("/api/world/settings", {"enabled": False}),
+    }
+
+    def submit():
+        started.set()
+        path, body = requests[operation]
+        return client.post(path, json=body)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(client.post, "/api/model/auto-stronger", json={"on": False})
+        try:
+            assert writing.wait(5)
+            second = pool.submit(submit)
+            assert started.wait(5)
+            assert not second_read.wait(0.3)
+        finally:
+            release.set()
+        assert first.result(timeout=10).status_code == 200
+        assert second.result(timeout=10).status_code == 200
+    result = original_read(state.local_path)
+    assert result["auto_stronger"] is False
+    if operation == "workspace":
+        assert result["tidy_workspace"] is True
+    elif operation == "memory":
+        assert result["memory"]["auto"] is False
+    elif operation == "meaning":
+        assert result["meaning"]["provider"] == "siliconflow"
+    elif operation == "pi":
+        assert "pi" in result
+    elif operation == "voice":
+        assert result["voice"]["tts_voice"] == "zh-CN-YunxiNeural"
+    elif operation == "avatar":
+        assert result["avatar"]["head_motion"] == 0.0
+    elif operation == "camera":
+        assert result["camera"]["mirror"] is True
+    elif operation == "hello":
+        assert result["hello"]["enabled"] is True
+    else:
+        assert result["world"]["enabled"] is False
+
+
+def test_automatic_model_switch_waits_for_other_settings_save(env, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from yuandai import model_trial
+
+    client, st = env["client"], env["state"]
+    started, release, read_second = Event(), Event(), Event()
+    original_write, original_read = cfg.write_local_settings, cfg.read_local_settings
+
+    def write(local, path):
+        if not started.is_set():
+            started.set()
+            assert release.wait(5)
+        return original_write(local, path)
+
+    def read(*args, **kwargs):
+        if started.is_set() and not release.is_set():
+            read_second.set()
+        return original_read(*args, **kwargs)
+
+    monkeypatch.setattr(cfg, "write_local_settings", write)
+    monkeypatch.setattr(cfg, "read_local_settings", read)
+    monkeypatch.setattr(model_trial, "candidate_entry", lambda st, model: {"provider": "deepseek", "base_url": "https://api.deepseek.com/v1", "key_env": "DEEPSEEK_API_KEY"})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(client.post, "/api/memory/auto", json={"enabled": False})
+        try:
+            assert started.wait(5)
+            second = pool.submit(model_trial.apply_switch, st, "better-model")
+            assert not read_second.wait(0.3)
+        finally:
+            release.set()
+        assert first.result(timeout=10).status_code == 200
+        assert second.result(timeout=10) is True
+    local = original_read(st.local_path)
+    assert local["memory"]["auto"] is False
+    assert local["model"]["model"] == "better-model"
+
+
+def test_cloud_status_wait_does_not_hold_settings_lock(env, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    client, st = env["client"], env["state"]
+    sync = st.pi.settings
+    assert sync.local_settings_lock is st.local_settings_lock
+    written = Event()
+    original = cfg.write_local_settings
+
+    def write(local, path):
+        result = original(local, path)
+        written.set()
+        return result
+
+    monkeypatch.setattr(cfg, "write_local_settings", write)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with sync._sync_lock:
+            future = pool.submit(client.post, "/api/pi/config", json={"url": "", "key": ""})
+            assert written.wait(5)
+            assert st.local_settings_lock.acquire(timeout=2), "status wait must not hold the settings lock"
+            st.local_settings_lock.release()
+        assert future.result(timeout=5).status_code == 200

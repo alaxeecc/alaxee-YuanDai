@@ -79,7 +79,9 @@ def _settings(tmp_path, **kw):
 
 
 def _ready(store, pid, rules):
-    store.save_proposal({"id": pid, "status": "ready", "rules": rules})
+    active = store.active()
+    store.save_proposal({"id": pid, "status": "ready", "rules": rules,
+                         "from_version": active["version"], "old_rules": active["rules"]})
 
 
 def test_store_approve_reject_rollback_keeps_history(tmp_path):
@@ -88,9 +90,9 @@ def test_store_approve_reject_rollback_keeps_history(tmp_path):
     with pytest.raises(ValueError):
         store.rollback()
     _ready(store, "p1", ["规则一"])
+    assert store.approve("p1")["version"] == 1
     _ready(store, "p2", ["规则一", "规则二"])
     _ready(store, "p3", ["规则三"])
-    assert store.approve("p1")["version"] == 1
     assert store.approve("p2")["version"] == 2
     assert store.active()["rules"] == ["规则一", "规则二"]
     with pytest.raises(ValueError):
@@ -384,3 +386,88 @@ def test_ambiguous_accepts_clarifying_without_question_mark(tmp_path):
     assert all(c["ok"] for c in ok)
     bad = evals.grade({"checks": checks}, tmp_path, "已经帮你整理好了。", [], "completed", {})
     assert not all(c["ok"] for c in bad)
+
+
+def test_stale_or_missing_proposal_baseline_cannot_override_active(tmp_path):
+    store = imp.GuidanceStore(tmp_path)
+    _ready(store, "pfirst", ["第一条"])
+    _ready(store, "pstale", ["旧基准产生的心得"])
+    store.approve("pfirst")
+    with pytest.raises(ValueError, match="基准"):
+        store.approve("pstale")
+    assert store.active()["rules"] == ["第一条"]
+    assert store.proposal("pstale")["status"] == "ready"
+    store.save_proposal({"id": "punknown", "status": "ready", "rules": ["没有基准"]})
+    with pytest.raises(ValueError, match="基准"):
+        store.approve("punknown")
+    store.rollback()
+    # 回到同一版本且规则相同，提议的比较基准再次匹配。
+    assert store.approve("pstale")["rules"] == ["旧基准产生的心得"]
+
+
+def test_competing_approvals_do_not_overwrite_each_other(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    store = imp.GuidanceStore(tmp_path)
+    _ready(store, "pone", ["第一条"])
+    _ready(store, "ptwo", ["第二条"])
+    barrier = threading.Barrier(2)
+    def approve(pid):
+        barrier.wait(timeout=5)
+        try:
+            return store.approve(pid)["proposal_id"]
+        except ValueError:
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(approve, ["pone", "ptwo"]))
+    assert sum(r is not None for r in results) == 1
+    assert store.active()["proposal_id"] in results
+    assert len(store.versions()) == 2
+
+
+def test_improve_stop_targets_the_selected_run(tmp_path, monkeypatch):
+    import threading
+    from fastapi.testclient import TestClient
+    from yuandai.server import AppState, create_app
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {tmp_path}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    suite = tmp_path / "mini.yaml"
+    suite.write_text(yaml.safe_dump(MINI, allow_unicode=True), encoding="utf-8")
+    st = AppState(config_path=cfg, env_path=tmp_path / ".env", local_path=tmp_path / "data" / "local.yaml", environ={})
+    st.eval_suite = suite
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    seen = []
+    def cycle(*args, should_stop, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        seen.append(should_stop())
+        finished.set()
+        return {"id": "pfixture", "status": "ready"}
+    monkeypatch.setattr(imp, "run_cycle", cycle)
+    client = TestClient(create_app(st), base_url="http://127.0.0.1:8765")
+    first = client.post("/api/improve/run").json()["run_id"]
+    try:
+        assert entered.wait(5)
+        assert client.post("/api/improve/stop", json={"expected_run_id": "other"}).status_code == 409
+        assert not st.improve_stop.is_set()
+        assert client.post("/api/improve/stop", json={"expected_run_id": first}).status_code == 200
+    finally:
+        release.set()
+    assert finished.wait(5)
+    for _ in range(100):
+        if not client.get("/api/improve").json()["status"]["running"]:
+            break
+        time.sleep(.01)
+    assert seen == [True]
+    assert client.post("/api/improve/stop", json={"expected_run_id": first}).status_code == 409
+    entered.clear(); release.clear(); finished.clear()
+    second = client.post("/api/improve/run").json()["run_id"]
+    try:
+        assert entered.wait(5)
+        assert second != first
+        assert client.post("/api/improve/stop", json={"expected_run_id": first}).status_code == 409
+        assert not st.improve_stop.is_set()
+    finally:
+        release.set()
+    assert finished.wait(5)
+    assert seen == [True, False]

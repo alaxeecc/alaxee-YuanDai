@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import threading
 import time
 from collections import Counter
@@ -226,9 +227,14 @@ def tick(st) -> dict:
         if st.eval_status.get("running"):
             return {"outcome": "idle"}
         st.eval_stop.clear()
-        st.eval_status = {"running": True, "auto": True, "suite": "memory", "index": 0, "total": len(exam["tasks"]),
+        st.eval_status = {"running": True, "run_id": secrets.token_hex(16), "auto": True, "suite": "memory", "index": 0, "total": len(exam["tasks"]),
                           "current": "", "results": [], "report_id": "", "error": "", "aborted": ""}
-    threading.Thread(target=run, args=(st, exam, llm, version, exam_v), daemon=True, name="auto-exam").start()
+    try:
+        threading.Thread(target=run, args=(st, exam, llm, version, exam_v), daemon=True, name="auto-exam").start()
+    except Exception:
+        with st.lock:
+            st.eval_status.update(running=False, error="自动评估线程启动失败")
+        raise
     return {"outcome": "started"}
 
 
@@ -281,5 +287,6 @@ def run(st, exam: dict, llm, version: str, exam_v: str) -> dict:
         except Exception:  # noqa: BLE001
             pass
     finally:
-        st.eval_status["running"] = False
+        with st.lock:
+            st.eval_status["running"] = False
     return result

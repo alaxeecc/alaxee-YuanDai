@@ -14,10 +14,7 @@ def build(st) -> APIRouter:
         """最近一次体检；从没做过就当场做一次（不发云端）。"""
         if st.checkup is None:
             raise HTTPException(503, "还没准备好")
-        rep = st.checkup.latest()
-        if rep is None:
-            rep = await asyncio.to_thread(st.checkup.run, False)
-        return rep
+        return await asyncio.to_thread(st.checkup.latest_or_run)
 
     @router.post("/api/checkup/run")
     async def checkup_run():

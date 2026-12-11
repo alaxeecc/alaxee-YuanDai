@@ -98,32 +98,44 @@ def candidate_entry(st, model: str) -> dict | None:
     return e if e.get("base_url") else None
 
 
-def apply_switch(st, model: str) -> bool:
+def _model_identity(settings) -> tuple:
+    """比较试用开始和保存时的日常模型（含服务、地址和选中的模型组）。"""
+    routes = getattr(settings, "routes", None) or {}
+    return (getattr(settings, "provider", ""), str(getattr(settings, "base_url", "") or "").rstrip("/"),
+            getattr(settings, "model", ""), routes.get("main_group", ""))
+
+
+def apply_switch(st, model: str, *, expected: tuple | None = None) -> bool | None:
     """A/B 证明更好：把日常模型那一栏写成它（和 /api/switch 同一条写路），原值存进撤回记录。
-    写失败返回 False（rec 里就不算换过，通知照实说）。"""
-    entry = candidate_entry(st, model)
-    if entry is None:
-        return False
-    try:
-        local = cfg.read_local_settings(st.local_path)
-        before = {"provider": local.get("provider"), "model": dict(local.get("model") or {}),
-                  "main_group": local.get("main_group")}
-        cur = st.settings
-        local["provider"] = entry.get("provider") or local.get("provider") or ""
-        local.pop("main_group", None)             # 换成单个模型：不再用组（和 /api/switch 一致）
-        local["model"] = {**(local.get("model") or {}), "base_url": entry.get("base_url") or "",
-                          "model": model, "api_key_env": entry.get("key_env") or "",
-                          "temperature": getattr(cur, "temperature", None)}
-        cfg.write_local_settings(local, st.local_path)
-        if st.evolver is not None:
-            st.evolver.trial_undo_set({"at": time.time(), "model": model, "before": before})
-        applied = st.apply_settings()
-        diag.event("evolve.auto_switch", model=model, base_url=str(entry.get("base_url") or ""),
-                   applied=bool(applied))
-        return True
-    except Exception:  # noqa: BLE001 — 写失败就不算换，别让试用线程崩
-        diag.report_exc("自动换模型")
-        return False
+    基准已变化或候选不存在返回 False；写入期间出错返回 None（结果需核对）。"""
+    with st.local_settings_lock:
+        if expected is not None and (st.settings is None or _model_identity(st.settings) != expected):
+            return False
+        entry = candidate_entry(st, model)
+        if entry is None:
+            return False
+        try:
+            local = cfg.read_local_settings(st.local_path)
+            before = {"provider": local.get("provider"), "model": dict(local.get("model") or {}),
+                      "main_group": local.get("main_group")}
+            cur = st.settings
+            local["provider"] = entry.get("provider") or local.get("provider") or ""
+            local.pop("main_group", None)             # 换成单个模型：不再用组（和 /api/switch 一致）
+            local["model"] = {**(local.get("model") or {}), "base_url": entry.get("base_url") or "",
+                              "model": model, "api_key_env": entry.get("key_env") or "",
+                              "temperature": getattr(cur, "temperature", None)}
+            cfg.write_local_settings(local, st.local_path)
+            if st.evolver is not None:
+                after = {"provider": local.get("provider"), "model": dict(local.get("model") or {}),
+                         "main_group": local.get("main_group")}
+                st.evolver.trial_undo_set({"at": time.time(), "model": model, "before": before, "after": after})
+            applied = st.apply_settings()
+            diag.event("evolve.auto_switch", model=model, base_url=str(entry.get("base_url") or ""),
+                       applied=bool(applied))
+            return True
+        except Exception:  # noqa: BLE001 — 写失败就不算换，别让试用线程崩
+            diag.report_exc("自动换模型")
+            return None
 
 
 def undo_brief(st) -> dict | None:
@@ -140,37 +152,50 @@ def undo_brief(st) -> dict | None:
 
 def undo_switch(st) -> dict | None:
     """一键撤回：把日常模型那一栏恢复成换之前的原值（12-08 他定：+通知+一键撤回）。"""
-    ev = st.evolver
-    if ev is None:
-        return None
-    x = ev.trial_undo_take()
-    if not isinstance(x, dict):
-        return None
-    try:
-        local = cfg.read_local_settings(st.local_path)
-        before = x.get("before") or {}
-        if before.get("model"):
-            local["model"] = before["model"]
-        else:
-            local.pop("model", None)              # 原来就没有这一项：恢复成没有
-        if before.get("provider"):
-            local["provider"] = before["provider"]
-        if before.get("main_group"):
-            local["main_group"] = before["main_group"]
-        else:
-            local.pop("main_group", None)
-        cfg.write_local_settings(local, st.local_path)
-        applied = st.apply_settings()
-        diag.event("evolve.auto_switch_undo", model=x.get("model"), applied=bool(applied))
-        restored = str((before.get("model") or {}).get("model") or "")
+    with st.local_settings_lock:
+        ev = st.evolver
+        if ev is None:
+            return None
+        x = ev.trial_undo()
+        if not isinstance(x, dict):
+            return None
         try:
-            st._evolve_notify(f"已撤回：日常模型恢复成 {restored or '原来的设置'}")
+            local = cfg.read_local_settings(st.local_path)
+            after = x.get("after")
+            if not isinstance(after, dict):
+                return {"conflict": True, "message": "旧撤回记录缺少切换后的版本，请检查后手动选择模型。"}
+            current = {"provider": local.get("provider"), "model": dict(local.get("model") or {}),
+                       "main_group": local.get("main_group")}
+            if current != after:
+                return {"conflict": True, "message": "日常模型或模型组已变化，为避免覆盖新选择，未撤回。"}
+            before = x.get("before") or {}
+            if before.get("model"):
+                local["model"] = before["model"]
+            else:
+                local.pop("model", None)              # 原来就没有这一项：恢复成没有
+            if before.get("provider"):
+                local["provider"] = before["provider"]
+            else:
+                local.pop("provider", None)
+            if before.get("main_group"):
+                local["main_group"] = before["main_group"]
+            else:
+                local.pop("main_group", None)
+            cfg.write_local_settings(local, st.local_path)
+            applied = st.apply_settings()
+            ev.trial_undo_take()
+            diag.event("evolve.auto_switch_undo", model=x.get("model"), applied=bool(applied))
+            restored = str((before.get("model") or {}).get("model") or "")
+            try:
+                text = (f"已撤回：日常模型恢复成 {restored or '原来的设置'}" if applied else
+                        f"已保存撤回：日常模型将在这轮回答结束后恢复成 {restored or '原来的设置'}")
+                st._evolve_notify(text)
+            except Exception:  # noqa: BLE001
+                pass
+            return {"restored": restored or "原来的设置", "applied": bool(applied)}
         except Exception:  # noqa: BLE001
-            pass
-        return {"restored": restored or "原来的设置"}
-    except Exception:  # noqa: BLE001
-        diag.report_exc("撤回换模型")
-        return None
+            diag.report_exc("撤回换模型")
+            return {"uncertain": True, "message": "撤回结果未确认，请检查当前模型和设置后再决定。"}
 
 
 def trial_now(st):
@@ -196,16 +221,27 @@ def trial_now(st):
             lessons=lessons, skill_dirs=skill_dirs))
 
     incumbent = str(settings.model or "") or None
+    expected = _model_identity(settings)
     rec = ev.run_model_trial(trial_run, incumbent=incumbent)
     if rec is None:
         return None
-    if rec.get("switched"):
-        rec["switched"] = apply_switch(st, str(rec.get("model") or ""))   # 写失败不算换
+    recommended = bool(rec.get("switched"))
+    if recommended:
+        outcome = apply_switch(st, str(rec.get("model") or ""), expected=expected)
+        rec["switched"] = outcome is True
+        if outcome is False:
+            rec["switch_error"] = "模型设置已变化或候选不可用，未自动切换"
+        elif outcome is None:
+            rec["switch_uncertain"] = True
+            rec["switch_error"] = "自动切换结果未确认，请检查实际模型设置"
+        ev.record_trial_outcome(rec)
     ab = rec.get("ab") or {}
     if rec.get("switched"):
         text = (f"同题 A/B：新模型 {rec['model']} 比现在用的 {ab.get('incumbent') or ''} "
                 f"多对 {int(ab.get('cand') or 0) - int(ab.get('inc') or 0)} 道"
-                f"（{ab.get('valid')} 道有效题，只按程序判分）——已自动换到日常模型；不满意可以在能力页一键撤回。")
+                f"（{ab.get('valid')} 道有效题，只按程序判分）——已保存日常模型切换，可能要等这轮回答结束后生效；不满意可以在能力页一键撤回。")
+    elif recommended:
+        text = f"新模型 {rec['model']} 在试用中表现更好，但{rec['switch_error']}；请检查后自己决定。"
     elif rec.get("worse") and ab:
         text = (f"同题 A/B：新模型 {rec['model']} 比现在用的 {ab.get('incumbent') or ''} "
                 f"少对 {int(ab.get('inc') or 0) - int(ab.get('cand') or 0)} 道——比现在差，直说；配置没动。")

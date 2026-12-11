@@ -220,7 +220,7 @@ def test_every_page_but_chat_scrolls_when_it_is_too_tall():
 
 def test_small_things_he_noticed_on_12_06():
     """12-06 他：房间页“她自己上网”的卡片打开过一会儿自己缩起来；本地模型设置放在“模型”里面比较合适。"""
-    load = JS[JS.index("async function loadOutings()"):JS.index('$("#outing-on").addEventListener')]
+    load = JS[JS.index("function showOutings(r)"):JS.index('$("#outing-on").addEventListener')]
     assert "list.dataset.sig === sig" in load and 'details.outing[open]' in load and "c.open = true" in load
     assert 'data-group="models" data-tab="brain"' in HTML and 'data-group="advanced" data-tab="brain"' not in HTML
     assert HTML.index('data-tab="model"') < HTML.index('data-tab="brain"') < HTML.index('data-tab="voice"')
@@ -412,6 +412,15 @@ def test_voice_list_not_clipped_mid_row():
     assert "max-height: none" in block            # 不再锁固定高度把条目从中间裁掉
     assert "max-height: 340px" not in CSS         # 而且不要再回固定高度
 
-def test_settings_action_rows_right_aligned():
-    # 12-10 他定的通用原则：设置页操作行靠右（主操作在最右）
-    assert "#view-settings .test-row { justify-content: flex-end; }" in CSS
+def test_settings_action_rows_not_forced_right_globally():
+    # 不同操作行的状态和按钮位置应按上下文设计，不统一推到右边。
+    assert "#view-settings .test-row { justify-content: flex-end; }" not in CSS
+
+
+def test_voice_samples_do_not_inherit_call_wave_layout():
+    """声音列表的参考文字不能复用通话波形的固定高度和外边距。"""
+    render = JS.split("function renderVoicePick()", 1)[1].split("function localTtsText", 1)[0]
+    assert '"hint voice-sample-line"' in render
+    assert '"hint voice-line"' not in render
+    assert ".voice-name .voice-sample-line" in CSS
+    assert 'aria-label", `试听 ${v.name}`' in render

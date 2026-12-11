@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -80,11 +81,12 @@ class GuidanceStore:
 
     # ----- 写
     def save_proposal(self, proposal: dict) -> None:
-        d = self.dir / "proposals"
-        d.mkdir(parents=True, exist_ok=True)
-        tmp = d / f".{proposal['id']}.tmp"
-        tmp.write_text(json.dumps(proposal, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(d / f"{proposal['id']}.json")
+        from .config import _atomic_write
+        pid = proposal["id"]
+        if not re.fullmatch(r"p[\w-]+", pid):
+            raise ValueError("提议编号不正确")
+        text = json.dumps(proposal, ensure_ascii=False, indent=1)
+        _atomic_write(self.dir / "proposals" / f"{pid}.json", lambda f: f.write(text))
 
     def approve(self, pid: str) -> dict:
         with _write_lock:
@@ -95,6 +97,8 @@ class GuidanceStore:
                 raise ValueError("这个提议" + {"approved": "已经采用了", "rejected": "已经不采用了"}.get(
                     p.get("status"), "还不能采用"))
             old = self.active()
+            if p.get("from_version") != old["version"] or p.get("old_rules") != old["rules"]:
+                raise ValueError("当前工作心得与提议评估时不同或基准不完整，请重新评估后再决定")
             version = max(v["version"] for v in self.versions()) + 1
             rec = {"version": version, "rules": p["rules"], "since": time.time(), "proposal_id": pid}
             self._append("versions.jsonl", rec)
@@ -133,10 +137,9 @@ class GuidanceStore:
             return rec
 
     def _set_active(self, rec: dict) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True)
-        tmp = self.dir / ".active.tmp"
-        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(self.dir / "active.json")
+        from .config import _atomic_write
+        text = json.dumps(rec, ensure_ascii=False, indent=1)
+        _atomic_write(self.dir / "active.json", lambda f: f.write(text))
 
     def _append(self, name: str, rec: dict) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -402,9 +405,7 @@ def run_cycle(settings, suite: dict, store: GuidanceStore, system_prompt: str,
     stop = should_stop or (lambda: False)
     tell = on_progress or (lambda _p: None)
     current = store.active()
-    pid, n = time.strftime("p%Y%m%d-%H%M%S"), 2
-    while store.proposal(pid) is not None:
-        pid, n = f"{time.strftime('p%Y%m%d-%H%M%S')}-{n}", n + 1
+    pid = f"{time.strftime('p%Y%m%d-%H%M%S')}-{secrets.token_hex(8)}"
     proposal: dict[str, Any] = {"id": pid, "created": time.time(), "status": "running",
                                 "model": settings.model, "suite_version": suite["version"],
                                 "from_version": current["version"], "old_rules": current["rules"]}

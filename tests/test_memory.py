@@ -222,6 +222,24 @@ def test_keeper_rewind_reads_old_chats_without_duplicates(settings):
     assert len(keeper.memory.list_all()) == 1
 
 
+def test_keeper_include_old_does_not_rewind_when_busy(settings):
+    write_turns(settings.chat_log, ("我的猫叫团子", "好的"))
+    reply = json.dumps({"memories": [{"content": "用户的猫叫团子", "kind": "fact", "said_by_user": True,
+                                      "evidence": "我的猫叫团子"}]}, ensure_ascii=False)
+    keeper = make_keeper(settings, KeeperLLM(reply))
+    original_offset = keeper._state()["offset"]
+    assert original_offset > 0
+    assert keeper._lock.acquire(blocking=False)
+    try:
+        result = keeper.process_pending(include_old=True)
+        assert not result["ok"]
+        assert keeper._state()["offset"] == original_offset
+    finally:
+        keeper._lock.release()
+    result = keeper.process_pending(include_old=True)
+    assert result["ok"] and result["added"]
+
+
 def test_keeper_waits_until_idle_and_respects_switch(settings):
     reply = json.dumps({"memories": [{"content": "用户喜欢爬山", "kind": "preference", "said_by_user": True,
                                       "evidence": "我喜欢爬山"}]}, ensure_ascii=False)
@@ -336,3 +354,21 @@ def test_lessons_go_into_prompt_in_their_own_section(settings):
 def test_lesson_needs_the_users_words(mem):
     msg, m = remember(mem, "以后先问清楚用途", "lesson", False, "")
     assert m is None and msg.startswith("错误")
+
+
+def test_organize_api_does_not_rewind_while_keeper_is_busy(tmp_path):
+    from fastapi.testclient import TestClient
+    from yuandai.server import AppState, create_app
+
+    conf = tmp_path / "config.yaml"
+    conf.write_text(f"working_dir: {tmp_path}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    st = AppState(config_path=conf, env_path=tmp_path / ".env", local_path=tmp_path / "data" / "local.yaml", environ={})
+    client = TestClient(create_app(st), base_url="http://127.0.0.1:8765")
+    st.keeper._save_state({"offset": 123})
+    assert st.keeper._lock.acquire(blocking=False)
+    try:
+        response = client.post("/api/memories/organize", json={"include_old": True})
+        assert response.status_code == 200 and not response.json()["ok"]
+        assert st.keeper._state()["offset"] == 123
+    finally:
+        st.keeper._lock.release()

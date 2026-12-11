@@ -380,7 +380,7 @@ class HealthWatch:
         self.stores, self.memories, self.sync, self.clock = stores, memories, sync, clock
         self.exam = exam
         self.started = clock()
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     def _last_file(self) -> Path:
         return self.root / "last.json"
@@ -421,8 +421,9 @@ class HealthWatch:
             self.root.mkdir(parents=True, exist_ok=True)
             text = json.dumps(report, ensure_ascii=False, indent=1)
             day = time.strftime("%Y-%m-%d", time.localtime(now))
-            (self.root / f"{day}.json").write_text(text, encoding="utf-8")
-            self._last_file().write_text(text, encoding="utf-8")
+            from .config import _atomic_write
+            _atomic_write(self.root / f"{day}.json", lambda f: f.write(text))
+            _atomic_write(self._last_file(), lambda f: f.write(text))
             for old in sorted(self.root.glob("20*.json"))[:-self.KEEP]:
                 try:
                     old.unlink()
@@ -435,11 +436,18 @@ class HealthWatch:
                                   items=[{k: i[k] for k in ("key", "status", "value", "detail")} for i in report["items"]])
             return report
 
+    def latest_or_run(self) -> dict:
+        """只在没有报告时做一次；并发首次读取共享同一份结果。"""
+        with self._lock:
+            report = self.latest()
+            return report if report is not None else self.run(False)
+
     def tick(self) -> dict | None:
-        """后台每隔几秒调一次：到时间了才真的体检。"""
-        if not self.due():
-            return None
-        return self.run()
+        """后台每隔几秒调一次：在锁内重新判断，避免并发重复上传。"""
+        with self._lock:
+            if not self.due():
+                return None
+            return self.run()
 
 
 def for_state(st, root: Path) -> "HealthWatch":

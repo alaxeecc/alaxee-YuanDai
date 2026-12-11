@@ -30,6 +30,7 @@ class MemoryIn(BaseModel):
 class ResolveIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     keep: str = Field(pattern="^(local|cloud)$")
+    token: str = Field(min_length=1, max_length=128)
 
 
 class ForgetIn(BaseModel):
@@ -139,16 +140,17 @@ def build(st) -> APIRouter:
     @router.post("/api/memory/auto")
     def memory_auto(body: MemoryAutoIn):
         """打开/关闭“从聊天里自动记住”。关闭期间的聊天不会在打开后补整理。"""
-        local = cfg.read_local_settings(st.local_path)
-        mem = local.get("memory") if isinstance(local.get("memory"), dict) else {}
-        local["memory"] = {**mem, "auto": body.enabled}
-        cfg.write_local_settings(local, st.local_path)
-        if body.enabled and not st.settings.memory_auto:
-            st.keeper.skip_to_end()
-        if not body.enabled:
-            st.keeper.cancel()
-        st.settings.memory_auto = body.enabled
-        return {"ok": True, "keeper": st.keeper.status()}
+        with st.local_settings_lock:
+            local = cfg.read_local_settings(st.local_path)
+            mem = local.get("memory") if isinstance(local.get("memory"), dict) else {}
+            local["memory"] = {**mem, "auto": body.enabled}
+            cfg.write_local_settings(local, st.local_path)
+            if body.enabled and not st.settings.memory_auto:
+                st.keeper.skip_to_end()
+            if not body.enabled:
+                st.keeper.cancel()
+            st.settings.memory_auto = body.enabled
+            return {"ok": True, "keeper": st.keeper.status()}
 
     def _meaning_info() -> dict:
         from .. import meaning as mn
@@ -172,26 +174,27 @@ def build(st) -> APIRouter:
     @router.post("/api/memory/meaning")
     def meaning_save(body: MeaningIn):
         """保存“按意思找记忆”的向量服务。Key 存进 .env（和聊天模型、语音同名的变量共用）。"""
-        from .. import meaning as mn
-        pid = body.provider.strip()
-        p = next((x for x in mn.PROVIDERS if x["id"] == pid), None)
-        if p is None:
-            raise HTTPException(400, f"不认识的向量服务：{pid}")
-        entry: dict = {"provider": pid}
-        if pid == "custom":
-            entry["base_url"] = check_base_url(body.base_url)
-            if not body.model.strip():
-                raise HTTPException(400, "请填写模型名（例如 BAAI/bge-m3）")
-            entry["model"] = body.model.strip()
-        if body.api_key.strip() and p["key_env"]:
-            cfg.write_env_value(st.env_path, p["key_env"], body.api_key.strip())
-        local = cfg.read_local_settings(st.local_path)
-        local["meaning"] = entry
-        cfg.write_local_settings(local, st.local_path)
-        settings = st.load()
-        st.settings.meaning = settings.meaning
-        st.agent.meaning = mn.MeaningIndex(settings.data_dir / "memory" / "vectors.json", settings.meaning)
-        return {"ok": True, "meaning": _meaning_info()}
+        with st.local_settings_lock:
+            from .. import meaning as mn
+            pid = body.provider.strip()
+            p = next((x for x in mn.PROVIDERS if x["id"] == pid), None)
+            if p is None:
+                raise HTTPException(400, f"不认识的向量服务：{pid}")
+            entry: dict = {"provider": pid}
+            if pid == "custom":
+                entry["base_url"] = check_base_url(body.base_url)
+                if not body.model.strip():
+                    raise HTTPException(400, "请填写模型名（例如 BAAI/bge-m3）")
+                entry["model"] = body.model.strip()
+            if body.api_key.strip() and p["key_env"]:
+                cfg.write_env_value(st.env_path, p["key_env"], body.api_key.strip())
+            local = cfg.read_local_settings(st.local_path)
+            local["meaning"] = entry
+            cfg.write_local_settings(local, st.local_path)
+            settings = st.load()
+            st.settings.meaning = settings.meaning
+            st.agent.meaning = mn.MeaningIndex(settings.data_dir / "memory" / "vectors.json", settings.meaning)
+            return {"ok": True, "meaning": _meaning_info()}
 
     @router.post("/api/memory/meaning/test")
     def meaning_test():
@@ -202,9 +205,7 @@ def build(st) -> APIRouter:
     @router.post("/api/memories/organize")
     def organize_memories(body: OrganizeIn):
         """现在就整理还没整理的聊天（include_old：把以前的聊天也从头整理一遍，已有的不会重复记）。"""
-        if body.include_old:
-            st.keeper.rewind()
-        result = st.keeper.process_pending()
+        result = st.keeper.process_pending(include_old=body.include_old)
         return {**result, "keeper": st.keeper.status()}
 
     @router.post("/api/memories")
@@ -268,12 +269,13 @@ def build(st) -> APIRouter:
     @router.post("/api/pi/config")
     def pi_config(body: PIConfigIn):
         """保存云端项目地址和 Publishable key（Key 存进 .env；Secret key 拒收）。"""
-        _pi_call(st.pi.configure, body.url, body.key)
-        if body.key.strip():
-            cfg.write_env_value(st.env_path, pc.KEY_ENV, st.pi.key)
-        local = cfg.read_local_settings(st.local_path)
-        local["pi"] = {"url": st.pi.url} if st.pi.url != pc.DEFAULT_URL else {}
-        cfg.write_local_settings(local, st.local_path)
+        with st.local_settings_lock:
+            _pi_call(st.pi.configure, body.url, body.key)
+            if body.key.strip():
+                cfg.write_env_value(st.env_path, pc.KEY_ENV, st.pi.key)
+            local = cfg.read_local_settings(st.local_path)
+            local["pi"] = {"url": st.pi.url} if st.pi.url != pc.DEFAULT_URL else {}
+            cfg.write_local_settings(local, st.local_path)
         return _pi_status()
 
     @router.post("/api/pi/signup")
@@ -367,7 +369,7 @@ def build(st) -> APIRouter:
         if st.pi.settings is None or st.pi.client is None or not st.pi.client.signed_in:
             raise HTTPException(400, "还没有登录云端账号")
         try:
-            st.pi.settings.resolve(st.pi.client, body.name, body.keep)
+            st.pi.settings.resolve(st.pi.client, body.name, body.keep, token=body.token)
         except ValueError as e:
             raise HTTPException(400, str(e)) from None
         except pc.PIError as e:

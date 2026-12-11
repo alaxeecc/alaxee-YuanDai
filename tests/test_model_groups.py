@@ -337,3 +337,138 @@ def test_routing_build_puts_group_members_first(tmp_path):
     chain = llms["main"].chain
     assert [lb for lb, _ in chain] == ["m1", "m2"] and chain[0][1] is main
     assert llms["main"].group["size"] == 2
+
+
+@pytest.mark.parametrize("second_path,second_body", [
+    ("/api/model_groups/template", {"template": "steady"}),
+    ("/api/model_groups/use", {"id": ""}),
+    ("/api/free_pool", {"enabled": False}),
+    ("/api/model_groups", {"groups": []}),
+])
+def test_model_group_writes_share_model_config_lock(app, monkeypatch, second_path, second_body):
+    from concurrent.futures import ThreadPoolExecutor
+    from yuandai import config as cfg
+
+    client, st = app
+    writing, release, started, second_read = (threading.Event() for _ in range(4))
+    original_write, original_read = cfg.write_local_settings, cfg.read_local_settings
+    guard = threading.Lock()
+    write_count = 0
+
+    def watched_read(*args, **kwargs):
+        if writing.is_set() and not release.is_set():
+            second_read.set()
+        return original_read(*args, **kwargs)
+
+    def delayed_write(local, path):
+        nonlocal write_count
+        with guard:
+            write_count += 1
+            first = write_count == 1
+        if first:
+            writing.set()
+            assert release.wait(5)
+        return original_write(local, path)
+
+    monkeypatch.setattr(cfg, "write_local_settings", delayed_write)
+    monkeypatch.setattr(cfg, "read_local_settings", watched_read)
+
+    def submit_second():
+        started.set()
+        return client.post(second_path, json=second_body)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(client.post, "/api/model_groups/template", json={"template": "steady"})
+        try:
+            assert writing.wait(5)
+            second = pool.submit(submit_second)
+            assert started.wait(5)
+            assert not second_read.wait(0.3), "second save read the file while first save was pending"
+        finally:
+            release.set()
+        assert first.result(timeout=10).status_code == 200
+        assert second.result(timeout=10).status_code == 200
+    local = original_read(st.local_path)
+    if second_path.endswith("/template"):
+        assert len(local["model_groups"]) == 2
+        assert len({g["id"] for g in local["model_groups"]}) == 2
+    elif second_path == "/api/free_pool":
+        assert local["free_pool"]["enabled"] is False
+        assert len(local["model_groups"]) == 1
+    elif second_path.endswith("/use"):
+        assert len(local["model_groups"]) == 1
+    else:
+        assert not local.get("model_groups")
+
+
+@pytest.mark.parametrize("operation", ["favorite", "switch", "delete", "settings", "network"])
+def test_switcher_writes_do_not_overwrite_model_group_save(app, monkeypatch, operation):
+    from concurrent.futures import ThreadPoolExecutor
+    from yuandai import config as cfg
+
+    client, st = app
+    if operation == "network":
+        from yuandai.server import NET
+        monkeypatch.setattr(NET, "detect", lambda **kwargs: SimpleNamespace(url="", source=""))
+        monkeypatch.setattr(NET, "configure", lambda *args: None)
+    local = cfg.read_local_settings(st.local_path)
+    local["custom_providers"] = [{"id": "c-test", "name": "test", "base_url": "https://example.com/v1", "key_env": "YUANDAI_KEY_TEST"}]
+    cfg.write_local_settings(local, st.local_path)
+    writing, release, started, second_read = (threading.Event() for _ in range(4))
+    original_write, original_read = cfg.write_local_settings, cfg.read_local_settings
+    guard = threading.Lock()
+    writes = 0
+
+    def watched_read(*args, **kwargs):
+        if writing.is_set() and not release.is_set():
+            second_read.set()
+        return original_read(*args, **kwargs)
+
+    def delayed_write(local, path):
+        nonlocal writes
+        with guard:
+            writes += 1
+            first = writes == 1
+        if first:
+            writing.set()
+            assert release.wait(5)
+        return original_write(local, path)
+
+    monkeypatch.setattr(cfg, "read_local_settings", watched_read)
+    monkeypatch.setattr(cfg, "write_local_settings", delayed_write)
+
+    def second_request():
+        started.set()
+        if operation == "favorite":
+            return client.post("/api/models/favorite", json={"provider": "deepseek", "model": "test-model", "on": True})
+        if operation == "switch":
+            return client.post("/api/switch", json={"provider": "deepseek", "model": "test-model"})
+        if operation == "delete":
+            return client.delete("/api/providers/c-test")
+        if operation == "settings":
+            return client.post("/api/settings", json={"provider": "deepseek", "base_url": "https://api.deepseek.com/v1", "model": "test-model", "use": False})
+        return client.post("/api/network", json={"mode": "off", "proxy": ""})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(client.post, "/api/model_groups/template", json={"template": "steady"})
+        try:
+            assert writing.wait(5)
+            second = pool.submit(second_request)
+            assert started.wait(5)
+            assert not second_read.wait(0.3)
+        finally:
+            release.set()
+        assert first.result(timeout=10).status_code == 200
+        assert second.result(timeout=10).status_code == 200
+    local = original_read(st.local_path)
+    assert len(local["model_groups"]) == 1
+    if operation == "favorite":
+        assert {"provider": "deepseek", "model": "test-model"} in local["model_favorites"]
+    elif operation == "switch":
+        assert local["model"]["model"] == "test-model"
+    elif operation == "delete":
+        assert not local["custom_providers"]
+    elif operation == "settings":
+        assert any(r.get("model") == "test-model" for r in local["recent"])
+    else:
+        assert local["network"]["mode"] == "off"

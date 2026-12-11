@@ -110,7 +110,7 @@ function mdTable(lines, i) {
   });
   const at = (k) => (aligns[k] ? ` style="text-align:${aligns[k]}"` : "");
   const head = cells(lines[i]);
-  let t = `<div class="table-wrap"><table><thead><tr>${head.map((c, k) => `<th${at(k)}>${c}</th>`).join("")}</tr></thead><tbody>`;
+  let t = `<div class="table-wrap" tabindex="0" role="region" aria-label="表格"><table><thead><tr>${head.map((c, k) => `<th${at(k)}>${c}</th>`).join("")}</tr></thead><tbody>`;
   i += 2;
   while (i < lines.length && MD_TROW.test(lines[i])) {
     const row = cells(lines[i]);
@@ -234,7 +234,7 @@ function mdBlocks(lines) {
 // 12-07 他：她把整个 HTML 铺在聊天框里，翻都要翻好久
 const MD_FOLD_LINES = 24;
 function codeBlock(lines, lang) {
-  const pre = `<pre${lang ? ` data-lang="${lang}"` : ""}><code>${lines.join("\n")}</code></pre>`;
+  const pre = `<pre${lang ? ` data-lang="${lang}"` : ""} tabindex="0" role="region" aria-label="代码"><code>${lines.join("\n")}</code></pre>`;
   const n = lines.length;
   const label = `${lang || "代码"} · ${n} 行`;
   const copy = `<button type="button" class="code-copy" title="复制这段代码">复制</button>`;

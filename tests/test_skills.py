@@ -747,3 +747,53 @@ def test_ue_open_window_script_runs_against_a_fake_ue():
         assert ("set_material", 0, "M_YD_WindowGlass") in calls
     finally:
         sys.modules.pop("unreal", None)
+
+
+def test_skill_eval_stop_is_bound_to_run_and_start_failures_release_slot(server, monkeypatch):
+    import threading
+
+    client, st = server
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def fake_eval(*args, should_stop, **kwargs):
+        calls.append(should_stop)
+        started.set()
+        assert release.wait(3)
+        return {"cases": [], "summary": {}, "aborted": should_stop()}
+
+    monkeypatch.setattr(se, "run_skill_evals", fake_eval)
+    try:
+        first = client.post("/api/skills/csv-report/evals/run").json()["run_id"]
+        assert started.wait(2)
+        assert client.post("/api/skills/csv-report/evals/run").status_code == 409
+        assert client.get("/api/skill-evals/status").json()["run_id"] == first
+        assert client.post("/api/skill-evals/stop", json={"expected_run_id": "other"}).status_code == 409
+        assert not calls[0]()
+        release.set()
+        for _ in range(100):
+            if not client.get("/api/skill-evals/status").json()["running"]:
+                break
+            time.sleep(.01)
+        else:
+            pytest.fail("first run did not finish")
+        started.clear(); release.clear()
+        second = client.post("/api/skills/csv-report/evals/run").json()["run_id"]
+        assert second != first and started.wait(2)
+        assert client.post("/api/skill-evals/stop", json={"expected_run_id": first}).status_code == 409
+        assert not calls[1]()
+        assert client.post("/api/skill-evals/stop", json={"expected_run_id": second}).status_code == 200
+        assert calls[1]()
+    finally:
+        release.set()
+
+
+def test_skill_eval_grader_initialization_failure_does_not_stick_running(server):
+    client, st = server
+    def fail(_settings):
+        raise RuntimeError("mock grader failure")
+    st.eval_llm_factory = fail
+    with pytest.raises(RuntimeError, match="mock grader failure"):
+        client.post("/api/skills/csv-report/evals/run")
+    status = client.get("/api/skill-evals/status").json()
+    assert not status["running"] and status["error"] == "评分模型初始化失败"

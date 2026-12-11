@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import os
+import stat
+import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping, TextIO
 
 import yaml
 
@@ -113,34 +116,41 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+# 同一进程内所有 .env 的读改写共用锁（云端同步及其他进程不受此锁约束）。
+_env_write_lock = threading.Lock()
+
+
 def remove_env_value(path: Path, key: str) -> bool:
     """从 .env 里删掉一项（别的行原样保留）。删了返回 True。"""
-    if not path.exists():
-        return False
-    lines = path.read_text(encoding="utf-8-sig").splitlines()
-    keep = [ln for ln in lines if ln.strip().startswith("#")
-            or ln.strip().removeprefix("export ").partition("=")[0].strip() != key]
-    if len(keep) == len(lines):
-        return False
-    path.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
-    return True
+    with _env_write_lock:
+        if not path.exists():
+            return False
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        keep = [ln for ln in lines if ln.strip().startswith("#")
+                or ln.strip().removeprefix("export ").partition("=")[0].strip() != key]
+        if len(keep) == len(lines):
+            return False
+        text = "\n".join(keep) + ("\n" if keep else "")
+        _atomic_write(path, lambda f: f.write(text))
+        return True
 
 
 def write_env_value(path: Path, key: str, value: str) -> None:
     """在 .env 里设置一项：已有就替换那一行，没有就追加；其他行原样保留。"""
-    lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
-    new_line = f"{key}={value}"
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith("export "):
-            stripped = stripped[len("export "):]
-        if not stripped.startswith("#") and stripped.partition("=")[0].strip() == key:
-            lines[i] = new_line
-            break
-    else:
-        lines.append(new_line)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with _env_write_lock:
+        lines = path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
+        new_line = f"{key}={value}"
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+            if stripped.startswith("export "):
+                stripped = stripped[len("export "):]
+            if not stripped.startswith("#") and stripped.partition("=")[0].strip() == key:
+                lines[i] = new_line
+                break
+        else:
+            lines.append(new_line)
+        text = "\n".join(lines) + "\n"
+        _atomic_write(path, lambda f: f.write(text))
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
@@ -195,12 +205,32 @@ def read_local_settings(path: Path | None = None) -> dict[str, Any]:
     return _read_yaml(path or DEFAULT_LOCAL_PATH)
 
 
-def write_local_settings(data: dict[str, Any], path: Path | None = None) -> None:
-    path = path or DEFAULT_LOCAL_PATH
+def _atomic_write(path: Path, write: Callable[[TextIO], Any]) -> None:
+    path = Path(path)
+    # 保留符号链接；临时文件与目标同目录才能原子替换。
+    if path.is_symlink():
+        path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=f".{path.name}.", suffix=".tmp", delete=False) as f:
+            tmp_path = Path(f.name)
+            write(f)
+        if mode is not None:
+            os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+def write_local_settings(data: dict[str, Any], path: Path | None = None) -> None:
+    def write(f: TextIO) -> None:
         f.write("# 由远黛网页界面保存，覆盖 config.yaml 中的同名设置。可以删除此文件恢复默认。\n")
         yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
+    _atomic_write(path or DEFAULT_LOCAL_PATH, write)
 
 
 def _steps(v: Any) -> int:

@@ -135,7 +135,7 @@ def test_switch_to_another_service_from_library(env):
     s = env["state"].settings
     assert s.provider == pid and s.base_url == "https://or.test/api/v1" and s.model == "vendor/zero"
     assert s.api_key == "sk-or-key-0002"
-    assert c.post("/api/switch", json={"model": "x", "provider": "no-such"}).status_code == 400
+    assert c.post("/api/switch", json={"model": "x", "provider": "no-such"}).status_code == 409
 
 
 @pytest.mark.parametrize("name,free", [
@@ -145,3 +145,62 @@ def test_switch_to_another_service_from_library(env):
 def test_free_in_name(name, free):
     note = api_health.free_note("https://some.router.test/v1", name)
     assert (note["free"] in ("free", "tier")) is free
+
+
+def test_model_check_serializes_concurrent_start_and_tracks_progress(tmp_path):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    state = AppState(config_path=cfg, env_path=tmp_path / ".env", local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+    def transport(request):
+        if request.url.path.endswith("/chat/completions"):
+            calls.append(1)
+            entered.set()
+            assert release.wait(5)
+        return fake(request)
+    client = TestClient(create_app(state, transport=httpx.MockTransport(transport)), base_url="http://127.0.0.1:8765")
+    body = {"provider": "deepseek", "base_url": "https://api.deepseek.test/v1", "model": "deepseek-chat", "api_key": "key"}
+    assert client.post("/api/settings", json=body).status_code == 200
+    payload = {"items": [{"provider": "deepseek", "model": "deepseek-chat"}], "wait": True}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(client.post, "/api/models/check", json=payload)
+        try:
+            assert entered.wait(5)
+            status = client.get("/api/models/check/status").json()
+            assert status["running"] and status["run_id"] and status["done"] == 0
+            assert client.post("/api/models/check", json=payload).status_code == 409
+        finally:
+            release.set()
+        response = first.result(timeout=5)
+    assert response.status_code == 200 and response.json()["check"]["run_id"] == status["run_id"]
+    assert client.get("/api/models/check/status").json()["done"] == 1
+    assert len(calls) == 1
+
+
+def test_model_list_cache_is_separate_for_each_key(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"working_dir: {work}\ndata_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    state = AppState(config_path=cfg, env_path=tmp_path / ".env", local_path=tmp_path / "data" / "settings.local.yaml", environ={})
+    seen = []
+    def transport(request):
+        if request.url.path.endswith("/models"):
+            auth = request.headers.get("authorization", "")
+            seen.append(auth)
+            return httpx.Response(200, json={"data": [{"id": "model-first" if auth == "Bearer key-one" else "model-second"}]})
+        return fake(request)
+    client = TestClient(create_app(state, transport=httpx.MockTransport(transport)), base_url="http://127.0.0.1:8765")
+    body = {"provider": "deepseek", "base_url": "https://api.deepseek.test/v1", "model": "example", "api_key": "key-one"}
+    assert client.post("/api/settings", json=body).status_code == 200
+    assert client.get("/api/models/current").json()["models"][0]["id"] == "model-first"
+    assert client.get("/api/models/current").json()["models"][0]["id"] == "model-first"
+    assert len(seen) == 1
+    assert client.post("/api/settings", json={**body, "api_key": "key-two"}).status_code == 200
+    assert client.get("/api/models/current").json()["models"][0]["id"] == "model-second"
+    assert seen == ["Bearer key-one", "Bearer key-two"]

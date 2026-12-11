@@ -329,10 +329,9 @@ class Ventures:
             return []
 
     def _save(self, items: list[dict]) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(self.path)
+        from .config import _atomic_write
+        text = json.dumps(items, ensure_ascii=False, indent=1)
+        _atomic_write(self.path, lambda f: f.write(text))
 
     def _edit(self, vid: str, fn: Callable[[dict], object]):
         with self._lock:
