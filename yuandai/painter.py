@@ -1,10 +1,9 @@
-"""她会画画（#107、#109）：用免费的云端画图模型，画好存进 data/media 发给他。
+"""用云端图像服务画图，结果存进 data/media。
 
-他选的：免费云端（快、不占显卡）。两家免费的，填了哪家的 Key 就用哪家，都填了先用硅基流动、不行自动换魔搭：
-- 硅基流动 Kolors（快手“可图”）：和语音识别同一个 Key。模型本身免费，但硅基流动要求账户实名、余额不能是负的，
-  否则所有模型（包括免费的）都回 402“余额不足”（#109 他就遇到了）。
-- 魔搭 ModelScope 的 Qwen-Image（通义千问画图，画质更好、中文字也能画）：魔搭账号绑定实名的阿里云账号后每天有免费次数。
-  要排队：先提交，再隔几秒问一次画好没有。
+配置哪家的 Key 就用哪家；都配置时通常先用硅基流动，账号或限流等问题可切换魔搭。
+- 硅基流动 Kolors：和语音识别共用 Key。
+- 魔搭 ModelScope 的 Qwen-Image：先提交，再隔几秒查询结果。
+- 账户要求、可用额度和费用以服务商当前规定为准。
 - 工具 draw_image：她自己写画面描述（中文就行），画好的图存进 data/media（和他发来的图同一个地方），
   回答里写【图片：文件名】就发给他；她画了却忘了写，也会把最后画的那张带上（agent._send_media）。
 - 图片地址过一阵就失效（硅基流动一小时），画好马上下载存下来。
@@ -24,16 +23,16 @@ import httpx
 
 from .net import NET
 
-# 两家免费的画图服务（顺序就是“都能用时先用谁”）
+# 两家画图服务（顺序是没有暂时停用时的优先级）
 SERVICES: dict[str, dict] = {
     "siliconflow": {"name": "硅基流动 Kolors", "short": "硅基流动", "model": "Kwai-Kolors/Kolors",
                     "base_url": "https://api.siliconflow.cn/v1", "key_env": "SILICONFLOW_API_KEY",
                     "key_url": "https://cloud.siliconflow.cn/account/ak",
-                    "note": "和语音识别同一个 Key；要实名，账户余额不能是负的"},
+                    "note": "与语音识别共用 Key；账户要求和费用以硅基流动为准。"},
     "modelscope": {"name": "魔搭 Qwen-Image", "short": "魔搭", "model": "Qwen/Qwen-Image",
                    "base_url": "https://api-inference.modelscope.cn/v1", "key_env": "MODELSCOPE_API_KEY",
                    "key_url": "https://modelscope.cn/my/myaccesstoken",
-                   "note": "魔搭账号绑定实名的阿里云账号后每天有免费次数；要排队，二三十秒到一分钟一张"},
+                   "note": "可能需要绑定实名阿里云账号；配额、费用和排队时间以魔搭为准。"},
 }
 # 以前的名字（别处还在用）
 BASE_URL = SERVICES["siliconflow"]["base_url"]
@@ -106,20 +105,17 @@ def explain(r: httpx.Response, service: str = "siliconflow") -> PaintError:
     s = SERVICES[service]
     who, msg, code = s["short"], _message(r), r.status_code
     if code == 401:
-        return PaintError(f"{who}说 Key 不对（401）：到“设置 → 能力 → 权限 → 画画”里重新填{who}的 Key", account=True, status=code)
+        return PaintError(f"{who}未接受 Key（401）：到“设置 → 能力 → 图像生成”检查{who}的 Key。", account=True, status=code)
     if code == 402 and service == "siliconflow":
-        return PaintError("硅基流动说账户余额不足（402）。Kolors 本身免费，但硅基流动要求账户实名、余额不能是负的，"
-                          "不然连免费模型也停用：到 cloud.siliconflow.cn 看一下“实名认证”和“余额”（欠费的话充到不欠就行），"
-                          "或者在“设置 → 能力 → 权限 → 画画”里填魔搭的 Key，用魔搭画（也免费）", account=True, status=code)
+        return PaintError("硅基流动提示账户余额或额度不足（402）。请检查余额和实名认证；"
+                          "也可在“设置 → 能力 → 图像生成”配置魔搭。费用以服务商为准。", account=True, status=code)
     if code == 402:
         return PaintError(f"{who}说额度不够（402）：{msg}", account=True, status=code)
     if code == 403:
-        extra = "魔搭要先把账号绑定实名的阿里云账号才能调用" if service == "modelscope" else "可能要先实名认证，或者账户欠费了"
-        return PaintError(f"{who}不让用（403），{extra}：{msg}", account=True, status=code)
+        extra = "请检查模型权限及阿里云账号绑定" if service == "modelscope" else "请检查模型权限、实名认证和账户状态"
+        return PaintError(f"{who}拒绝了请求（403），{extra}：{msg}", account=True, status=code)
     if code == 429:
-        if service == "modelscope":
-            return PaintError(f"魔搭说今天的免费次数用完了或者画得太快（429），过一会儿或明天再画：{msg}", busy=True, status=code)
-        return PaintError("硅基流动说画得太快了（429，免费的每分钟 2 张），等一会儿再画", busy=True, status=code)
+        return PaintError(f"{who}限制了请求（429），可能达到速率或额度限制；请稍后重试并检查服务商配额：{msg}", busy=True, status=code)
     if code in (500, 502, 503, 504):
         return PaintError(f"{who}的画图服务现在太忙（{code}），过一会儿再试", busy=True, status=code)
     if code == 400 and any(w in msg.lower() for w in ("sensitive", "敏感", "审核", "illegal", "content", "违规")):
@@ -165,7 +161,7 @@ class Painter:
                           "note": s["note"], "has_key": bool(self.key(sid)), "problem": why if until > now else ""})
         ok = [i for i in items if i["has_key"]]
         return {"ready": bool(ok), "model": MODEL, "services": items,
-                "provider": (ok[0]["name"] + "（免费）") if ok else "",
+                "provider": ok[0]["name"] if ok else "",
                 "sizes": [{"id": k, "name": v[1], "size": v[0]} for k, v in SIZES.items()],
                 "drawn": len(self.drawn), "last_error": self.last_error, "last_service": self.last_service}
 
@@ -187,7 +183,7 @@ class Painter:
             raise PaintError("没写要画什么")
         order = self._order()
         if not order:
-            raise PaintError("还没有画图的 Key：在“设置 → 能力 → 权限 → 画画”里填硅基流动或魔搭的 Key（都免费注册），填好就能画")
+            raise PaintError("还没有画图的 Key：在“设置 → 能力 → 图像生成”填写硅基流动或魔搭的 Key。服务是否可用及费用以服务商为准。")
         want = size if size in SIZES else "square"
         t0 = time.time()
         errors: list[PaintError] = []

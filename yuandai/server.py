@@ -84,7 +84,7 @@ from .api import brain as brain_api, checkup as checkup_api
 from .api import task_actions as task_actions_api, update_guard, remote_tts as remote_tts_api
 from .api import memory as memory_api
 from .api import platforms as platforms_api
-from .api import workspace as workspace_api
+from .api import workspace as workspace_api, permissions as permissions_api
 from .api import files as files_api
 from .api import model_groups as model_groups_api
 from .api.common import LOCAL_HOSTS, check_base_url as _check_base_url, host_name as _host_name, mask as _mask
@@ -3002,7 +3002,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             provider = guess_provider(s.base_url, customs)
         p = get_provider(provider, customs)
         needs_key = p["needs_key"] if p else False
-        configured = st.local_path.exists() or bool(s.api_key) or not needs_key
+        # 其他设置也会创建本地文件，不能单凭文件存在认定模型已经配置。
+        local_settings = cfg.read_local_settings(st.local_path)
+        configured = bool(local_settings.get("provider") or local_settings.get("model") or local_settings.get("main_group")) or bool(s.api_key) or not needs_key
         from .keepsafe import notice as keep_notice
         return {
             "configured": configured,
@@ -5725,6 +5727,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     app.include_router(brain_api.build(st))
     app.include_router(platforms_api.build(st))
     app.include_router(workspace_api.build(st))
+    app.include_router(permissions_api.build(st, get_state, _confirm))
     app.include_router(files_api.build(st))
     app.include_router(model_groups_api.build(st))
 

@@ -15,7 +15,7 @@
 | 6 | 云端同步（`pi_cloud.py`、`cloud_settings.py`） | 他自己的云端账号 | 覆盖本机设置、Key、技能、MCP 配置 | 只用 publishable key（`check_key` 拒绝 secret / service_role）；覆盖前本机先备份 5 份；含密钥和命令的三样冲突时问他；每次没同步成记 `cap.cloud_sync`（12-07） | 账号本身被盗就全没挡——靠 Supabase 登录 |
 | 7 | 她自己修程序（`self_repair.py`） | 模型写的代码改动 | 他的程序 | 只在 git worktree 副本里改；不许改 .env、config.yaml、data/、memory/、AGENTS.md；程序自己跑全部测试；他点“同意”才合进去；每次结果记 `cap.self_repair`（12-07） | — |
 | 8 | 自己学（`evolve.py`） | 她从失败里总结的心得 | 以后每次的提示词 | 学到的要过回归：至少 1 道、最多 5 道，自己的不够就用人写的留出题补（12-07 起回归不能是 0 道）；留出题失败时老师只看到“一道留出题”，背不到答案 | — |
-| 9 | 本机网页服务（`server.py` 的 `local_only`） | 浏览器 / 局域网 | 所有接口（等于整个远黛） | 默认只许 localhost、拒绝跨站；WebSocket 同样检查 | 开 `--allow-any-host` 后**没有登录**，局域网谁都能用——只在可信网络里开（待办） |
+| 9 | 本机网页服务（`server.py` 的 `local_only`） | 浏览器 / 局域网 | 所有接口（等于整个远黛） | 默认只许 localhost、拒绝跨站；WebSocket 同样检查。独立权限保存只写权限和任务设置；放宽权限沿用 Windows Hello 确认 | 开 `--allow-any-host` 后**没有登录**，局域网谁都能用——只在可信网络里开（待办）；设置锁不协调其他进程，权限保存也未做跨客户端的旧版本冲突检测 |
 | 10 | 自动更新（`updates.py`） | 公开发布仓库的 Release | 替换整个程序 | 核对 sha256；拿不到 sha256 只从 GitHub 官方下 | 安装包没有代码签名 |
 | 11 | 语音（`voice.py`、`tts_remote.py`） | 朗读服务器、WebRTC 对端 | 声音数据 | 朗读服务器地址他自己填；只在本机网页服务里连（同 #9） | — |
 

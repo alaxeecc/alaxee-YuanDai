@@ -64,7 +64,7 @@ def test_no_key_or_empty_prompt_says_what_to_do(tmp_path):
     assert seen == []                                                       # 没 Key 不发请求
 
 
-@pytest.mark.parametrize("status,words", [(401, "Key 不对"), (402, "余额不能是负的"), (403, "实名"), (429, "太快"),
+@pytest.mark.parametrize("status,words", [(401, "未接受 Key"), (402, "余额或额度不足"), (403, "实名"), (429, "限制了请求"),
                                           (503, "太忙"), (418, "出错（418）")])
 def test_service_errors_are_explained(tmp_path, status, words):
     p = make_painter(tmp_path, [], status=status)
@@ -238,6 +238,13 @@ def test_siliconflow_402_switches_to_modelscope_and_remembers(tmp_path):
     assert seen[0][0] == "ms" and not any(x[0] == "sf" for x in seen)                    # 十分钟内不再先撞硅基流动
 
 
+def test_service_status_does_not_promise_free_or_fixed_speed(tmp_path):
+    status = both_painter(tmp_path, []).status()
+    assert "免费" not in status["provider"]
+    assert all("费用" in service["note"] for service in status["services"])
+    assert "二三十秒" not in status["services"][1]["note"]
+
+
 def test_only_siliconflow_402_says_what_to_check(tmp_path):
     p = both_painter(tmp_path, [], keys=("sk-sf", ""))
     with pytest.raises(PaintError) as e:
@@ -253,14 +260,14 @@ def test_modelscope_alone_and_its_failures(tmp_path):
     assert got["service"] == "modelscope" and not got["switched"] and not any(x[0] == "sf" for x in seen)
     with pytest.raises(PaintError, match="魔搭没画成：内容不合规"):
         both_painter(tmp_path, [], keys=("", "ms-tok"), ms_steps=("RUNNING", "FAILED")).draw("猫")
-    with pytest.raises(PaintError, match="免费次数用完"):
+    with pytest.raises(PaintError, match="速率或额度限制"):
         both_painter(tmp_path, [], keys=("", "ms-tok"), ms_status=429).draw("猫")
     with pytest.raises(PaintError, match="阿里云"):
         both_painter(tmp_path, [], keys=("", "ms-tok"), ms_status=403).draw("猫")
     # 两家都不行：两句都说
     with pytest.raises(PaintError) as e:
         both_painter(tmp_path, [], ms_status=401).draw("猫")
-    assert "硅基流动说账户余额不足" in str(e.value) and "魔搭说 Key 不对" in str(e.value)
+    assert "硅基流动提示账户余额或额度不足" in str(e.value) and "魔搭未接受 Key" in str(e.value)
 
 
 def test_a_blocked_prompt_does_not_try_the_other_service(tmp_path):
