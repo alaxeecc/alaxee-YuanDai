@@ -121,6 +121,29 @@ try {
     await new Promise(r => setTimeout(r, 2000)); // 启动阶段可能重载一次
     const fonts = await page.evaluate(async () => (await document.fonts.load('400 16px "YD Serif"', '守夜')).length);
     assert.ok(fonts > 0, '中文衬线字体 400 字重没有注册');
+    const thoughtState = await page.evaluate(() => {
+      const row = document.createElement('div'), steps = document.createElement('div');
+      row.append(steps); document.body.append(row);
+      const turn = {row, steps, tools: {}};
+      try {
+        addReasoning(turn, '先想');
+        const first = turn.reasoning.d, initiallyClosed = !first.open;
+        addReasoning(turn, '再想');
+        const stillClosed = !first.open && first.querySelector('.r-body').textContent === '先想再想';
+        endReasoning(turn, {chars: 4, seconds: 2});
+        const finishedClosed = !first.open && first.querySelector('summary').textContent.includes('思考过程');
+        addReasoning(turn, '下一段');
+        const second = turn.reasoning.d, nextClosed = !second.open;
+        second.querySelector('summary').click();
+        addReasoning(turn, '继续');
+        const opened = second.open && second.querySelector('.r-body').textContent === '下一段继续';
+        handleEvent(turn, {type: 'done', ok: true, answer: '模拟回答'});
+        const keptOpen = second.open, firstStillClosed = !first.open;
+        second.querySelector('summary').click();
+        return {initiallyClosed, stillClosed, finishedClosed, nextClosed, opened, keptOpen, firstStillClosed, canClose: !second.open};
+      } finally { row.remove(); }
+    });
+    assert.deepEqual(thoughtState, {initiallyClosed: true, stillClosed: true, finishedClosed: true, nextClosed: true, opened: true, keptOpen: true, firstStillClosed: true, canClose: true}, '思考过程的默认或手动折叠状态不正确');
     await page.evaluate(() => document.querySelector('.nav[data-view="settings"]').click());
     await page.evaluate(() => document.querySelector('.set-group[data-group="account"]').click());
     const selectedVisible = await page.evaluate(() => {

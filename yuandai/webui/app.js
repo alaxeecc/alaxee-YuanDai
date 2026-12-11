@@ -1879,11 +1879,10 @@ function verifyLine(v) {
   return d;
 }
 
-// 模型的思考过程：边想边显示在一个框里（12-07 他要看得到她怎么想的：想完不再马上收起，这一句答完才收起，点一下能再展开）
+// 思考过程默认折叠；标题持续显示进度，点开后保留用户的展开选择。
 function addReasoning(turn, text) {
   if (!turn.reasoning) {
     const d = el("details", "reasoning");
-    d.open = true;
     const s = el("summary");
     const label = el("span", "r-label", "正在思考");
     const spin = el("span", "spinner");
@@ -1909,13 +1908,7 @@ function endReasoning(turn, ev) {
   r.spin.remove();
   const secs = ev && ev.seconds >= 1 ? ` · ${Math.round(ev.seconds)} 秒` : "";
   r.label.textContent = `思考过程（${ev && ev.chars ? ev.chars : r.body.textContent.length} 字${secs}）`;
-  (turn.thoughtBoxes = turn.thoughtBoxes || []).push(r.d);
   turn.reasoning = null;
-}
-// 这一句答完：想过的那几段收起来（回答在下面，想看再点开）
-function foldReasoning(turn) {
-  for (const d of turn.thoughtBoxes || []) d.open = false;
-  turn.thoughtBoxes = [];
 }
 
 // 回答边写边显示（12-07 他：看不到她写的过程，像卡住了）：后台每写一小段发一次 answer_draft，
@@ -2466,7 +2459,6 @@ function handleEvent(turn, ev) {
     unpinPlan(turn);
     setThinking(turn, false);
     if (ev.ok) dropDraft(turn); else keepCutDraft(turn);
-    foldReasoning(turn);
     setAnswer(turn, ev.answer || ev.error, !ev.ok, ev.media);
     if (ev.ok && ev.media && ev.media.voice && ev.media.voice.autoplay) {     // 刚发来的语音条：自动放（以前的不放）
       const note = [...turn.row.querySelectorAll(".voice-note")].pop();
