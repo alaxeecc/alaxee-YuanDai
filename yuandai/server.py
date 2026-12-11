@@ -3404,6 +3404,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 models.append({"id": f["model"], "kind": "chat", "tools": None, "provider": f["provider"], "free": "",
                                "fav": True, "status": "bad", "status_text": "这家的列表里没有它了（下架了或连不上）"})
         s = st.settings
+        # 最近使用里“这家已经列不出来”的模型组（例如 Magpie 里删掉的组）：顺手清掉，面板上不再挂一个空壳
+        with st.local_settings_lock:
+            local = cfg.read_local_settings(st.local_path)
+            if model_groups_api.prune_recent(local, providers, models):
+                cfg.write_local_settings(local, st.local_path)
         with st.lock:
             check = dict(st.model_check)
         return {"providers": providers, "models": models,

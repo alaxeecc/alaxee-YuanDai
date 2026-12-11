@@ -104,6 +104,32 @@ def candidates(st, settings=None) -> list[dict]:
     return out[:24]
 
 
+def prune_recent(local: dict, providers: list[dict], models: list[dict]) -> list[dict]:
+    """把 recent 里“这家已经列不出来了”的模型组清掉（例如 Magpie 里删掉的组）。
+
+    只在某家的清单确实拿到了（error 为空）、而且这份清单里确实有 group/ 开头的条目时才清它名下的组：
+    清单临时没拿到、或者这家根本不列组的时候，一律不动，免得误删。
+    返回删掉的那些（没删就返回空列表）。调用方负责写回 settings.local.yaml。
+    """
+    listed = {(m.get("provider"), m.get("id")) for m in models}
+    ok = {p.get("id") for p in providers if not p.get("error")}
+    with_groups = {m.get("provider") for m in models if str(m.get("id") or "").startswith("group/")}
+    keep, gone = [], []
+    for r in local.get("recent") or []:
+        if not isinstance(r, dict):
+            keep.append(r)          # 不是字典的怪条目：不动它，只清该清的
+            continue
+        pid, model = str(r.get("provider") or ""), str(r.get("model") or "")
+        if (model.startswith("group/") and pid in ok and pid in with_groups
+                and (pid, model) not in listed):
+            gone.append(r)
+        else:
+            keep.append(r)
+    if gone:
+        local["recent"] = keep
+    return gone
+
+
 def current(st) -> dict | None:
     """日常对话正在用的组（顶栏按钮上写组名）。"""
     routes = (st.settings.routes or {}) if st.settings is not None else {}
