@@ -133,6 +133,7 @@ POST /api/open-path
 POST /api/outings/go
 POST /api/paint/key
 POST /api/paint/test
+POST /api/permissions/settings
 POST /api/pi/config
 POST /api/pi/login
 POST /api/pi/logout

@@ -18,9 +18,9 @@ from pathlib import Path
 
 READY_MODES = (
     {"id": "warm", "name": "随时待命",
-     "hint": "识别和朗读的模型一直在内存里：叫她马上就接，不用等加载（多占几百 MB 内存，本机朗读另占显存）"},
+     "hint": "本机模型准备好后会尽量保持加载；占用因设备和模型而异。"},
     {"id": "free", "name": "释放内存",
-     "hint": "十分钟没用语音就把模型卸掉，内存和显存让给别的程序；下次叫她要先加载，头一两句会慢一点"},
+     "hint": "十分钟未使用语音后释放本机模型；下次使用需要重新加载。"},
 )
 READY_IDS = tuple(m["id"] for m in READY_MODES)
 DEFAULT_READY = "warm"

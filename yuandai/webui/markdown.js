@@ -110,14 +110,14 @@ function mdTable(lines, i) {
   });
   const at = (k) => (aligns[k] ? ` style="text-align:${aligns[k]}"` : "");
   const head = cells(lines[i]);
-  let t = `<div class="table-wrap" tabindex="0" role="region" aria-label="表格"><table><thead><tr>${head.map((c, k) => `<th${at(k)}>${c}</th>`).join("")}</tr></thead><tbody>`;
+  let t = `<div class="table-frame"><div class="table-wrap" tabindex="0" role="region" aria-label="表格"><table><thead><tr>${head.map((c, k) => `<th${at(k)}>${c}</th>`).join("")}</tr></thead><tbody>`;
   i += 2;
   while (i < lines.length && MD_TROW.test(lines[i])) {
     const row = cells(lines[i]);
     t += `<tr>${head.map((_, k) => `<td${at(k)}>${row[k] ?? ""}</td>`).join("")}</tr>`;
     i++;
   }
-  return [t + "</tbody></table></div>", i];
+  return [t + '</tbody></table></div><small class="table-scroll-hint" hidden>左右滑动查看完整表格</small></div>', i];
 }
 
 // 一个列表（同一层的几项）：返回 [html, 下一行]
@@ -237,9 +237,9 @@ function codeBlock(lines, lang) {
   const pre = `<pre${lang ? ` data-lang="${lang}"` : ""} tabindex="0" role="region" aria-label="代码"><code>${lines.join("\n")}</code></pre>`;
   const n = lines.length;
   const label = `${lang || "代码"} · ${n} 行`;
-  const copy = `<button type="button" class="code-copy" title="复制这段代码">复制</button>`;
-  if (n <= MD_FOLD_LINES) return `<div class="code-block"><div class="code-head"><span>${label}</span>${copy}</div>${pre}</div>`;
-  return `<details class="code-block code-fold"><summary class="code-head"><span>${label}（点开看）</span>${copy}</summary>${pre}</details>`;
+  const actions = `<span class="code-actions"><button type="button" class="code-wrap" aria-pressed="false" title="切换代码自动换行">自动换行</button><button type="button" class="code-copy" title="复制这段代码">复制</button></span>`;
+  if (n <= MD_FOLD_LINES) return `<div class="code-block"><div class="code-head"><span>${label}</span>${actions}</div>${pre}</div>`;
+  return `<details class="code-block code-fold"><summary class="code-head"><span>${label}（点开看）</span>${actions}</summary>${pre}</details>`;
 }
 
 function renderMarkdown(src) {

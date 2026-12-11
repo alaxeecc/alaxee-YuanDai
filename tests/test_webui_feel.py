@@ -114,7 +114,7 @@ def test_memory_and_settings_are_the_same_glass_light_by_day():
     """界面 G：她记得的、设置也是房间一边的一张（设置宽一些），点房间收回；晨曦 / 白昼浅色玻璃，输入框、下拉、
     主按钮跟着换（主按钮是字色实心：夜里象牙白、白天梅子棕），键盘焦点一圈时段主色。"""
     assert 'const SHEETS = ["tasks", "memory", "settings", "room"];' in JS
-    assert "body[data-view=settings] .views { width: clamp(" in CSS
+    assert "body[data-view=settings] .views { width: min(860px, calc(100vw - 80px)); }" in CSS
     light = CSS.rsplit(":root[data-p=noon] body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views {", 1)[1].split("}", 1)[0]
     assert "--field: rgba(255, 255, 255, .62)" in light and "color-scheme: light" in light
     assert "--ivory: var(--x-ink); --on-ivory: var(--x-solid);" in CSS

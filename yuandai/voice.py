@@ -11,8 +11,8 @@
 为什么用 WebRTC 而不是 WebSocket 传声音：浏览器只对 WebRTC 播放的声音做回声消除，
 用外放时远黛自己的声音才不会被麦克风收进去、把自己打断。
 
-语音识别默认在本机 CPU 上跑（免费、不联网、比传到云端再等结果快）；合成默认在本机显卡上跑开源朗读模型
-（免费、像真人；第一次要下载约 5 GB），没准备好时用免费的 Edge 朗读顶着。
+语音识别默认在本机 CPU 上跑；模型未准备好时，若有硅基流动 Key 可能回退到云端。
+朗读可在本机或配置的服务器运行；本机朗读未准备好时可能回退到在线的 Edge 朗读。
 说话检测和说完判断也是很小的模型，在本机 CPU 上跑，不依赖显卡品牌。Key 和模型服务一样存在 .env 里，
 同一家服务（比如硅基流动）的 Key 只需要填一次，聊天和语音共用。
 """
@@ -30,12 +30,12 @@ VOICE_REQUIREMENTS = PROJECT_ROOT / "requirements-voice.txt"
 
 # 语音识别：第一个在本机跑（local_stt.py），别的都是 OpenAI 兼容的 /audio/transcriptions 接口
 STT_PROVIDERS: list[dict] = [
-    {"id": "local", "name": "本机识别 SenseVoice（免费、不联网、最快）", "base_url": "", "model": "SenseVoice-Small",
+    {"id": "local", "name": "本机识别 SenseVoice", "base_url": "", "model": "SenseVoice-Small",
      "key_env": "", "needs_key": False, "key_url": "", "extra": {}},
-    {"id": "siliconflow", "name": "硅基流动 SenseVoice（免费，中文最好）", "base_url": "https://api.siliconflow.cn/v1",
+    {"id": "siliconflow", "name": "硅基流动 SenseVoice（云端）", "base_url": "https://api.siliconflow.cn/v1",
      "model": "FunAudioLLM/SenseVoiceSmall", "key_env": "SILICONFLOW_API_KEY", "needs_key": True,
      "key_url": "https://cloud.siliconflow.cn/account/ak", "extra": {}},
-    {"id": "groq", "name": "Groq Whisper（有免费额度）", "base_url": "https://api.groq.com/openai/v1",
+    {"id": "groq", "name": "Groq Whisper（云端）", "base_url": "https://api.groq.com/openai/v1",
      "model": "whisper-large-v3-turbo", "key_env": "GROQ_API_KEY", "needs_key": True,
      "key_url": "https://console.groq.com/keys",
      # 不加提示的话 Whisper 常把普通话写成繁体字
@@ -49,9 +49,9 @@ STT_PROVIDERS: list[dict] = [
 
 # 语音合成
 TTS_PROVIDERS: list[dict] = [
-    {"id": "local", "name": "本机 VoxCPM2（免费、不联网、最像真人）", "base_url": "", "model": "",
+    {"id": "local", "name": "本机 VoxCPM2（可改用远程服务器）", "base_url": "", "model": "",
      "key_env": "", "needs_key": False, "key_url": "", "voice": lt.DEFAULT_VOICE, "extra": {}},
-    {"id": "edge", "name": "微软 Edge 朗读（免费，不需要 Key）", "base_url": "", "model": "",
+    {"id": "edge", "name": "微软 Edge 朗读（需联网，无需 Key）", "base_url": "", "model": "",
      "key_env": "", "needs_key": False, "key_url": "", "voice": "zh-CN-XiaoxiaoNeural", "extra": {}},
     {"id": "siliconflow", "name": "硅基流动 CosyVoice2（更像真人）", "base_url": "https://api.siliconflow.cn/v1",
      "model": "FunAudioLLM/CosyVoice2-0.5B", "key_env": "SILICONFLOW_API_KEY", "needs_key": True,
@@ -96,11 +96,10 @@ TTS_VOICES: dict[str, list[tuple[str, str]]] = {
 
 # 挑声音时每家的一句话说明（设置页“挑一个好听的声音”）
 TTS_NOTES: dict[str, str] = {
-    "local": "在你电脑的显卡上跑开源的 VoxCPM2：免费、不联网、有气息有语气（约 3.6 GB，占显存约 4 GB）。"
-             "能用一句话描述做她的声音，还能让她每句话都带着你要的语气。",
-    "edge": "免费，不要 Key。吐字清楚，但语气偏平、像在念稿。",
-    "siliconflow": "更像真人说话，有轻重、有语气；还能用你喜欢的一段声音做她的声音。用硅基流动的 Key（和语音识别同一个），"
-                   "按字收费，很便宜（按硅基流动公布的价格，她说一千个字大约一两毛钱）。",
+    "local": "VoxCPM2 可在本机运行，也可配置自备服务器。首次准备需要下载约 3.6 GB；本机运行的资源占用因硬件而异。"
+             "可用描述制作声音；远程运行时文字和参考声音会发送到服务器。",
+    "edge": "使用微软的在线朗读服务，需要联网，无需填写 Key。",
+    "siliconflow": "使用硅基流动的 Key 朗读时会发送文本；用录音制作声音时会发送录音。额度与收费以服务商为准。",
     "openai": "要 OpenAI 的 Key，国内连不上要代理；中文带一点外国口音。",
 }
 # 试听时说的话：像她平时打电话那样说，听得出语气
@@ -159,7 +158,7 @@ def clean_hangup_words(raw) -> list[str]:
 START_MODES: dict[str, dict] = {
     "wake": {"name": "喊她的名字", "hint": "叫“远黛”“阿黛”“停云”或“云宝”她就接；名字后面接着说事，她直接回答。只在这台电脑上听名字，声音不往外传"},
     "always": {"name": "一直在线", "hint": "窗口开着时电话一直通着，想说就说，不用叫。适合一个人安静的时候——电视声、别人说话她也会当成在跟她说，每句都要花模型的钱"},
-    "hotkey": {"name": "只用快捷键", "hint": "不听麦克风：按 Ctrl+Alt+空格（窗口收起来也行）或点“语音”才接，再按一次挂断"},
+    "hotkey": {"name": "按键或按钮", "hint": "待机时不监听麦克风。按 Ctrl+Alt+空格（窗口收起来也行）或点“语音”接通，再按一次挂断。"},
 }
 DEFAULT_START = "wake"
 HOTKEY_TEXT = "Ctrl+Alt+空格"

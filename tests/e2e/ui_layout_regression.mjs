@@ -1,8 +1,10 @@
 // 视觉回归只允许连接由 run_isolated_layout.py 启动并验证过的隔离实例。
 // 未匹配的同源写请求默认阻止；部分交互由测试模拟，并非真实业务操作。
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import puppeteer from 'puppeteer-core';
 const base = process.env.BASE, guard = process.env.UI_AUDIT_TOKEN;
+const emptyAudit = process.env.UI_AUDIT_SCAN === '1' && process.env.UI_AUDIT_EMPTY === '1';
 if (!base || !process.env.CHROME_PATH || !guard || !/^[a-f0-9]{64}$/.test(guard)) throw new Error('请使用 run_isolated_layout.py 启动隔离测试');
 const target = new URL(base);
 if (target.protocol !== 'http:' || target.hostname !== '127.0.0.1' || !target.port || target.username || target.password || target.pathname !== '/' || target.search || target.hash) throw new Error('只允许连接本机隔离测试服务');
@@ -70,9 +72,9 @@ try {
       } else if (new URL(request.url()).pathname === '/api/pi' && request.method() === 'GET') {
         request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(accountFixture) });
       } else if (new URL(request.url()).pathname === '/api/model_groups' && request.method() === 'GET') {
-        request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(groupFixture) });
+        request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(emptyAudit ? {...groupFixture, groups: [], candidates: []} : groupFixture) });
       } else if (new URL(request.url()).pathname === '/api/memories' && request.method() === 'GET') {
-        request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ memories: [sampleMemory], keeper: {} }) });
+        request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ memories: emptyAudit ? [] : [sampleMemory], keeper: {} }) });
       } else if (new URL(request.url()).pathname === '/api/chats' && request.method() === 'GET') {
         request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ current: 'fixture-chat', chats: [{ id: 'fixture-chat', title: '测试用的历史对话', updated: 1765000000 }] }) });
       } else if (new URL(request.url()).pathname === '/api/history' && request.method() === 'GET') {
@@ -98,12 +100,12 @@ try {
         switchRequests++;
         request.respond({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: '模拟：不实际切换模型' }) });
       } else if (new URL(request.url()).pathname === '/api/tasks/overview' && request.method() === 'GET') {
-        request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ running: [sampleTask], unfinished: [], done: [], done_total: 0 }) });
+        request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ running: emptyAudit ? [] : [sampleTask], unfinished: [], done: [], done_total: 0 }) });
       } else if (new URL(request.url()).pathname === '/api/tasks/ui-fixture-task' && request.method() === 'GET') {
         request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ events: [{ type: 'finish', data: { answer: '已整理资料。' } }], sequence_problems: [] }) });
       } else if (new URL(request.url()).pathname === '/api/ventures/board' && request.method() === 'GET') {
         const row = { id: 'fixture', title: '示例项目标题需要在窄屏清晰显示', status: 'waiting', status_text: '等你处理', waiting: [{ what: '确认版本' }], doing: { t: 1765000000, summary: '说明很长，'.repeat(30), next: '下一步' }, day: 4, incomes: [], income_total: 0, his_minutes_month: 0, work_days: 0, stop_days: 30 };
-        request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ month: '2026-12', running_id: '', totals: { income: 0, expense: 0, his_minutes: 0 }, rows: [row] }) });
+        request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ month: '2026-12', running_id: '', totals: { income: 0, expense: 0, his_minutes: 0 }, rows: emptyAudit ? [] : [row] }) });
       } else if (!['GET', 'HEAD'].includes(request.method())) {
         blockedWrites++; request.abort('blockedbyclient');
       } else request.continue();
@@ -119,6 +121,67 @@ try {
     assert.equal(blockedWrites, writesBeforeProbe + 4, '未匹配的写请求没有被浏览器拦截');
     assert.equal(blockedOrigins, originsBeforeProbe + 1, '跨源请求没有被浏览器拦截');
     await new Promise(r => setTimeout(r, 2000)); // 启动阶段可能重载一次
+    if (process.env.UI_AUDIT_SCAN === '1') {
+      // 扫描环境不一定安装中文系统字体；仅对盘点截图注入现有的本机字体包，不改变产品字体。
+      const fontRoot = '/tmp/uisnap/node_modules/@fontsource/noto-sans-sc';
+      let auditFont = 'system';
+      try {
+        let css = '';
+        for (const weight of [400, 600]) {
+          const source = await fs.readFile(`${fontRoot}/${weight}.css`, 'utf8');
+          const blocks = source.match(/@font-face\s*\{[^}]+\}/g) || [];
+          for (const block of blocks) {
+            const file = block.match(/url\(\.\/files\/([^)]*\.woff2)\)/)?.[1];
+            if (!file) continue;
+            const bytes = await fs.readFile(`${fontRoot}/files/${file}`);
+            css += block.replace(/src:[^;]+;/, `src: url(data:font/woff2;base64,${bytes.toString('base64')}) format('woff2');`);
+          }
+        }
+        await page.addStyleTag({content: css});
+        await page.evaluate(() => document.fonts.ready);
+        auditFont = 'Noto Sans SC (audit only)';
+      } catch (_) { /* 无本机字体包时保留系统字体，记录局限 */ }
+      await page.evaluate(() => { document.querySelector('#welcome').hidden = true; }); // 模拟已配置用户
+      const dir = `screenshots/ui-inventory-${Date.now()}-${width}`;
+      await fs.mkdir(dir, { recursive: true });
+      const targets = [
+        {view: 'chat', mode: 'chat'}, {view: 'chat', mode: 'her'},
+        ...['memory', 'tasks', 'room'].map(view => ({view})),
+        ...await page.evaluate(() => [...document.querySelectorAll('.set-tab')].map(x => ({view: 'settings', tab: x.dataset.tab}))),
+      ];
+      const inventory = [];
+      for (const target of targets) {
+        await page.evaluate(({view, tab, mode}) => { showView(view, tab); if (mode) setMode(mode); }, target);
+        await new Promise(r => setTimeout(r, 300));
+        const name = target.tab || (target.mode ? `chat-${target.mode}` : target.view);
+        const data = await page.evaluate(({view, tab, mode}) => {
+          const active = document.querySelector(`#view-${view}`);
+          const pane = tab ? active.querySelector(`.set-pane[data-pane="${tab}"]`) : active;
+          const visible = e => !!(e.getClientRects().length) && getComputedStyle(e).visibility !== 'hidden';
+          return {view, tab: tab || null, mode: mode || null, scrollHeight: active.scrollHeight, clientHeight: active.clientHeight,
+            paneHeight: Math.round(pane.getBoundingClientRect().height),
+            cards: [...pane.querySelectorAll('.card')].filter(visible).length,
+            controls: [...pane.querySelectorAll('button, input, select, textarea')].filter(visible).length,
+            headings: [...pane.querySelectorAll('h2, h3, h4')].filter(visible).map(x => x.textContent.trim().replace(/\s+/g, ' ').slice(0, 120))};
+        }, target);
+        inventory.push(data);
+        await page.screenshot({path: `${dir}/${name}-top.png`});
+        if (target.view === 'memory') {
+          await page.evaluate(() => { document.querySelector('#mem-listview').open = true; });
+          await new Promise(r => setTimeout(r, 150));
+          await page.screenshot({path: `${dir}/memory-list.png`});
+          await page.evaluate(() => { document.querySelector('#mem-listview').open = false; });
+        }
+        if (data.scrollHeight > data.clientHeight + 10) {
+          await page.evaluate(view => { const e = document.querySelector(`#view-${view}`); e.scrollTop = e.scrollHeight; }, target.view);
+          await page.screenshot({path: `${dir}/${name}-bottom.png`});
+        }
+      }
+      await fs.writeFile(`${dir}/inventory.json`, JSON.stringify({auditFont, fixture: emptyAudit ? 'empty memory/tasks/groups' : 'populated', inventory}, null, 2));
+      console.log(`界面盘点 ${width}px: ${dir}（字体：${auditFont}；${emptyAudit ? '部分空状态' : '模拟数据'}）\n${JSON.stringify(inventory)}`);
+      await page.close();
+      continue;
+    }
     const fonts = await page.evaluate(async () => (await document.fonts.load('400 16px "YD Serif"', '守夜')).length);
     assert.ok(fonts > 0, '中文衬线字体 400 字重没有注册');
     const thoughtState = await page.evaluate(() => {
@@ -144,7 +207,186 @@ try {
       } finally { row.remove(); }
     });
     assert.deepEqual(thoughtState, {initiallyClosed: true, stillClosed: true, finishedClosed: true, nextClosed: true, opened: true, keptOpen: true, firstStillClosed: true, canClose: true}, '思考过程的默认或手动折叠状态不正确');
+    const localThoughtState = await page.evaluate(() => {
+      const feed = document.createElement('div'); feed.className = 'bd-feed'; feed.style.width = '260px'; document.body.append(feed);
+      const item = {id:'fixture-one',title:'模拟任务',think:'逐步思考'.repeat(500),out:'模拟输出',n_out:1};
+      const detail = () => feed.querySelector('details.fd-think');
+      try {
+        renderFeed(feed,{recent:[],feed:item});
+        const closed = !detail().open && detail().querySelector('summary').textContent.includes('进行中') && feed.textContent.includes('模拟输出');
+        detail().open = true; const body = detail().querySelector('.fd-think-body'); body.scrollTop = 45;
+        const previousScroll = body.scrollTop; detail().querySelector('summary').focus();
+        renderFeed(feed,{recent:[],feed:{...item,think:item.think+'新内容'}});
+        const continued = detail().open && detail().querySelector('.fd-think-body').textContent.endsWith('新内容') && detail().querySelector('.fd-think-body').scrollTop === previousScroll && document.activeElement === detail().querySelector('summary');
+        renderFeed(feed,{recent:[{...item,done:true}],feed:null});
+        const finished = detail().open && !detail().querySelector('summary').textContent.includes('进行中') && detail().querySelector('.fd-think-body').textContent === item.think;
+        detail().open = false; renderFeed(feed,{recent:[item],feed:{...item,id:'fixture-two'}});
+        const nextClosed = [...feed.querySelectorAll('details.fd-think')].every(e => !e.open);
+        return {closed,continued,finished,nextClosed};
+      } finally { feed.remove(); }
+    });
+    assert.deepEqual(localThoughtState, {closed:true,continued:true,finished:true,nextClosed:true}, '本地模型过程的思考折叠、刷新或焦点异常');
     await page.evaluate(() => document.querySelector('.nav[data-view="settings"]').click());
+    assert.ok(await page.evaluate(() => {
+      const panes = [...document.querySelectorAll('#view-settings .set-pane')];
+      return panes.length > 10 && panes.every(pane => pane.parentElement === panes[0].parentElement);
+    }), '设置子页意外嵌套，切换时可能不可见');
+    const settingsHeader = await page.evaluate(() => {
+      const head = document.querySelector('#view-settings .page-head'), title = head.querySelector('h2'), line = document.querySelector('#update-card');
+      const state = document.querySelector('#update-state'), status = document.querySelector('#update-action-status');
+      const controls = ['update-now','update-action-check','update-action-reviewed'].map(id => document.getElementById(id));
+      const saved = {state:state.textContent, status:status.textContent, hidden:controls.map(e => e.hidden)};
+      try {
+        state.textContent = '当前版本 v1.2.3'; status.textContent = '';
+        const a = title.getBoundingClientRect(), b = line.getBoundingClientRect();
+        const compact = innerWidth <= 760 || (Math.abs(a.top - b.top) < 8 && b.left >= a.right);
+        state.textContent = '很长的版本状态'.repeat(30); status.textContent = '更新结果未确认，请核对。'.repeat(10);
+        controls.forEach(e => {e.hidden = false;});
+        const r = head.getBoundingClientRect(), close = document.querySelector('#panel-close').getBoundingClientRect();
+        const inside = [title,line,...controls,state,status].every(el => {
+          const x = el.getBoundingClientRect(); return x.left >= r.left - 1 && x.right <= r.right + 1 && x.bottom <= r.bottom + 1 && el.scrollWidth <= el.clientWidth + 1;
+        });
+        const titleRect = title.getBoundingClientRect();
+        const clearClose = titleRect.right <= close.left || titleRect.top >= close.bottom || titleRect.bottom <= close.top;
+        return {compact, inside, clearClose};
+      } finally { state.textContent = saved.state; status.textContent = saved.status; controls.forEach((e,i) => {e.hidden = saved.hidden[i];}); }
+    });
+    assert.deepEqual(settingsHeader, {compact:true,inside:true,clearClose:true}, '设置头部挤压、溢出或遮挡更新状态');
+    const settingsSizing = await page.evaluate(() => {
+      const view = document.querySelector('#view-settings'), panel = document.querySelector('.views');
+      const welcome = document.querySelector('#welcome'), savedWelcome = welcome.hidden;
+      const details = document.querySelector('#avatar-card details'), savedOpen = details.open;
+      const filler = document.createElement('div'); filler.style.height = '1200px';
+      try {
+        welcome.hidden = true; showSettingsTab('avatar'); details.open = false;
+        const compactHeight = panel.getBoundingClientRect().height, initialContent = view.scrollHeight;
+        const compact = innerWidth <= 760 || innerHeight < 750 || compactHeight < innerHeight - 250;
+        details.open = true;
+        const expanded = innerWidth <= 760 || panel.getBoundingClientRect().height > compactHeight || (view.scrollHeight > initialContent && view.scrollHeight > view.clientHeight);
+        document.querySelector('#avatar-card').append(filler);
+        view.scrollTop = view.scrollHeight;
+        const panelRect = panel.getBoundingClientRect(), target = filler.getBoundingClientRect(), viewRect = view.getBoundingClientRect();
+        const bounded = innerWidth <= 760 || panelRect.bottom <= innerHeight - 20 + 1;
+        const reachable = view.scrollTop > 0 && target.bottom <= viewRect.bottom + 1 && target.bottom > viewRect.top;
+        return {compact,expanded,bounded,reachable};
+      } finally { filler.remove(); details.open = savedOpen; welcome.hidden = savedWelcome; showSettingsTab('model'); }
+    });
+    assert.deepEqual(settingsSizing, {compact:true,expanded:true,bounded:true,reachable:true}, '短设置页收起或长内容滚动异常');
+    if (width >= 980) {
+      const panelWidth = await page.$eval('.views', el => el.getBoundingClientRect().width);
+      assert.ok(panelWidth >= Math.min(859, width - 81), '桌面设置面板未使用足够宽度');
+    }
+    if (width > 760) {
+      const stickyTabs = await page.evaluate(() => {
+        const view = document.querySelector('#view-settings');
+        const tabs = document.querySelector('#set-tabs');
+        const filler = document.createElement('div'); filler.style.height = '1400px';
+        showSettingsTab('model'); document.querySelector('.set-pane.active').append(filler);
+        try {
+          view.scrollTop = view.scrollHeight;
+          const bar = tabs.getBoundingClientRect(), parent = view.getBoundingClientRect();
+          const button = tabs.querySelector('[data-tab="groups"]'), r = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return {scrolled:view.scrollTop > 0, visible:bar.top >= parent.top && bar.bottom <= parent.bottom,
+            clickable:hit === button || button.contains(hit)};
+        } finally { filler.remove(); view.scrollTop = 0; }
+      });
+      assert.deepEqual(stickyTabs, {scrolled:true,visible:true,clickable:true}, '长设置页的子页导航没有保持可用');
+    }
+    const sheetSizing = await page.evaluate(() => {
+      const oldView = document.body.dataset.view, active = document.querySelector('.view.active'), panel = document.querySelector('.views');
+      const sky = document.querySelector('#mem-sky'), skyState = sky.dataset.open, result = {};
+      try {
+        sky.dataset.open = '0';
+        for (const name of ['tasks', 'room', 'memory']) {
+          const view = document.querySelector(`#view-${name}`), page = view.querySelector('.page');
+          const children = [...page.children], displays = children.map(e => e.style.display);
+          const filler = document.createElement('div'); filler.style.height = '80px'; page.append(filler);
+          try {
+            children.forEach(e => { e.style.display = 'none'; });
+            document.querySelectorAll('.view').forEach(e => e.classList.toggle('active', e === view));
+            document.body.dataset.view = name;
+            const shortHeight = panel.getBoundingClientRect().height;
+            const compact = innerWidth <= 760 || shortHeight < innerHeight - 150;
+            filler.style.height = '1400px'; view.scrollTop = view.scrollHeight;
+            const bounds = view.getBoundingClientRect(), bottom = filler.getBoundingClientRect().bottom;
+            const bounded = innerWidth <= 760 || panel.getBoundingClientRect().bottom <= innerHeight - 19;
+            result[name] = compact && bounded && view.scrollTop > 0 && bottom <= bounds.bottom + 1 && bottom > bounds.top;
+          } finally { filler.remove(); children.forEach((e,i) => { e.style.display = displays[i]; }); view.scrollTop = 0; }
+        }
+      } finally { sky.dataset.open = skyState; document.body.dataset.view = oldView; document.querySelectorAll('.view').forEach(e => e.classList.toggle('active', e === active)); }
+      return result;
+    });
+    assert.deepEqual(sheetSizing, {tasks:true,room:true,memory:true}, '任务、房间或记忆面板的短内容收起、长内容滚动异常');
+    const modelLayout = await page.evaluate(() => {
+      showSettingsTab('model');
+      const pane = document.querySelector('.set-pane[data-pane="model"]');
+      const cards = [...pane.querySelectorAll(':scope > .card')];
+      const fold = document.querySelector('#local-fold'), previousOpen = fold.open;
+      const sample = document.createElement('button'); sample.type = 'button'; sample.className = 'provider';
+      const text = document.createElement('b'); text.textContent = '自定义模型服务名称'.repeat(12); sample.append(text);
+      document.querySelector('#providers-custom').append(sample);
+      try {
+        fold.open = true;
+        const bounds = pane.getBoundingClientRect();
+        const rects = cards.map(card => card.getBoundingClientRect());
+        const inside = rects.every(r => r.left >= bounds.left - 1 && r.right <= bounds.right + 1);
+        const gridColumns = getComputedStyle(pane).gridTemplateColumns.split(' ').length;
+        const labelFits = sample.getBoundingClientRect().right <= cards[0].getBoundingClientRect().right + 1 && sample.scrollWidth <= sample.clientWidth + 1;
+        const localVisible = document.querySelector('#scan-local').getClientRects().length > 0;
+        return {inside, gridColumns, width: bounds.width, labelFits, localVisible};
+      } finally { sample.remove(); fold.open = previousOpen; }
+    });
+    assert.ok(modelLayout.inside && modelLayout.labelFits && modelLayout.localVisible, '模型设置或长服务名称发生遮挡');
+    assert.equal(modelLayout.gridColumns, modelLayout.width >= 706 ? 2 : 1, '模型设置未按面板宽度排列');
+    if (width <= 600) {
+      const categoriesVisible = await page.evaluate(() => {
+        const bar = document.querySelector('#set-groups').getBoundingClientRect();
+        return [...document.querySelectorAll('#set-groups .set-group')].every(button => {
+          const r = button.getBoundingClientRect();
+          return r.left >= bar.left - 1 && r.right <= bar.right + 1 && r.top >= bar.top - 1 && r.bottom <= bar.bottom + 1 && button.scrollWidth <= button.clientWidth + 1;
+        });
+      });
+      assert.ok(categoriesVisible, '手机端设置大类未同时完整显示');
+      const categoriesClickable = await page.evaluate(() => {
+        const view = document.querySelector('#view-settings');
+        view.scrollTop = view.scrollHeight;
+        const ok = [...document.querySelectorAll('#set-groups .set-group')].every(button => {
+          const r = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return hit === button || button.contains(hit);
+        });
+        view.scrollTop = 0;
+        return ok;
+      });
+      assert.ok(categoriesClickable, '滚动后设置分类被关闭按钮或其他元素遮挡');
+      const navigationFits = await page.evaluate(() => {
+        return [...document.querySelectorAll('#set-groups .set-group')].map(group => {
+          group.click();
+          const groups = document.querySelector('#set-groups');
+          const selected = groups.querySelector('.set-group.active');
+          const groupPill = groups.classList.contains('has-pill') &&
+            parseFloat(groups.style.getPropertyValue('--sgrp-y')) === selected.offsetTop &&
+            parseFloat(groups.style.getPropertyValue('--sgrp-h')) === selected.offsetHeight;
+          const tabs = document.querySelector('#set-tabs');
+          if (tabs.hidden) return {group: group.dataset.group, groupPill, fit: true, tabPills: true};
+          const bar = tabs.getBoundingClientRect();
+          const visibleTabs = [...tabs.querySelectorAll('.set-tab:not([hidden])')];
+          const fit = visibleTabs.every(button => {
+            const r = button.getBoundingClientRect();
+            return r.left >= bar.left - 1 && r.right <= bar.right + 1 && r.top >= bar.top - 1 && r.bottom <= bar.bottom + 1;
+          });
+          const tabPills = visibleTabs.every(button => {
+            button.click();
+            return parseFloat(tabs.style.getPropertyValue('--stab-y')) === button.offsetTop + button.offsetHeight - 2;
+          });
+          return {group: group.dataset.group, groupPill, fit, tabPills};
+        });
+      });
+      assert.ok(navigationFits.every(item => item.groupPill && item.fit && item.tabPills), `手机设置子页入口或选中指示条位置不正确: ${JSON.stringify(navigationFits)}`);
+      // 本项遍历所有子页；不要让它改变后续用例假定的“首次打开分类”状态。
+      await page.evaluate(() => { for (const group of Object.keys(lastTabOf)) delete lastTabOf[group]; });
+    }
     await page.evaluate(() => document.querySelector('.set-group[data-group="account"]').click());
     const selectedVisible = await page.evaluate(() => {
       const bar = document.querySelector('#set-groups').getBoundingClientRect();
@@ -153,6 +395,14 @@ try {
     });
     assert.ok(selectedVisible, '选中的设置分类被截断');
     await page.waitForFunction(() => piInfo && piInfo.key_builtin);
+    const cloudLayout = await page.evaluate(() => {
+      const email = document.querySelector('#pi-email').getBoundingClientRect();
+      const password = document.querySelector('#pi-password').getBoundingClientRect();
+      const pane = document.querySelector('#pi-card').getBoundingClientRect();
+      return { sideBySide: Math.abs(email.top - password.top) < 2, fits: email.right <= pane.right && password.right <= pane.right, wide: pane.width >= 620 };
+    });
+    assert.ok(cloudLayout.fits, '云账号输入框超出卡片');
+    if (cloudLayout.wide) assert.ok(cloudLayout.sideBySide, '桌面云账号输入框应并排');
     assert.equal(await page.$eval('#pi-key-how', el => el.open), false, '默认项目高级配置应初始收起');
     await page.focus('#pi-key');
     assert.notEqual(await page.evaluate(() => document.activeElement.id), 'pi-key', '收起的高级字段仍可聚焦');
@@ -174,7 +424,148 @@ try {
     });
     assert.ok(firstRun, '没有 Key 时首次设置步骤不可见');
     await page.evaluate(() => document.querySelector('.set-group[data-group="abilities"]').click());
-    await page.evaluate(() => document.querySelector('.set-tab[data-tab="perm"]').click());
+    await page.evaluate(() => showSettingsTab('skills'));
+    assert.ok(await page.evaluate(() => {
+      const bar = document.querySelector('#set-tabs').getBoundingClientRect();
+      const tab = document.querySelector('.set-tab[data-tab="skills"]').getBoundingClientRect();
+      return tab.left >= bar.left - 1 && tab.right <= bar.right + 1;
+    }), '恢复设置子页时选中标签未完整显示');
+    await page.evaluate(() => showSettingsTab('room-display'));
+    assert.ok(await page.evaluate(() => document.querySelector('input[name="ui-composer"]').closest('.set-pane').classList.contains('active') && !!document.querySelector('input[name="ui-composer"]:checked')), '房间显示设置不可见或未加载');
+    const roomChoices = await page.evaluate(() => ['ui-composer', 'ui-callsub'].map(name => {
+      const options = [...document.querySelectorAll(`input[name="${name}"]`)].map(input => input.closest('label').getBoundingClientRect());
+      const row = document.querySelector(`input[name="${name}"]`).closest('.theme-pick').getBoundingClientRect();
+      return { sameRow: Math.abs(options[0].top - options[1].top) < 2, wide: row.width >= 392,
+        fills: Math.abs(options[0].left - row.left) < 2 && Math.abs(options[1].right - row.right) < 2 };
+    }));
+    for (const row of roomChoices) if (row.wide) assert.ok(row.sameRow && row.fills, '房间显示双选项没有占满一行');
+    const roomDisplay = await page.evaluate(() => {
+      const pane = document.querySelector('.set-pane[data-pane="room-display"]');
+      const options = [...pane.querySelectorAll('.theme-opt')];
+      const fits = options.every(option => {
+        const r = option.getBoundingClientRect();
+        return [...option.querySelectorAll('input, b, small')].every(child => {
+          const c = child.getBoundingClientRect();
+          return c.left >= r.left - 1 && c.right <= r.right + 1 && c.top >= r.top - 1 && c.bottom <= r.bottom + 1 && child.scrollWidth <= child.clientWidth + 1;
+        });
+      });
+      const original = immPref('reply');
+      try {
+        const target = pane.querySelector('input[name="ui-reply"][value="fade"]');
+        target.click();
+        fillAppearance();
+        return {fits, saved: immPref('reply') === 'fade' && target.checked,
+          groups: [...pane.querySelectorAll('[role="radiogroup"]')].map(group => group.getAttribute('aria-label'))};
+      } finally {
+        lsSet(IMM.reply[0], original); fillAppearance(); applyImm();
+      }
+    });
+    assert.deepEqual(roomDisplay, {fits:true, saved:true, groups:['输入框','回复字幕','通话字幕','顶上的按钮']}, '房间显示选项布局或保存异常');
+    const voiceNavigation = await page.evaluate(async () => {
+      showSettingsTab('voice-chat');
+      const visible = el => !!el.getClientRects().length;
+      const feedback = document.querySelector('#voice-settings-feedback');
+      const wasHidden = feedback.hidden;
+      feedback.hidden = false;
+      const chat = visible(document.querySelector('#voice-card')) && visible(feedback) && !visible(document.querySelector('#voice-pick-card'));
+      const original = api;
+      try {
+        api = async path => { if (path === '/api/voice/settings') throw Error('模拟失败'); return original(path); };
+        await saveChatVoice('已保存');
+        const error = visible(document.querySelector('#v-chat-result')) && document.querySelector('#v-chat-result').textContent.includes('未确认');
+        const nearby = [['v-chat-voice','v-chat-result'], ['v-autoplay','v-autoplay-result'], ['v-start','v-start-result'], ['v-ready','v-ready-result'], ['v-turn-wait','v-turn-wait-result']]
+          .every(([control, status]) => document.getElementById(control).closest('label').contains(document.getElementById(status)));
+        showSettingsTab('voice');
+        const pick = visible(document.querySelector('#voice-pick-card')) && visible(feedback) && !visible(document.querySelector('#voice-card'));
+        showSettingsTab('voice-stt');
+        const recognition = visible(document.querySelector('#voice-stt-card')) && visible(document.querySelector('#v-stt')) && visible(document.querySelector('#v-stt-save')) && visible(feedback) && !visible(document.querySelector('#voice-card')) && !visible(document.querySelector('#voice-pick-card'));
+        return {chat, error, nearby, pick, recognition};
+      } finally {
+        api = original; voiceOperationUncertain = false; voiceSettingsChecking = false; voiceSaveQueue = Promise.resolve();
+        voiceSettingsControls(); feedback.hidden = wasHidden; document.querySelector('#v-chat-result').textContent = '';
+      }
+    });
+    assert.deepEqual(voiceNavigation, {chat: true, error: true, nearby: true, pick: true, recognition: true}, '语音子页切换或操作反馈不可见');
+    const sttDisclosure = await page.evaluate(() => {
+      const saved = voiceInfo, select = document.querySelector('#v-stt'), original = select.value;
+      try {
+        voiceInfo = structuredClone(saved);
+        const note = () => document.querySelector('#v-stt-note').textContent;
+        select.value = 'local'; voiceInfo.local_stt = {ready:false, size_mb:240}; updateVoiceForm();
+        const local = note().includes('云端') && note().includes('录音') && document.querySelector('#v-stt-local-text').textContent.includes('联网');
+        voiceInfo.local_stt = {ready:true}; updateVoiceForm();
+        const ready = document.querySelector('#v-stt-local-text').textContent.includes('取决于设备');
+        select.value = 'siliconflow'; updateVoiceForm(); const cloud = note().includes('服务商') && note().includes('费用');
+        select.value = 'custom'; updateVoiceForm(); const custom = note().includes('本机以外');
+        return {local, ready, cloud, custom};
+      } finally { voiceInfo = saved; select.value = original; updateVoiceForm(); }
+    });
+    assert.deepEqual(sttDisclosure, {local:true, ready:true, cloud:true, custom:true}, '语音识别隐私与准备状态提示不正确');
+    const voiceLayout = await page.evaluate(() => {
+      showSettingsTab('voice-chat');
+      const grids = [...document.querySelectorAll('.voice-chat-grid')];
+      const layouts = grids.map(grid => {
+        const bounds = grid.getBoundingClientRect();
+        return {width: bounds.width, columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+          fits: [...grid.children].every(control => {
+            const r = control.getBoundingClientRect();
+            return r.left >= bounds.left - 1 && r.right <= bounds.right + 1 && control.scrollWidth <= control.clientWidth + 1;
+          })};
+      });
+      const grouped = ['v-chat-voice', 'v-autoplay'].every(id => document.getElementById(id).closest('[data-voice-group]')?.dataset.voiceGroup === 'text') &&
+        ['v-start', 'v-turn-wait', 'v-hangup', 'v-ready', 'v-note-test'].every(id => document.getElementById(id).closest('.voice-chat-group')?.getAttribute('aria-labelledby') === 'voice-call-heading');
+      const wakeNearStart = document.querySelector('#v-start').closest('label').contains(document.querySelector('#v-wake-hint'));
+      const described = [['v-chat-voice','v-chat-voice-help'],['v-start','v-start-help'],['v-start','v-start-hint'],['v-start','v-wake-hint'],['v-turn-wait','v-turn-wait-hint'],['v-hangup','v-hangup-help'],['v-ready','v-ready-help']].every(([control,help]) => {
+        const input = document.getElementById(control), note = document.getElementById(help);
+        return input.getAttribute('aria-describedby').split(/\s+/).includes(help) && input.getAttribute('aria-label') && note && input.closest('.voice-chat-grid').contains(note);
+      });
+      const callGrid = document.querySelector('[data-voice-group="call"]');
+      const align = getComputedStyle(callGrid).gridTemplateColumns.split(' ').length < 2 ||
+        Math.abs(document.querySelector('#v-start').getBoundingClientRect().top - document.querySelector('#v-turn-wait').getBoundingClientRect().top) < 2;
+      return {layouts, grouped, wakeNearStart, described, align};
+    });
+    assert.ok(voiceLayout.layouts.length === 2 && voiceLayout.layouts.every(x => x.fits) && voiceLayout.grouped && voiceLayout.wakeNearStart && voiceLayout.described && voiceLayout.align, '语音设置分组、布局、说明或唤醒状态异常');
+    for (const layout of voiceLayout.layouts) assert.equal(layout.columns, layout.width >= 644 ? 2 : 1, '语音设置未按面板实际宽度排列');
+    const voicePrivacy = await page.evaluate(() => {
+      const original = voiceInfo, start = document.querySelector('#v-start'), originalMode = start.value;
+      try {
+        voiceInfo = {...original, settings: {...original.settings, stt:'local'}};
+        start.value = 'always'; updateStartHints();
+        const local = document.querySelector('#v-start-hint').textContent.includes('硅基流动') && document.querySelector('#v-start-hint').textContent.includes('费用');
+        voiceInfo.settings = {...voiceInfo.settings, stt:'siliconflow'}; updateStartHints();
+        const cloud = document.querySelector('#v-start-hint').textContent.includes('所选识别服务') && document.querySelector('#v-start-hint').textContent.includes('费用');
+        start.value = 'hotkey'; updateStartHints();
+        const hotkey = !document.querySelector('#v-start-hint').textContent.includes('一直在线时');
+        return {local, cloud, hotkey};
+      } finally { voiceInfo = original; start.value = originalMode; updateStartHints(); }
+    });
+    assert.deepEqual(voicePrivacy, {local:true, cloud:true, hotkey:true}, '一直在线时的语音识别隐私提示不正确');
+    const voiceCopy = await page.evaluate(() => {
+      const help = document.querySelector('#v-start-help').textContent;
+      const clone = document.querySelector('#vc-box > p').textContent;
+      return help.includes('陪伴模式') && document.querySelector('#v-start-hint').textContent.includes('窗口收起来') && clone.includes('上传至硅基流动') && clone.includes('授权') && clone.includes('25 秒');
+    });
+    assert.ok(voiceCopy, '语音快捷键使用范围或录音上传说明不清楚');
+    const voiceFeedback = await page.evaluate(async () => {
+      const original = queueVoiceSettings;
+      try {
+        queueVoiceSettings = async () => ({});
+        showSettingsTab('voice-chat');
+        for (const id of ['v-autoplay', 'v-ready', 'v-turn-wait']) document.getElementById(id).dispatchEvent(new Event('change', {bubbles:true}));
+        await new Promise(r => setTimeout(r, 0));
+        return ['v-autoplay-result', 'v-ready-result', 'v-turn-wait-result'].every(id => document.getElementById(id).textContent.trim());
+      } finally {
+        queueVoiceSettings = original;
+        for (const id of ['v-autoplay-result', 'v-ready-result', 'v-turn-wait-result']) document.getElementById(id).textContent = '';
+      }
+    });
+    assert.ok(voiceFeedback, '语音设置保存反馈没有显示在对应控件旁');
+    await page.evaluate(() => document.querySelector('.set-tab[data-tab="paint"]').click());
+    assert.ok(await page.evaluate(() => document.querySelector('#paint-card').closest('.set-pane').classList.contains('active') && !document.querySelector('.set-pane[data-pane="perm"]').classList.contains('active')), '图像生成与文件权限没有分开');
+    assert.ok(await page.evaluate(() => {
+      const hint = document.querySelector('#paint-card > p.hint:not([id])');
+      return !!hint && !!hint.getClientRects().length && hint.textContent.includes('可能切换到魔搭') && hint.textContent.includes('描述也会发送给另一家') && hint.textContent.includes('不会切换');
+    }), '重要说明被自动折叠或隐藏');
     const paintSafety = await page.evaluate(async () => {
       const old = { api, prompt: document.querySelector('#paint-prompt').value, size: document.querySelector('#paint-size').value, baseline: paintPromptBaseline };
       const pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
@@ -186,6 +577,14 @@ try {
       const edit = (el, text) => { el.value = text; el.dispatchEvent(new Event('input', { bubbles: true })); };
       try {
         paintDrafts.clear(); paintUncertain.clear(); paintNotices.clear(); paintKeyPending = false; paintTestPending = false; paintTestUncertain = false; showPaint(fixture);
+        const serviceLayout = (() => {
+          const container = document.querySelector('#paint-services'), cards = [...container.children];
+          const bounds = container.getBoundingClientRect(), positions = cards.map(card => card.getBoundingClientRect());
+          return {fits: cards.every(card => card.scrollWidth <= card.clientWidth + 1),
+            columns: getComputedStyle(container).gridTemplateColumns.split(' ').length, width: bounds.width,
+            visibleStatus: document.querySelector('#paint-status').textContent.includes('试画确认'),
+            sameRow: Math.abs(positions[0].top - positions[1].top) < 2};
+        })();
         edit(input('first'), 'mock-first'); edit(input('second'), 'mock-second'); input('first').focus(); input('first').setSelectionRange(2, 2); showPaint(fixture);
         const rerender = input('first').value === 'mock-first' && input('second').value === 'mock-second' && document.activeElement === input('first') && input('first').selectionStart === 2 && uiPrefsReloadBlocked();
         delayRead = true; const stale = loadPaint(); await tick(); delayRead = false;
@@ -205,16 +604,29 @@ try {
         document.querySelector('#paint-test').click(); await tick(); pending.shift().reject(new Error('模拟断线')); await tick();
         const uncertainTest = paintTestUncertain && document.querySelector('#paint-test').disabled && !document.querySelector('#paint-test-reviewed').hidden && uiPrefsReloadBlocked();
         document.querySelector('#paint-test-reviewed').click(); const reviewedTest = !paintTestUncertain && !document.querySelector('#paint-test').disabled;
-        return { rerender, locked, retained, uncertainKey, reviewedKey, priorImage, uncertainTest, reviewedTest };
+        return { rerender, locked, retained, uncertainKey, reviewedKey, priorImage, uncertainTest, reviewedTest,
+          layout: serviceLayout.fits && serviceLayout.visibleStatus && (serviceLayout.width < 632 ? serviceLayout.columns === 1 : serviceLayout.columns === 2 && serviceLayout.sameRow) };
       } finally {
         api = old.api; paintDrafts.clear(); paintUncertain.clear(); paintNotices.clear(); paintKeyPending = false; paintTestPending = false; paintTestUncertain = false;
         document.querySelector('#paint-prompt').value = old.prompt; paintPromptBaseline = old.baseline; document.querySelector('#paint-size').value = old.size; document.querySelector('#paint-out').hidden = true; document.querySelector('#paint-msg').textContent = '';
         await loadPaint();
       }
     });
-    assert.deepEqual(paintSafety, { rerender: true, locked: true, retained: true, uncertainKey: true, reviewedKey: true, priorImage: true, uncertainTest: true, reviewedTest: true }, '画图设置草稿或异步状态保护失败');
+    assert.deepEqual(paintSafety, { rerender: true, locked: true, retained: true, uncertainKey: true, reviewedKey: true, priorImage: true, uncertainTest: true, reviewedTest: true, layout: true }, '画图设置布局、草稿或异步状态保护失败');
     await page.evaluate(() => document.querySelector('.set-tab[data-tab="ext"]').click());
     await page.waitForSelector('#catalog-list .cat-top');
+    const catalogLayout = await page.evaluate(() => {
+      const card = document.querySelector('#catalog-card'), controls = document.querySelector('.catalog-controls'), results = document.querySelector('.catalog-results');
+      const cr = controls.getBoundingClientRect(), rr = results.getBoundingClientRect();
+      const item = document.querySelector('#catalog-list .cat-item:not([hidden])'), title = item.querySelector('.cat-top > b'), old = title.textContent;
+      title.textContent = '扩展名称很长-'.repeat(12);
+      const itemFits = item.scrollWidth <= item.clientWidth + 1 && title.scrollWidth <= title.clientWidth + 1;
+      const button = item.querySelector('.catalog-action'), b = button.getBoundingClientRect(), r = item.getBoundingClientRect();
+      title.textContent = old;
+      const search = document.querySelector('#catalog-search').getBoundingClientRect();
+      return {wide: card.clientWidth >= 720, sideBySide:rr.left >= cr.right, fits:itemFits && b.left >= r.left - 1 && b.right <= r.right + 1 && search.left >= cr.left - 1 && search.right <= cr.right + 1, detail:[itemFits,b.left >= r.left - 1,b.right <= r.right + 1,search.left >= cr.left - 1,search.right <= cr.right + 1]};
+    });
+    assert.ok(catalogLayout.fits && catalogLayout.wide === catalogLayout.sideBySide, '扩展筛选、列表分栏或长名称布局不正确：' + JSON.stringify(catalogLayout));
     const top = await page.$('#catalog-list .cat-top');
     assert.equal(await top.evaluate(el => el.tagName), 'BUTTON');
     await top.focus();
@@ -224,6 +636,59 @@ try {
     await page.keyboard.press('Space');
     assert.equal(await top.evaluate(el => el.getAttribute('aria-expanded')), 'false');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '页面横向溢出');
+    const filtering = await page.evaluate(() => {
+      const search = document.querySelector('#catalog-search');
+      const rows = [...document.querySelectorAll('#catalog-list .cat-item')];
+      const first = rows[0];
+      const term = first.querySelector('b').textContent;
+      search.value = term; search.dispatchEvent(new Event('input', {bubbles:true}));
+      const matched = !first.hidden && document.querySelector('#catalog-filter-status').textContent.includes('找到');
+      search.value = '没有匹配的扩展 xyz'; search.dispatchEvent(new Event('input', {bubbles:true}));
+      const empty = rows.every(row => row.hidden) && document.querySelector('#catalog-filter-status').textContent.includes('0 项');
+      catalogDrafts.set(first.dataset.id, '模拟草稿');
+      search.dispatchEvent(new Event('input', {bubbles:true}));
+      const draft = !first.hidden && document.querySelector('#catalog-filter-status').textContent.includes('草稿');
+      catalogDrafts.delete(first.dataset.id);
+      search.value = ''; search.dispatchEvent(new Event('input', {bubbles:true}));
+      return {matched, empty, draft, restored: rows.filter(row => !row.hidden).length === Math.min(rows.length, 6)};
+    });
+    assert.deepEqual(filtering, {matched:true, empty:true, draft:true, restored:true}, '扩展查找或草稿保留失败');
+    const categoryFilter = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#catalog-list .cat-item')];
+      const other = rows.find(row => row.dataset.type === 'mcp');
+      document.querySelector('[data-catalog-filter="skill"]').click();
+      const selected = document.querySelector('[data-catalog-filter="skill"]'), unselected = document.querySelector('[data-catalog-filter="all"]');
+      const skill = rows.filter(row => !row.hidden).every(row => row.dataset.type === 'skill') && rows.filter(row => !row.hidden).length === Math.min(rows.filter(row => row.dataset.type === 'skill').length, 6) && selected.getAttribute('aria-pressed') === 'true' && getComputedStyle(selected).borderColor !== getComputedStyle(unselected).borderColor;
+      catalogDrafts.set(other.dataset.id, '模拟草稿'); filterCatalog();
+      const draft = !other.hidden && document.querySelector('#catalog-filter-status').textContent.includes('草稿');
+      catalogDrafts.delete(other.dataset.id);
+      document.querySelector('[data-catalog-filter="mcp"]').click();
+      const mcp = rows.filter(row => !row.hidden).every(row => row.dataset.type === 'mcp') && rows.filter(row => !row.hidden).length === Math.min(rows.filter(row => row.dataset.type === 'mcp').length, 6);
+      document.querySelector('[data-catalog-filter="all"]').click();
+      return {skill, draft, mcp, restored: rows.filter(row => !row.hidden).length === Math.min(rows.length, 6)};
+    });
+    assert.deepEqual(categoryFilter, {skill:true, draft:true, mcp:true, restored:true}, '扩展分类筛选或草稿保留失败');
+    const catalogPaging = await page.evaluate(async () => {
+      const items = Array.from({length: 14}, (_, i) => ({id:`pg${i}`, name:`扩展${i}`, type:'mcp', added:false, gives:'用途', try:'测试', source:'模拟',
+        ...(i === 0 ? {secret:{saved:false,label:'Token',url:'https://example.invalid',steps:'模拟'}} : {})}));
+      const fixture = {runtimes:{}, items};
+      const visible = () => [...document.querySelectorAll('#catalog-list .cat-item:not([hidden])')].map(x => x.dataset.id);
+      try {
+        catalogPage = 0; catalogDrafts.clear(); catOpen.add('pg0'); renderCatalog(fixture);
+        const input = document.querySelector('[data-catalog-secret="pg0"]');
+        input.value = '未提交'; input.dispatchEvent(new Event('input', {bubbles:true}));
+        const next = document.querySelector('#catalog-pages [data-page=next]'); next.focus(); next.click();
+        const page = visible().join(',') === 'pg0,pg6,pg7,pg8,pg9,pg10,pg11' && document.activeElement === next && document.querySelector('#catalog-filter-status').textContent.includes('草稿');
+        renderCatalog(fixture);
+        const preserved = catalogPage === 1 && document.querySelector('[data-catalog-secret="pg0"]').value === '未提交' && visible().includes('pg6');
+        const search = document.querySelector('#catalog-search'); search.value = '扩展13'; search.dispatchEvent(new Event('input',{bubbles:true}));
+        const filtered = catalogPage === 0 && visible().join(',') === 'pg0,pg13' && document.querySelector('#catalog-pages').hidden;
+        return {page, preserved, filtered};
+      } finally {
+        document.querySelector('#catalog-search').value = ''; catalogDrafts.clear(); catOpen.delete('pg0'); catalogPage = 0; await loadCatalog();
+      }
+    });
+    assert.deepEqual(catalogPaging, {page:true, preserved:true, filtered:true}, '扩展分页、草稿或筛选状态异常');
     const catalogSafety = await page.evaluate(async () => {
       const old = { api, ext: loadExtensions, mcp: loadMcpConfig }, pending = [], tick = () => new Promise(r => setTimeout(r, 0));
       const item = { id: 'fixture', name: '模拟扩展', type: 'mcp', added: true, state: 'connected', gives: '模拟', try: '试试', source: '模拟', secret: { saved: true, label: 'Token', url: 'https://example.invalid', steps: '模拟步骤' } };
@@ -258,9 +723,136 @@ try {
       }
     });
     assert.deepEqual(catalogSafety, {preserved:true, locked:true, staleIgnored:true, uncertain:true, noRetry:true, checked:true, reviewed:true, orphan:true, discarded:true}, '扩展草稿或不明操作保护失败');
+    const catalogReadState = await page.evaluate(async () => {
+      const old = api, pending = [];
+      const fixture = {runtimes:{},items:[{id:'read-fixture',name:'模拟扩展',type:'mcp',added:false,gives:'测试',try:'测试',source:'模拟'}]};
+      api = (path,...args) => path === '/api/ext/catalog' ? new Promise((resolve,reject) => pending.push({resolve,reject})) : old(path,...args);
+      try {
+        const stale = loadCatalog(), latest = loadCatalog();
+        pending[1].resolve(fixture); await latest; pending[0].reject(Error('旧请求失败')); await stale;
+        const ignored = !catalogReadStale && document.querySelector('#catalog-read-feedback').hidden;
+        const failed = loadCatalog(); pending[2].reject(Error('断线')); await failed;
+        const preserved = catalogReadStale && document.querySelector('#catalog-read-status').textContent.includes('上次') && document.querySelector('#catalog-list').textContent.includes('模拟扩展') && [...document.querySelectorAll('#catalog-list .catalog-action')].every(button => button.disabled);
+        const recoveredRead = loadCatalog(); pending[3].resolve(fixture); await recoveredRead;
+        const recovered = !catalogReadStale && document.querySelector('#catalog-read-feedback').hidden;
+        return {ignored,preserved,recovered};
+      } finally { api = old; await loadCatalog(); }
+    });
+    assert.deepEqual(catalogReadState, {ignored:true,preserved:true,recovered:true}, '扩展目录旧请求或读取失败保护异常');
     await page.evaluate(() => document.querySelector('.set-tab[data-tab="skills"]').click());
     // 有已安装技能时，只展开详情，不触碰启用/停用。
     await page.evaluate(() => loadExtensions(false));
+    const emptyLinks = await page.evaluate(() => {
+      const saved = {info: skillInfo, ext: TAB_LOADERS.ext, skills: TAB_LOADERS.skills, search: document.querySelector('#catalog-search').value, filter: catalogFilter};
+      TAB_LOADERS.ext = TAB_LOADERS.skills = () => {};
+      const results = [];
+      try {
+        document.querySelector('#catalog-search').value = '保留的搜索';
+        for (const selector of ['#mcp-list', '#skill-list']) {
+          showSettingsTab('skills');
+          renderExtensions({skills: [], mcp: {servers: []}});
+          const button = document.querySelector(`${selector} .extension-empty button`);
+          button.focus(); button.click();
+          results.push(document.querySelector('.set-pane[data-pane="ext"]').classList.contains('active') &&
+            catalogFilter === (selector === '#mcp-list' ? 'mcp' : 'skill') &&
+            document.activeElement.id === 'catalog-search' && document.activeElement.value === '保留的搜索');
+        }
+      } finally {
+        document.querySelector('#catalog-search').value = saved.search;
+        setCatalogFilter(saved.filter);
+        showSettingsTab('skills');
+        TAB_LOADERS.ext = saved.ext; TAB_LOADERS.skills = saved.skills;
+        if (saved.info) renderExtensions(saved.info);
+      }
+      return results;
+    });
+    assert.deepEqual(emptyLinks, [true, true], '空列表无法直达扩展或覆盖了搜索草稿');
+    const installedSearch = await page.evaluate(() => {
+      const saved = skillInfo;
+      const skillInput = document.querySelector('#skill-search'), mcpInput = document.querySelector('#mcp-search');
+      const fixture = {skills:[{name:'整理文档',description:'处理 PDF',status:'enabled',warnings:[]}, {name:'查资料',description:'浏览网页',status:'enabled',warnings:[]}],
+        skill_errors:[{path:'损坏的文件',error:'读取失败'}], skill_removed:[{name:'旧技能',at:'2025',id:'old'}],
+        mcp:{servers:[{name:'资料库',status:'connected',tools:[{name:'搜索文献'}]}, {name:'浏览器',status:'connected',tools:[]}]}};
+      const set = (input, value) => { input.value = value; input.dispatchEvent(new Event('input', {bubbles:true})); };
+      try {
+        renderExtensions(fixture); set(skillInput, 'pdf'); set(mcpInput, '文献');
+        const names = selector => [...document.querySelectorAll(selector)].filter(e => !e.hidden).map(e => e.querySelector('.m-content').textContent);
+        const filtered = JSON.stringify(names('#skill-list .skill-wrap')) === JSON.stringify(['整理文档']) && JSON.stringify(names('#mcp-list > [data-installed-search]')) === JSON.stringify(['资料库']);
+        renderExtensions(fixture);
+        const retained = skillInput.value === 'pdf' && mcpInput.value === '文献' && names('#skill-list .skill-wrap').length === 1 && names('#mcp-list > [data-installed-search]').length === 1;
+        set(skillInput, '不存在');
+        const warnings = !document.querySelector('#skill-no-match').hidden && !!document.querySelector('#skill-list .skill-removed') && document.querySelector('#skill-list').textContent.includes('损坏的文件');
+        set(skillInput, ''); set(mcpInput, '');
+        const cleared = names('#skill-list .skill-wrap').length === 2 && names('#mcp-list > [data-installed-search]').length === 2;
+        const many = {skills: Array.from({length: 19}, (_, i) => ({name:`项目${i}`,description:'测试',status:'enabled',warnings:[]})), mcp:{servers:[]}};
+        renderExtensions(many);
+        const next = document.querySelector('#skill-pages [data-page=next]'); next.focus(); next.click();
+        const second = names('#skill-list .skill-wrap');
+        renderExtensions(many);
+        const paged = second.length === 8 && second[0] === '项目8' && names('#skill-list .skill-wrap')[0] === '项目8' && document.querySelector('#skill-pages [role=status]').textContent === '9–16 / 19';
+        set(skillInput, '项目18');
+        const reset = names('#skill-list .skill-wrap').join() === '项目18' && document.querySelector('#skill-pages').hidden;
+        return {filtered, retained, warnings, cleared, paged, reset};
+      } finally {
+        skillInput.value = ''; mcpInput.value = '';
+        if (saved) renderExtensions(saved);
+      }
+    });
+    assert.deepEqual(installedSearch, {filtered:true, retained:true, warnings:true, cleared:true, paged:true, reset:true}, '已安装工具和做事说明筛选或分页异常');
+    const removedSkillsPaging = await page.evaluate(() => {
+      const old = {info:skillInfo, page:skillRemovedPage, open:skillRemovedOpen};
+      const fixture = {skills:[],mcp:{servers:[]},skill_removed:Array.from({length:12},(_,i)=>({name:`已删除${i}-`+'long'.repeat(20),at:'2026',id:`removed-${i}`})),skill_errors:[{path:'读取错误',error:'错误'}]};
+      const visible = () => [...document.querySelectorAll('#skill-list .skill-removed')].filter(row => !row.hidden);
+      try {
+        skillRemovedPage = 0; skillRemovedOpen = false; renderExtensions(fixture);
+        let history = document.querySelector('.skill-removed-history');
+        const initial = !history.open && history.querySelector('summary').textContent.includes('12') && visible().length === 5 && document.querySelector('#skill-list').textContent.includes('读取错误');
+        history.open = true; const next = history.querySelector('[data-page=next]'); next.focus(); next.click();
+        const paged = visible().length === 5 && visible()[0].textContent.includes('已删除5') && document.activeElement === next && visible()[0].querySelector('button').getAttribute('aria-label').includes('已删除5');
+        renderExtensions(fixture); history = document.querySelector('.skill-removed-history');
+        const retained = history.open && visible()[0].textContent.includes('已删除5') && document.activeElement.dataset.page === 'next';
+        const fits = visible().every(row => row.scrollWidth <= row.clientWidth + 1);
+        renderExtensions({...fixture,skill_removed:fixture.skill_removed.slice(0,2)});
+        const clamped = skillRemovedPage === 0 && document.querySelector('.skill-removed-pages').hidden && visible().length === 2;
+        return {initial,paged,retained,fits,clamped};
+      } finally { skillRemovedPage = old.page; skillRemovedOpen = old.open; document.querySelector('.skill-removed-history')?.remove(); if (old.info) renderExtensions(old.info); }
+    });
+    assert.deepEqual(removedSkillsPaging, {initial:true,paged:true,retained:true,fits:true,clamped:true}, '已删除做事说明的分页、恢复入口或布局异常');
+    const mcpToolDetails = await page.evaluate(async () => {
+      const old = skillInfo, tick = () => new Promise(resolve => setTimeout(resolve,0));
+      const fixture = {skills:[],mcp:{servers:[{name:'模拟工具',status:'connected',tools:Array.from({length:18},(_,i)=>({name:`功能${i}-`+'verylong'.repeat(15)}))}]}};
+      try {
+        mcpDetailsOpen.delete('模拟工具'); renderExtensions(fixture);
+        let details = document.querySelector('#mcp-list .mcp-tools'), summary = details.querySelector('summary');
+        summary.focus(); summary.click(); await tick();
+        const list = details.querySelector('ul');
+        const accessible = details.open && document.activeElement === summary && list.children.length === 18 && list.tabIndex === 0 && list.getAttribute('aria-label').includes('模拟工具');
+        const fits = list.scrollWidth <= list.clientWidth + 1 && list.scrollHeight > list.clientHeight;
+        renderExtensions(fixture); await tick(); details = document.querySelector('#mcp-list .mcp-tools');
+        const preserved = details.open && details.querySelectorAll('li').length === 18;
+        details.open = false; await tick(); renderExtensions(fixture); await tick();
+        return {accessible,fits,preserved,closed:!document.querySelector('#mcp-list .mcp-tools').open};
+      } finally { mcpDetailsOpen.delete('模拟工具'); if (old) renderExtensions(old); }
+    });
+    assert.deepEqual(mcpToolDetails, {accessible:true,fits:true,preserved:true,closed:true}, '工具功能列表不可操作、溢出或刷新后丢失状态');
+    const installedLayout = await page.evaluate(() => {
+      const saved = skillInfo, details = document.querySelector('#skill-own'), wasOpen = details.open;
+      const fixture = {skills:[{name:'很长的技能名称' + 'long-name-'.repeat(12),description:'用来处理文件的说明',status:'enabled',warnings:[]}],
+        mcp:{servers:[{name:'很长的工具名称' + 'tool-'.repeat(20),status:'connected',tools:[]}]}};
+      try {
+        renderExtensions(fixture); details.open = true;
+        const layout = document.querySelector('.installed-layout'), columns = [...layout.children], rect = layout.getBoundingClientRect();
+        const boxes = columns.map(column => column.getBoundingClientRect());
+        const count = getComputedStyle(layout).gridTemplateColumns.split(' ').length;
+        const arrangement = count === (rect.width >= 696 ? 2 : 1) && (count === 2 ? boxes[0].right <= boxes[1].left + 1 : boxes[0].bottom <= boxes[1].top + 1);
+        const containment = columns.every(column => [...column.querySelectorAll('.card, .memory, input, button, .m-content')].filter(el => el.getClientRects().length).every(el => {
+          const r = el.getBoundingClientRect(), c = column.getBoundingClientRect();
+          return r.left >= c.left - 1 && r.right <= c.right + 1 && el.scrollWidth <= el.clientWidth + 1;
+        }));
+        return {arrangement,containment};
+      } finally { details.open = wasOpen; if (saved) renderExtensions(saved); }
+    });
+    assert.deepEqual(installedLayout, {arrangement:true,containment:true}, '已安装页面分栏或长名称布局异常');
     const skill = await page.$('#skill-list .skill-more');
     if (skill) {
       assert.equal(await skill.evaluate(el => el.getAttribute('aria-expanded')), 'false');
@@ -270,6 +862,27 @@ try {
       await page.click('#skill-list .skill-more');
       await page.waitForFunction(() => document.querySelector('#skill-list .skill-more')?.getAttribute('aria-expanded') === 'false');
     }
+    // 使用两个技能，检查重绘后焦点仍属于原来的条目（名称包含选择器特殊字符）。
+    await page.evaluate(() => {
+      window.__skillFocusFixture = {info: skillInfo, detail: loadSkillDetail};
+      loadSkillDetail = async () => {};
+      renderExtensions({skills:[
+        {name:'另一个',status:'enabled',description:'模拟',warnings:[]},
+        {name:'技能 [一]',status:'enabled',description:'模拟',warnings:[]}
+      ], mcp:{servers:[]}});
+      [...document.querySelectorAll('#skill-list .skill-more')][1].focus();
+    });
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(() => ({name: document.activeElement.dataset.skillName, expanded: document.activeElement.getAttribute('aria-expanded')})),
+      {name:'技能 [一]', expanded:'true'}, '展开技能后键盘焦点丢失');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(() => ({name: document.activeElement.dataset.skillName, expanded: document.activeElement.getAttribute('aria-expanded')})),
+      {name:'技能 [一]', expanded:'false'}, '收起技能后键盘焦点丢失');
+    await page.evaluate(() => {
+      loadSkillDetail = window.__skillFocusFixture.detail;
+      if (window.__skillFocusFixture.info) renderExtensions(window.__skillFocusFixture.info);
+      delete window.__skillFocusFixture;
+    });
     const mcpSafety = await page.evaluate(async () => {
       const old = { api, render: renderExtensions, catalog: loadCatalog, confirm: window.confirm, base: mcpBase, dirty: mcpDirty, conflict: mcpConflict, text: document.querySelector('#mcp-config').value, note: document.querySelector('#mcp-path').textContent };
       const pending = [], sent = [], tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -297,7 +910,7 @@ try {
         window.confirm = () => true; const review = mcpReviewDisk(true); await tick(); pending.shift().resolve({ text: disk, path: '/模拟/mcp.json' }); await review;
         const kept = !mcpConflict && mcpDirty && mcpBase === disk && box.value === second && sent.length === count + 3;
         const finalSave = mcpAutoSave(); await tick(); const finalRequest = pending.shift(), guardedBase = finalRequest.body.base === disk; finalRequest.resolve({}); await finalSave;
-        const saved = !mcpDirty && !mcpConflict && mcpBase === second;
+        const saved = !mcpDirty && !mcpConflict && mcpBase === second && note.textContent.includes('连接状态') && !note.textContent.includes('已连接');
         const reload = mcpAction('/api/mcp/reload', {}, document.querySelector('#mcp-reload'), '已连接'); await tick(); edit(first); mcpAutoSave();
         const held = mcpReconnectPending && mcpQueued && pending.length === 1; pending.shift().resolve({}); await reload; await tick();
         const afterReconnect = pending.length === 1 && pending[0].body.text === first && pending[0].body.base === second; pending.shift().resolve({}); await tick();
@@ -312,6 +925,21 @@ try {
       }
     });
     assert.deepEqual(mcpSafety, { initialPreserved: true, queued: true, chainedBase: true, preserved: true, noRepeat: true, viewed: true, canceled: true, kept: true, guardedBase: true, saved: true, held: true, afterReconnect: true, uncertain: true, discarded: true }, 'MCP 草稿冲突、排队或结果不明时的保护不正确');
+    const installedReadState = await page.evaluate(async () => {
+      const old = {api, info:skillInfo, known:skillKnown, stale:skillReadStale};
+      const fixture = {skills:[{name:'模拟技能',status:'enabled',description:'说明',warnings:[]}],mcp:{servers:[]}};
+      let fail = false;
+      api = async (path,...args) => path === '/api/extensions' ? (fail ? Promise.reject(Error('断线')) : fixture) : old.api(path,...args);
+      try {
+        skillKnown = true; skillReadStale = skillPending = skillUncertain = skillChecking = false;
+        await loadExtensions(false); fail = true; await loadExtensions(false);
+        const stale = skillReadStale && !document.querySelector('#skill-read-feedback').hidden && document.querySelector('#skill-read-status').textContent.includes('上次') && document.querySelector('#skill-list').textContent.includes('模拟技能') && document.querySelector('#skill-list .skill-action').disabled;
+        fail = false; await loadExtensions(false);
+        const recovered = !skillReadStale && document.querySelector('#skill-read-feedback').hidden && !document.querySelector('#skill-list .skill-action').disabled;
+        return {stale,recovered};
+      } finally { api = old.api; skillKnown = old.known; skillReadStale = old.stale; document.querySelector('#skill-read-feedback').hidden = true; if (old.info) renderExtensions(old.info); skillControls(); }
+    });
+    assert.deepEqual(installedReadState, {stale:true,recovered:true}, '已安装工具读取失败时没有标记旧数据或禁用操作');
     const skillSafety = await page.evaluate(async () => {
       const old = {api, detail:loadSkillDetail, info:skillInfo, known:skillKnown, url:document.querySelector('#skill-url').value};
       const pending = [], tick = () => new Promise(r => setTimeout(r, 0));
@@ -384,6 +1012,47 @@ try {
     assert.equal(await page.$eval('.mg-name', el => el.getAttribute('aria-label')), '组名');
     assert.ok(await page.$eval('.mg-mode', el => el.hasAttribute('aria-label')));
     assert.ok(await page.$eval('.mg-add', el => el.hasAttribute('aria-label')));
+    const templateLabel = await page.evaluate(() => {
+      const old = mg;
+      try {
+        mg = {...mg, groups: [], current: null, templates: []}; renderGroups();
+        const empty = document.querySelector('#mg-tpl-label').hidden && document.querySelector('#mg-now').textContent === '尚未创建模型组。';
+        mg = {...mg, templates: [{id:'fixture', name:'模拟模板', note:''}]}; renderGroups();
+        return empty && !document.querySelector('#mg-tpl-label').hidden && document.querySelector('#mg-tpl').textContent.includes('模拟模板');
+      } finally { mg = old; renderGroups(); }
+    });
+    assert.ok(templateLabel, '模型组模板入口状态不正确');
+    const groupUsageIsolation = await page.evaluate(async () => {
+      const old = {api, data:mg, log:loadRouteLog, stats:renderModelStats};
+      let logs = 0, stats = 0;
+      loadRouteLog = () => { logs++; }; renderModelStats = () => { stats++; };
+      api = async (path,...args) => path === '/api/model_groups' ? structuredClone(old.data) : old.api(path,...args);
+      try { await loadGroups(); return {logs,stats}; }
+      finally { api = old.api; mg = old.data; loadRouteLog = old.log; renderModelStats = old.stats; renderGroups(); }
+    });
+    assert.deepEqual(groupUsageIsolation, {logs:0,stats:0}, '模型组刷新不应改写使用记录或重复读取调用日志');
+    const groupPaging = await page.evaluate(async () => {
+      const old = {api, data:structuredClone(mg), page:mgGroupPage}, pending = [], tick = () => new Promise(resolve => setTimeout(resolve, 0));
+      api = (path,body,...args) => path === '/api/model_groups' && body ? new Promise(resolve => pending.push({body,resolve})) : old.api(path,body,...args);
+      const visible = () => [...document.querySelectorAll('#mg-list > .mg-group')].filter(row => !row.hidden);
+      try {
+        mg.groups = Array.from({length:5}, (_,i) => ({...structuredClone(old.data.groups[0]), id:`group-${i}`,name:`测试组${i}`}));
+        mgGroupPage = 0; renderGroups();
+        const name = visible()[0].querySelector('.mg-name'); name.value = '未提交的名称'; name.dispatchEvent(new Event('input',{bubbles:true}));
+        const next = document.querySelector('#mg-group-pages [data-page=next]'); next.focus(); next.click();
+        const paged = visible().length === 2 && visible()[0].querySelector('.mg-name').value === '测试组2' && document.activeElement === next && document.querySelector('#mg-group-pages [role=status]').textContent.includes('1 组有未提交');
+        document.querySelector('#mg-group-pages [data-page=previous]').click();
+        const draft = visible()[0].querySelector('.mg-name') === name && name.value === '未提交的名称' && mgHasInputDraft();
+        name.value = name.dataset.mgOriginal; name.dispatchEvent(new Event('input',{bubbles:true}));
+        document.querySelector('#mg-new').click(); await tick();
+        const request = pending.shift(), created = structuredClone(mg); created.groups.at(-1).id = 'new-group'; request.resolve(created); await tick();
+        const createdVisible = !mgBusy && visible().some(row => row.querySelector('.mg-name').value === '我的组') && mgGroupPage === 2;
+        mg.groups = mg.groups.slice(0,1); renderGroups();
+        const clamped = mgGroupPage === 0 && document.querySelector('#mg-group-pages').hidden && visible().length === 1;
+        return {paged,draft,createdVisible,clamped};
+      } finally { api = old.api; mgBusy = false; mgSaveUncertain = false; mgUnlockControls(); mg = old.data; mgGroupPage = old.page; renderGroups(); }
+    });
+    assert.deepEqual(groupPaging, {paged:true,draft:true,createdVisible:true,clamped:true}, '模型组分页、跨页草稿或新建组位置异常');
     const groupSaving = await page.evaluate(async () => {
       const old = { api, data: structuredClone(mg), confirm: window.confirm }, pending = [], tick = () => new Promise(resolve => setTimeout(resolve, 0));
       api = (path, body, ...args) => path === '/api/model_groups' ? new Promise((resolve, reject) => pending.push({ body, resolve, reject })) : old.api(path, body, ...args);
@@ -446,6 +1115,112 @@ try {
       } finally { api = originalApi; renderGroups(); }
     });
     assert.ok(groupSwitcherIsolation, '顶栏加载模型组覆盖了设置页草稿');
+    await page.evaluate(() => { window.savedModelUsageLoader = TAB_LOADERS['model-usage']; TAB_LOADERS['model-usage'] = () => {}; showSettingsTab('model-usage'); });
+    const emptyUsageLayout = await page.evaluate(() => {
+      const oldModels = mg.models, oldRows = routeRows, oldPage = routePage;
+      try {
+        mg.models = []; routeRows = []; routePage = 0; renderModelStats(); renderRouteLog();
+        const pane = document.querySelector('[data-pane="model-usage"]'), cards = [...pane.children];
+        const rects = cards.map(card => card.getBoundingClientRect());
+        const columns = getComputedStyle(pane).gridTemplateColumns.split(' ').length;
+        const fits = rects.every(rect => rect.left >= pane.getBoundingClientRect().left - 1 && rect.right <= pane.getBoundingClientRect().right + 1);
+        mg.models = [{model:'模型', provider:'模拟', calls:1, ok_rate:1}]; renderModelStats();
+        const fullWhenPopulated = getComputedStyle(pane).display !== 'grid';
+        return {columns, width:pane.clientWidth, fits, fullWhenPopulated};
+      } finally { mg.models = oldModels; routeRows = oldRows; routePage = oldPage; renderModelStats(); renderRouteLog(); }
+    });
+    assert.ok(emptyUsageLayout.fits && emptyUsageLayout.fullWhenPopulated && (emptyUsageLayout.width < 656 || emptyUsageLayout.columns === 2), '空使用记录布局或有数据时的全宽布局不正确');
+    const routeLabel = await page.evaluate(() => {
+      const old = mg.models;
+      try {
+        mg.models = [{model: 'mock-model', provider: 'mock', calls: 7, ok_rate: 0}];
+        renderModelStats();
+        const status = document.querySelector('#mg-models tr:last-child td:last-child');
+        return {text: status.textContent, title: status.title};
+      } finally { mg.models = old; renderModelStats(); }
+    });
+    assert.deepEqual(routeLabel, {text: '可尝试', title: '当前没有跳过原因，不代表已验证可用'}, '路由状态不能误报模型可用');
+    const modelStatsPaging = await page.evaluate(() => {
+      const saved = {models: mg.models, page: mgModelsPage};
+      const input = document.querySelector('#mg-list .mg-name'), original = input.value;
+      const rows = () => [...document.querySelectorAll('#mg-models tr')].slice(1);
+      try {
+        mg.models = Array.from({length:19}, (_,i) => ({model:`模型${i}-${'x'.repeat(80)}`,provider:'模拟',calls:i,ok_rate:.9})); mgModelsPage = 0; renderModelStats();
+        input.value = '尚未提交的组名'; input.dispatchEvent(new Event('input',{bubbles:true}));
+        const next = document.querySelector('#mg-models-pages [data-page=next]'); next.focus(); next.click();
+        const middle = rows().length === 8 && rows()[0].textContent.includes('模型8-') && document.activeElement === next && input === document.querySelector('#mg-list .mg-name') && input.value === '尚未提交的组名';
+        next.click(); next.click();
+        const last = rows().length === 3 && rows()[0].textContent.includes('模型16-') && next.getAttribute('aria-disabled') === 'true';
+        const fits = rows().every(row => row.scrollWidth <= row.clientWidth + 1);
+        document.querySelector('#mg-models-pages [data-page=previous]').click();
+        const back = rows()[0].textContent.includes('模型8-');
+        mg.models = mg.models.slice(0,1); renderModelStats();
+        const clamped = mgModelsPage === 0 && document.querySelector('#mg-models-pages').hidden && rows().length === 1 && input.value === '尚未提交的组名';
+        return {middle,last,fits,back,clamped};
+      } finally { input.value = original; mg.models = saved.models; mgModelsPage = saved.page; renderModelStats(); }
+    });
+    assert.deepEqual(modelStatsPaging, {middle:true,last:true,fits:true,back:true,clamped:true}, '模型统计分页、布局或组名草稿异常');
+    const usageLoading = await page.evaluate(async () => {
+      const old = {api, models:mgStatsModels, loaded:mgStatsLoaded, page:mgModelsPage, rows:routeRows, routePage}, pending = [], tick = () => new Promise(resolve => setTimeout(resolve,0));
+      const input = document.querySelector('#mg-list .mg-name'), original = input.value, status = document.querySelector('#mg-models-status');
+      api = (path,...args) => path === '/api/model_groups' ? new Promise((resolve,reject) => pending.push({resolve,reject})) : path === '/api/model_groups/log' ? Promise.resolve({rows:[]}) : old.api(path,...args);
+      try {
+        input.value = '未提交的组名'; input.dispatchEvent(new Event('input',{bubbles:true})); mgStatsLoaded = false; mgModelsPage = 0;
+        const first = loadModelUsage(); await tick(); const loading = !status.hidden && status.textContent.includes('正在读取');
+        pending.shift().reject(Error('模拟断线')); await first;
+        const failed = status.textContent.includes('读取失败') && !status.textContent.includes('上次');
+        const previous = loadModelUsage(), latest = loadModelUsage(); await tick();
+        pending.shift().resolve({models:[{model:'旧记录',calls:1}]}); await previous;
+        pending.shift().resolve({models:[{model:'新记录',calls:1}]}); await latest;
+        const loaded = status.hidden && document.querySelector('#mg-models').textContent.includes('新记录') && input.value === '未提交的组名' && mgHasInputDraft();
+        const retry = loadModelUsage(); await tick(); pending.shift().resolve({}); await retry;
+        const stale = status.textContent.includes('上次读取') && document.querySelector('#mg-models').textContent.includes('新记录');
+        return {loading,failed,loaded,stale};
+      } finally {
+        api = old.api; input.value = original; mgStatsLoaded = old.loaded; mgModelsPage = old.page; renderModelStats(old.models); routeRows = old.rows; routePage = old.routePage; routeRevision++; renderRouteLog(); status.hidden = true; status.textContent = '';
+      }
+    });
+    assert.deepEqual(usageLoading, {loading:true,failed:true,loaded:true,stale:true}, '模型使用记录独立读取或草稿保护异常');
+    const logPaging = await page.evaluate(async () => {
+      const saved = {api, rows: routeRows, page: routePage};
+      const row = i => ({t: 1700000000 + i, kind: 'main', used: `模型${i}-${'x'.repeat(120)}`, tried: [], why: `记录${i}`});
+      const pending = [];
+      api = (path, ...args) => path === '/api/model_groups/log' ? new Promise((resolve, reject) => pending.push({resolve, reject})) : saved.api(path, ...args);
+      const next = document.querySelector('#mg-log-next'), prev = document.querySelector('#mg-log-prev');
+      const state = () => ({count: document.querySelectorAll('#mg-log .mg-row').length, position: document.querySelector('#mg-log-position').textContent});
+      try {
+        routePage = 0;
+        const stale = loadRouteLog(), latest = loadRouteLog();
+        pending[1].resolve({rows: Array.from({length: 12}, (_, i) => row(i))}); await latest;
+        pending[0].resolve({rows: []}); await stale;
+        const initial = state().count === 5 && state().position === '1–5 / 12' && prev.getAttribute('aria-disabled') === 'true';
+        next.focus(); next.click();
+        const middle = state().count === 5 && state().position === '6–10 / 12' && document.activeElement === next;
+        next.click(); next.click();
+        const last = state().count === 2 && state().position === '11–12 / 12' && next.getAttribute('aria-disabled') === 'true' && document.activeElement === next;
+        const fit = [...document.querySelectorAll('#mg-log .mg-row')].every(el => el.scrollWidth <= el.clientWidth + 1);
+        prev.click();
+        const back = state().position === '6–10 / 12';
+        const refresh = loadRouteLog(); pending[2].resolve({rows: [row(1)]}); await refresh;
+        const clamped = state().count === 1 && routePage === 0 && document.querySelector('#mg-log-pages').hidden;
+        return {initial, middle, last, fit, back, clamped};
+      } finally { api = saved.api; routeRows = saved.rows; routePage = saved.page; routeRevision++; renderRouteLog(); }
+    });
+    assert.deepEqual(logPaging, {initial:true, middle:true, last:true, fit:true, back:true, clamped:true}, '模型调用记录翻页、刷新或长名称布局不正确');
+    const routeReadState = await page.evaluate(async () => {
+      const old = {api, rows:routeRows, page:routePage, loaded:routeLoaded};
+      let response = {rows:[{t:1700000000,kind:'main',used:'已有记录',tried:[]}]};
+      api = async (path,...args) => path === '/api/model_groups/log' ? response : old.api(path,...args);
+      const status = document.querySelector('#mg-log-status');
+      try {
+        routeLoaded = false; routeRows = []; routePage = 0; await loadRouteLog();
+        response = {rows:[{kind:'main',used:'不完整记录'}]}; await loadRouteLog();
+        const stale = !status.hidden && status.textContent.includes('上次读取') && document.querySelector('#mg-log').textContent.includes('已有记录') && !document.querySelector('#mg-log').textContent.includes('不完整记录');
+        response = {rows:[]}; await loadRouteLog();
+        return {stale,recovered:status.hidden && document.querySelector('#mg-log').textContent.includes('还没有记录')};
+      } finally { api = old.api; routeRows = old.rows; routePage = old.page; routeLoaded = old.loaded; routeRevision++; renderRouteLog(); status.hidden = true; status.textContent = ''; }
+    });
+    assert.deepEqual(routeReadState, {stale:true,recovered:true}, '模型调用记录刷新失败未保留旧数据或恢复异常');
     // 固定测试行，不依赖隔离实例是否已有模型调用记录。
     const modelTableFits = await page.evaluate(() => {
       const table = document.querySelector('#mg-models');
@@ -455,12 +1230,15 @@ try {
       table.innerHTML = '<tr>' + labels.map(x => `<th>${x}</th>`).join('') + '</tr><tr>' +
         values.map((x, i) => `<td data-label="${labels[i]}">${x}</td>`).join('') + '</tr>';
       const card = table.closest('.card').getBoundingClientRect();
-      return [...table.querySelectorAll('td')].every(td => {
+      const fits = [...table.querySelectorAll('td')].every(td => {
         const r = td.getBoundingClientRect();
         return r.left >= card.left - 1 && r.right <= card.right + 1 && td.scrollWidth <= td.clientWidth + 1;
       });
+      const numeric = [...table.querySelectorAll('tr:last-child td')].slice(1, 6);
+      return fits && numeric.every(td => getComputedStyle(td).whiteSpace === 'nowrap');
     });
     assert.ok(modelTableFits, '模型实测数据超出卡片');
+    await page.evaluate(() => { TAB_LOADERS['model-usage'] = window.savedModelUsageLoader; delete window.savedModelUsageLoader; });
     await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname === '/api/brain' && r.request().method() === 'GET'),
       page.evaluate(() => document.querySelector('.set-tab[data-tab="brain"]').click()),
@@ -475,13 +1253,68 @@ try {
         return getComputedStyle(help).display !== 'none' && r.width > 0 && r.left >= card.left && r.right <= card.right && help.scrollWidth <= help.clientWidth + 1;
       };
       const offFits = fits();
-      const labelled = input.getAttribute('aria-describedby') === help.id;
+      const labelled = input.getAttribute('aria-describedby') === help.id && help.textContent.includes('取决于配置') && help.textContent.includes('可能产生费用');
       renderBrain({ ...b, conf: { ...b.conf, enabled: true }, status: 'ready', status_text: '模拟运行', doing: null, tuning: false, job: {} });
       const onFits = fits();
       renderBrain(b); // 恢复隔离实例的显示，不保存也不启动引擎
       return { offFits, onFits, labelled };
     });
     assert.ok(brainHelp.offFits && brainHelp.onFits && brainHelp.labelled, '本地模型开启说明不可见、溢出或未关联开关');
+    const brainEstimateDisclosure = await page.evaluate(async () => {
+      const original = await api('/api/brain');
+      const base = {...original, conf:{...original.conf,enabled:true}, status:'ready',doing:null,tuning:false,job:{}, under:true, lag:{ideal:20,real:4.5}, profile:{safe:true,parallel:1,ubatch:256}, broken:'模拟错误'};
+      try {
+        renderBrain(base);
+        const text = document.querySelector('#brain-facts').textContent;
+        const estimate = text.includes('粗略估算') && text.includes('记录的速度') && text.includes('不代表设备一定能达到');
+        const caution = text.includes('仍需检查实际回答') && text.includes('原因尚未确定') && !text.includes('但答得对');
+        renderBrain({...base,status:'starting',doing:{what:'开模型',secs:100},broken:'',under:false});
+        const loading = document.querySelector('#brain-error').textContent.includes('取决于模型') && !document.querySelector('#brain-error').textContent.includes('15 分钟');
+        return {estimate,caution,loading};
+      } finally { clearTimeout(brainTimer); renderBrain(original); }
+    });
+    assert.deepEqual(brainEstimateDisclosure, {estimate:true,caution:true,loading:true}, '本地模型估算、自检或加载说明过于确定');
+    const brainModelLayout = await page.evaluate(async () => {
+      const original = await api('/api/brain'), oldPage = brainModelPage, details = document.querySelector('#brain-models-box'), oldOpen = details.open;
+      const items = Array.from({length:10},(_,i) => ({path:`/fixture/model-${i}`,name:`model-${i}-${'x'.repeat(90)}`,verdict:'ok',speed:i === 4 ? 4.5 : 12,measured:i === 4,ability:20,why:'详情'.repeat(90)}));
+      const fixture = {...original,conf:{...original.conf,enabled:true,exclude:[],gguf:''},status:'ready',doing:null,tuning:false,job:{},models:items};
+      const visible = () => [...document.querySelectorAll('#brain-models > .brain-model')].filter(row => !row.hidden);
+      try {
+        brainModelPage = 0; renderBrain(fixture); details.open = true;
+        const first = visible().length === 4 && document.querySelector('#brain-models-pages [role=status]').textContent.includes('1–4');
+        const next = document.querySelector('#brain-models-pages [data-page=next]'); next.focus(); next.click();
+        const paged = visible()[0].dataset.path.endsWith('4') && document.activeElement === next && visible()[0].textContent.includes('实测每秒写 4.5 tok');
+        const fits = visible().every(row => row.scrollWidth <= row.clientWidth + 1 && [...row.children].every(child => child.getBoundingClientRect().right <= row.getBoundingClientRect().right + 1 && child.scrollWidth <= child.clientWidth + 1));
+        const focused = visible()[0].querySelector('[data-brain-action=exclude]'); focused.focus();
+        renderBrain({...fixture,models:[items[4],...items.filter((_,i)=>i!==4)]});
+        const retained = document.activeElement.dataset.brainAction === 'exclude' && document.activeElement.closest('.brain-model').dataset.path === items[4].path && brainModelPage === 0;
+        renderBrain({...fixture,models:items.slice(0,1)});
+        const clamped = brainModelPage === 0 && document.querySelector('#brain-models-pages').hidden && visible().length === 1;
+        return {first,paged,fits,retained,clamped};
+      } finally { details.open = oldOpen; brainModelPage = oldPage; renderBrain(original); }
+    });
+    assert.deepEqual(brainModelLayout, {first:true,paged:true,fits:true,retained:true,clamped:true}, '本地模型分页、长名称、实测标记或刷新焦点异常');
+    const brainSpeedSource = await page.evaluate(async () => {
+      const original = await api('/api/brain'), old = {doing:brainDoing,hw:hwBars,days:brainDays};
+      const current = {parallel:1,ubatch:256}, other = {parallel:1,ubatch:512};
+      const base = {...original,conf:{...original.conf,enabled:true},model:{name:'模拟模型'},profile:current,status:'ready',doing:null,tuning:false,job:{},days:[],machine:{},chat_turns:null,speed_now:null,results:[{profile:other,real:1,write:35,read:100,turn:10}]};
+      const text = () => document.querySelector('#bd-nums .bd-num.big').textContent;
+      brainDoing = hwBars = brainDays = () => {};
+      try {
+        renderBrainDash(base); const missing = text().includes('还没测过') && !text().includes('35');
+        renderBrainDash({...base,speed_now:{write:15.1,read:80,turn:20},speed_src:'real'});
+        const historical = text().includes('15.1') && text().includes('历史最佳长测') && text().includes('配置可能不同');
+        renderBrainDash({...base,results:[...base.results,{profile:current,write:7.5,read:60,turn:30}]});
+        const short = text().includes('7.5') && text().includes('当前配置短测') && !text().includes('聊天长度实测');
+        renderBrainDash({...base,chat_turns:{n:8,write_n:120,write_s:10,read_n:200,read_s:4,avg:18}});
+        const chat = text().includes('12') && text().includes('平滑估算') && text().includes('配置可能不同');
+        renderBrainDash({...base,results:[...base.results,{profile:current,real:1,write:9,read:65,turn:27}]});
+        const measured = text().includes('9') && text().includes('当前配置按聊天长度实测');
+        const unit = document.querySelector('#bd-nums .bd-note').textContent.includes('不固定对应');
+        return {missing,historical,short,chat,measured,unit};
+      } finally { clearTimeout(brainHwTimer); brainDoing = old.doing; hwBars = old.hw; brainDays = old.days; renderBrain(original); }
+    });
+    assert.deepEqual(brainSpeedSource, {missing:true,historical:true,short:true,chat:true,measured:true,unit:true}, '本地模型速度来源或当前配置标记异常');
     const brainDraft = await page.evaluate(async () => {
       const originalApi = api, originalInfo = await api('/api/brain'), originalFilled = brainFilled, originalDraft = new Map(brainDraftFields), originalConfirm = window.confirm;
       const ids = BRAIN_FORM_FIELDS, originalValues = Object.fromEntries(ids.map(id => { const e = document.getElementById(id); return [id, e.type === 'checkbox' ? e.checked : e.value]; }));
@@ -535,6 +1368,16 @@ try {
       page.evaluate(() => document.querySelector('.set-group[data-group="advanced"]').click()),
     ]);
     await page.evaluate(() => document.querySelector('.set-tab[data-tab="evals"]').click());
+    const improvementNavigation = await page.evaluate(() => {
+      const visible = id => !!document.getElementById(id).getClientRects().length;
+      window.switchAuditImprovementTab = tab => { const loader = TAB_LOADERS[tab]; TAB_LOADERS[tab] = () => {}; showSettingsTab(tab); TAB_LOADERS[tab] = loader; };
+      const learning = visible('evolve-card') && visible('dev-evals') && !visible('health-card') && !visible('repair-card');
+      switchAuditImprovementTab('health');
+      const health = visible('health-card') && visible('repair-card') && !visible('evolve-card') && !visible('dev-evals');
+      switchAuditImprovementTab('evals');
+      return {learning, health};
+    });
+    assert.deepEqual(improvementNavigation, {learning:true, health:true}, '体检修复与学习评估的分组不正确');
     await page.evaluate(() => document.querySelector('#dev-evals').open = true);
     const evalHelp = await page.evaluate(() => ['memory', 'talk', 'browser', 'memory-big'].every(key => {
       const button = document.querySelector(`#eval-${key}`), help = document.querySelector(`#eval-help-${key}`);
@@ -571,12 +1414,13 @@ try {
       }
     });
     assert.deepEqual(updateSafety, {locked:true,staleIgnored:true,queued:true,stillLocked:true,released:true,uncertain:true,failedRead:true,checked:true,reviewed:true}, '更新排队、断线或互斥保护失败');
+    await page.evaluate(() => switchAuditImprovementTab('health'));
     const healthSafety = await page.evaluate(async () => {
       const oldApi = api, pending = [], tick = () => new Promise(r => setTimeout(r,0));
       const fixture = {at:1765000000,overall:'warn',label:'注意',counts:{warn:1},tasks:1,items:[{key:'fixture',status:'warn',title:'模拟项目',value:'需要核对',label:'注意',detail:'模拟说明',why:'模拟原因'}]};
       api = (path,body) => path === '/api/checkup' || path === '/api/checkup/run' ? new Promise((resolve,reject) => pending.push({path,body,resolve,reject})) : oldApi(path,body);
       try {
-        healthKnown = true; healthPending = healthUncertain = healthChecking = healthChecked = false;
+        healthKnown = true; healthPending = healthUncertain = healthChecking = healthChecked = false; healthControls();
         renderHealth(fixture); const first = document.querySelector('#health-list summary'); first.click(); first.focus(); renderHealth(fixture);
         const preserved = document.querySelector('#health-list details').open && document.activeElement === document.querySelector('#health-list summary');
         const stale = loadHealth(); await tick(); document.querySelector('#health-run').click(); await tick();
@@ -597,19 +1441,62 @@ try {
       }
     });
     assert.deepEqual(healthSafety, {preserved:true,locked:true,staleIgnored:true,uncertain:true,noRetry:true,failedRead:true,checked:true,reviewed:true}, '体检读取、断线或展开状态保护失败');
+    const healthReadState = await page.evaluate(async () => {
+      const old = api, tick = () => new Promise(resolve => setTimeout(resolve,0));
+      const fixture = {at:1765000000,overall:'ok',label:'正常',counts:{},tasks:1,items:[{key:'one',status:'ok',title:'旧体检',value:'正常',label:'正常',why:'检查'}]};
+      let fail = false;
+      api = async (path,...args) => path === '/api/checkup' ? (fail ? Promise.reject(Error('断线')) : fixture) : old(path,...args);
+      try {
+        healthKnown = true; healthUncertain = healthPending = healthChecking = false;
+        await loadHealth(); fail = true; await loadHealth();
+        const stale = !document.querySelector('#health-read-feedback').hidden && document.querySelector('#health-read-status').textContent.includes('上次') && document.querySelector('#health-list').textContent.includes('旧体检');
+        fail = false; document.querySelector('#health-read-retry').click(); await tick();
+        const recovered = document.querySelector('#health-read-feedback').hidden;
+        return {stale,recovered};
+      } finally { api = old; document.querySelector('#health-read-feedback').hidden = true; await loadHealth(); }
+    });
+    assert.deepEqual(healthReadState, {stale:true,recovered:true}, '体检刷新失败未标记旧数据或无法重试');
+    const repairPaging = await page.evaluate(async () => {
+      const oldApi = api;
+      let items = [...Array.from({length:8}, (_, i) => ({id:`p${i}`,updated:1,status:'proposed',problem:`待处理${i}`,source:'him',t:1765000000,files:['mock.py']})),
+        ...Array.from({length:7}, (_, i) => ({id:`o${i}`,updated:1,status:'applied',status_text:'已应用',problem:`历史${i}`,source:'him',t:1765000000,files:[]}))];
+      api = async path => path === '/api/self_repair' ? {items,running:false} : path.startsWith('/api/self_repair/') ? {patch:'模拟差异'} : oldApi(path);
+      const shown = selector => [...document.querySelectorAll(`${selector} > .repair-item`)].filter(x => !x.hidden).map(x => x.querySelector('.m-content').textContent);
+      try {
+        repairPages.current = repairPages.old = 0; await loadRepairs();
+        document.querySelector('#repair-list button').click(); await new Promise(r => setTimeout(r,0));
+        const next = document.querySelector('#repair-current-pages [data-page=next]'); next.focus(); next.click();
+        document.querySelector('#repair-old-box').open = true; document.querySelector('#repair-old-pages [data-page=next]').click();
+        const paged = shown('#repair-list').join() === '待处理3,待处理4,待处理5' && shown('#repair-old').join() === '历史3,历史4,历史5' && document.activeElement === next;
+        await loadRepairs();
+        const retained = shown('#repair-list')[0] === '待处理3' && shown('#repair-old')[0] === '历史3' && document.querySelector('#repair-old-box').open;
+        document.querySelector('#repair-current-pages [data-page=previous]').click();
+        const diff = document.querySelector('#repair-list .repair-diff');
+        const preserved = !diff.hidden && diff.textContent === '模拟差异';
+        items = items.slice(0,1); await loadRepairs();
+        const clamped = repairPages.current === 0 && repairPages.old === 0 && document.querySelector('#repair-current-pages').hidden && shown('#repair-list').length === 1;
+        return {paged, retained, preserved, clamped};
+      } finally {
+        api = oldApi; repairPages.current = repairPages.old = 0; document.querySelector('#repair-old-box').open = false; await loadRepairs();
+      }
+    });
+    assert.deepEqual(repairPaging, {paged:true, retained:true, preserved:true, clamped:true}, '程序改动分页或查看状态异常');
     const repairSafety = await page.evaluate(async () => {
       const oldApi = api, pending = [], tick = () => new Promise(r => setTimeout(r,0));
-      const item = {id:'fixture',updated:1,status:'proposed',problem:'模拟修复',source:'him',t:1765000000,files:['mock.py'],tests:'1 passed'};
+      const item = {id:'fixture',updated:1,status:'proposed',problem:'模拟修复',source:'him',t:1765000000,files:['mock.py'],tests:'1 passed, 2 skipped\n模拟测试输出'};
       const fixture = {items:[item],running:false};
       api = (path,body) => path.startsWith('/api/self_repair') ? new Promise((resolve,reject) => pending.push({path,body,resolve,reject})) : oldApi(path,body);
       try {
         repairPending = repairUncertain = repairChecking = repairChecked = false; repairDiffLoading = 0;
         const first = loadRepairs(); await tick(); pending.shift().resolve(fixture); await first;
+        const testDetails = document.querySelector('#repair-list .repair-tests');
+        testDetails.open = true;
+        const testOutput = testDetails.querySelector('pre').textContent === '1 passed, 2 skipped\n模拟测试输出' && !document.querySelector('#repair-list').textContent.includes('全部测试都过了');
         document.querySelector('#repair-list button').click(); await tick(); pending.shift().resolve({patch:'模拟改动'}); await tick();
         const see = document.querySelector('#repair-list button'); see.focus();
         const reload = loadRepairs(); await tick(); pending.shift().resolve(fixture); await reload;
         const diff = document.querySelector('#repair-list .repair-diff');
-        const preserved = !diff.hidden && diff.textContent === '模拟改动' && document.activeElement.textContent === '收起改动';
+        const preserved = !diff.hidden && diff.textContent === '模拟改动' && document.activeElement.textContent === '收起改动' && document.querySelector('#repair-list .repair-tests').open && testOutput;
         const stale = loadRepairs(); await tick();
         document.querySelector('#repair-list .repair-action').click(); await tick();
         const locked = repairPending && [...document.querySelectorAll('.repair-action')].every(b => b.disabled) && uiPrefsReloadBlocked();
@@ -629,6 +1516,7 @@ try {
       }
     });
     assert.deepEqual(repairSafety, {preserved:true,locked:true,staleIgnored:true,uncertain:true,noRetry:true,failedRead:true,checked:true,reviewed:true}, '自修复结果不明、并发或查看改动保护失败');
+    await page.evaluate(() => switchAuditImprovementTab('evals'));
     const evalSafety = await page.evaluate(async () => {
       const old = {api, health:loadHealth, repairs:loadRepairs, evolve:renderEvolve, configured:state.configured, state:evalActionState, own:evalOwnAvailable};
       const pending = [], tick = () => new Promise(r => setTimeout(r,0));
@@ -657,6 +1545,68 @@ try {
       }
     });
     assert.deepEqual(evalSafety, {locked:true,uncertain:true,noRetry:true,checked:true,targeted:true,stopUncertain:true}, '能力评估并发、停止身份或断线保护失败');
+    const evalReadRecovery = await page.evaluate(async () => {
+      const old = {api, evolve:renderEvolve, state:evalActionState, own:evalOwnAvailable};
+      let fail = true;
+      api = async (path,...args) => path === '/api/evals' ? (fail ? Promise.reject(new Error('模拟断线')) : {suite:{count:0},status:{running:false},reports:[],evolve:{}}) : old.api(path,...args);
+      renderEvolve = () => {};
+      try {
+        evalActionState = {running:false}; evalOwnAvailable = true;
+        await loadEvals();
+        const stale = evalReadStale && !document.querySelector('#eval-read-feedback').hidden && evalStartIds.every(id => document.getElementById(id).disabled);
+        fail = false; await loadEvals();
+        const recovered = !evalReadStale && document.querySelector('#eval-read-feedback').hidden && !document.querySelector('#eval-run').disabled;
+        return {stale,recovered};
+      } finally {
+        api = old.api; renderEvolve = old.evolve; evalActionState = old.state; evalOwnAvailable = old.own; evalReadStale = false; document.querySelector('#eval-read-feedback').hidden = true; evalActionControls(); learnUndoControls();
+      }
+    });
+    assert.deepEqual(evalReadRecovery, {stale:true,recovered:true}, '评估读取失败未提示旧结果或重试未恢复');
+    const evalIsolation = await page.evaluate(async () => {
+      const old = {api, health:loadHealth, repairs:loadRepairs, evolve:renderEvolve, state:evalActionState};
+      let healthCalls = 0, repairCalls = 0;
+      loadHealth = () => { healthCalls++; }; loadRepairs = () => { repairCalls++; }; renderEvolve = () => {};
+      api = async (path,...args) => path === '/api/evals' ? {suite:{count:0},status:{running:false},reports:[],evolve:{}} : old.api(path,...args);
+      try { await loadEvals(); return {healthCalls,repairCalls}; }
+      finally { api = old.api; loadHealth = old.health; loadRepairs = old.repairs; renderEvolve = old.evolve; evalActionState = old.state; }
+    });
+    assert.deepEqual(evalIsolation, {healthCalls:0,repairCalls:0}, '评估页刷新重复加载了体检或修复');
+    const evalPresentation = await page.evaluate(async () => {
+      const old = {api, health:loadHealth, repair:loadRepairs, evolve:renderEvolve, action:evalActionState, own:evalOwnAvailable, open:document.querySelector('#dev-evals').open, historyOpen:document.querySelector('#eval-history-box').open};
+      const session = document.querySelector('#eval-session'), dev = document.querySelector('#dev-evals');
+      const results = [{title:'模拟练习题',passed:false,category:'练习',seconds:1,failed:['模拟未通过']}];
+      let fixture = {suite:{count:0,error:'固定题加载失败'},reports:[],evolve:{},status:{running:true,run_id:'fixture-run',suite:'own',total:2,results,current:'练习中'}};
+      api = async path => path === '/api/evals' ? fixture : old.api(path);
+      loadHealth = loadRepairs = renderEvolve = () => {}; dev.open = false;
+      try {
+        evalActionPending = ''; evalActionUncertain = evalActionChecking = false;
+        await loadEvals(); clearTimeout(evalTimer);
+        const running = !dev.open && !session.hidden && !!session.getClientRects().length && session.contains(document.querySelector('#eval-stop')) && !document.querySelector('#eval-stop').hidden && !document.querySelector('#eval-stop').disabled && document.querySelector('#eval-progress').textContent.includes('经验练习题');
+        const separateError = !document.querySelector('#eval-suite-error').hidden && document.querySelector('#eval-suite-error').textContent.includes('固定题加载失败') && document.querySelector('#eval-progress').textContent.includes('正在进行');
+        fixture = {...fixture, suite:{count:0}, status:{running:false,report_id:'fixture-report',suite:'own',total:1,results}};
+        await loadEvals();
+        const completed = !dev.open && !session.hidden && document.querySelector('#eval-stop').hidden && document.querySelector('#eval-results').textContent.includes('模拟练习题') && document.querySelector('#eval-progress').textContent.includes('完成');
+        const manyResults = Array.from({length:12}, (_,i) => ({...results[0],title:`练习 ${i+1}`}));
+        const reports = Array.from({length:12}, (_,i) => ({summary:{passed:1,total:1,model_calls:1,seconds:1},model:`模型 ${i+1}`,started:0,runtime:'测试',complete:true}));
+        fixture = {...fixture, reports, status:{running:true,run_id:'many-run',suite:'own',total:12,results:manyResults,current:'练习中'}};
+        await loadEvals(); clearTimeout(evalTimer);
+        const visible = selector => [...document.querySelector(selector).children].filter(row => !row.hidden).length;
+        const bounded = visible('#eval-results') === 5 && visible('#eval-history') === 5;
+        const next = document.querySelector('#eval-results-pages [data-page=next]'); next.focus(); next.click();
+        dev.open = true; document.querySelector('#eval-history-box').open = true;
+        const historyNext = document.querySelector('#eval-history-pages [data-page=next]'); historyNext.click();
+        await loadEvals(); clearTimeout(evalTimer);
+        const retained = visible('#eval-results') === 5 && document.querySelector('#eval-results-pages [role=status]').textContent.includes('6–10') && document.querySelector('#eval-history-pages [role=status]').textContent.includes('6–10') && document.activeElement === next;
+        fixture = {...fixture,status:{running:true,run_id:'new-run',suite:'own',total:12,results:manyResults}}; await loadEvals(); clearTimeout(evalTimer);
+        const reset = document.querySelector('#eval-results-pages [role=status]').textContent.includes('1–5');
+        fixture = {...fixture,reports:[],status:{running:false}}; await loadEvals();
+        const empty = session.hidden && document.querySelector('#eval-suite-error').hidden;
+        return {running,separateError,completed,bounded,retained,reset,empty};
+      } finally {
+        clearTimeout(evalTimer); api = old.api; loadHealth = old.health; loadRepairs = old.repair; renderEvolve = old.evolve; evalActionState = old.action; evalOwnAvailable = old.own; dev.open = old.open; document.querySelector('#eval-history-box').open = old.historyOpen; await loadEvals();
+      }
+    });
+    assert.deepEqual(evalPresentation, {running:true,separateError:true,completed:true,bounded:true,retained:true,reset:true,empty:true}, '经验练习结果、翻页、停止按钮或固定题错误的位置异常');
     const learnedSafety = await page.evaluate(async () => {
       const oldApi = api, pending = [], tick = () => new Promise(r => setTimeout(r,0));
       const change = {id:'fixture-change',kind:'lesson',content:'模拟学习',at:1765000000,undone:false,retired:false,dropped:[]};
@@ -686,6 +1636,24 @@ try {
       }
     });
     assert.deepEqual(learnedSafety, {focusPreserved:true,locked:true,held:true,uncertain:true,failedRead:true,checked:true,reviewed:true,autoCheck:true,done:true}, '学习记录撤回或断线保护失败');
+    const learnedPaging = await page.evaluate(async () => {
+      const more = document.querySelector('#evolve-learned-more'), oldOpen = more.open;
+      const changes = Array.from({length:20}, (_,i) => ({id:`learn-${i}`,kind:'lesson',content:`学习记录${i}`,at:100-i,undone:i >= 17,retired:false,dropped:[]}));
+      try {
+        learnedPage = 0; renderLearned(changes); more.open = true;
+        const nav = document.querySelector('#evolve-learned-pages'), next = nav.querySelector('[data-page=next]');
+        const ids = () => [...document.querySelectorAll('#evolve-learned-old .learned-row')].map(row => row.dataset.changeId);
+        const first = document.querySelectorAll('#evolve-learned .learned-row').length === 5 && ids().join() === 'learn-5,learn-6,learn-7,learn-8,learn-9';
+        next.focus(); next.click(); renderLearned(changes);
+        const retained = ids().join() === 'learn-10,learn-11,learn-12,learn-13,learn-14' && document.activeElement === next && nav.querySelector('[role=status]').textContent === '6–10 / 15';
+        next.click();
+        const last = ids().join() === 'learn-15,learn-16,learn-17,learn-18,learn-19' && next.getAttribute('aria-disabled') === 'true';
+        renderLearned(changes.slice(0, 6));
+        const clamped = learnedPage === 0 && ids().join() === 'learn-5' && nav.hidden;
+        return {first,retained,last,clamped};
+      } finally { more.open = oldOpen; learnedPage = 0; await loadEvals(); }
+    });
+    assert.deepEqual(learnedPaging, {first:true,retained:true,last:true,clamped:true}, '学习记录翻页、刷新或边界异常');
     const trialUndoSafety = await page.evaluate(async () => {
       const oldApi = api, oldToast = toast, notices = [], pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
       const fixture = { week: { valid: 0 }, status: {}, count: 0, cases: [], changes: [], trial_undo: { model: '模拟模型', at: 1765000000 }, trials: [{ model: '模拟模型', at: 1765000000, n: 2, passed: 2, switch_pending: true }] };
@@ -712,6 +1680,26 @@ try {
       }
     });
     assert.deepEqual(trialUndoSafety, { locked: true, uncertain: true, held: true, reviewed: true, conflict: true, pendingText: true, deferred: true }, '模型撤回的互斥或结果不明保护失败');
+    const trialPaging = await page.evaluate(async () => {
+      const records = Array.from({length:10}, (_,i) => ({model:`模型${i}`,at:1765000000+i,n:2,passed:1,switch_pending:i===0}));
+      const fixture = {week:{valid:0},status:{},count:0,cases:[],changes:[],trials:records};
+      const list = document.querySelector('#model-trial-list'), nav = document.querySelector('#model-trial-pages');
+      try {
+        modelTrialPage = 0; renderEvolve(fixture);
+        const initial = list.children.length === 3 && list.firstElementChild.textContent.includes('模型9') && document.querySelector('#evolve-score').textContent.includes('切换结果尚未确认');
+        const next = nav.querySelector('[data-page=next]'); next.focus(); next.click(); renderEvolve(fixture);
+        const retained = list.children.length === 3 && list.firstElementChild.textContent.includes('模型6') && document.activeElement === next && nav.querySelector('[role=status]').textContent === '4–6 / 10';
+        next.click(); next.click();
+        const last = list.children.length === 1 && list.textContent.includes('模型0') && list.textContent.includes('尚未确认') && next.getAttribute('aria-disabled') === 'true';
+        renderEvolve({...fixture,trials:records.slice(0,2)});
+        const clamped = modelTrialPage === 0 && list.children.length === 2 && nav.hidden;
+        renderEvolve({...fixture,trials:[]});
+        const empty = document.querySelector('#model-trial-card').hidden;
+        return {initial,retained,last,clamped,empty};
+      } finally { modelTrialPage = 0; await loadEvals(); }
+    });
+    assert.deepEqual(trialPaging, {initial:true,retained:true,last:true,clamped:true,empty:true}, '模型试用记录分页或未确认状态异常');
+    await page.evaluate(() => switchAuditImprovementTab('health'));
     await page.waitForSelector('#health-list .health-row');
     const healthFit = await page.evaluate(() => [...document.querySelectorAll('#health-list summary')].every(sum => {
       const row = sum.getBoundingClientRect();
@@ -727,6 +1715,7 @@ try {
     assert.match(await page.$eval('#health-list .health-row', el => el.textContent), /测试说明能否展开/);
     await page.keyboard.press('Enter');
     assert.equal(await page.$eval('#health-list .health-row', el => el.open), false, '体检说明不能键盘收起');
+    await page.evaluate(() => switchAuditImprovementTab('evals'));
     await page.waitForSelector('#evolve-learned .memory');
     const learnedFit = await page.evaluate(() => {
       const card = document.querySelector('#evolve-learned .memory'), body = card.querySelector('.m-body');
@@ -737,6 +1726,31 @@ try {
     await page.evaluate(() => document.querySelector('#evolve-cases-box').open = true);
     assert.match(await page.$eval('#evolve-cases .evolve-reason', el => el.textContent), /过期的预算文件/);
     assert.ok(await page.$eval('#evolve-cases-box > summary b', el => { const r = el.getBoundingClientRect(); return r.height < 30; }), '题目标题被挤成多行');
+    const casesPaging = await page.evaluate(() => {
+      const box = document.querySelector('#evolve-cases'), savedNodes = [...box.childNodes], savedPage = evolveCasesPage;
+      const cases = Array.from({length: 12}, (_, i) => ({title:`测试题${i}`, created: 1700000000, runs: i < 7 ? 0 : 1, last_passed:i >= 7}));
+      const ev = {count:cases.length, cases};
+      try {
+        evolveCasesPage = 0; renderEvolveCases(ev, {});
+        const rows = () => [...box.querySelectorAll('.memory .m-content')].map(row => row.textContent);
+        const next = () => box.querySelector('[data-case-page="next"]'), prev = () => box.querySelector('[data-case-page="previous"]');
+        const initial = rows().length === 5 && rows()[0] === '测试题0';
+        next().focus(); next().click(); renderEvolveCases(ev, {});
+        const middle = rows().length === 5 && rows()[0] === '测试题5' && document.activeElement.dataset.casePage === 'next';
+        next().click(); next().click();
+        const last = rows().length === 2 && next().getAttribute('aria-disabled') === 'true';
+        prev().click(); const back = rows()[0] === '测试题5' && document.activeElement.dataset.casePage === 'previous';
+        renderEvolveCases({count:1, cases:cases.slice(0,1)}, {});
+        return {initial, middle, last, back, clamped: evolveCasesPage === 0 && box.querySelectorAll('.memory').length === 1};
+      } finally { evolveCasesPage = savedPage; box.replaceChildren(...savedNodes); }
+    });
+    assert.deepEqual(casesPaging, {initial:true, middle:true, last:true, back:true, clamped:true}, '经验练习题翻页或焦点异常');
+    const browserEvalLabel = await page.evaluate(() => {
+      renderEvalStatus({running:false, report_id:'fixture', suite:'browser', total:1, results:[{passed:true, title:'模拟', seconds:1}]});
+      const label = document.querySelector('#eval-progress').textContent; renderEvalStatus(null); return label;
+    });
+    assert.match(browserEvalLabel, /浏览器操作测试完成/);
+    await page.evaluate(() => switchAuditImprovementTab('health'));
     await page.waitForSelector('#repair-list .memory');
     const repairFits = await page.evaluate(() => {
       const card = document.querySelector('#repair-list .memory'), body = card.querySelector('.m-body');
@@ -839,6 +1853,20 @@ try {
       } finally { api = originalApi; netKnown = true; netUncertain = false; netChecking = false; netControls(); }
     });
     assert.deepEqual(networkInitial, {blocked:true,recovered:true}, '网络设置首次读取失败没有正确恢复');
+    const networkStale = await page.evaluate(async () => {
+      const old = {api, dirty:netDirty, known:netKnown, uncertain:netUncertain, stale:netReadStale, value:document.querySelector('#net-proxy').value};
+      const input = document.querySelector('#net-proxy'), pending = [], tick = () => new Promise(resolve => setTimeout(resolve,0));
+      api = (path,...args) => path === '/api/network' ? new Promise((resolve,reject) => pending.push({resolve,reject})) : old.api(path,...args);
+      try {
+        netKnown = true; netUncertain = netReadStale = false; netDirty = true; input.value = '未保存的地址';
+        const read = loadNetwork(); await tick(); pending.shift().reject(Error('断线')); await read;
+        const stale = netReadStale && !netUncertain && document.querySelector('#net-save').disabled && document.querySelector('#net-check').disabled && !document.querySelector('#net-reload').hidden && document.querySelector('#net-result').textContent.includes('上次');
+        document.querySelector('#net-reload').click(); await tick(); pending.shift().resolve({mode:'off',manual:'',proxy:'',source:''}); await tick();
+        const recovered = !netReadStale && !netUncertain && !document.querySelector('#net-save').disabled && input.value === '未保存的地址' && document.querySelector('#net-result').textContent.includes('草稿');
+        return {stale,recovered};
+      } finally { api = old.api; netDirty = old.dirty; netKnown = old.known; netUncertain = old.uncertain; netReadStale = old.stale; input.value = old.value; netControls(); }
+    });
+    assert.deepEqual(networkStale, {stale:true,recovered:true}, '网络读取失败未保留草稿或未暂停旧状态操作');
     await page.evaluate(() => document.querySelector('.set-group[data-group="look"]').click());
     await page.evaluate(() => document.querySelector('.set-tab[data-tab="appearance"]').click());
     const themeLayout = await page.evaluate(() => [...document.querySelectorAll('.period-opts .theme-opt')].every(option => {
@@ -849,11 +1877,113 @@ try {
       });
     }));
     assert.ok(themeLayout, '天色选项内容超出卡片');
+    const themeColumns = await page.evaluate(() => {
+      const grid = document.querySelector('.set-pane[data-pane="appearance"] .period-opts');
+      return {width:grid.clientWidth, columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length};
+    });
+    if (themeColumns.width >= 707) assert.equal(themeColumns.columns, 5, '宽面板天色选项应并排');
+    const iconPreview = await page.evaluate(() => {
+      const preview = document.querySelector('#desk-icon-card');
+      const card = preview.closest('.card'), rect = card.getBoundingClientRect();
+      const figures = [...preview.querySelectorAll('figure')];
+      return {inThemeCard: !!card.querySelector('.period-opts'), count: figures.length,
+        fits: figures.every(figure => {
+          const r = figure.getBoundingClientRect();
+          return r.left >= rect.left - 1 && r.right <= rect.right + 1 && r.top >= rect.top - 1 && r.bottom <= rect.bottom + 1;
+        })};
+    });
+    assert.deepEqual(iconPreview, {inThemeCard:true, count:4, fits:true}, '天色图标预览位置或布局不正确');
+    const appearanceLayout = await page.evaluate(() => {
+      const grid = document.querySelector('.appearance-options'), rect = grid.getBoundingClientRect();
+      const labels = [...grid.querySelectorAll('label')];
+      return {width: rect.width, columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+        visible: labels.length === 2 && labels.every(label => {
+          const r = label.getBoundingClientRect(), text = label.querySelector('small');
+          return r.left >= rect.left - 1 && r.right <= rect.right + 1 && text.scrollHeight <= text.clientHeight + 1 && text.scrollWidth <= text.clientWidth + 1;
+        })};
+    });
+    assert.ok(appearanceLayout.visible, '显示选项或说明被截断');
+    assert.equal(appearanceLayout.columns, appearanceLayout.width >= 644 ? 2 : 1, '显示选项未按面板宽度排列');
     const themeRadio = await page.$('.period-opts input[name="ui-theme"]');
     await page.keyboard.press('Tab');
     await themeRadio.focus();
     assert.ok(await themeRadio.evaluate(el => el.matches(':focus-visible')), '天色选项无法用键盘聚焦');
+    const deviceLayout = await page.evaluate(() => {
+      return ['avatar', 'eyes'].map(tab => {
+        showSettingsTab(tab);
+        const card = document.querySelector(tab === 'avatar' ? '#avatar-card' : '#eyes-card');
+        const details = card.querySelector('details.pi-how'), wasOpen = details.open; details.open = true;
+        const grid = details.querySelector('.device-settings-grid'), bounds = grid.getBoundingClientRect();
+        const fields = [...grid.querySelectorAll('.field')];
+        const fits = fields.every(field => {
+          const r = field.getBoundingClientRect(), input = field.querySelector('input, select'), i = input.getBoundingClientRect();
+          return r.left >= bounds.left - 1 && r.right <= bounds.right + 1 && i.left >= r.left - 1 && i.right <= r.right + 1 && input.scrollWidth <= input.clientWidth + 1;
+        });
+        const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+        details.open = wasOpen;
+        return {width:bounds.width, columns, fits, count:fields.length};
+      });
+    });
+    assert.deepEqual(deviceLayout.map(x => x.count), [6,2], '设备设置字段缺失');
+    for (const layout of deviceLayout) assert.ok(layout.fits && layout.columns === (layout.width >= 560 ? 2 : 1), '设备设置未按面板宽度排列');
     await page.evaluate(() => document.querySelector('.set-tab[data-tab="eyes"]').click());
+    await page.click('#camera-to-hello');
+    assert.ok(await page.evaluate(() => {
+      const pane = document.querySelector('.set-pane[data-pane="perm"]');
+      const header = document.querySelector('#hello-heading').getBoundingClientRect();
+      const view = document.querySelector('#view-settings').getBoundingClientRect();
+      return pane.classList.contains('active') && pane.contains(document.querySelector('#hello-enabled')) &&
+        document.querySelector('.set-group[data-group="abilities"]').classList.contains('active') &&
+        document.activeElement.id === 'hello-heading' && header.top >= view.top && header.bottom <= view.bottom &&
+        !document.querySelector('.set-pane[data-pane="eyes"]').classList.contains('active');
+    }), '摄像头页到操作确认的导航或焦点不正确');
+    const permissionLayout = await page.evaluate(() => {
+      const grid = document.querySelector('.permission-overview'), bounds = grid.getBoundingClientRect();
+      const cards = [...grid.children];
+      const inside = cards.every(card => {
+        const r = card.getBoundingClientRect();
+        return r.left >= bounds.left - 1 && r.right <= bounds.right + 1 && card.scrollWidth <= card.clientWidth + 1;
+      });
+      const warning = document.querySelector('#hello-enabled').closest('label').querySelector('small');
+      return {inside, width: bounds.width, columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+        warningVisible: warning.scrollHeight <= warning.clientHeight + 1 && warning.scrollWidth <= warning.clientWidth + 1};
+    });
+    assert.ok(permissionLayout.inside && permissionLayout.warningVisible, '文件与权限设置或操作确认说明被截断');
+    assert.equal(permissionLayout.columns, permissionLayout.width >= 706 ? 2 : 1, '文件与权限未按面板宽度排列');
+    const permissionSections = await page.evaluate(() => {
+      const card = document.querySelector('.permission-settings'), access = document.querySelector('.permission-access'), task = document.querySelector('.permission-task');
+      const style = getComputedStyle(card), contentWidth = card.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const a = access.getBoundingClientRect(), t = task.getBoundingClientRect();
+      const controls = [...card.querySelectorAll('input, select, button:not([hidden])')].filter(node => node.getClientRects().length);
+      const fits = controls.every(node => {
+        const rect = node.getBoundingClientRect(), parent = node.closest('.permission-access, .permission-task, .permission-settings').getBoundingClientRect();
+        return rect.left >= parent.left - 1 && rect.right <= parent.right + 1;
+      }) && access.scrollWidth <= access.clientWidth + 1 && task.scrollWidth <= task.clientWidth + 1;
+      return {wide:contentWidth >= 720, sideBySide:t.left >= a.right, fits};
+    });
+    assert.ok(permissionSections.fits && permissionSections.wide === permissionSections.sideBySide, '权限与任务设置的分区或输入控件布局不正确：' + JSON.stringify(permissionSections));
+    const optionLayout = await page.evaluate(() => {
+      const grid = document.querySelector('.permission-options'), rect = grid.getBoundingClientRect();
+      const options = [...grid.querySelectorAll('label')];
+      return {wide: rect.width >= 660, columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+        fits: options.every(label => label.scrollWidth <= label.clientWidth + 1 && label.scrollHeight <= label.clientHeight + 1),
+        order: options.map(label => label.querySelector('input').id)};
+    });
+    assert.equal(optionLayout.columns, optionLayout.wide ? 2 : 1, '权限选项未按面板宽度排列');
+    assert.ok(optionLayout.fits, '权限选项内容被截断');
+    assert.deepEqual(optionLayout.order, ['p-shell', 'p-skill-scripts', 'p-read-out', 'p-write-out'], '权限选项顺序改变');
+    const permissionWarnings = await page.evaluate(() => {
+      const explanation = id => document.getElementById(id).closest('label').querySelector('small');
+      const script = explanation('p-skill-scripts'), read = explanation('p-read-out'), write = explanation('p-write-out');
+      const uncut = node => node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1;
+      const saveCard = document.querySelector('#perm-save').closest('.card');
+      return [script, read, write].every(uncut) && script.textContent.includes('并非安全沙箱') &&
+        read.textContent.includes('系统命令和外部工具不受此限制') && write.textContent.includes('不限制系统命令和外部工具') &&
+        saveCard.textContent.includes('这里只保存权限和任务设置，不会更改模型连接') &&
+        saveCard.querySelector('.settings-subhead').textContent.includes('任务运行与检查');
+    });
+    assert.ok(permissionWarnings, '权限边界或保存范围说明不完整');
+    await page.evaluate(() => showSettingsTab('eyes'));
     await page.click('#eyes-card details summary');
     await page.waitForSelector('#cam-source', { visible: true });
     assert.deepEqual(await page.$$eval('#cam-source option', opts => opts.map(o => o.value)), ['auto', 'rgb', 'ir']);
@@ -1240,6 +2370,33 @@ try {
     assert.equal(voiceCreation.cloneAfter.file, 'second.wav'); assert.equal(voiceCreation.cloneAfter.name, '新名字'); assert.equal(voiceCreation.cloneAfter.text, '新内容');
     assert.ok(voiceCreation.cloneAfter.blocked && voiceCreation.cloneAfter.result.includes('新修改还保留在表单里。') && voiceCreation.failureRetained, '制作完成或失败覆盖了新输入');
     assert.ok(voiceCreation.cloneNoRetry && voiceCreation.cloneReadFailed && voiceCreation.cloneChecked && voiceCreation.cloneReviewed && voiceCreation.designBlocked && voiceCreation.designNoRetry && voiceCreation.designRunning && voiceCreation.designChecked && voiceCreation.designReviewed, '声音制作断线后的核对保护不正确');
+    const voicePagination = await page.evaluate(() => {
+      const old = {info:voiceInfo, tts:document.querySelector('#v-tts').value, pages:new Map(voicePages)};
+      try {
+        voiceInfo = structuredClone(old.info);
+        voiceInfo.settings.tts = 'local'; voiceInfo.voice_now = 'voxcpm2:my-6';
+        voiceInfo.voices.local = Array.from({length:12}, (_, i) => ({id:`voxcpm2:my-${i}`, name:`声音${i}-` + 'long'.repeat(30), designed:true, desc:'示例'}));
+        document.querySelector('#v-tts').value = 'local'; voicePages.delete('local'); renderVoicePick();
+        const visible = () => [...document.querySelectorAll('#voice-pick .voice-row')].filter(row => !row.hidden);
+        const nav = document.querySelector('#voice-pick .voice-pages'), previous = nav.querySelector('[data-page=previous]');
+        const initial = visible().length === 5 && visible().some(row => row.classList.contains('using'));
+        const row = visible()[0]; row.querySelector('.voice-actions button[aria-label$="更多操作"]').click();
+        const input = row.querySelector('.voice-rename'); input.value = '未保存的名称'; input.dispatchEvent(new Event('input', {bubbles:true}));
+        previous.focus(); previous.click();
+        const switched = visible().length === 5 && document.activeElement === previous && nav.textContent.includes('1 个未保存');
+        nav.querySelector('[data-page=next]').click(); renderVoicePick();
+        const retained = [...document.querySelectorAll('#voice-pick .voice-rename')].some(input => input.value === '未保存的名称' && !input.closest('.voice-row').hidden);
+        const bounds = document.querySelector('#voice-pick').getBoundingClientRect();
+        const fits = visible().every(row => { const r = row.getBoundingClientRect(), n = row.querySelector('.voice-name'); return r.left >= bounds.left - 1 && r.right <= bounds.right + 1 && n.scrollWidth <= n.clientWidth + 1; });
+        voiceInfo.voices.local = voiceInfo.voices.local.slice(0, 2); renderVoicePick();
+        const clamped = voicePages.get('local') === 0 && document.querySelector('#voice-pick .voice-pages').hidden && visible().length === 2;
+        return {initial, switched, retained, fits, clamped};
+      } finally {
+        voiceRenameDrafts.clear(); voicePages.clear(); old.pages.forEach((value, key) => voicePages.set(key, value));
+        voiceInfo = old.info; document.querySelector('#v-tts').value = old.tts; renderVoiceForm();
+      }
+    });
+    assert.deepEqual(voicePagination, {initial:true, switched:true, retained:true, fits:true, clamped:true}, '声音列表分页、草稿或长名称异常');
     const voiceLibrarySafety = await page.evaluate(async () => {
       const old = {api, info:voiceInfo, confirm:window.confirm, tts:document.querySelector('#v-tts').value};
       const pending = [], sent = [], tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -1346,6 +2503,45 @@ try {
       }
     });
     assert.deepEqual(modelDraft, { blocked: true, rejectSwitch: true, reloadPreserved: true, acceptSwitch: true, pendingBlocked: true, sharedRetained: true, newerRetained: true, cleared: true }, '模型连接或权限设置的草稿保护不正确');
+    const permissionSaveSafety = await page.evaluate(async () => {
+      const old = {api, state, selectedProvider, baseline: modelProviderBaseline, shared: modelSharedBaseline,
+        tab: document.querySelector('.set-tab.active')?.dataset.tab};
+      const pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
+      api = (path, body, ...args) => ['/api/permissions/settings', '/api/state'].includes(path)
+        ? new Promise((resolve, reject) => { calls.push({path, body}); pending.push({resolve, reject}); }) : old.api(path, body, ...args);
+      const edit = (id, value) => { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('input', {bubbles:true})); };
+      try {
+        fillSettings(true); showSettingsTab('perm');
+        edit('f-base-url', 'https://draft.example.invalid'); edit('f-api-key', '未提交的模拟Key'); edit('f-model', 'draft-model');
+        edit('f-temperature', document.querySelector('#f-temperature').value === '0.3' ? '0.4' : '0.3');
+        const temperature = document.querySelector('#f-temperature').value;
+        const checkbox = document.querySelector('#p-verify'); checkbox.checked = !checkbox.checked;
+        const submitted = checkbox.checked;
+        const save = savePermissionsSettings(); await tick();
+        const locked = modelSettingsPending && document.querySelector('#perm-save').disabled && calls.length === 1;
+        const sent = calls[0], scoped = sent.path === '/api/permissions/settings' &&
+          !('provider' in sent.body) && !('api_key' in sent.body) && !('model' in sent.body) && !('temperature' in sent.body);
+        checkbox.checked = !submitted;
+        const fresh = structuredClone(state); fresh.settings.verify = submitted;
+        pending.shift().resolve({ok:true,state:fresh,applied:true}); await save;
+        const preserved = document.querySelector('#f-api-key').value === '未提交的模拟Key' && document.querySelector('#f-model').value === 'draft-model' &&
+          document.querySelector('#f-temperature').value === temperature && modelProviderDirty() && modelSharedDirty() && checkbox.checked !== submitted;
+        const fail = savePermissionsSettings(); await tick(); pending.shift().reject(Error('模拟断线')); await fail;
+        const uncertain = modelSettingsUncertain && document.querySelector('#perm-save').disabled &&
+          document.querySelector('#perm-save-status').textContent.includes('权限和任务设置');
+        await savePermissionsSettings(); const noRetry = pending.length === 0;
+        const check = checkModelSettings(); await tick(); pending.shift().resolve(fresh); await check;
+        const checked = modelSettingsChecked && document.querySelector('#perm-save-status').textContent.includes('当前权限') &&
+          document.querySelector('#f-api-key').value === '未提交的模拟Key';
+        confirmModelSettingsChecked();
+        return {locked, scoped, preserved, uncertain, noRetry, checked, reviewed: !modelSettingsUncertain};
+      } finally {
+        api = old.api; state = old.state; selectedProvider = old.selectedProvider; modelSettingsPending = modelSettingsUncertain = modelSettingsChecked = false;
+        fillSettings(true); modelProviderBaseline = old.baseline; modelSharedBaseline = old.shared; modelSettingsControls();
+        if (old.tab) showSettingsTab(old.tab);
+      }
+    });
+    assert.deepEqual(permissionSaveSafety, {locked:true, scoped:true, preserved:true, uncertain:true, noRetry:true, checked:true, reviewed:true}, '独立权限保存覆盖模型草稿或未保护未确认结果');
     const modelSaveSafety = await page.evaluate(async () => {
       const old = { api, state, fetchModels, confirm: window.confirm }, pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
       const edit = (id, value) => { const e = document.getElementById(id); e.value = value; e.dispatchEvent(new Event('input', { bubbles: true })); };
@@ -1453,6 +2649,37 @@ try {
       } finally { api = oldApi; currentChat = oldCurrent; chatListRevision = Math.max(chatListRevision, oldRevision) + 1; box.replaceChildren(...children); }
     });
     assert.deepEqual(chatListRace, {newestWins:true, mutationWins:true, malformedIgnored:true}, '历史对话列表被迟到或无效读取覆盖');
+    const chatSearch = await page.evaluate(async () => {
+      const old = {api, openChat, currentChat, revision:chatListRevision, query:document.querySelector('#history-search').value,
+        children:[...document.querySelector('#history-list').childNodes], isOpen:document.body.classList.contains('history-open')};
+      const input = document.querySelector('#history-search'), list = document.querySelector('#history-list');
+      const chats = [{id:'a',title:'项目 Alpha',updated:1},{id:'b',title:'旅游计划',updated:2},{id:'c',title:'项目 Beta',updated:3}];
+      let finish;
+      api = async path => path === '/api/chats' ? {current:'a',chats} : old.api(path);
+      openChat = () => new Promise(resolve => {finish = resolve;});
+      const tick = () => new Promise(r => setTimeout(r,0));
+      try {
+        await loadChats(); input.value = '项目'; input.dispatchEvent(new Event('input',{bubbles:true})); input.focus();
+        const visible = () => [...list.querySelectorAll('.history-item')].filter(x => !x.hidden).map(x => x.querySelector('.h-title').textContent);
+        const filtered = visible().join(',') === '项目 Alpha,项目 Beta' && document.querySelector('#history-search-status').textContent.includes('2 条');
+        await loadChats();
+        const retained = input.value === '项目' && visible().length === 2;
+        input.value = '不存在'; input.dispatchEvent(new Event('input',{bubbles:true}));
+        const empty = !visible().length && document.querySelector('#history-search-status').textContent.includes('没有匹配') && document.querySelector('#history-search-scope').textContent.includes('60');
+        input.value = ''; input.dispatchEvent(new Event('input',{bubbles:true}));
+        document.body.classList.add('history-open');
+        list.querySelector('.h-open').click(); await tick(); finish(false); await tick();
+        const cancelKept = document.body.classList.contains('history-open');
+        list.querySelector('.h-open').click(); await tick(); finish(true); await tick();
+        const successClosed = !document.body.classList.contains('history-open');
+        return {filtered,retained,empty,cancelKept,successClosed};
+      } finally {
+        api = old.api; openChat = old.openChat; currentChat = old.currentChat; chatListRevision = Math.max(chatListRevision,old.revision)+1;
+        input.value = old.query; list.replaceChildren(...old.children); filterChats();
+        document.body.classList.toggle('history-open',old.isOpen);
+      }
+    });
+    assert.deepEqual(chatSearch, {filtered:true,retained:true,empty:true,cancelKept:true,successClosed:true}, '历史标题筛选或取消切换状态异常');
     const chatTransitionRace = await page.evaluate(async () => {
       const old = {api, confirm: window.confirm, current: currentChat, revision: chatListRevision, input: document.querySelector('#input').value, configured: state.configured, stopWake, toast};
       const messages = document.querySelector('#messages'), children = [...messages.childNodes], list = document.querySelector('#history-list'), listChildren = [...list.childNodes];
@@ -1646,6 +2873,8 @@ try {
         localTtsNode = null; remoteHostBaseline = ''; remoteHostDirty = false; remoteHostRevision = 0; voiceInfo = info;
         document.querySelector('#v-tts').value = 'local'; renderVoicePick(); await tick();
         const box = document.querySelector('#v-tts-remote'), host = document.querySelector('#v-remote-host'); box.open = true;
+        const notice = box.querySelector('#v-remote-notice'), guide = box.querySelector('ol');
+        const disclosure = notice.textContent.includes('文字和参考声音') && notice.textContent.includes('费用') && host.getAttribute('aria-describedby') === notice.id && guide.textContent.includes('0.0.0.0/0') && guide.textContent.includes('暴露风险') && !box.textContent.includes('永久免费') && !box.textContent.includes('不扣钱');
         host.value = '192.0.2.1'; host.dispatchEvent(new Event('input', { bubbles: true })); host.focus();
         box.querySelector('#v-remote-make').click(); await tick(); host.focus(); renderVoicePick(); await tick();
         const rerender = { same: box === document.querySelector('#v-tts-remote'), host: host.value, focused: document.activeElement === host, open: box.open, script: box.querySelector('#v-remote-script').value, blocked: uiPrefsReloadBlocked() };
@@ -1667,21 +2896,46 @@ try {
         const reviewed = remoteTtsChecked && host.value === '192.0.2.2' && box.querySelector('#v-remote-status').textContent.includes('旧请求仍可能迟到');
         box.querySelector('#v-remote-ack').click();
         const recovered = !remoteTtsUncertain && !box.querySelector('#v-remote-go').disabled;
-        return { rerender, detachedBlocked, restored, busy, after, sent, uncertain, cannotSkip, reviewed, recovered };
+        return { rerender, disclosure, detachedBlocked, restored, busy, after, sent, uncertain, cannotSkip, reviewed, recovered };
       } finally {
         clearTimeout(localTtsTimer); localTtsNode?.remove(); api = original.api; voiceInfo = original.info; localTtsNode = original.node; remoteHostBaseline = original.baseline; remoteHostDirty = original.dirty; remoteHostRevision = original.revision; remoteTtsUncertain = false; remoteTtsChecked = false; remoteTtsPending = false;
         renderVoiceForm();
       }
     });
     assert.deepEqual(remoteDraft.rerender, { same: true, host: '192.0.2.1', focused: true, open: true, script: '模拟脚本', blocked: true }, '刷新覆盖了远程朗读表单');
+    assert.ok(remoteDraft.disclosure, '远程朗读的数据、费用或公网暴露说明不完整');
     assert.ok(remoteDraft.detachedBlocked && remoteDraft.restored && remoteDraft.busy, '切换模型或连接期间未保留远程设置');
     assert.equal(remoteDraft.after.value, '192.0.2.2'); assert.equal(remoteDraft.after.dirty, true); assert.equal(remoteDraft.after.pending, false);
     assert.ok(remoteDraft.after.status.includes('新输入的地址还未连接。') && !remoteDraft.after.status.includes('正在连接'), '连接完成后状态没有更新');
     assert.deepEqual(remoteDraft.sent, [{ host: '192.0.2.1' }, { host: '192.0.2.2' }]);
     assert.ok(remoteDraft.uncertain && remoteDraft.cannotSkip && remoteDraft.reviewed && remoteDraft.recovered, '远程朗读断线后没有核对保护');
+    if (width >= 980) {
+      const chatWidth = await page.evaluate(() => {
+        const body = document.body, view = body.dataset.view, her = body.classList.contains('mode-her');
+        try { body.dataset.view = 'chat'; body.classList.remove('mode-her'); return document.querySelector('.views').getBoundingClientRect().width; }
+        finally { body.dataset.view = view; body.classList.toggle('mode-her', her); }
+      });
+      assert.ok(chatWidth >= Math.min(719, width - 281), '桌面对话内容区域过窄');
+    }
     await page.evaluate(() => document.querySelector('.nav[data-view="memory"]').click());
     await page.waitForSelector('#sky-open', { visible: true });
+    assert.equal(await page.$eval('#mem-listview', el => el.open), false, '记忆列表默认应收起');
     await page.click('#mem-listview summary');
+    const memoryLayout = await page.evaluate(() => {
+      const sky = document.querySelector('#mem-sky'), main = document.querySelector('.memory-main'), tools = document.querySelector('.memory-tools');
+      const s = sky.getBoundingClientRect(), m = main.getBoundingClientRect(), t = tools.getBoundingClientRect();
+      const details = document.querySelector('#meaning-card'), wasOpen = details.open; details.open = true;
+      const title = details.querySelector('summary b'), titleStyle = getComputedStyle(title);
+      const titleFits = title.getBoundingClientRect().height <= parseFloat(titleStyle.lineHeight) * 1.5 && title.scrollWidth <= title.clientWidth + 1;
+      const controls = [...document.querySelectorAll('#memory-form input, #memory-form select, #memory-form button:not([hidden]), #meaning-card input, #meaning-card select, #meaning-card button:not([hidden])')].filter(x => x.getClientRects().length);
+      const fits = controls.every(control => {
+        const r = control.getBoundingClientRect(), parent = control.closest('.memory-main, .memory-tools').getBoundingClientRect();
+        return r.left >= parent.left - 1 && r.right <= parent.right + 1;
+      }) && main.scrollWidth <= main.clientWidth + 1 && tools.scrollWidth <= tools.clientWidth + 1;
+      details.open = wasOpen;
+      return {sideBySide:m.left >= s.right, toolsBelowSky:t.top >= s.bottom - 1, fits, titleFits};
+    });
+    assert.deepEqual(memoryLayout, {sideBySide:width >= 980, toolsBelowSky:true, fits:true, titleFits:true}, '记忆星图、列表及整理工具布局不正确');
     await page.waitForSelector('#memory-list button.m-content', { visible: true });
     const memoryToggle = await page.$('#memory-list button.m-content');
     await page.keyboard.press('Tab');
@@ -1699,6 +2953,8 @@ try {
       return r.width > 0 && r.top >= panel.top && r.bottom <= panel.bottom && (hit === e || e.contains(hit));
     }));
     assert.ok(skyControlsAccessible, '星图搜索或收起按钮被遮挡或裁切');
+    const skyFullHeight = await page.evaluate(() => innerWidth <= 760 || document.querySelector('.views').getBoundingClientRect().height >= innerHeight - 100);
+    assert.ok(skyFullHeight, '展开星图时面板没有恢复完整高度');
     if (width <= 360) {
       await page.evaluate(m => {
         skyShow(m);
@@ -1717,6 +2973,37 @@ try {
     }
     await page.click('#sky-close');
     await page.waitForFunction(() => document.querySelector('#mem-sky').dataset.open === '0');
+    const memoryReads = await page.evaluate(async () => {
+      const saved = {api, list:memAll, deleted:deletedItems, known:memoryReadKnown, deletedKnown:deletedReadKnown};
+      const pending = [], tick = () => new Promise(r => setTimeout(r, 0));
+      api = (path, ...args) => ['/api/memories', '/api/memories/recently-deleted'].includes(path)
+        ? new Promise((resolve, reject) => pending.push({path, resolve, reject})) : saved.api(path, ...args);
+      const status = id => document.querySelector(`#memory-${id}-status`).textContent;
+      try {
+        memoryReadKnown = false; deletedReadKnown = false;
+        const first = loadMemories();
+        const loading = status('read').includes('正在读取');
+        pending.shift().resolve({memories:null, keeper:{}}); await first;
+        const invalid = status('read').includes('尚未取得') && !document.querySelector('#memory-read-retry').hidden;
+        const earlier = loadMemories(), later = loadMemories();
+        pending.shift().reject(Error('旧请求失败')); await earlier;
+        const staleIgnored = status('read').includes('正在读取');
+        pending.shift().resolve({memories:[], keeper:{enabled:false}}); await tick();
+        pending.shift().reject(Error('最近删除断线')); await later;
+        const partial = document.querySelector('#memory-read-feedback').hidden && status('deleted').includes('读取失败') && !document.querySelector('#memory-deleted-retry').hidden;
+        document.querySelector('#memory-deleted-retry').click(); await tick();
+        pending.shift().resolve({items:[]}); await tick();
+        const recovered = document.querySelector('#memory-deleted-feedback').hidden;
+        const refresh = loadMemories(); pending.shift().reject(Error('断线')); await refresh;
+        const oldData = status('read').includes('上次结果') && status('deleted').includes('上次结果');
+        return {loading, invalid, staleIgnored, partial, recovered, oldData};
+      } finally {
+        api = saved.api; memoryReq++; deletedReq++; memAll = saved.list; deletedItems = saved.deleted;
+        memoryReadKnown = saved.known; deletedReadKnown = saved.deletedKnown;
+        memoryReadStatus('read', '', false); memoryReadStatus('deleted', '', false); renderMemoryPage(); renderDeleted();
+      }
+    });
+    assert.deepEqual(memoryReads, {loading:true, invalid:true, staleIgnored:true, partial:true, recovered:true, oldData:true}, '记忆与最近删除读取状态、竞态或恢复不正确');
     const memoryRecordSafety = await page.evaluate(async () => {
       const old = { api, load: loadMemories, prompt: window.prompt };
       const pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
@@ -1869,21 +3156,80 @@ try {
       renderMemoryPage();
       const refreshFocus = document.activeElement.dataset.tab;
       document.querySelector('#mem-kinds [data-tab="about"]').click();
-      const more = document.querySelector('#memory-list .mem-more'); more.focus(); more.click();
-      return { switched, refreshFocus, count: document.querySelectorAll('#memory-list .memory').length,
-        focusedId: document.activeElement.closest('.memory')?.dataset.id,
+      const older = () => document.querySelector('#memory-list [data-mem-page="older"]');
+      const newer = () => document.querySelector('#memory-list [data-mem-page="newer"]');
+      older().focus(); older().click();
+      const count = document.querySelectorAll('#memory-list .memory').length;
+      const firstId = document.querySelector('#memory-list .memory')?.dataset.id;
+      renderMemoryPage();
+      const focusPreserved = document.activeElement.dataset.memPage === 'older';
+      older().click(); older().click(); older().click();
+      const firstPage = document.querySelectorAll('#memory-list .memory').length === 5 && older().getAttribute('aria-disabled') === 'true' && document.querySelector('#memory-list .memory')?.dataset.id === 'paging-0';
+      newer().click();
+      const wentBack = document.querySelector('#memory-list .memory')?.dataset.id === 'paging-5' && document.activeElement.dataset.memPage === 'newer';
+      return { switched, refreshFocus, count, firstId, focusPreserved, firstPage, wentBack,
         searchName: input.getAttribute('aria-label'), groupRole: document.querySelector('#mem-kinds').getAttribute('role') };
     });
     assert.deepEqual(memoryControls.switched, { value: '', query: '', focus: 'lesson', pressed: 'true' }, '切换类别被待处理的搜索覆盖，或焦点/状态丢失');
     assert.equal(memoryControls.refreshFocus, 'about', '刷新记忆类别时焦点丢失');
-    assert.equal(memoryControls.count, 35, '更早的记忆没有加载');
-    assert.equal(memoryControls.focusedId, 'paging-0', '展开更早记忆后焦点未进入新内容');
+    assert.equal(memoryControls.count, 10, '记忆翻页应保持每页十条');
+    assert.equal(memoryControls.firstId, 'paging-15', '没有显示较早的记忆');
+    assert.ok(memoryControls.focusPreserved && memoryControls.firstPage && memoryControls.wentBack, '记忆翻页、焦点或边界不正确');
     assert.equal(memoryControls.searchName, '搜索记忆');
     assert.equal(memoryControls.groupRole, 'group');
+    const archivePaging = await page.evaluate(() => {
+      const saved = {all: memAll, query: memState.query, tab: memState.tab, shown: memState.shown, target: memState.targetId,
+        deleted: deletedItems, deletedPage, oldPage: oldMemoryPage, historyOpen: document.querySelector('#mem-history').open, deletedOpen: document.querySelector('#mem-deleted').open};
+      try {
+        memAll = Array.from({length: 215}, (_, i) => ({id:`old-${i}`, content:`更正记忆 ${i}`, kind:'fact', status:'denied', created_at:i + 1}));
+        memState.query = ''; memState.targetId = null; oldMemoryPage = 0; renderMemoryPage();
+        document.querySelector('#mem-history').open = true;
+        const oldBox = document.querySelector('#memory-old'), older = () => oldBox.querySelector('[data-archive-page="older"]');
+        const initial = oldBox.querySelectorAll('.memory').length === 10 && oldBox.querySelector('.memory').dataset.id === 'old-214';
+        older().focus(); older().click(); renderMemoryPage();
+        const focus = document.activeElement.dataset.archivePage === 'older' && oldBox.querySelector('.memory').dataset.id === 'old-204';
+        for (let i = 0; i < 30; i++) older().click();
+        const earliest = oldBox.querySelectorAll('.memory').length === 5 && oldBox.lastElementChild.dataset.id === 'old-0' && older().getAttribute('aria-disabled') === 'true';
+        memState.query = '更正记忆 123'; renderMemoryPage();
+        const searched = oldMemoryPage === 0 && oldBox.querySelectorAll('.memory').length === 1 && oldBox.querySelector('.memory').dataset.id === 'old-123';
+        deletedItems = Array.from({length: 23}, (_, i) => ({id:`deleted-${i}`, content:`已删除 ${i}`, at:1700000000 - i, days_left:20}));
+        deletedPage = 0; renderDeleted(); document.querySelector('#mem-deleted').open = true;
+        const deletedBox = document.querySelector('#memory-deleted');
+        const deletedFirst = deletedBox.querySelectorAll('.mem-deleted-row').length === 10 && deletedBox.textContent.includes('已删除 0');
+        deletedBox.querySelector('[data-archive-page="older"]').click();
+        const deletedNext = deletedBox.querySelectorAll('.mem-deleted-row').length === 10 && deletedBox.textContent.includes('已删除 10') && deletedBox.querySelector('.memory-record-action').textContent === '找回';
+        deletedItems = deletedItems.slice(0, 4); renderDeleted();
+        const clamped = deletedPage === 0 && deletedBox.querySelectorAll('.mem-deleted-row').length === 4;
+        return {initial, focus, earliest, searched, deletedFirst, deletedNext, clamped};
+      } finally {
+        memAll = saved.all; memState.query = saved.query; memState.tab = saved.tab; memState.shown = saved.shown; memState.targetId = saved.target;
+        deletedItems = saved.deleted; deletedPage = saved.deletedPage; oldMemoryPage = saved.oldPage;
+        document.querySelector('#mem-history').open = saved.historyOpen; document.querySelector('#mem-deleted').open = saved.deletedOpen;
+        renderMemoryPage(); renderDeleted();
+      }
+    });
+    assert.deepEqual(archivePaging, {initial:true, focus:true, earliest:true, searched:true, deletedFirst:true, deletedNext:true, clamped:true}, '历史记忆或最近删除的翻页、检索或找回入口不正确');
     await page.evaluate(() => loadMemories());
     await page.evaluate(() => document.querySelector('.nav[data-view="room"]').click());
     await page.waitForSelector('#outing-list .outing summary', { visible: true });
     assert.equal(await page.$eval('#outing-on', el => el.getAttribute('aria-label')), '允许她自己上网');
+    const roomLayout = await page.evaluate(() => {
+      const scene = document.querySelector('.room-scene'), outings = document.querySelector('.room-outings');
+      const a = scene.getBoundingClientRect(), b = outings.getBoundingClientRect();
+      const childrenFit = parent => [...parent.querySelectorAll('.period-opt, .room-card, .outing-go, .outing-switch')].every(child => {
+        const r = child.getBoundingClientRect(), p = parent.getBoundingClientRect();
+        return !r.width || (r.left >= p.left - 1 && r.right <= p.right + 1 && child.scrollWidth <= child.clientWidth + 1);
+      });
+      const labelsFit = [...scene.querySelectorAll('.period-opt')].every(option => [...option.children].every(label => {
+        const r = label.getBoundingClientRect(), p = option.getBoundingClientRect();
+        return r.left >= p.left - 1 && r.right <= p.right + 1;
+      }));
+      const period = scene.querySelector('.period-pick'), options = [...period.children];
+      const oneRow = options.every(option => Math.abs(option.getBoundingClientRect().top - options[0].getBoundingClientRect().top) < 2);
+      return {sideBySide:b.left >= a.right, fits:scene.scrollWidth <= scene.clientWidth + 1 && outings.scrollWidth <= outings.clientWidth + 1 && childrenFit(scene) && childrenFit(outings) && labelsFit,
+        cards:scene.querySelectorAll('.room-card').length, periods:options.length, periodWidth:period.clientWidth, oneRow};
+    });
+    assert.ok(roomLayout.sideBySide === (width >= 980) && roomLayout.fits && roomLayout.cards === 2 && roomLayout.periods === 5 && (width < 980 || roomLayout.oneRow), '房间与上网记录的分栏、卡片或天色选项不正确: ' + JSON.stringify(roomLayout));
     const outingFits = await page.evaluate(() => {
       const row = document.querySelector('.outing > summary'), title = row.querySelector('.outing-did');
       return {title: title.getBoundingClientRect().width, client: row.clientWidth, scroll: row.scrollWidth};
@@ -1898,6 +3244,41 @@ try {
     await page.focus('.outing > summary');
     await page.keyboard.press('Enter');
     assert.equal(await page.$eval('.outing', el => el.open), false, '上网记录无法键盘收起');
+    const outingPreview = await page.evaluate(() => {
+      const record = i => ({t: 1700000000 + i, status: 'done', did: `模拟记录 ${i}`, learned: []});
+      const fixture = {running: false, today: 2, per_day: 12, records: Array.from({length: 8}, (_, i) => record(i))};
+      outingShowAll = false; showOutings(fixture);
+      const list = document.querySelector('#outing-list'), more = document.querySelector('#outing-more');
+      const visible = () => [...list.querySelectorAll('.outing')].filter(row => !row.hidden).length;
+      const first = visible() === 3 && !more.hidden && more.getAttribute('aria-expanded') === 'false' && document.querySelector('#outing-note').textContent.includes('最近 8 条');
+      more.focus(); more.click();
+      const expanded = visible() === 8 && document.activeElement === more && more.getAttribute('aria-expanded') === 'true';
+      list.querySelectorAll('.outing')[5].open = true;
+      showOutings({...fixture, records: [record(9), ...fixture.records.slice(0, 7)]});
+      const refreshed = visible() === 8 && [...list.querySelectorAll('.outing')].some(row => row.dataset.t === String(record(5).t) && row.open);
+      more.click();
+      const collapsed = visible() === 3 && document.activeElement === more && more.getAttribute('aria-expanded') === 'false';
+      const actionFirst = !!(document.querySelector('#outing-go').compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING);
+      return {first, expanded, refreshed, collapsed, actionFirst};
+    });
+    assert.deepEqual(outingPreview, {first:true, expanded:true, refreshed:true, collapsed:true, actionFirst:true}, '上网记录分页、展开状态或操作位置不正确');
+    const outingReadRecovery = await page.evaluate(async () => {
+      const old = {api, known:outingRunningKnown, running:outingRunning};
+      const fixture = {running:false, today:1, per_day:12, records:[{t:1700000001,status:'done',did:'已读取的记录'}]};
+      let fail = false;
+      api = async (path, ...args) => path.startsWith('/api/outings?') ? (fail ? Promise.reject(Error('断线')) : fixture) : old.api(path, ...args);
+      try {
+        await loadOutings(); fail = true; await loadOutings();
+        const stale = !outingRunningKnown && document.querySelector('#outing-go').disabled && !document.querySelector('#outing-list-feedback').hidden && document.querySelector('#outing-list-status').textContent.includes('上次读取') && document.querySelector('#outing-list').textContent.includes('已读取的记录');
+        await loadOutings(); const repeated = document.querySelector('#outing-list-status').textContent.includes('上次读取');
+        fail = false; document.querySelector('#outing-list-retry').click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const recovered = outingRunningKnown && document.querySelector('#outing-list-feedback').hidden;
+        return {stale,repeated,recovered};
+      } finally { api = old.api; outingRunningKnown = old.known; outingRunning = old.running; outingControls(); }
+    });
+    assert.deepEqual(outingReadRecovery, {stale:true,repeated:true,recovered:true}, '上网记录读取失败或重试状态异常');
+    await page.evaluate(() => loadOutings());
     outingMock = true;
     await page.evaluate(() => loadOutings());
     await page.waitForFunction(() => !document.querySelector('#outing-on').disabled && !document.querySelector('#outing-go').disabled);
@@ -1956,6 +3337,53 @@ try {
       }
     });
     assert.deepEqual(platformSafety, {preserved:true, unsafeLinks:true, locked:true, staleIgnored:true, uncertain:true, noRetry:true, checked:true, reviewed:true, discarded:true, done:true, doneRetained:true}, '平台接入草稿、不明操作或链接保护失败');
+    await page.evaluate(() => { document.querySelector('.nav[data-view="settings"]').click(); showSettingsTab('skills'); });
+    await page.waitForFunction(() => document.querySelector('#platforms-card').closest('.set-pane').classList.contains('active'));
+    const platformPaging = await page.evaluate(async () => {
+      const fixture = Array.from({length:13}, (_,i) => ({name:`tool-${i}`,title:`平台${i}`,status:'connected',tools:1,auto:true}));
+      const nav = document.querySelector('#platform-owned-pages');
+      const ids = () => [...document.querySelectorAll('#platform-owned .memory')].map(row => row.dataset.platformName);
+      try {
+        platformOwnedPage = 0; renderPlatformOwned(fixture); platformControls();
+        const first = ids().join() === 'tool-0,tool-1,tool-2,tool-3,tool-4';
+        const grouped = document.querySelector('.set-pane[data-pane="skills"]').contains(document.querySelector('#platforms-card')) && document.querySelector('.set-pane[data-pane="ext"]').contains(document.querySelector('#catalog-card')) && document.querySelector('#platforms-card').textContent.includes('相关工具也会显示在上方');
+        const next = nav.querySelector('[data-page=next]'); next.focus(); next.click();
+        renderPlatformOwned(fixture); platformControls();
+        const retained = ids().join() === 'tool-5,tool-6,tool-7,tool-8,tool-9' && document.activeElement === next;
+        const action = document.querySelector('#platform-owned .platform-action'); action.focus(); renderPlatformOwned(fixture); platformControls();
+        const actionFocus = document.activeElement === document.querySelector('#platform-owned .platform-action');
+        next.focus(); next.click();
+        const last = ids().join() === 'tool-10,tool-11,tool-12' && next.getAttribute('aria-disabled') === 'true';
+        renderPlatformOwned(fixture.slice(0,2));
+        const clamped = platformOwnedPage === 0 && ids().join() === 'tool-0,tool-1' && nav.hidden;
+        platformPending = true; renderPlatformOwned(fixture); platformControls();
+        const locked = [...document.querySelectorAll('#platform-owned .platform-action')].every(button => button.disabled);
+        return {first,grouped,retained,actionFocus,last,clamped,locked};
+      } finally { platformPending = false; platformOwnedPage = 0; await loadPlatforms(); }
+    });
+    assert.deepEqual(platformPaging, {first:true,grouped:true,retained:true,actionFocus:true,last:true,clamped:true,locked:true}, '已接入平台分类、分页、刷新或操作保护异常');
+    const platformReadStates = await page.evaluate(async () => {
+      const old = {api, known:platformReadKnown}, pending = [], tick = () => new Promise(resolve => setTimeout(resolve,0));
+      const status = document.querySelector('#platform-read-status'), retry = document.querySelector('#platform-read-retry');
+      const fixture = {asks:[],notices:[],owned:[{name:'example',title:'已读取平台',status:'connected',tools:1}]};
+      api = (path,...args) => path === '/api/platforms' ? new Promise((resolve,reject) => pending.push({resolve,reject})) : old.api(path,...args);
+      try {
+        platformReadKnown = false; const first = loadPlatforms(); await tick();
+        const loading = !status.hidden && status.textContent.includes('正在读取');
+        pending.shift().reject(Error('模拟断线')); await first;
+        const failed = !status.hidden && !retry.hidden && status.textContent.includes('读取失败') && !status.textContent.includes('上次');
+        retry.focus(); retry.click(); await tick(); pending.shift().resolve(fixture); await tick();
+        const loaded = status.hidden && retry.hidden && document.activeElement.id === 'platforms-heading' && document.querySelector('#platform-owned').textContent.includes('已读取平台');
+        const staleRequest = loadPlatforms(); await tick(); pending.shift().resolve({owned:[]}); await staleRequest;
+        const stale = status.textContent.includes('上次读取') && !retry.hidden && document.querySelector('#platform-owned').textContent.includes('已读取平台');
+        const prior = loadPlatforms(), current = loadPlatforms(); await tick();
+        pending.shift().reject(Error('过期失败')); await prior; pending.shift().resolve({asks:[],notices:[],owned:[]}); await current;
+        const empty = status.hidden && retry.hidden && document.querySelector('#platform-owned').textContent.includes('还没有');
+        return {loading,failed,loaded,stale,empty};
+      } finally { api = old.api; platformReadKnown = old.known; await loadPlatforms(); }
+    });
+    assert.deepEqual(platformReadStates, {loading:true,failed:true,loaded:true,stale:true,empty:true}, '平台列表读取、错误或空状态异常');
+    await page.evaluate(() => document.querySelector('.nav[data-view="chat"]').click());
     await page.keyboard.down('Control');
     await page.keyboard.press('KeyK');
     await page.keyboard.up('Control');
@@ -2083,6 +3511,9 @@ try {
         const search = document.querySelector('#mem-search'); search.value = '独特尾部关键词XYZ'; search.dispatchEvent(new Event('input', { bubbles: true }));
         await new Promise(resolve => setTimeout(resolve, 180));
         outcome.unpinnedCount = document.querySelectorAll('#memory-list .memory').length;
+        document.querySelector('#memory-list [data-mem-page="older"]').click();
+        outcome.moreCount = document.querySelectorAll('#memory-list .memory').length;
+        outcome.moreOffset = memState.shown;
         return outcome;
       } finally { api = originalApi; if (document.querySelector('#pal').open) document.querySelector('#pal').close(); }
     });
@@ -2090,14 +3521,173 @@ try {
     assert.equal(longMemoryResult.query, longMemoryResult.content, '跳转记忆时没有使用完整内容');
     assert.ok(longMemoryResult.found, '搜索结果无法跳转到对应记忆');
     assert.equal(longMemoryResult.count, 1, '相同内容的其他记忆遮住了选中的记录');
-    assert.equal(longMemoryResult.unpinnedCount, 30, '编辑搜索后没有恢复普通分页搜索');
+    assert.equal(longMemoryResult.unpinnedCount, 10, '编辑搜索后没有恢复普通分页搜索');
+    assert.equal(longMemoryResult.moreCount, 10, '搜索结果翻页后条数不正确');
+    assert.equal(longMemoryResult.moreOffset, 10, '无法查看更早的搜索结果');
     assert.ok(longMemoryResult.listOpen && longMemoryResult.visible, '跳转后记忆列表没有展开');
     assert.equal(longMemoryResult.skyOpen, '0', '星图遮住搜索结果');
     assert.ok(longMemoryResult.focused, '跳转后键盘焦点没有进入记忆列表');
     await page.evaluate(() => document.querySelector('.nav[data-view="tasks"]').click());
     await page.waitForSelector('#money-board .money-row', { visible: true });
-    assert.ok(await page.$eval('#money-board .money-doing', el => el.scrollHeight <= el.clientHeight + 1 && getComputedStyle(el).display !== '-webkit-box'), '项目进展说明被截断');
+    assert.ok(await page.$eval('#money-board .money-doing', el => getComputedStyle(el).display !== '-webkit-box' && (el.scrollHeight <= el.clientHeight + 1 || (getComputedStyle(el).overflowY === 'auto' && el.tabIndex === 0))), '项目进展说明无法完整查看');
     assert.ok(await page.$eval('#money-board .money-row', el => el.scrollWidth <= el.clientWidth + 1), '收入项目超出卡片');
+    const taskColumns = await page.evaluate(() => {
+      const main = document.querySelector('.tasks-main'), projects = document.querySelector('.tasks-projects');
+      const board = document.querySelector('#money-board'), task = document.querySelector('#task-now .task');
+      const rect = element => element.getBoundingClientRect();
+      const fits = element => element.scrollWidth <= element.clientWidth + 1;
+      const before = {main:rect(main), projects:rect(projects)};
+      const title = task.querySelector('.task-goal-text'), originalTitle = title.textContent;
+      title.textContent = '很长的任务标题需要完整显示，不应因为桌面分栏而省略。'.repeat(6);
+      const longTitleFits = title.scrollHeight <= title.clientHeight + 1 && title.scrollWidth <= title.clientWidth + 1;
+      title.textContent = originalTitle;
+      const visibleControls = [...document.querySelectorAll('#task-now button, #money-board button')].filter(x => x.getClientRects().length);
+      const controlsFit = visibleControls.every(button => {
+        const r = rect(button), parent = rect(button.closest('.tasks-main, .tasks-projects'));
+        return r.left >= parent.left - 1 && r.right <= parent.right + 1;
+      });
+      board.hidden = true;
+      const singleWithoutProjects = getComputedStyle(document.querySelector('.tasks-columns')).display !== 'grid' && getComputedStyle(projects).display === 'none';
+      board.hidden = false;
+      return {hasTask:!!task, sideBySide: before.projects.left >= before.main.right, singleWithoutProjects, controlsFit, longTitleFits, fits:fits(main) && fits(projects)};
+    });
+    assert.ok(taskColumns.hasTask && taskColumns.fits && taskColumns.controlsFit && taskColumns.longTitleFits && taskColumns.singleWithoutProjects && taskColumns.sideBySide === (width >= 980), '任务与项目的分栏、自适应、标题或空态不正确');
+    const moneyPaging = await page.evaluate(async () => {
+      const oldApi = api;
+      const make = (id,status) => ({id,title:`项目${id}`,status,status_text:status,waiting:[],doing:{t:1765000000,summary:'完整进度',next:''},day:1,incomes:[],income_total:0,his_minutes_month:0,work_days:0,stop_days:30});
+      let rows = [...Array.from({length:8},(_,i)=>make(`l${i}`,'running')), ...Array.from({length:5},(_,i)=>make(`e${i}`,'done'))];
+      api = async path => path === '/api/ventures/board' ? {month:'2026-12',usd_cny:7.2,running_id:'',totals:{income:20,expense:4,his_minutes:10},rows} : oldApi(path);
+      const visible = selector => [...document.querySelectorAll(`${selector} > .money-row`)].filter(x => !x.hidden).map(x => x.dataset.id);
+      try {
+        moneyPages.live = moneyPages.ended = 0; await loadMoney();
+        const next = document.querySelector('#money-live-pages [data-page=next]'); next.focus(); next.click();
+        document.querySelector('.money-ended').open = true; document.querySelector('#money-ended-pages [data-page=next]').click();
+        const paged = visible('#money-live-rows').join() === 'l3,l4,l5' && visible('#money-ended-rows').join() === 'e3,e4' && document.activeElement === next;
+        await loadMoney();
+        const retained = visible('#money-live-rows')[0] === 'l3' && visible('#money-ended-rows')[0] === 'e3' && document.querySelector('.money-ended').open && document.activeElement.dataset.moneyPage === 'live';
+        const accurate = document.querySelector('#money-note').textContent.includes('非到账或账单') && document.querySelector('#money-note').textContent.includes('7.2') && document.querySelector('#money-sums').textContent.includes('估算');
+        rows = [make('last','running')]; await loadMoney();
+        const clamped = moneyPages.live === 0 && moneyPages.ended === 0 && document.querySelector('#money-live-pages').hidden && visible('#money-live-rows').join() === 'last';
+        return {paged,retained,accurate,clamped};
+      } finally { api = oldApi; moneyPages.live = moneyPages.ended = 0; await loadMoney(); }
+    });
+    assert.deepEqual(moneyPaging, {paged:true,retained:true,accurate:true,clamped:true}, '项目列表分页、刷新或估算说明异常');
+    const moneyLongProgress = await page.evaluate(async () => {
+      const oldApi = api, longText = '进展内容很长。'.repeat(100) + '末尾完整内容';
+      const row = {id:'long',title:'项目',status:'running',status_text:'进行中',waiting:[],incomes:[],day:1,his_minutes_month:0,doing:{summary:longText,t:1765000000}};
+      api = async path => path === '/api/ventures/board' ? {month:'2026-12',totals:{income:0,expense:0,his_minutes:0},rows:[row]} : oldApi(path);
+      try {
+        await loadMoney();
+        const content = document.querySelector('.money-doing-scroll');
+        content.focus(); content.scrollTop = content.scrollHeight;
+        const before = content.scrollTop;
+        const bounded = content.clientHeight < content.scrollHeight && content.textContent === longText && content.tabIndex === 0 && !!document.querySelector('.money-progress-hint');
+        await loadMoney();
+        const restored = document.querySelector('.money-doing-scroll');
+        return {bounded, restored:before > 0 && Math.abs(restored.scrollTop - before) < 2 && document.activeElement === restored};
+      } finally { api = oldApi; await loadMoney(); }
+    });
+    assert.deepEqual(moneyLongProgress, {bounded:true,restored:true}, '长项目进展未限高或刷新后滚动和焦点丢失');
+    const moneyLoading = await page.evaluate(async () => {
+      const oldApi = api, oldLoaded = moneyLoaded, pending = [];
+      const fixture = id => ({month:'2026-12',totals:{income:0,expense:0,his_minutes:0},rows:[{id,title:id,status:'running',status_text:'进行中',waiting:[],incomes:[],day:1,his_minutes_month:0}]});
+      const status = document.querySelector('#money-load-status');
+      api = path => path === '/api/ventures/board' ? new Promise((resolve,reject) => pending.push({resolve,reject})) : oldApi(path);
+      try {
+        const first = loadMoney(), second = loadMoney(); pending[1].resolve(fixture('新项目')); await second;
+        pending[0].resolve(fixture('旧项目')); await first;
+        const ordered = document.querySelector('#money-rows').textContent.includes('新项目') && !document.querySelector('#money-rows').textContent.includes('旧项目');
+        const fail = loadMoney(); pending[2].reject(new Error('模拟读取失败')); await fail;
+        const retained = !status.hidden && status.textContent.includes('上次读取') && document.querySelector('#money-rows').textContent.includes('新项目');
+        const bad = loadMoney(); pending[3].resolve({rows:[],totals:{}}); await bad;
+        const invalid = !status.hidden && document.querySelector('#money-rows').textContent.includes('新项目');
+        const empty = loadMoney(); pending[4].resolve({month:'2026-12',totals:{income:0,expense:0,his_minutes:0},rows:[]}); await empty;
+        const cleared = status.hidden && document.querySelector('#money-board').hidden;
+        const emptyFail = loadMoney(); pending[5].reject(new Error('模拟读取失败')); await emptyFail;
+        const emptyNotice = !status.hidden && status.textContent.includes('上次读取时没有项目');
+        return {ordered,retained,invalid,cleared,emptyNotice};
+      } finally { api = oldApi; moneyLoaded = oldLoaded; await loadMoney(); }
+    });
+    assert.deepEqual(moneyLoading, {ordered:true,retained:true,invalid:true,cleared:true,emptyNotice:true}, '项目收入读取失败或并发刷新状态异常');
+    const needsLayout = await page.evaluate(async () => {
+      const old = {api, open:needsOpen, hidden:document.querySelector('#needs-card').hidden, listHidden:document.querySelector('#needs-list').hidden,
+        markup:document.querySelector('#needs-list').innerHTML, seen:[...needsSeen], stored:localStorage.getItem('needsSeen')};
+      const items = [{venture:'layout',id:'one',title:'超长项目'+'x'.repeat(180),what:'需要处理'+'y'.repeat(180),why:'说明'+'z'.repeat(180),url:'https://user:pass@example.invalid/path?secret=fixture'}];
+      const asks = [{name:'test-setting',label:'模拟设置',cloud_at:1,local_at:2,token:'mock'}];
+      api = async (path,...args) => path === '/api/ventures/needs' ? {items} : path === '/api/pi/settings/asks' ? {items:asks} : old.api(path,...args);
+      try {
+        needsOpen = true; document.querySelector('#needs-card').hidden = false; await loadNeeds();
+        const list = document.querySelector('#needs-list'), item = list.querySelector('.need[data-v]'), dest = item.querySelector('.need-destination');
+        const grouped = [...list.querySelectorAll('.needs-section')].map(x => x.textContent).join(',') === '设置同步冲突 · 1,项目交接 · 1';
+        const destination = dest.textContent.includes('example.invalid') && !dest.textContent.includes('user') && !dest.textContent.includes('pass') && !dest.textContent.includes('fixture');
+        const accessible = item.querySelector('input').getAttribute('aria-label').includes('超长项目');
+        const fits = item.scrollWidth <= item.clientWidth + 1 && item.getBoundingClientRect().width <= list.getBoundingClientRect().width;
+        return {grouped,destination,accessible,fits};
+      } finally {
+        api = old.api; needsOpen = old.open; document.querySelector('#needs-card').hidden = old.hidden; document.querySelector('#needs-list').hidden = old.listHidden;
+        document.querySelector('#needs-list').innerHTML = old.markup; needsSeen.clear(); old.seen.forEach(x => needsSeen.add(x));
+        if (old.stored === null) localStorage.removeItem('needsSeen'); else localStorage.setItem('needsSeen',old.stored);
+      }
+    });
+    assert.deepEqual(needsLayout, {grouped:true,destination:true,accessible:true,fits:true}, '交接分类、网址提示或长内容布局异常');
+    const needsReadSafety = await page.evaluate(async () => {
+      const list = document.querySelector('#needs-list');
+      const old = {api, post:postJson, open:needsOpen, hidden:document.querySelector('#needs-card').hidden, listHidden:list.hidden, markup:list.innerHTML, seen:[...needsSeen], stored:localStorage.getItem('needsSeen')};
+      const items = [{venture:'fixture',id:'one',title:'项目',what:'请回复'}];
+      let failure = '', posts = 0, delayed;
+      api = (path,...args) => path === '/api/ventures/needs' ? (failure === 'project' ? Promise.reject(new Error('offline')) : failure === 'delayed' ? new Promise((_,reject) => { delayed = reject; }) : Promise.resolve({items})) : path === '/api/pi/settings/asks' ? (failure === 'sync' ? Promise.reject(new Error('offline')) : Promise.resolve({items:[]})) : old.api(path,...args);
+      postJson = async () => { posts++; return {}; };
+      try {
+        needsOpen = true; await loadNeeds();
+        const input = list.querySelector('input'); input.value = '保留草稿'; input.dispatchEvent(new Event('input',{bubbles:true}));
+        failure = 'project'; await loadNeeds();
+        const projectFailed = needsReadStale && !document.querySelector('#needs-retry').hidden && input.value === '保留草稿';
+        list.querySelector('.need-done').click(); await new Promise(r => setTimeout(r,0));
+        const blocked = posts === 0;
+        failure = 'sync'; await loadNeeds();
+        const syncFailed = needsReadStale && document.querySelector('#needs-refresh-note').textContent.includes('失败');
+        failure = ''; await loadNeeds();
+        const recovered = !needsReadStale && document.querySelector('#needs-retry').hidden && input.value === '保留草稿';
+        failure = 'delayed'; const stale = loadNeeds(); await new Promise(r => setTimeout(r,0));
+        failure = ''; await loadNeeds(); delayed(new Error('old failure')); await stale;
+        const ordered = !needsReadStale;
+        return {projectFailed,blocked,syncFailed,recovered,ordered};
+      } finally {
+        api = old.api; postJson = old.post; needsDrafts.clear(); needsReadStale = false; needsOpen = old.open;
+        document.querySelector('#needs-card').hidden = old.hidden; list.hidden = old.listHidden; list.innerHTML = old.markup;
+        needsSeen.clear(); old.seen.forEach(x => needsSeen.add(x)); needsRefreshNotice();
+        if (old.stored === null) localStorage.removeItem('needsSeen'); else localStorage.setItem('needsSeen',old.stored);
+      }
+    });
+    assert.deepEqual(needsReadSafety, {projectFailed:true,blocked:true,syncFailed:true,recovered:true,ordered:true}, '交接读取失败、草稿或旧请求保护异常');
+    const needsPaging = await page.evaluate(async () => {
+      const list = document.querySelector('#needs-list');
+      const old = {api, page:needsPage, open:needsOpen, hidden:document.querySelector('#needs-card').hidden,
+        listHidden:list.hidden, markup:list.innerHTML, seen:[...needsSeen], stored:localStorage.getItem('needsSeen')};
+      let items = Array.from({length:9}, (_,i) => ({venture:'paging',id:String(i),title:`项目 ${i}`,what:'请确认',why:'',url:''}));
+      const asks = Array.from({length:3}, (_,i) => ({name:`setting-${i}`,label:`设置 ${i}`,cloud_at:1,local_at:2,token:'mock'}));
+      api = async (path,...args) => path === '/api/ventures/needs' ? {items} : path === '/api/pi/settings/asks' ? {items:asks} : old.api(path,...args);
+      try {
+        needsPage = 0; needsOpen = true; await loadNeeds();
+        const nav = list.querySelector('.needs-pages'), visible = () => [...list.querySelectorAll(':scope > .need')].filter(x => !x.hidden);
+        const first = visible().length === 4 && visible().filter(x => x.dataset.ask).length === 3 && nav.querySelector('[role=status]').textContent === '1–4 / 12';
+        const input = visible().find(x => x.dataset.v).querySelector('input'); input.value = '草稿'; input.dispatchEvent(new Event('input',{bubbles:true}));
+        nav.querySelector('[data-page=next]').click();
+        const next = visible().length === 4 && list.querySelector('[data-group=sync]').hidden && !list.querySelector('[data-group=project]').hidden;
+        nav.querySelector('[data-page=previous]').click();
+        const retained = !input.closest('.need').hidden && input.value === '草稿';
+        input.value = ''; input.dispatchEvent(new Event('input',{bubbles:true}));
+        nav.querySelector('[data-page=next]').click(); nav.querySelector('[data-page=next]').click();
+        items = items.slice(0,2); await loadNeeds();
+        const clamped = needsPage === 1 && visible().length === 1 && list.querySelector('.needs-pages [role=status]').textContent === '5–5 / 5';
+        return {first,next,retained,clamped};
+      } finally {
+        api = old.api; needsPage = old.page; needsOpen = old.open; needsDrafts.clear(); document.querySelector('#needs-card').hidden = old.hidden; list.hidden = old.listHidden; list.innerHTML = old.markup;
+        needsSeen.clear(); old.seen.forEach(x => needsSeen.add(x)); needsRefreshNotice();
+        if (old.stored === null) localStorage.removeItem('needsSeen'); else localStorage.setItem('needsSeen',old.stored);
+      }
+    });
+    assert.deepEqual(needsPaging, {first:true,next:true,retained:true,clamped:true}, '待办翻页、分组或草稿保留异常');
     needsEnabled = true;
     await page.evaluate(() => loadNeeds());
     if (await page.$eval('#needs-head', el => el.getAttribute('aria-expanded')) === 'false') await page.click('#needs-head');
@@ -2206,6 +3796,59 @@ try {
       }
     });
     assert.deepEqual(taskStopSafety, { locked: true, stale: true, uncertain: true, noRetry: true, accepted: true }, '定向停止任务的保护失败');
+    const emptyTaskAction = await page.evaluate(() => {
+      const nav = document.querySelector('.nav[data-view="chat"]');
+      const old = {data: taskData, total: taskDoneTotal, click: nav.click};
+      let navigated = false;
+      try {
+        taskData = {running: [], unfinished: []}; taskDoneTotal = 0; nav.click = () => { navigated = true; };
+        renderTaskGroups();
+        const button = document.querySelector('#task-now .task-idle button');
+        const label = button.textContent; button.click();
+        return {label, navigated};
+      } finally { taskData = old.data; taskDoneTotal = old.total; nav.click = old.click; renderTaskGroups(); }
+    });
+    assert.deepEqual(emptyTaskAction, {label:'去对话', navigated:true}, '空任务页缺少对话入口');
+    const runningPaging = await page.evaluate(() => {
+      const old = {data:taskData, offset:runningOffset};
+      try {
+        runningOffset = 0;
+        taskData = {running:Array.from({length:8}, (_, i) => ({task_id:`r${i}`, goal:`进行中 ${i}`, status:'running', created:i + 1})), unfinished:[]};
+        renderTaskGroups();
+        const rows = () => [...document.querySelectorAll('#task-now .running .task')].map(row => row.dataset.taskId);
+        const older = () => document.querySelector('#task-now [data-running-page="older"]');
+        const initial = rows(), count = document.querySelector('#task-now .running .count').textContent;
+        older().focus(); older().click(); const next = rows(); renderTaskGroups();
+        const focused = document.activeElement.dataset.runningPage;
+        older().click(); const earliest = rows(), boundary = older().getAttribute('aria-disabled');
+        taskData.running = taskData.running.slice(0, 2); renderTaskGroups();
+        const clamped = runningOffset === 0 && rows().length === 2 && !document.querySelector('#task-now [data-running-page]');
+        return {initial,count,next,focused,earliest,boundary,clamped};
+      } finally { taskData = old.data; runningOffset = old.offset; renderTaskGroups(); }
+    });
+    assert.deepEqual(runningPaging, {initial:['r5','r6','r7'],count:'8',next:['r2','r3','r4'],focused:'older',earliest:['r0','r1'],boundary:'true',clamped:true}, '进行中任务分页或焦点异常');
+    const unfinishedPaging = await page.evaluate(() => {
+      const old = {data: taskData, offset: unfinishedOffset};
+      try {
+        unfinishedOffset = 0;
+        taskData = {running: [], unfinished: Array.from({length: 8}, (_, i) => ({task_id: `p${i}`, goal: `任务 ${i}`, status: 'partial', status_text: '未完成', created: i + 1}))};
+        renderTaskGroups();
+        const rows = () => [...document.querySelectorAll('#task-now .attention .task')].map(row => row.dataset.taskId);
+        const older = () => document.querySelector('#task-now [data-task-page="older"]');
+        const newer = () => document.querySelector('#task-now [data-task-page="newer"]');
+        const initial = rows();
+        older().focus(); older().click();
+        const next = rows(); renderTaskGroups();
+        const focused = document.activeElement.dataset.taskPage;
+        older().click(); older().click();
+        const earliest = rows(), boundary = older().getAttribute('aria-disabled');
+        newer().click();
+        const back = rows(), focusBack = document.activeElement.dataset.taskPage;
+        const allCount = document.querySelector('#task-now .attention .count').textContent;
+        return {initial, next, focused, earliest, boundary, back, focusBack, allCount};
+      } finally { taskData = old.data; unfinishedOffset = old.offset; renderTaskGroups(); }
+    });
+    assert.deepEqual(unfinishedPaging, {initial:['p5','p6','p7'], next:['p2','p3','p4'], focused:'older', earliest:['p0','p1'], boundary:'true', back:['p2','p3','p4'], focusBack:'newer', allCount:'8'}, '未完成任务分页或焦点异常');
     const taskResumeSafety = await page.evaluate(async () => {
       const old = { stop: stopFirst, view: showView, user: addUser, assistant: addAssistant, stream: streamTurn };
       const pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
@@ -2249,33 +3892,72 @@ try {
     });
     assert.ok(resumeCutSafety, '继续任务断线时补充消息被自动重发或提示不明确');
     const taskPagingSafety = await page.evaluate(async () => {
-      const old = { api, data: taskData, done: taskDone, total: taskDoneTotal, offset: taskDoneOffset, morePending: taskMorePending, open: document.querySelector('#task-history').open };
+      const old = { api, data: taskData, done: taskDone, total: taskDoneTotal, offset: taskDoneOffset, page: taskHistoryPage, morePending: taskMorePending, open: document.querySelector('#task-history').open };
       const pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
       api = (path, ...args) => path.startsWith('/api/tasks/overview?') ? new Promise((resolve, reject) => { calls.push(path); pending.push({ resolve, reject }); }) : old.api(path, ...args);
       const make = id => ({ task_id: id, goal: '任务 ' + id, status: 'completed', created: 1 });
       const data = (done, total) => ({ running: [], unfinished: [], done, done_total: total });
       try {
-        taskMorePending = false; taskData = data([make('a')], 3); taskDone = [make('a')]; taskDoneOffset = 1; taskDoneTotal = 3;
+        taskMorePending = false; taskHistoryPage = 0; taskData = data([make('a')], 3); taskDone = [make('a')]; taskDoneOffset = 1; taskDoneTotal = 3;
         document.querySelector('#task-history').open = true; renderTaskGroups(); const more = document.querySelector('#tasks-more'); more.focus();
         const request = loadTasks(true); await tick(); await loadTasks(true);
         const blocked = calls.length === 1 && more.getAttribute('aria-disabled') === 'true' && calls[0].includes('offset=1');
         pending.shift().resolve(data([make('a'), make('b')], 3)); await request;
         const deduped = taskDone.length === 2 && taskDoneOffset === 3 && taskDone.filter(t => t.task_id === 'a').length === 1;
-        const focus = more.hidden && document.activeElement.closest('.task')?.dataset.taskId === 'b' && document.querySelector('#tasks-load-status').textContent.includes('1 件');
+        const focus = document.querySelector('#task-history-pages').hidden && document.activeElement.closest('.task')?.dataset.taskId === 'b' && document.querySelector('#tasks-load-status').textContent.includes('1 件');
         taskData = data([make('a')], 3); taskDone = [make('a')]; taskDoneOffset = 1; taskDoneTotal = 3; renderTaskGroups();
         const oldPage = loadTasks(true); await tick(); const refresh = loadTasks(false); await tick();
         pending.shift().resolve(data([make('obsolete')], 3)); await oldPage;
         pending.shift().resolve(data([make('new')], 1)); await refresh;
-        const stale = taskDone.length === 1 && taskDone[0].task_id === 'new' && more.getAttribute('aria-disabled') === 'false';
+        const stale = taskDone.length === 1 && taskDone[0].task_id === 'new' && !taskMorePending && more.getAttribute('aria-disabled') === 'true';
         taskDoneOffset = 0; taskDoneTotal = 1; renderTaskGroups(); const fail = loadTasks(true); await tick(); pending.shift().reject(new Error('模拟失败')); await fail;
         const retry = !taskMorePending && more.getAttribute('aria-disabled') === 'false' && document.querySelector('#tasks-load-status').textContent.includes('重试');
-        return { blocked, deduped, focus, stale, retry };
+        taskHistoryPage = 0; taskDone = Array.from({length: 13}, (_, i) => ({...make(String(i)), created: i + 1})); taskDoneOffset = taskDoneTotal = 13;
+        renderTaskGroups();
+        const ids = () => [...document.querySelectorAll('#task-list .task')].map(x => x.dataset.taskId);
+        const initial = ids().join(',') === '8,9,10,11,12';
+        more.focus(); more.click();
+        const middle = ids().join(',') === '3,4,5,6,7' && document.activeElement === more;
+        more.click(); more.click();
+        const earliest = ids().join(',') === '0,1,2' && more.getAttribute('aria-disabled') === 'true';
+        document.querySelector('#tasks-newer').click();
+        const back = ids().join(',') === '3,4,5,6,7' && taskHistoryPage === 1;
+        return { blocked, deduped, focus, stale, retry, initial, middle, earliest, back };
       } finally {
-        api = old.api; taskData = old.data; taskDone = old.done; taskDoneTotal = old.total; taskDoneOffset = old.offset; taskMorePending = old.morePending;
-        document.querySelector('#task-history').open = old.open; document.querySelector('#tasks-load-status').textContent = ''; document.querySelector('#tasks-more').setAttribute('aria-disabled', 'false'); renderTaskGroups();
+        api = old.api; taskData = old.data; taskDone = old.done; taskDoneTotal = old.total; taskDoneOffset = old.offset; taskHistoryPage = old.page; taskMorePending = old.morePending;
+        document.querySelector('#task-history').open = old.open; document.querySelector('#tasks-load-status').textContent = ''; renderTaskGroups();
       }
     });
-    assert.deepEqual(taskPagingSafety, { blocked: true, deduped: true, focus: true, stale: true, retry: true }, '任务历史分页或焦点保护失败');
+    assert.deepEqual(taskPagingSafety, { blocked: true, deduped: true, focus: true, stale: true, retry: true, initial: true, middle: true, earliest: true, back: true }, '任务历史分页或焦点保护失败');
+    const taskOverviewStates = await page.evaluate(async () => {
+      const old = {api, toast, data:taskData, done:taskDone, total:taskDoneTotal, offset:taskDoneOffset, page:taskHistoryPage};
+      const pending = [], tick = () => new Promise(resolve => setTimeout(resolve, 0));
+      api = path => path.startsWith('/api/tasks/overview?') ? new Promise((resolve,reject) => pending.push({resolve,reject})) : old.api(path);
+      toast = () => {};
+      const note = document.querySelector('#task-overview-status');
+      const item = {task_id:'state-task',goal:'已读取的任务',status:'running',created:1};
+      try {
+        taskData = null;
+        const initial = loadTasks(); await tick();
+        const loading = !note.hidden && note.textContent.includes('正在读取');
+        pending.shift().reject(Error('模拟断线')); await initial;
+        const failed = !note.hidden && note.textContent.includes('读取失败') && !note.textContent.includes('上次');
+        const first = loadTasks(); await tick(); pending.shift().resolve({running:[item],unfinished:[],done:[],done_total:0}); await first;
+        const loaded = note.hidden && document.querySelector('#task-now').textContent.includes('已读取的任务');
+        const refresh = loadTasks(); await tick(); pending.shift().resolve({running:[],done:[],done_total:0}); await refresh;
+        const stale = !note.hidden && note.textContent.includes('上次读取') && document.querySelector('#task-now').textContent.includes('已读取的任务') && taskData.running.length === 1;
+        const obsolete = loadTasks(); await tick(); const latest = loadTasks(); await tick();
+        pending.shift().reject(Error('旧请求失败')); await obsolete;
+        const preservedLoading = note.textContent.includes('正在刷新');
+        pending.shift().resolve({running:[],unfinished:[],done:[],done_total:0}); await latest;
+        const empty = note.hidden && document.querySelector('#task-now').textContent.includes('还没有任务');
+        return {loading,failed,loaded,stale,preservedLoading,empty};
+      } finally {
+        api = old.api; toast = old.toast; taskData = old.data; taskDone = old.done; taskDoneTotal = old.total; taskDoneOffset = old.offset; taskHistoryPage = old.page;
+        note.hidden = true; note.textContent = ''; if (taskData) renderTaskGroups();
+      }
+    });
+    assert.deepEqual(taskOverviewStates, {loading:true,failed:true,loaded:true,stale:true,preservedLoading:true,empty:true}, '任务概览读取、错误或空状态异常');
     const taskDetailSafety = await page.evaluate(async () => {
       const old = api, pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
       api = (path, ...args) => path === '/api/tasks/fake-detail' ? new Promise((resolve, reject) => { calls.push(path); pending.push({ resolve, reject }); }) : old(path, ...args);
@@ -2296,6 +3978,51 @@ try {
       } finally { api = old; card.remove(); }
     });
     assert.deepEqual(taskDetailSafety, { initial: true, loading: true, oneRequest: true, failed: true, retry: true, staysClosed: true, restored: true }, '任务过程的读取或重试状态失败');
+    const eventPaging = await page.evaluate(async () => {
+      const old = api, tick = () => new Promise(r => setTimeout(r,0));
+      const records = Array.from({length:19}, (_,i) => ({type:'task.started',data:{goal:`第${i + 1}条`}}));
+      api = async (path,...args) => path === '/api/tasks/page-fixture' ? {events:records,sequence_problems:['缺少事件']} : old(path,...args);
+      const card = renderTask({task_id:'page-fixture',goal:'过程分页',status:'completed',created:1});
+      document.querySelector('#task-now').append(card);
+      const detail = card.querySelector('.task-events'), box = card.querySelector('.task-event-box');
+      try {
+        detail.open = true; await tick();
+        const list = box.querySelector('ol'), next = box.querySelector('[data-event-page=next]');
+        const first = list.children.length === 8 && list.start === 1 && list.textContent.includes('第1条') && box.querySelector('.task-event-warning').textContent.includes('缺少事件');
+        next.focus(); next.click();
+        const middle = list.children.length === 8 && list.start === 9 && list.textContent.includes('第9条') && !list.textContent.includes('第1条') && document.activeElement === next;
+        box.querySelector('[data-event-page=last]').click(); next.click();
+        const end = list.children.length === 3 && list.start === 17 && next.getAttribute('aria-disabled') === 'true' && !box.querySelector('.task-event-warning').hidden;
+        detail.open = false; await tick(); detail.open = true; await tick();
+        const retained = list.start === 17 && !box.hidden;
+        box.querySelector('[data-event-page=previous]').click();
+        const back = list.start === 9 && list.children.length === 8;
+        box.querySelector('[data-event-page=first]').click();
+        const jump = list.start === 1 && list.children.length === 8;
+        return {first,middle,end,retained,back,jump};
+      } finally { api = old; card.remove(); }
+    });
+    assert.deepEqual(eventPaging, {first:true,middle:true,end:true,retained:true,back:true,jump:true}, '任务过程分页、警告或展开状态异常');
+    const taskDetailRefresh = await page.evaluate(async () => {
+      const old = {api, data:taskData, done:taskDone, total:taskDoneTotal}, tick = () => new Promise(resolve => setTimeout(resolve,0));
+      const events = Array.from({length:18}, (_,i) => ({type:'task.started',data:{goal:`记录${i + 1}`}}));
+      api = async (path,...args) => path === '/api/tasks/refresh-detail' ? {events,sequence_problems:[]} : old.api(path,...args);
+      try {
+        taskOpenDetails.delete('refresh-detail');
+        taskData = {running:[{task_id:'refresh-detail',goal:'测试过程',status:'running',created:1}],unfinished:[]}; taskDone = []; taskDoneTotal = 0; renderTaskGroups();
+        const current = () => document.querySelector('#task-now .task[data-task-id="refresh-detail"]');
+        current().querySelector('.task-events').open = true; await tick();
+        current().querySelector('[data-event-page=next]').click();
+        renderTaskGroups(); await tick();
+        const retained = current().querySelector('.task-events').open && current().querySelector('.event-list').start === 9;
+        current().querySelector('.task-events').open = false; await tick(); renderTaskGroups(); await tick();
+        const closed = !current().querySelector('.task-events').open && !taskOpenDetails.has('refresh-detail');
+        return {retained,closed};
+      } finally {
+        taskOpenDetails.delete('refresh-detail'); api = old.api; taskData = old.data; taskDone = old.done; taskDoneTotal = old.total; renderTaskGroups();
+      }
+    });
+    assert.deepEqual(taskDetailRefresh, {retained:true,closed:true}, '任务刷新后过程展开状态或页码丢失');
     const dismissSafety = await page.evaluate(async () => {
       const old = { api, load: loadTasks, badge: loadTaskBadge, confirm: window.confirm, data: taskData, done: taskDone, total: taskDoneTotal };
       const pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
@@ -2692,6 +4419,10 @@ try {
     ]);
     await page.waitForSelector('#history-list .h-open', { visible: true });
     assert.equal(await page.$eval(historyToggle, el => el.getAttribute('aria-expanded')), 'true');
+    await page.focus('#history-search');
+    await page.evaluate(() => loadChats());
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'history-search', '刷新历史时搜索焦点丢失');
+    await page.focus(historyToggle);
     if (width <= 760) {
       const headerFits = await page.evaluate(() => {
         const panel = document.querySelector('.views').getBoundingClientRect();
@@ -2715,8 +4446,21 @@ try {
     ]);
     await page.waitForSelector('#history-list .h-open', { visible: true });
     await page.click('#history-list .h-open');
+    await page.waitForFunction(selector => document.querySelector(selector).getAttribute('aria-expanded') === 'false', {}, historyToggle);
     assert.equal(await page.$eval(historyToggle, el => el.getAttribute('aria-expanded')), 'false', '选择历史后没有收起列表');
     await page.waitForSelector('.answer .code-block pre', { visible: true });
+    await page.waitForFunction(() => !document.querySelector('.answer .table-scroll-hint')?.hidden, {timeout: 5000});
+    assert.match(await page.$eval('.answer .table-wrap', el => el.getAttribute('aria-label')), /方向键/);
+    const shortTable = await page.evaluate(async () => {
+      const box = document.createElement('div'); box.className = 'answer';
+      box.innerHTML = renderMarkdown('| 项目 |\n| --- |\n| 示例 |');
+      document.querySelector('#messages').append(box);
+      scheduleTableScrollHints();
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const result = {hidden: box.querySelector('.table-scroll-hint').hidden, label: box.querySelector('.table-wrap').getAttribute('aria-label')};
+      box.remove(); return result;
+    });
+    assert.deepEqual(shortTable, {hidden:true, label:'表格'}, '不溢出的表格不应显示滚动提示');
     for (const selector of ['.answer .code-block pre', '.answer .table-wrap']) {
       const scroller = await page.$(selector);
       assert.equal(await scroller.evaluate(el => el.getAttribute('tabindex')), '0', `${selector} 不能用键盘聚焦`);
@@ -2726,12 +4470,40 @@ try {
       await new Promise(r => setTimeout(r, 250));
       assert.ok(await scroller.evaluate(el => el.scrollLeft > 0), `${selector} 不能用方向键横向滚动`);
     }
+    const codeDisplay = await page.evaluate(() => {
+      const row = document.createElement('div'); document.querySelector('#messages').append(row);
+      const turn = {row};
+      const text = '```js\n' + Array.from({length: 30}, (_, i) => 'line' + i + 'x'.repeat(300)).join('\n') + '\n```';
+      showDraft(turn, {text}); paintDraft(turn, turn.draft);
+      const block = row.querySelector('.code-block'), button = block.querySelector('.code-wrap');
+      button.click();
+      const closedAfterClick = !block.open;
+      block.open = true;
+      const pre = block.querySelector('pre');
+      const wrapped = getComputedStyle(pre).whiteSpace === 'pre-wrap' && button.getAttribute('aria-pressed') === 'true';
+      button.focus();
+      paintDraft(turn, turn.draft);
+      const updated = row.querySelector('.code-block');
+      const preserved = updated.open && updated.classList.contains('wrap-code') && document.activeElement === updated.querySelector('.code-wrap');
+      updated.querySelector('.code-wrap').click();
+      const unwrapped = !updated.classList.contains('wrap-code') && updated.querySelector('.code-wrap').getAttribute('aria-pressed') === 'false';
+      dropDraft(turn); row.remove();
+      return {closedAfterClick, wrapped, preserved, unwrapped};
+    });
+    assert.deepEqual(codeDisplay, {closedAfterClick:true, wrapped:true, preserved:true, unwrapped:true}, '代码换行或流式更新状态异常');
     // 当前隔离实例有模型配置时，检查弹层键盘进出，不更改任何模型设置。
     if (await page.evaluate(() => state && state.configured)) {
       await page.click('#switch-btn');
       await page.waitForSelector('#switch-panel', { visible: true });
       assert.equal(await page.$eval('#switch-btn', el => el.getAttribute('aria-expanded')), 'true');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'switch-search');
+      const routingHelp = await page.evaluate(() => {
+        const help = document.querySelector('#switch-routing-help'), bounds = help.getBoundingClientRect(), panel = document.querySelector('#switch-panel').getBoundingClientRect();
+        return {visible:!!help.getClientRects().length && bounds.left >= panel.left - 1 && bounds.right <= panel.right + 1 && help.scrollWidth <= help.clientWidth + 1,
+          described:['pool-on','stronger-on'].every(id => document.getElementById(id).getAttribute('aria-describedby') === help.id),
+          accurate:help.textContent.includes('发送给对应服务') && help.textContent.includes('费用')};
+      });
+      assert.deepEqual(routingHelp, {visible:true,described:true,accurate:true}, '模型自动切换的隐私或费用说明不可见');
       const poolSafety = await page.evaluate(async () => {
         const old = { api, known: poolKnown, pending: poolPending, uncertain: poolUncertain, checked: document.querySelector('#pool-on').checked, pool: lib?.pool };
         const pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));

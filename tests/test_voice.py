@@ -1247,7 +1247,9 @@ def test_voice_gallery_lists_notes_and_custom_voices():
     s = vc.VoiceSettings.from_local({"voice": {"custom_voices": [{"id": "speech:a:b", "name": "温柔的"}, {"x": 1}]}})
     v = vc.voices_for(s)
     assert v["siliconflow"][-1] == {"id": "speech:a:b", "name": "温柔的", "custom": True}
-    assert len(v["edge"]) >= 10 and "便宜" in vc.TTS_NOTES["siliconflow"] and vc.SAMPLE_LINE
+    assert len(v["edge"]) >= 10 and "以服务商为准" in vc.TTS_NOTES["siliconflow"] and vc.SAMPLE_LINE
+    assert "远程" in vc.TTS_NOTES["local"] and "发送" in vc.TTS_NOTES["local"]
+    assert "联网" in vc.TTS_NOTES["edge"]
     assert s.to_local()["custom_voices"] == [{"id": "speech:a:b", "name": "温柔的"}]
 
 
@@ -1328,6 +1330,8 @@ def test_local_stt_resolve_ready_fallback_and_problems():
     r = vc.resolve(s, {"SILICONFLOW_API_KEY": "sk"}, {"ready": False})
     assert r["stt"]["id"] == "siliconflow" and r["stt"]["instead_of"] == "local" and vc.problems(r) == []
     assert r["stt"]["model"] == "FunAudioLLM/SenseVoiceSmall"
+    info = vc.public_info(s, {"SILICONFLOW_API_KEY": "sk"}, lambda value: "***" if value else "", {"ready": False})
+    assert "云端" in info["stt_now"] and "本机" not in info["stt_now"]
 
 
 def _wav(seconds=0.5, rate=16000, channels=1):

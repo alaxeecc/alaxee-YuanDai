@@ -31,6 +31,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 import zipfile
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -3685,7 +3686,7 @@ class LocalBrain:
     def _ask_live(self, http: httpx.Client, body: dict, title: str, show: str = "") -> dict:
         """发给引擎，回答一个字一个字收（stream），收的同时记进 self.feed（页面“她正在做”下面滚动）。
         返回和不流式时一样的样子（choices[0].message、usage、timings）。Strata 照旧不流式（它流式时不一定带 timings）。"""
-        feed = {"title": title, "ask": show[-400:], "read": 0, "read_total": 0, "think": "", "out": "",
+        feed = {"id": uuid.uuid4().hex, "title": title, "ask": show[-400:], "read": 0, "read_total": 0, "think": "", "out": "",
                 "n_out": 0, "at": time.time(), "first_at": 0.0, "done": False, "error": ""}
         self.feed = feed
         url = self.url + "/chat/completions"
@@ -3762,7 +3763,7 @@ class LocalBrain:
         now = time.time()
 
         def one(f: dict) -> dict:
-            out = {k: f.get(k) for k in ("title", "ask", "read", "read_total", "think", "out", "n_out", "done", "error")}
+            out = {k: f.get(k) for k in ("id", "title", "ask", "read", "read_total", "think", "out", "n_out", "done", "error")}
             if f.get("first_at") and f.get("n_out"):
                 span = (f.get("end") or now) - f["first_at"]
                 out["write_tps"] = round(f.get("write_tps") or (f["n_out"] / span if span > 0.5 else 0), 1)

@@ -559,6 +559,24 @@ def test_she_reacts_once_to_each_return_even_with_nothing_to_tell(env):
         assert "没有特别想" in st.share_once()["reason"]
 
 
+def test_hello_guards_separate_permissions_save(env):
+    st, h = env["state"], env["state"].hello
+    body = {"permissions": {"allow_shell": True, "allow_skill_scripts": False,
+                            "allow_read_outside_root": False, "allow_write_outside_root": False},
+            "verify": True, "stall_minutes": 10, "evolve_rate": "fast"}
+    with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
+        h.answers = [(True, "确认是你")]
+        assert c.post("/api/hello/settings", json={"enabled": True}).status_code == 200
+        before = st.local_path.read_bytes()
+        denied = c.post("/api/permissions/settings", json=body)
+        assert denied.status_code == 403 and st.local_path.read_bytes() == before
+        assert st.settings.allow_shell is False
+        h.answers = [(True, "确认是你")]
+        allowed = c.post("/api/permissions/settings", json=body)
+        assert allowed.status_code == 200 and st.settings.allow_shell is True
+        assert h.asked[-1] == "远黛：放宽权限：允许运行命令"
+
+
 def test_hello_guards_important_actions(env):
     st, h = env["state"], env["state"].hello
     with TestClient(env["app"], base_url="http://127.0.0.1:8765") as c:
