@@ -1677,6 +1677,7 @@ function fileChip(f, tag) {
 function addUser(text, isVoice, images, files) {
   hideEmpty();
   const row = el("div", "msg user");
+  row.append(el("div", "who", "你"));
   if (files && files.length) {
     // 他发的文件：文件名卡片排在话的上面，点开是原文件
     const box = el("div", "msg-images msg-files");
