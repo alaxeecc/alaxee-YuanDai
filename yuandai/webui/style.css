@@ -1695,7 +1695,7 @@ body.mode-her[data-view=chat] .presence-text em { color: var(--x-muted); }
 .presence-text em { flex-wrap: wrap; }
 .presence-text em span { white-space: normal; overflow: visible; text-overflow: clip; }
 .switch-btn { max-width: min(420px, 42vw); }
-.switch-btn #switch-label { white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word; }
+.switch-btn #switch-label { white-space: normal; overflow: visible; text-overflow: clip; word-break: break-word; min-width: 0; }
 .xstar { width: 7px; height: 7px; flex: none; background: var(--accent); -webkit-mask: var(--x-star) center / contain no-repeat; mask: var(--x-star) center / contain no-repeat;
   animation: x-breathe var(--breath) var(--ease-breath) infinite; }
 body.mode-her[data-view=chat] .xstar { background: var(--x-accent); }
@@ -2578,7 +2578,7 @@ body.mode-her .to-latest-wrap { display: none; }
 .rp-left { color: var(--ink); font-variant-numeric: tabular-nums; }
 .rp-bar { height: 4px; margin-top: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .rp-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .8s ease; }
-.switch-btn:has(.switch-speed:not([hidden])) { max-width: 340px; }
+.switch-btn:has(.switch-speed:not([hidden])) { max-width: min(480px, 46vw); }
 .switch-speed { flex-shrink: 0; font-weight: 600; font-variant-numeric: tabular-nums; padding-left: 8px; margin-left: 4px; border-left: 1px solid var(--line); white-space: nowrap; }
 .switch-speed[hidden] { display: none; }
 .switch-speed.live { animation: spd-live 1.6s ease-in-out infinite; }
