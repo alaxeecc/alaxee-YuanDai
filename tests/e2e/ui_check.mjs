@@ -441,7 +441,7 @@ async function run(viewport, label, full) {
         "同意后没有结果：" + (await text("#platform-asks")).slice(0, 200));
       await page.click("#platform-asks .platform-ask.done .ghost");
       await waitFor(async () => !(await visible("#platform-asks")), 3000, "点“知道了”卡片没收起");
-      await nav("settings", "ext");
+      await nav("settings", "skills");
       await waitFor(async () => (await text("#platform-owned")).includes("示例平台"), 5000, "设置里没有她接入的平台");
       await page.click("#platform-owned button");
       await waitFor(async () => (await text("#platform-owned")).includes("还没有"), 15000, "拿掉没有生效");
@@ -468,7 +468,6 @@ async function run(viewport, label, full) {
       await nav("settings", "skills");
       await waitFor(async () => (await text("#mcp-list")).includes("loginapp") && (await text("#mcp-list")).includes("退出登录"), 8000,
         "MCP 列表里没有网页登录的服务或“退出登录”");
-      await nav("settings", "ext");
       await waitFor(async () => (await text("#platform-owned")).includes("登录示例"), 5000, "设置里没有她接入的平台");
       await page.click("#platform-owned button");
       await waitFor(async () => !(await text("#platform-owned")).includes("登录示例"), 15000, "拿掉没有生效");
@@ -641,8 +640,8 @@ async function run(viewport, label, full) {
       expect((await text("#evolve-score")).length > 0, "“这周做得怎么样”是空的");
     });
 
-    await step("设置 → 能力评估 → 她自己修程序：看得到原因和改动、点“不要”扔掉；不是 git 仓库时说修不了", async () => {
-      await nav("settings", "evals");
+    await step("设置 → 体检与修复：看得到原因和改动、点“不要”扔掉；不是 git 仓库时说修不了", async () => {
+      await nav("settings", "health");
       await waitFor(() => visible("#repair-card"), 5000, "没有“她自己修程序”");
       await waitFor(async () => (await text("#repair-list")).includes("界面自检：加法写成了减法"), 5000, "没显示她修好的那一处");
       const card = await text("#repair-card");
@@ -770,15 +769,15 @@ async function run(viewport, label, full) {
       await nav("settings", "voice");
       await waitFor(async () => (await page.$$("#v-stt option")).length > 0, 8000, "语音设置没有加载");
       expect(!(await visible("#voice-install")), "语音组件显示为没装好：" + (await text("#voice-install-text")));
-      // 2026-12-01 页面改短：语音识别折叠在最下面，单独保存
-      expect(!(await visible("#v-stt-url")), "语音识别应该折叠着");
-      await page.click("#voice-stt-card summary");
+      // 识别和朗读分别设置，保存识别后再切回朗读。
+      await nav("settings", "voice-stt");
       await page.select("#v-stt", "custom");
       expect(await visible("#v-stt-url"), "选“其他”后没有出现接口地址");
       await page.type("#v-stt-url", MODEL_BASE);
       await page.type("#v-stt-model", "fake-asr");
       await page.click("#v-stt-save");
       await waitFor(async () => (await text("#v-stt-result")).includes("已保存"), 5000, "语音识别没保存：" + (await text("#v-stt-result")));
+      await nav("settings", "voice");
       await page.$eval("#voice-pick-card", (e) => e.scrollIntoView());
       await page.select("#v-tts", "custom");
       expect((await page.$$("#voice-pick .voice-row")).length === 0, "自定义语音合成不该显示声音列表");

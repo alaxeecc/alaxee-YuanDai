@@ -613,6 +613,11 @@ def test_the_feed_shows_what_she_is_reading_while_it_streams(env):
         b._ask_live(http, {"model": lb.ALIAS, "messages": []}, "考题 第 1/18 题", "1+1=?")
     assert snaps[0]["read"] == 4096 and snaps[0]["read_total"] == 20000 and snaps[0]["n_out"] == 0
     assert snaps[1]["out"] == "好" and snaps[1]["n_out"] == 1 and not snaps[1]["done"]
+    first_id = snaps[0]["id"]
+    assert first_id and snaps[1]["id"] == first_id and b.live_info()["recent"][-1]["id"] == first_id
+    with b._http(30) as http:
+        b._ask_live(http, {"model": lb.ALIAS, "messages": []}, "考题 第 1/18 题", "1+1=?")
+    assert b.live_info()["recent"][-1]["id"] != first_id
 
 
 def test_the_exam_shows_which_question_she_is_on(env):

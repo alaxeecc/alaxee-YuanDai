@@ -107,8 +107,8 @@
             <span id="switch-check-state" class="muted-note" role="status" aria-live="polite"></span>
           </div>
           <div class="switch-pool" id="switch-pool">
-            <label class="pool-toggle" title="所选模型额度用完、被限流或连不上时，换用下面的免费模型继续，不产生费用。">
-              <input type="checkbox" id="pool-on" disabled> <span>额度用完时换用免费模型</span>
+            <label class="pool-toggle" title="所选模型不可用时，尝试标为免费或有免费额度的备用模型。">
+              <input type="checkbox" id="pool-on" aria-describedby="switch-routing-help" disabled> <span>额度用完时换用免费模型</span>
             </label>
             <button type="button" id="pool-show" class="link"></button>
           </div>
@@ -117,11 +117,12 @@
             <button type="button" id="pool-check" class="ghost small" hidden>重新读取状态</button>
           </div>
           <div class="switch-pool" id="switch-stronger">
-            <label class="pool-toggle" title="写代码、做项目、改文件、发邮件这类事，自动换成更强的免费云端模型来做，换了会在那句下面写明。关掉就一直用你选的模型。">
-              <input type="checkbox" id="stronger-on" disabled> <span>复杂的事换更强的模型</span>
+            <label class="pool-toggle" title="重要或复杂的任务可能切换到已配置或自动选出的其他模型。">
+              <input type="checkbox" id="stronger-on" aria-describedby="switch-routing-help" disabled> <span>复杂的事换更强的模型</span>
             </label>
             <span class="muted-note" id="stronger-note"></span>
           </div>
+          <p class="muted-note routing-help" id="switch-routing-help">切换到云端模型时，请求会发送给对应服务；额度和费用以服务商为准。</p>
           <div id="stronger-feedback" hidden>
             <span class="muted-note" id="stronger-status" role="status" aria-live="polite"></span>
             <button type="button" id="stronger-check" class="ghost small" hidden>重新读取状态</button>
@@ -159,6 +160,9 @@
           <button type="button" id="mobile-history-toggle" class="mobile-history-toggle" aria-controls="history" aria-expanded="false">历史</button>
           <div class="history" id="history">
             <div class="history-head">以前的对话</div>
+            <input type="search" id="history-search" placeholder="搜索对话标题" aria-label="搜索对话标题" aria-describedby="history-search-scope" autocomplete="off">
+            <div id="history-search-scope" class="history-scope">仅搜索最近 60 条对话的标题，不搜索正文。</div>
+            <div id="history-search-status" class="history-empty" role="status" aria-live="polite" hidden></div>
             <div id="history-list" class="history-list"></div>
           </div>
           <div class="card today-card">
@@ -236,11 +240,20 @@
     <section id="view-memory" class="view">
       <div class="page">
         <header class="page-head"><h2>记忆</h2></header>
+        <div id="memory-read-feedback" class="memory-read-feedback" hidden>
+          <span id="memory-read-status" class="hint" role="status" aria-live="polite"></span>
+          <button type="button" id="memory-read-retry" class="ghost small" hidden>重新读取</button>
+        </div>
+        <div id="memory-deleted-feedback" class="memory-read-feedback" hidden>
+          <span id="memory-deleted-status" class="hint" role="status" aria-live="polite"></span>
+          <button type="button" id="memory-deleted-retry" class="ghost small" hidden>重新读取最近删除</button>
+        </div>
         <div id="memory-action-feedback" hidden>
           <p class="hint" id="memory-action-status" role="status" aria-live="polite"></p>
           <button type="button" id="memory-action-refresh" class="ghost small" hidden>重新读取记忆状态</button>
         </div>
 
+        <div class="memory-layout">
         <!-- 记忆星图（12-04）：一个人的记忆不会像列表一样摆出来——默认收着，只露一线星空；想看时展开。
              一条记忆一颗星，越新越亮；同一类聚成星系，弯的光丝连成星座，说到同一件事的星之间有突触一样的细丝；点星看原话 -->
         <section class="mem-sky" id="mem-sky" data-open="0" aria-label="记忆星图">
@@ -273,8 +286,9 @@
           </aside>
         </section>
 
+        <div class="memory-main">
         <details class="mem-listview" id="mem-listview">
-        <summary><span>列表</span><small class="hint">逐条修改或否定</small></summary>
+        <summary><span>记忆列表</span><small class="hint">查找、添加和修改</small></summary>
         <div class="card mem-overview">
           <div class="mem-kinds" id="mem-kinds" role="group" aria-label="按类别看"></div>
           <div class="mem-search">
@@ -284,10 +298,8 @@
           <p id="mem-sub" class="hint mem-note"></p>
         </div>
 
-        <div id="memory-list" class="mem-groups"></div>
-
         <form id="memory-form" class="card memory-form mem-add">
-          <input id="memory-content" aria-label="要记住的内容" placeholder="让她记住一件事，例如：我喜欢简洁的回答" autocomplete="off">
+          <input id="memory-content" aria-label="要记住的内容" placeholder="输入要记住的事" autocomplete="off">
           <select id="memory-kind" aria-label="类别">
             <option value="fact">关于你</option><option value="preference">喜好习惯</option>
             <option value="plan">计划</option><option value="event">经历</option><option value="self">她自己</option><option value="other">其他</option>
@@ -296,11 +308,12 @@
           <span id="memory-add-status" class="hint" role="status" aria-live="polite"></span>
           <button type="button" id="memory-add-reviewed" class="ghost small" hidden>已核对，继续编辑</button>
         </form>
+        <div id="memory-list" class="mem-groups"></div>
         </details>
 
         <details class="card mem-history" id="mem-history">
           <summary><span>已更正与已否定</span><small class="hint" id="mem-history-count"></small></summary>
-          <p class="hint">合并的：内容并入新的一条，可以拆开恢复。更正的：已被新的说法替代。有更新的说法：同一件事改过几次，以最后改的为准，旧的可以用回。否定的：她不会再这样认为。</p>
+          <p class="hint">合并的可拆开恢复；更正或替代的可用回旧说法；否定的不会再作为依据。</p>
           <div id="memory-old" class="memory-list"></div>
         </details>
 
@@ -310,6 +323,8 @@
           <div id="memory-deleted" class="memory-list"></div>
         </details>
 
+        </div>
+        <div class="memory-tools">
         <details class="card fold memory-auto" id="mem-tools">
           <summary><b>整理</b><span id="memory-auto-status" class="hint"></span></summary>
           <label class="switch-line"><input type="checkbox" id="memory-auto" disabled>
@@ -345,6 +360,8 @@
             <span id="mn-result" class="test-result" role="status" aria-live="polite"></span>
           </div>
         </details>
+        </div>
+        </div>
       </div>
     </section>
 
@@ -352,23 +369,31 @@
     <section id="view-room" class="view">
       <div class="page">
         <header class="page-head"><h2>房间</h2></header>
-        <p class="room-sub">她在哪个房间，画面就在哪里。天色随时间变化，界面颜色随天色变化。</p>
+        <div class="room-layout">
+        <section class="room-scene" aria-label="房间和天色">
+        <p class="room-sub">画面跟随所在房间；天色可随时间变化，也可手动固定。</p>
         <p class="room-now" id="room-now"></p>
         <div class="room-cards" id="room-cards"></div>
         <div class="room-label">天色</div>
         <div class="period-pick" id="period-pick" role="radiogroup" aria-label="天色"></div>
+        </section>
+        <section class="room-outings" aria-label="自主上网">
         <!-- 她自己上网（12-04）：她真的坐到电脑前上网——看了什么、学会了什么（带出处）、没学的为什么、跳过了什么 -->
         <div class="room-label outing-label"><span>她自己上网</span>
           <label class="outing-switch" title="关掉以后她不再自己上网（学会的照样留着）"><input type="checkbox" id="outing-on" disabled aria-label="允许她自己上网" aria-describedby="outing-note"><i></i></label>
         </div>
         <p class="outing-note" id="outing-note"></p>
+        <div class="test-row" id="outing-list-feedback" hidden><span id="outing-list-status" class="test-result" role="status" aria-live="polite"></span><button type="button" class="ghost small" id="outing-list-retry">重新读取上网记录</button></div>
         <div class="test-row"><span id="outing-status" class="test-result" role="status" aria-live="polite"></span>
           <button type="button" class="ghost small" id="outing-setting-check" hidden>重新读取上网开关</button>
           <button type="button" class="ghost small" id="outing-go-check" hidden>检查上网状态</button>
           <button type="button" class="ghost small" id="outing-go-reviewed" hidden>已检查，允许再试</button>
         </div>
-        <div class="outing-list" id="outing-list"></div>
         <button type="button" class="ghost small outing-go" id="outing-go" disabled>让她现在上网</button>
+        <div class="outing-list" id="outing-list"></div>
+        <button type="button" class="ghost small outing-more" id="outing-more" aria-controls="outing-list" aria-expanded="false" hidden></button>
+        </section>
+        </div>
       </div>
     </section>
 
@@ -379,6 +404,8 @@
           <h2>任务</h2>
           <button class="ghost small" id="tasks-refresh">刷新</button>
         </header>
+        <div class="tasks-columns">
+        <div class="tasks-main">
         <div id="task-stop-feedback" hidden>
           <p class="hint" id="task-stop-status" role="status" aria-live="polite"></p>
           <button type="button" id="task-stop-reviewed" class="ghost small" hidden>已检查任务状态</button>
@@ -395,21 +422,31 @@
           <p class="hint" id="task-dismiss-status" role="status" aria-live="polite"></p>
           <button type="button" id="task-dismiss-reviewed" class="ghost small" hidden>已检查任务记录</button>
         </div>
+        <p class="hint" id="task-overview-status" role="status" aria-live="polite" hidden></p>
         <div id="task-now"></div>
-        <!-- 赚钱面板（阶段 1 第 3 项） -->
-        <div class="card money-board" id="money-board" hidden>
-          <div class="money-head">
-            <b>收入</b><small id="money-month" title="只计入有凭证的收入（订单号、到账截图、平台页面）。“你花的时间”从点“现在去做”算到“做好了”，每件最多计 30 分钟。"></small>
-          </div>
-          <div class="money-sums" id="money-sums"></div>
-          <div class="money-rows" id="money-rows"></div>
-        </div>
         <details class="card fold task-history" id="task-history">
           <summary><b>已完成</b><span class="hint" id="task-history-count"></span></summary>
-          <div class="more-row"><button type="button" class="ghost small" id="tasks-more" aria-disabled="false" hidden>更早</button></div>
+          <nav class="task-history-pages" id="task-history-pages" aria-label="已完成任务翻页" hidden>
+            <button type="button" class="ghost small" id="tasks-more" aria-disabled="false">更早</button>
+            <span class="hint" id="task-history-position"></span>
+            <button type="button" class="ghost small" id="tasks-newer" aria-disabled="true">更新</button>
+          </nav>
           <p class="hint" id="tasks-load-status" role="status" aria-live="polite"></p>
           <div id="task-list" class="task-days"></div>
         </details>
+        </div>
+        <section class="tasks-projects" aria-label="项目与收入">
+          <p class="hint err" id="money-load-status" role="status" aria-live="polite" hidden></p>
+          <div class="card money-board" id="money-board" hidden>
+            <div class="money-head">
+              <b>项目与收入</b><small id="money-month"></small>
+            </div>
+            <p class="hint money-note" id="money-note">金额和用时来自项目记录，非到账或账单；用时可能含估算。仅列未结束及本月结束的项目。</p>
+            <div class="money-sums" id="money-sums"></div>
+            <div class="money-rows" id="money-rows"></div>
+          </div>
+        </section>
+        </div>
       </div>
     </section>
 
@@ -449,16 +486,22 @@
           <button type="button" class="set-tab" role="tab" data-group="models" data-tab="groups">模型组</button>
           <!-- 本地模型放回“模型”下面（12-06 他：本地模型设置放在模型里面比较合适；12-02 收进“高级”时他还没用本地模型） -->
           <button type="button" class="set-tab" role="tab" data-group="models" data-tab="brain">本地模型</button>
-          <button type="button" class="set-tab" role="tab" data-group="voice" data-tab="voice">语音</button>
+          <button type="button" class="set-tab" role="tab" data-group="models" data-tab="model-usage">使用记录</button>
+          <button type="button" class="set-tab" role="tab" data-group="voice" data-tab="voice">声音与朗读</button>
+          <button type="button" class="set-tab" role="tab" data-group="voice" data-tab="voice-chat">语音对话</button>
+          <button type="button" class="set-tab" role="tab" data-group="voice" data-tab="voice-stt">语音识别</button>
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="appearance">界面外观</button>
+          <button type="button" class="set-tab" role="tab" data-group="look" data-tab="room-display">房间显示</button>
           <button type="button" class="set-tab" role="tab" data-group="look" data-tab="avatar">UE5 形象</button>
-          <button type="button" class="set-tab" role="tab" data-group="look" data-tab="eyes">摄像头与刷脸</button>
+          <button type="button" class="set-tab" role="tab" data-group="look" data-tab="eyes">摄像头</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="perm">文件与权限</button>
+          <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="paint">图像生成</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="ext">扩展</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="skills">已安装</button>
           <button type="button" class="set-tab" role="tab" data-group="account" data-tab="cloud">云端账号</button>
           <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="network">网络</button>
-          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="evals">改进记录</button>
+          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="health">体检与修复</button>
+          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="evals">学习与评估</button>
         </nav>
 
         <div class="set-pane" data-pane="model">
@@ -536,9 +579,10 @@
         </div>
         <div class="set-pane" data-pane="groups">
         <div class="card" id="mg-card">
-          <h3>模型组 <span class="hint">几个模型编成一组：日常对话用组时，一个慢了、出错、额度没了，她悄悄换下一个接着答</span></h3>
+          <h3>模型组 <span class="hint">将多个模型组合使用；响应过慢、出错或额度不足时切换备用模型</span></h3>
           <div class="mg-now" id="mg-now"></div>
-          <div class="mg-tpl-row"><span class="hint">用模板建一个：</span><span id="mg-tpl"></span><button type="button" id="mg-new" class="ghost small">自己建一个</button></div>
+          <div class="mg-tpl-row"><span class="hint" id="mg-tpl-label">从模板创建：</span><span id="mg-tpl"></span><button type="button" id="mg-new" class="ghost small">新建模型组</button></div>
+          <nav id="mg-group-pages" class="mem-pages" aria-label="模型组翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
           <div id="mg-list" class="mg-list"></div>
           <div class="test-row"><span id="mg-result" class="test-result" role="status" aria-live="polite"></span><button type="button" id="mg-reload" class="small" hidden>重新读取模型组</button></div>
           <details class="pi-how" id="mg-auto-box" hidden>
@@ -546,24 +590,34 @@
             <div id="mg-auto" class="mg-auto"></div>
           </details>
         </div>
+        </div>
+        <div class="set-pane" data-pane="model-usage">
         <div class="card">
-          <h3>各模型情况 <span class="hint">她这里实测的，最近 7 天</span></h3>
+          <h3>模型使用统计 <span class="hint">最近 7 天</span></h3>
+          <div class="test-row"><button type="button" id="mg-usage-refresh" class="ghost small">刷新使用记录</button><span id="mg-models-status" class="hint" role="status" aria-live="polite" hidden></span></div>
+          <nav id="mg-models-pages" class="mem-pages" aria-label="模型使用统计翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
           <table class="skill-table mg-table" id="mg-models"></table>
           <p class="hint" id="mg-models-empty" hidden>还没有记录：用几次就有了。</p>
         </div>
         <div class="card">
-          <h3>最近 50 次 <span class="hint">每次问模型：用了哪个、换没换、为什么</span></h3>
+          <h3>模型调用记录 <span class="hint">本机最近 50 次：使用的模型及切换原因</span></h3>
+          <p id="mg-log-status" class="hint" role="status" aria-live="polite" hidden></p>
           <div id="mg-log" class="mg-log"></div>
+          <nav id="mg-log-pages" class="mg-log-pages" aria-label="模型调用记录翻页" hidden>
+            <button type="button" id="mg-log-prev" class="ghost small" aria-disabled="true">较新</button>
+            <span id="mg-log-position" class="hint" role="status" aria-live="polite"></span>
+            <button type="button" id="mg-log-next" class="ghost small" aria-disabled="false">较早</button>
+          </nav>
         </div>
         </div>
         <div class="set-pane" data-pane="brain">
         <div class="card" id="brain-card">
-          <h3>本地模型 <span class="hint">用本机显卡运行模型，不产生费用。一般不需要开启。</span></h3>
+          <h3>本地模型 <span class="hint">在本机运行模型；速度和资源占用取决于硬件与模型</span></h3>
           <label class="switch-line brain-main-switch">
             <input type="checkbox" id="brain-enabled" aria-describedby="brain-enable-help">
             <span><b>让远黛自己运行本机模型</b></span>
           </label>
-          <p class="hint brain-enable-help" id="brain-enable-help">开启后自动下载引擎、选择模型并调到最快。显卡让给 UE 时，换用免费的云端模型。</p>
+          <p class="hint brain-enable-help" id="brain-enable-help">开启后准备引擎、选择模型并尝试优化速度。若启用 UE 让显存，本机模型可能暂停；其他模型是否接管取决于配置，云端调用可能产生费用。</p>
           <div class="brain-status" id="brain-status"><span class="brain-dot"></span><b id="brain-state">没开</b><span id="brain-error" class="hint"></span></div>
           <div class="brain-dash" id="brain-dash" hidden>
             <div class="bd-doing" id="bd-doing"></div>
@@ -587,15 +641,16 @@
           <div class="brain-progress" id="brain-job" hidden></div>
           <details class="pi-how" id="brain-models-box" hidden>
             <summary>电脑上的模型 <small class="hint" id="brain-models-sum"></small></summary>
-            <p class="hint">她打开每个文件数里面的参数（不看名字），再按量化打折算能力。先看能力：每秒能写 10 tok 以上的里面挑能力最强的；都到不了 10，就挑最快的；能力只看模型本身（参数、量化、考题），跟速度、跟别的模型无关；太小的模型再快也不用。不想让她用的，勾上“不用”。</p>
+            <p class="hint">能力根据模型信息和已有测试评估或估算，速度也可能是估计值；兼容性和实际速度需要运行验证。勾选“不用”可排除模型。</p>
+            <nav id="brain-models-pages" class="mem-pages" aria-label="本地模型翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
             <div class="brain-models" id="brain-models"></div>
           </details>
           <label class="field">
-            <span><b>想不想</b> <small class="hint">本机模型的“思考模式”</small></span>
+            <span><b>思考模式</b> <small class="hint">适用于本机模型</small></span>
             <select id="brain-thinking">
               <option value="auto">她按情况定（随口聊天不想，算账、做决定、做事时先想）</option>
-              <option value="off">一直不想（最快）</option>
-              <option value="on">一直想（最稳，但每句都要多等）</option>
+              <option value="off">一直关闭</option>
+              <option value="on">一直开启（可能需要更长时间）</option>
               <option value="server">不管，跟着模型程序自己的设置</option>
             </select>
           </label>
@@ -614,7 +669,7 @@
               <span>引擎（llama-server） <small class="hint">空着 = 用她自己下载的（每周自己查新版）</small></span>
               <input id="brain-engine" placeholder="空着就用她自己下载的" spellcheck="false" autocomplete="off">
             </label>
-            <label class="switch-line"><input type="checkbox" id="brain-mtp"><span><b>MTP</b><small>模型自带“一次猜几个字”，一般写得快 1.4–2 倍；她会实测，慢了就不用</small></span></label>
+            <label class="switch-line"><input type="checkbox" id="brain-mtp"><span><b>MTP</b><small>兼容的模型可尝试推测生成；是否加速取决于模型和硬件，程序会测试。</small></span></label>
             <label class="switch-line"><input type="checkbox" id="brain-vision"><span><b>看图</b><small>模型旁边有看图文件（mmproj）就带上，你发的图她自己看</small></span></label>
             <label class="switch-line"><input type="checkbox" id="brain-yield"><span><b>UE 开着时停掉</b><small>把显存让给 UE</small></span></label>
             <label class="field"><span>额外参数 <small class="hint">原样加在启动命令后面，不懂就空着</small></span>
@@ -636,8 +691,8 @@
         </div>
         <div class="set-pane" data-pane="network">
         <div class="card" id="net-card">
-          <h3>网络 <span class="hint">下载模型、引擎、Skills，上网搜索，连国外的模型服务</span></h3>
-          <p class="hint">开着 Clash 等代理软件即可，不需要开 TUN 或系统代理。国外的服务自动走代理，国内的服务和本机直连。</p>
+          <h3>网络 <span class="hint">下载、搜索和模型服务的连接方式</span></h3>
+          <p class="hint">可自动查找或手动填写 HTTP 代理。请求会按地址选择直连或代理，连接失败时可能切换；代理是否可用取决于你的网络。</p>
           <div class="brain-status" id="net-status"><span class="brain-dot"></span><b id="net-state">正在看…</b><span id="net-source" class="hint"></span></div>
           <label class="field">
             <span><b>代理</b></span>
@@ -648,19 +703,20 @@
             </select>
           </label>
           <label class="field" id="net-proxy-field" hidden>
-            <span>代理地址 <small class="hint">Clash 里“端口”或“混合端口”那个数字，例如 127.0.0.1:7890</small></span>
+            <span>HTTP 代理地址 <small class="hint">例如 127.0.0.1:7890；请填写 HTTP 或混合端口，不支持 SOCKS。</small></span>
             <input id="net-proxy" placeholder="127.0.0.1:7890" spellcheck="false" autocomplete="off">
           </label>
           <div class="test-row">
             <button type="button" id="net-save" class="primary small" disabled>保存</button>
-            <button type="button" id="net-check" class="ghost small" disabled>测一下各个网站</button>
+            <button type="button" id="net-check" class="ghost small" disabled>测试网站连接</button>
             <span id="net-result" class="test-result" role="status" aria-live="polite"></span>
             <button type="button" id="net-reload" class="ghost small" hidden>重新读取网络设置</button>
           </div>
+          <p class="hint">测试会连接多个常用网站，使用已保存的网络设置。</p>
           <table class="skill-table net-table" id="net-sites" hidden></table>
         </div>
         </div>
-        <div class="set-pane" data-pane="voice">
+        <div id="voice-notices" hidden>
         <div id="voice-install" class="voice-install" hidden>
           <span id="voice-install-text"></span>
           <button type="button" id="voice-install-btn" class="primary small">安装语音组件</button>
@@ -673,15 +729,17 @@
           <button type="button" id="voice-settings-check" class="ghost small">重新读取语音设置</button>
           <button type="button" id="voice-orphan-discard" class="ghost small" hidden>放弃已不存在声音的名称草稿</button>
         </div>
+        </div>
+        <div class="set-pane" data-pane="voice">
         <div class="card" id="voice-pick-card">
-          <h3>她的声音 <span class="hint">选择朗读模型，再挑一个声音。</span></h3>
+          <h3>朗读设置 <span class="hint">选择模型和声音</span></h3>
           <div class="voice-model-row">
             <label class="field">
               <span>朗读模型 <a id="v-tts-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
               <select id="v-tts"></select>
             </label>
             <label class="field" id="v-quality-field">
-              <span>念得多细</span>
+              <span>朗读精度</span>
               <select id="v-quality"></select>
             </label>
           </div>
@@ -706,23 +764,18 @@
           <div class="test-row"><span id="v-result" class="test-result"></span></div>
           <details class="voice-clone" id="vd-box">
             <summary>＋ 用一句话描述，做一个新声音（本机 VoxCPM2，免费）</summary>
-            <p class="hint">按你的描述念一段参考录音，以后她就照着这个声音说。点一次做 <b id="vd-count">3</b> 个（同样的描述，每个都不太一样），
-              每个半分钟到两分钟，做好了排在列表最上面。</p>
+            <p class="hint">按描述生成参考声音，每次 <b id="vd-count">3</b> 个；每个约需半分钟到两分钟，实际用时取决于设备。完成后显示在列表顶部。</p>
             <details class="vd-tips">
               <summary>怎么写描述更像</summary>
-              <p class="hint">别写“魅惑”“性感”这种感觉词，写听起来是什么样：<br>
-                轻柔 → 气声多、声音很轻、贴在耳边小声说；慢 → 语速很慢、字和字之间拉长；<br>
-                慵懒 → 懒洋洋的、像刚睡醒、嗓音软软的有点沙；魅惑 → 声音偏低一点、带鼻音、带着笑意；<br>
-                撒娇 → 尾音拖长往上翘、黏黏的；甜 → 甜但不尖细（尖细容易变成童声）。别堆互相打架的词（活泼 + 慵懒），30～60 个字。
-                也可以试试英文描述。</p>
+              <p class="hint">描述声音特征，例如“声音轻、气声多，语速慢、尾音略长”。避免相互矛盾的词；建议 30～60 字，也可用英文。</p>
             </details>
             <label class="field"><span>想要什么样的声音</span><textarea id="vd-desc" rows="3" maxlength="240"></textarea></label>
-            <label class="field"><span>参考录音念的话 <small class="hint">可以不填。想要撒娇的感觉，就写一句撒娇的话（8～80 个字）</small></span>
+            <label class="field"><span>参考录音念的话 <small class="hint">可不填；填写时为 8～80 个字</small></span>
               <textarea id="vd-line" rows="2" maxlength="80"></textarea></label>
             <label class="switch-line"><input type="checkbox" id="vd-use-style" checked>
-              <span><b>每句话都按这个语气说</b><small>不只是声音像，说话的慢、懒、撒娇也一直带着；下面不填就用上面的描述</small></span></label>
+              <span><b>每句话都按这个语气说</b><small>为每句话设置语气；下面不填则使用上面的声音描述</small></span></label>
             <label class="field" id="vd-style-field"><span>每句话的语气 <small class="hint">可以不填</small></span>
-              <input id="vd-style" maxlength="120" placeholder="例如：语速很慢，轻轻地、懒洋洋地撒娇，尾音拖长"></label>
+              <input id="vd-style" maxlength="120" placeholder="例如：语速慢，声音轻，尾音稍长"></label>
             <label class="field"><span>给它起个名字 <small class="hint">可以不填，做好了也能改</small></span><input id="vd-name" maxlength="16" placeholder="例如：耳边小声"></label>
             <div class="test-row">
               <button type="button" id="vd-make" class="primary small">做这个声音</button>
@@ -733,8 +786,7 @@
           </details>
           <details class="voice-clone" id="vc-box">
             <summary>＋ 用你喜欢的一段录音做她的声音（硅基流动）</summary>
-            <p class="hint">选一段 8～30 秒、一个人清楚说话、没有背景音乐的录音（mp3、wav、m4a 都行，长了只用前 25 秒）。
-              用的是硅基流动（和语音识别同一个 Key）；硅基流动要求账户先实名认证。</p>
+            <p class="hint">选一段 8～30 秒、单人清晰说话且无背景音乐的录音（mp3、wav、m4a）；较长的录音只用前 25 秒。录音会上传至硅基流动，请先确认已获声音使用授权。服务使用语音识别的 Key，账户需实名认证。</p>
             <label class="field"><span>声音文件</span><input type="file" id="vc-file" accept="audio/*,.m4a,.mp3,.wav"></label>
             <label class="field"><span>给它起个名字</span><input id="vc-name" maxlength="30" placeholder="例如：温柔一点的"></label>
             <label class="field"><span>这段录音说的是什么 <small class="hint">可以不填，她会自己听写</small></span><input id="vc-text"></label>
@@ -746,48 +798,73 @@
             </div>
           </details>
         </div>
+        </div>
+        <div class="set-pane" data-pane="voice-chat">
         <div class="card" id="voice-card">
-          <h3>语音</h3>
+          <h3>语音对话</h3>
+          <section class="voice-chat-group" aria-labelledby="voice-text-heading">
+          <h4 id="voice-text-heading">文字对话中的语音回复</h4>
+          <div class="voice-chat-grid" data-voice-group="text">
           <label class="field">
-            <span>打字聊天时，她用声音回你 <small class="hint">不用打电话，她也会发语音条（用上面选的声音）</small></span>
-            <select id="v-chat-voice"></select>
+            <span>回复频率</span>
+            <select id="v-chat-voice" aria-label="回复频率" aria-describedby="v-chat-voice-help v-chat-voice-hint"></select>
+            <small id="v-chat-voice-help" class="hint">使用“声音与朗读”中选定的声音。</small>
             <small id="v-chat-voice-hint" class="hint"></small>
+            <small id="v-chat-result" class="test-result" role="status" aria-live="polite"></small>
           </label>
           <label class="switch-line">
             <input type="checkbox" id="v-autoplay">
-            <span><b>自动播放语音条</b><small>网页开着时，她发来语音条就直接放出来；关掉就和聊天软件一样点一下才放</small></span>
+            <span><b>自动播放语音条</b><small>关闭后需手动播放。</small><small id="v-autoplay-result" class="test-result" role="status" aria-live="polite"></small></span>
           </label>
+          </div>
+          </section>
+          <section class="voice-chat-group" aria-labelledby="voice-call-heading">
+          <h4 id="voice-call-heading">语音通话</h4>
+          <div class="voice-chat-grid" data-voice-group="call">
           <label class="field">
-            <span>怎么叫她接电话 <small class="hint">“语音”按钮、页面里按空格、Ctrl+Alt+空格（窗口收起来也行）哪种都能用；这里选不用动手的那种</small></span>
-            <select id="v-start"></select>
+            <span>语音启动方式</span>
+            <select id="v-start" aria-label="语音启动方式" aria-describedby="v-start-help v-start-hint v-wake-hint"></select>
+            <small id="v-start-help" class="hint">陪伴模式下也可按空格接听或挂断。</small>
             <small id="v-start-hint" class="hint"></small>
+            <small id="v-wake-hint" class="hint" role="status" aria-live="polite"></small>
+            <small id="v-start-result" class="test-result" role="status" aria-live="polite"></small>
           </label>
           <label class="field">
-            <span>叫她的时候 <small class="hint">模型一直留着就不用等加载；不留着能省内存和显存</small></span>
-            <select id="v-ready"></select>
-            <small id="v-ready-hint" class="hint"></small>
+            <span>结束说话的停顿时间</span>
+            <select id="v-turn-wait" aria-label="结束说话的停顿时间" aria-describedby="v-turn-wait-hint"></select>
+            <small id="v-turn-wait-hint" class="hint"></small>
+            <small id="v-turn-wait-result" class="test-result" role="status" aria-live="polite"></small>
           </label>
-          <label class="field">
-            <span>挂电话的口令 <small class="hint">说出这句话即可挂断，她手上的事会继续。多个用逗号隔开，留空则不启用。</small></span>
-            <input id="v-hangup" type="text" maxlength="80" placeholder="例如：先挂了，挂了吧" autocomplete="off" aria-describedby="v-hangup-result">
-          </label>
-          <div class="test-row"><button type="button" id="v-hangup-save" class="small" hidden>保存挂断口令</button><span id="v-hangup-result" class="test-result" role="status" aria-live="polite"></span></div>
-          <small id="v-wake-hint" class="hint"></small>
-          <div class="test-row">
-            <button type="button" id="v-note-test" class="ghost small">录一条语音条试试</button>
-            <span id="v-note-result" class="test-result"></span>
+          <div class="voice-hangup-field">
+            <label class="field">
+              <span>挂断口令</span>
+              <input id="v-hangup" type="text" maxlength="80" placeholder="例如：先挂了，挂了吧" autocomplete="off" aria-label="挂断口令" aria-describedby="v-hangup-help v-hangup-result">
+              <small id="v-hangup-help" class="hint">说出口令挂断，正在做的事继续。多个口令用逗号隔开；留空不启用。</small>
+            </label>
+            <div class="test-row"><button type="button" id="v-hangup-save" class="small" hidden>保存挂断口令</button><span id="v-hangup-result" class="test-result" role="status" aria-live="polite"></span></div>
           </div>
           <label class="field">
-            <span>停顿多久算说完</span>
-            <select id="v-turn-wait"></select>
-            <small id="v-turn-wait-hint" class="hint"></small>
+            <span>语音模型驻留</span>
+            <select id="v-ready" aria-label="语音模型驻留" aria-describedby="v-ready-help v-ready-hint"></select>
+            <small id="v-ready-help" class="hint">常驻可减少加载等待，但会占用内存和显存。</small>
+            <small id="v-ready-hint" class="hint"></small>
+            <small id="v-ready-result" class="test-result" role="status" aria-live="polite"></small>
           </label>
+          </div>
+          <div class="test-row">
+            <button type="button" id="v-note-test" class="ghost small">测试录音</button>
+            <span id="v-note-result" class="test-result"></span>
+          </div>
+          </section>
         </div>
-        <details class="card voice-stt-card" id="voice-stt-card">
-          <summary><b>听你说话（语音识别）</b> <span class="hint" id="v-stt-now"></span></summary>
+        </div>
+        <div class="set-pane" data-pane="voice-stt">
+        <div class="card voice-stt-card" id="voice-stt-card">
+          <h3>语音识别 <span class="hint" id="v-stt-now"></span></h3>
           <label class="field">
             <span>语音识别（把你说的话变成文字） <a id="v-stt-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
-            <select id="v-stt"></select>
+            <select id="v-stt" aria-describedby="v-stt-note"></select>
+            <small id="v-stt-note" class="hint"></small>
           </label>
           <div id="v-stt-local" class="voice-local" hidden>
             <small id="v-stt-local-text" class="hint"></small>
@@ -804,9 +881,9 @@
           </label>
           <div class="test-row">
             <button type="button" id="v-stt-save" class="primary small">保存语音识别</button>
-            <span id="v-stt-result" class="test-result"></span>
+            <span id="v-stt-result" class="test-result" role="status" aria-live="polite"></span>
           </div>
-        </details>
+        </div>
         </div>
         <div class="set-pane" data-pane="appearance">
         <div class="card">
@@ -818,79 +895,82 @@
             <label class="theme-opt"><input type="radio" name="ui-theme" value="morning"><img class="po-ico" src="/static/icons/icon-morning-bare.svg" alt=""><b>一直晨曦</b><small>早上的浅色</small></label>
             <label class="theme-opt"><input type="radio" name="ui-theme" value="noon"><img class="po-ico" src="/static/icons/icon-noon-bare.svg" alt=""><b>一直白昼</b><small>白天的浅色</small></label>
           </div>
+          <div id="desk-icon-card" class="desk-icon-preview">
+            <p class="hint">任务栏和托盘图标随天色变化；桌面快捷方式使用破晓图标。</p>
+            <div class="desk-icons" aria-label="四种天色的桌面图标预览">
+              <figure><img src="/static/icons/desk/yuanshan-night-256.png" alt=""><figcaption>守夜</figcaption></figure>
+              <figure><img src="/static/icons/desk/yuanshan-day-256.png" alt=""><figcaption>破晓</figcaption></figure>
+              <figure><img src="/static/icons/desk/yuanshan-morning-256.png" alt=""><figcaption>晨曦</figcaption></figure>
+              <figure><img src="/static/icons/desk/yuanshan-noon-256.png" alt=""><figcaption>白昼</figcaption></figure>
+            </div>
+          </div>
         </div>
         <div class="card">
           <h3>启动时显示</h3>
           <div class="theme-pick" role="radiogroup" aria-label="启动时显示">
-            <label class="theme-opt"><input type="radio" name="ui-home" value="last"><b>上次关掉时的样子</b><small>默认</small></label>
-            <label class="theme-opt"><input type="radio" name="ui-home" value="chat"><b>对话</b><small>一打开就是对话面板</small></label>
-            <label class="theme-opt"><input type="radio" name="ui-home" value="her"><b>她的房间</b><small>她说的话变成字幕，点右边“对话”看完整记录</small></label>
+            <label class="theme-opt"><input type="radio" name="ui-home" value="last"><b>上次关闭时的页面</b><small>默认</small></label>
+            <label class="theme-opt"><input type="radio" name="ui-home" value="chat"><b>对话</b><small>打开对话面板</small></label>
+            <label class="theme-opt"><input type="radio" name="ui-home" value="her"><b>她的房间</b><small>回复以字幕显示；完整记录在对话中</small></label>
           </div>
         </div>
         <div class="card">
-          <h3>沉浸 <span class="hint">在房间里时，屏幕上保留哪些内容</span></h3>
+          <h3>显示选项</h3>
+          <div class="appearance-options">
+            <label class="switch-line">
+              <input type="checkbox" id="ui-calm">
+              <span><b>减少动效</b><small>关闭光球、星光和流光动画。Windows 关闭动画效果时也会自动生效。</small></span>
+            </label>
+            <label class="switch-line">
+              <input type="checkbox" id="ui-stats">
+              <span><b>显示模型生成速度</b><small>显示回复的 token 数和每秒生成量（tok/s）；关闭后仍显示用时和模型名。</small></span>
+            </label>
+          </div>
+        </div>
+        </div>
+        <div class="set-pane" data-pane="room-display">
+        <div class="card">
+          <h3>房间显示 <span class="hint">设置房间内显示的内容</span></h3>
           <div class="imm-row"><b>输入框</b>
             <div class="theme-pick" role="radiogroup" aria-label="输入框">
-              <label class="theme-opt"><input type="radio" name="ui-composer" value="hover"><b>平时收起</b><small>鼠标移到下面、直接打字、粘贴或拖进文件时出来</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-composer" value="hover"><b>平时收起</b><small>移到窗口底部、打字、粘贴或拖入文件时显示</small></label>
               <label class="theme-opt"><input type="radio" name="ui-composer" value="always"><b>一直显示</b></label>
             </div></div>
-          <div class="imm-row"><b>她打字回你时</b>
-            <div class="theme-pick" role="radiogroup" aria-label="她打字回你时">
-              <label class="theme-opt"><input type="radio" name="ui-reply" value="auto"><b>念过的不出字</b><small>整句念出来的不出字；只念了开头的，剩下的小字显示一会儿再淡出</small></label>
-              <label class="theme-opt"><input type="radio" name="ui-reply" value="fade"><b>小字，一会儿淡出</b><small>每句都出小字，停一会儿就淡掉</small></label>
-              <label class="theme-opt"><input type="radio" name="ui-reply" value="star"><b>只闪一颗小星</b><small>不出字，鼠标移到小星上再看</small></label>
+          <div class="imm-row"><b>回复字幕</b>
+            <div class="theme-pick" role="radiogroup" aria-label="回复字幕">
+              <label class="theme-opt"><input type="radio" name="ui-reply" value="auto"><b>只显示未朗读部分</b><small>完整朗读时收起字幕；未朗读内容显示片段后淡出</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-reply" value="fade"><b>显示后淡出</b><small>显示回复片段，稍后淡出</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-reply" value="star"><b>只显示小星</b><small>鼠标移到小星上查看字幕</small></label>
             </div></div>
-          <div class="imm-row"><b>打电话时</b>
-            <div class="theme-pick" role="radiogroup" aria-label="打电话时">
-              <label class="theme-opt"><input type="radio" name="ui-callsub" value="none"><b>只有一条线</b><small>不出字，对话照常记在聊天里</small></label>
-              <label class="theme-opt"><input type="radio" name="ui-callsub" value="faint"><b>线下面淡淡一行</b><small>你说的、她说的，说完就淡掉</small></label>
+          <div class="imm-row"><b>通话字幕</b>
+            <div class="theme-pick" role="radiogroup" aria-label="通话字幕">
+              <label class="theme-opt"><input type="radio" name="ui-callsub" value="none"><b>不显示字幕</b><small>对话仍记录在聊天中</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-callsub" value="faint"><b>显示后淡出</b><small>通话双方的文字显示在线下方</small></label>
             </div></div>
           <div class="imm-row"><b>顶上的按钮</b>
             <div class="theme-pick" role="radiogroup" aria-label="顶上的按钮">
-              <label class="theme-opt"><input type="radio" name="ui-chrome" value="hover"><b>平时收起</b><small>左上角的小图标、右上角那排按钮都不显示；鼠标移到屏幕上边时出来</small></label>
-              <label class="theme-opt"><input type="radio" name="ui-chrome" value="idle"><b>鼠标不动才收</b><small>平时在，几秒不动淡下去，一动就回来</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-chrome" value="hover"><b>平时收起</b><small>移到窗口顶部时显示</small></label>
+              <label class="theme-opt"><input type="radio" name="ui-chrome" value="idle"><b>闲置时收起</b><small>鼠标静止几秒后淡出，移动后显示</small></label>
               <label class="theme-opt"><input type="radio" name="ui-chrome" value="always"><b>一直显示</b></label>
             </div></div>
-        </div>
-        <div class="card" id="desk-icon-card">
-          <h3>桌面图标：远山 <span class="hint">远山如黛，晨星从山后升起。任务栏和托盘跟着一天四时换天色；她在想事情时托盘里的星呼吸，睡着了星暗下去。桌面快捷方式一直是破晓这张</span></h3>
-          <div class="desk-icons">
-            <figure><img src="/static/icons/desk/yuanshan-night-256.png" alt=""><figcaption>守夜</figcaption></figure>
-            <figure><img src="/static/icons/desk/yuanshan-day-256.png" alt=""><figcaption>破晓</figcaption></figure>
-            <figure><img src="/static/icons/desk/yuanshan-morning-256.png" alt=""><figcaption>晨曦</figcaption></figure>
-            <figure><img src="/static/icons/desk/yuanshan-noon-256.png" alt=""><figcaption>白昼</figcaption></figure>
-          </div>
-        </div>
-        <div class="card">
-          <h3>动效</h3>
-          <label class="switch-line">
-            <input type="checkbox" id="ui-calm">
-            <span><b>减少动效</b><small>呼吸光球、星光、流光都停下来（Windows 设置里关了“动画效果”时也会自动停）。</small></span>
-          </label>
-        </div>
-        <div class="card">
-          <h3>回复速度</h3>
-          <label class="switch-line">
-            <input type="checkbox" id="ui-stats">
-            <span><b>显示模型写字速度</b><small>每条回复下面显示一共多少 token、每秒写多少（tok/s），右上角模型名旁边也显示 tok/s。关掉后只留用时和模型名。</small></span>
-          </label>
         </div>
         </div>
         <div class="set-pane" data-pane="avatar">
         <div class="card" id="avatar-card">
-          <h3>UE5 形象 <span class="hint">把远黛的表情、口型和头的动作发给 Unreal Engine 里的 MetaHuman（不需要 iPhone）。怎么装 UE、怎么接上，见项目里的 docs/UE5.md</span></h3>
+          <h3>UE5 形象 <span class="hint">将表情、口型和头部动作发送到 UE 的 MetaHuman，无需 iPhone。安装和连接方法见 docs/UE5.md。</span></h3>
           <label class="switch-line">
             <input type="checkbox" id="av-enabled">
-            <span><b>发给 UE5</b><small>她在想、听你说话、说话、配的动作（笑、害羞……）都会变成表情；语音通话时嘴型跟着她真实的声音，打字聊天时按字数估计。</small></span>
+            <span><b>发给 UE5</b><small>同步状态和表情。通话口型跟随声音；文字回复的口型按字数估计。</small></span>
           </label>
           <details class="pi-how">
             <summary>连接设置（一般不用改）</summary>
+            <div class="device-settings-grid">
             <label class="field"><span>UE 所在电脑的地址</span><input id="av-host" spellcheck="false" placeholder="127.0.0.1"></label>
             <label class="field"><span>端口</span><input id="av-port" type="number" min="1" max="65535" placeholder="11111"></label>
             <label class="field"><span>身体动作的端口 <small class="hint">UE 里的 yuandai_body.py 在这里收，见 docs/UE5.md“五点七”</small></span><input id="av-body-port" type="number" min="1" max="65535" placeholder="11112"></label>
             <label class="field"><span>在 UE 里显示的名字（Live Link 主体名）</span><input id="av-subject" spellcheck="false" placeholder="YuanDai"></label>
             <label class="field"><span>嘴型往后挪多少毫秒 <small class="hint">嘴比声音快就调大，慢就调小</small></span><input id="av-delay" type="number" min="-300" max="1000" step="10"></label>
             <label class="field"><span>头的动作幅度 <small class="hint">0 = 头不动，1 = 默认，方向反了或太大就调小</small></span><input id="av-head" type="number" min="0" max="3" step="0.1"></label>
+            </div>
           </details>
           <div class="test-row">
             <button type="button" id="av-save" class="primary small">保存</button>
@@ -905,7 +985,8 @@
         </div>
         <div class="set-pane" data-pane="eyes">
         <div class="card" id="eyes-card">
-          <h3>摄像头与 Windows Hello <span class="hint">都只在你的电脑上处理：不存画面、不上传。说明见项目里的 docs/CAMERA.md</span></h3>
+          <h3>摄像头 <span class="hint">画面只在本机处理，不保存、不上传。说明见 docs/CAMERA.md</span></h3>
+          <p class="hint">刷脸、指纹或 PIN 确认重要操作：<button type="button" class="link" id="camera-to-hello">前往文件与权限</button></p>
           <div id="cam-install" class="voice-install" hidden>
             <span id="cam-install-text"></span>
             <button type="button" id="cam-install-btn" class="primary small">安装摄像头组件</button>
@@ -915,10 +996,11 @@
           </div>
           <label class="switch-line">
             <input type="checkbox" id="cam-enabled">
-            <span><b>用摄像头看你在不在</b><small>坐下了她知道，走开了她不会对着空屋子说话；UE5 里的她会看着你坐的位置，每次看到你（你回来了、或者刚打开时你就在）都会冲你笑一下。只记“有没有人、坐在哪”，不认人、不存画面。</small></span>
+            <span><b>用摄像头看你在不在</b><small>检测是否有人及其位置，用于暂停对空说话和 UE5 注视；不识别身份。</small></span>
           </label>
           <details class="pi-how">
             <summary>摄像头设置</summary>
+            <div class="device-settings-grid">
             <label class="field"><span>用哪个摄像头</span>
               <select id="cam-source" aria-describedby="cam-source-help">
                 <option value="auto">自动选择</option>
@@ -928,6 +1010,7 @@
               <small class="hint" id="cam-source-help">自动选择会在画面太暗时从普通摄像头切到红外。普通摄像头没有对着你时，也可以选红外摄像头。</small>
             </label>
             <label class="field"><span>普通摄像头的编号 <small class="hint">有好几个摄像头时：0 是第一个，1 是第二个……</small></span><input id="cam-index" type="number" min="0" max="9"></label>
+            </div>
             <label class="switch-line"><input type="checkbox" id="cam-mirror"><span><b>左右反过来</b><small>UE5 里她看的方向和你坐的位置左右相反时勾上</small></span></label>
           </details>
           <div class="test-row">
@@ -938,24 +1021,13 @@
           </div>
           <p id="cam-status" class="hint"></p>
           <img id="cam-snap" class="cam-snap" alt="摄像头画面（框出了找到的脸）" hidden>
-          <hr class="soft">
-          <label class="switch-line">
-            <input type="checkbox" id="hello-enabled" disabled>
-            <span><b>重要操作要 Windows Hello 确认</b><small>放宽权限（允许运行命令、读写工作目录以外的文件）、修改外部服务、从网上安装技能、批准工作心得之前，先刷脸 / 指纹 / PIN 确认是你本人。打开和关掉这个开关本身也要确认。</small></span>
-          </label>
-          <div class="test-row">
-            <button type="button" id="hello-test" class="ghost small">试一下 Windows Hello</button>
-            <span id="hello-result" class="test-result" role="status" aria-live="polite"></span>
-            <button type="button" id="hello-check" class="ghost small" hidden>重新读取 Windows Hello 设置</button>
-            <button type="button" id="hello-test-reviewed" class="ghost small" hidden>已检查确认窗口，允许再试</button>
-          </div>
-          <p id="hello-status" class="hint"></p>
         </div>
         </div>
         <div class="set-pane" data-pane="perm">
         <!-- 工作文件夹（12-06 他：“工作区是默认的改不了，所有文件都混在一起”）：选位置单独存、马上生效；每件事一个文件夹 -->
+        <div class="permission-overview">
         <div class="card" id="ws-card">
-          <h3>工作文件夹 <span class="hint">她写的文件、做的东西都放在这里</span></h3>
+          <h3>工作文件夹 <span class="hint">任务生成的文件保存于此</span></h3>
           <div class="ws-path-row">
             <input id="ws-path" spellcheck="false" aria-label="工作文件夹的位置" placeholder="例如 D:\远黛的文件">
             <button type="button" id="ws-pick" class="small">选择文件夹…</button>
@@ -971,38 +1043,60 @@
           </div>
           <label class="switch-line">
             <input type="checkbox" id="ws-tidy">
-            <span><b>每件事一个文件夹</b><small>她开始一件新的事，先建一个“日期 + 这件事”的文件夹（如“2026-12-06 霓虹雨城小游戏”），这件事的文件都放进去；接着做以前的事放回原来的文件夹。工作文件夹本身是一个项目（git 仓库）时不管。</small></span>
+            <span><b>按任务创建文件夹</b><small>新任务按日期和任务名创建文件夹；继续任务时使用原文件夹。工作文件夹本身是 Git 仓库时不适用。</small></span>
           </label>
           <div class="ws-loose" id="ws-loose" hidden>
             <span id="ws-loose-text"></span>
             <button type="button" id="ws-tidy-now" class="ghost small">把它们收起来</button>
           </div>
         </div>
-        <div class="card">
-          <h3>权限</h3>
+        <div class="card" id="hello-card">
+          <h3 id="hello-heading" tabindex="-1">操作确认 <span class="hint">使用 Windows Hello 确认重要操作</span></h3>
+          <label class="switch-line">
+            <input type="checkbox" id="hello-enabled" disabled>
+            <span><b>重要操作要 Windows Hello 确认</b><small>放宽权限（允许运行命令、读写工作目录以外的文件）、修改外部服务、从网上安装技能、批准工作心得之前，先刷脸 / 指纹 / PIN 确认是你本人。打开和关掉这个开关本身也要确认。</small></span>
+          </label>
+          <div class="test-row">
+            <button type="button" id="hello-test" class="ghost small">试一下 Windows Hello</button>
+            <span id="hello-result" class="test-result" role="status" aria-live="polite"></span>
+            <button type="button" id="hello-check" class="ghost small" hidden>重新读取 Windows Hello 设置</button>
+            <button type="button" id="hello-test-reviewed" class="ghost small" hidden>已检查确认窗口，允许再试</button>
+          </div>
+          <p id="hello-status" class="hint"></p>
+        </div>
+        </div>
+        <div class="card permission-settings">
+          <div class="permission-details">
+          <section class="permission-access" aria-labelledby="permission-heading">
+          <h3 id="permission-heading">权限</h3>
+          <div class="permission-options">
           <label class="switch-line">
             <input type="checkbox" id="p-shell">
             <span><b>允许执行系统命令</b><small>能跑脚本、处理数据，但命令会真的在你电脑上执行。不确定就先别开。</small></span>
           </label>
           <label class="switch-line">
             <input type="checkbox" id="p-skill-scripts">
-            <span><b>带脚本的技能（会执行代码）</b><small>技能里带的脚本在 data/sandbox 沙箱目录里跑，沙箱外的写法会被拦。默认关；打开时如果开了重要操作确认，会先要 Windows Hello。</small></span>
+            <span><b>带脚本的技能（会执行代码）</b><small>还需开启系统命令。脚本在单独目录启动，但写入检查可以绕过，并非安全沙箱；脚本仍可能访问或修改其他文件。只启用可信技能。若已开启重要操作确认，打开此项前会要求 Windows Hello。</small></span>
           </label>
           <label class="switch-line">
             <input type="checkbox" id="p-read-out">
-            <span><b>允许读取工作目录以外的文件</b><small>关闭时，只能看工作目录里的文件。</small></span>
+            <span><b>允许读取工作目录以外的文件</b><small>关闭时限制内置文件工具的访问；收到的文件等可能例外。系统命令和外部工具不受此限制。</small></span>
           </label>
           <label class="switch-line">
             <input type="checkbox" id="p-write-out">
-            <span><b>允许修改工作目录以外的文件</b><small>建议保持关闭。</small></span>
+            <span><b>允许修改工作目录以外的文件</b><small>限制内置文件工具的写入，不限制系统命令和外部工具。建议保持关闭。</small></span>
           </label>
+          </div>
+          </section>
+          <section class="permission-task" aria-labelledby="permission-task-heading">
+          <h4 class="settings-subhead" id="permission-task-heading">任务运行与检查</h4>
           <div class="field-line">
             <span><b>多久没有进展就停下（分钟）</b><small>只在模型和工具都没有动静时计时，正常运行不受限制。3–60，默认 10。</small></span>
             <input type="number" id="p-stall" min="3" max="60" step="1" aria-label="多久没有进展就停下（分钟）">
           </div>
           <div class="field-line">
-            <span><b>她自己进化的频率</b><small>出题、练习、试新模型每天最多几次（12-08 你定：前期快、以后想少进化就调低）。停 = 只等你手动。</small></span>
-            <select id="p-evolve" aria-label="她自己进化的频率">
+            <span><b>自动练习和模型试用频率</b><small>设置每天出题、练习和试用新模型的次数上限；选“停”则只手动进行。</small></span>
+            <select id="p-evolve" aria-label="自动练习和模型试用频率">
               <option value="fast">快（出题 10、练习 8、试用 4）</option>
               <option value="normal">正常（5 / 3 / 2）</option>
               <option value="slow">慢（2 / 1 / 1）</option>
@@ -1013,22 +1107,26 @@
             <input type="checkbox" id="p-verify">
             <span><b>做完后自动检查结果</b><small>用过工具的任务完成后，再用一次模型对照证据核对，发现问题会自行修正。关闭后只做基本核对。</small></span>
           </label>
+          </section>
+          </div>
+          <p class="hint">这里只保存权限和任务设置，不会更改模型连接。</p>
           <div class="test-row">
-            <button type="button" id="perm-save" class="primary small">保存权限</button>
+            <button type="button" id="perm-save" class="primary small">保存权限和任务设置</button>
           </div>
           <div id="perm-save-feedback" hidden>
             <span id="perm-save-status" class="hint" role="status" aria-live="polite"></span>
-            <button type="button" id="perm-save-check" class="ghost small">重新读取模型设置</button>
+            <button type="button" id="perm-save-check" class="ghost small">重新读取权限设置</button>
             <button type="button" id="perm-save-reviewed" class="ghost small" hidden>已核对，允许再次保存</button>
           </div>
         </div>
+        </div>
+        <div class="set-pane" data-pane="paint">
         <div class="card" id="paint-card">
-          <h3>画画 <span class="hint">她能画图给你看</span></h3>
-          <p class="hint">用免费的云端画图模型，不占你的显卡。下面两家填了哪家的 Key 就用哪家；都填了先用硅基流动，它不能用（例如欠费、限流）就自动换魔搭。
-            聊天里说“画一张……”她就会画；硅基流动的图上会带“AI 生成”小水印。</p>
+          <h3>图像生成 <span class="hint">配置云端图像服务</span></h3>
+          <p class="hint">两家都配置时通常先用硅基流动；账号或限流等问题可能切换到魔搭，描述也会发送给另一家。内容审核未通过等情况不会切换。硅基流动图片默认带 AI 水印；配额和费用以服务商为准。</p>
           <div id="paint-services"></div>
           <p class="hint" id="paint-status">正在看能不能画…</p>
-          <label class="field"><span>试画一张 <small class="hint">写画面描述，可以不写（画一只晒太阳的猫）</small></span>
+          <label class="field"><span>试画一张 <small class="hint">描述将发送给云端服务，可能消耗额度；留空画一只晒太阳的猫。</small></span>
             <input type="text" id="paint-prompt" maxlength="300" placeholder="例如：夜晚的海边，月光，长发女孩的背影，电影感"></label>
           <div class="test-row">
             <select id="paint-size" aria-label="尺寸" style="width:auto;flex:none">
@@ -1048,7 +1146,20 @@
         <div class="set-pane" data-pane="ext">
         <div class="card catalog-card" id="catalog-card">
           <h3>扩展</h3>
+          <div class="catalog-layout">
+          <div class="catalog-controls">
           <div id="catalog-runtime" class="catalog-runtime" hidden></div>
+          <label class="field catalog-search"><span>查找扩展</span><input type="search" id="catalog-search" placeholder="按名称或用途查找" autocomplete="off" aria-describedby="catalog-filter-status"></label>
+          <div class="catalog-filters" role="group" aria-label="按类型筛选扩展">
+            <button type="button" class="ghost small" data-catalog-filter="all" aria-pressed="true">全部</button>
+            <button type="button" class="ghost small" data-catalog-filter="skill" aria-pressed="false">做事说明</button>
+            <button type="button" class="ghost small" data-catalog-filter="mcp" aria-pressed="false">工具</button>
+          </div>
+          </div>
+          <div class="catalog-results">
+          <div id="catalog-read-feedback" class="test-row" hidden><span id="catalog-read-status" class="hint err" role="status" aria-live="polite"></span><button type="button" id="catalog-read-retry" class="ghost small">重新读取扩展</button></div>
+          <p id="catalog-filter-status" class="hint" role="status" aria-live="polite" hidden></p>
+          <nav id="catalog-pages" class="mem-pages" aria-label="扩展翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
           <div id="catalog-list" class="catalog-list"></div>
           <p class="hint" id="catalog-result" role="status" aria-live="polite"></p>
           <div class="test-row"><button type="button" class="ghost small" id="catalog-check" hidden>重新读取扩展状态</button><button type="button" class="ghost small" id="catalog-reviewed" hidden>已核对，允许操作</button></div>
@@ -1056,25 +1167,26 @@
             <summary>Skill 和 MCP 有什么不一样</summary>
             <p class="hint"><b>Skill = 一份做事说明书</b>：教她把某一类事做好（比如做 Word、做 Excel），她遇到这类事时自己翻出来照着做。
               <b>MCP = 一个新工具</b>：让她能用别的软件和网站（比如自己开浏览器、操作 Windows 窗口、用你的 GitHub 账号办事），加上后她自己决定什么时候用。
-              这里列的都是来源可靠、在 Windows 上能用的。</p>
+              使用前请查看来源和权限；能否运行取决于设备与依赖环境。</p>
           </details>
-        </div>
-        <div class="card" id="platforms-card">
-          <h3>她接的平台和自己装的工具 <span class="hint">要用你账号的、来源可疑的先问你；其余她查过来源自己装，装了告诉你</span></h3>
-          <div id="platform-owned" class="memory-list"></div>
-          <p class="hint" id="platform-result" role="status" aria-live="polite"></p>
-          <div class="platform-recovery" hidden><p class="hint platform-recovery-status" role="status" aria-live="polite"></p><div class="test-row"><button type="button" class="ghost small platform-check">重新读取接入状态</button><button type="button" class="ghost small platform-reviewed" disabled>已核对，允许操作</button></div></div>
+          </div>
+          </div>
         </div>
         </div>
         <div class="set-pane" data-pane="skills">
-        <!-- 12-04 他说这一页乱。只摆两样：她现在有什么（开着还是关着、有没有毛病要你处理），和你要自己装时的入口（收起来）。
-             来源、版本、有没有评估用例、配置文件在哪——平时用不到，放进“详情”和“自己装”里 -->
+        <div class="test-row" id="skill-read-feedback" hidden><span id="skill-read-status" class="hint err" role="status" aria-live="polite"></span><button type="button" id="skill-read-retry" class="ghost small">重新读取工具和做事说明</button></div>
+        <!-- 已安装的工具与相关平台放在一组；做事说明并列，窄窗口顺序排列。 -->
+        <div class="installed-layout">
+        <div class="installed-column">
         <div class="card">
           <h3>工具 <span class="hint">MCP：让她能用别的软件和网站</span></h3>
+          <label class="installed-search" id="mcp-search-box" hidden><input type="search" aria-label="搜索已安装的工具" id="mcp-search" placeholder="搜索已安装的工具" autocomplete="off"></label>
+          <nav class="mem-pages installed-pages" id="mcp-pages" aria-label="工具翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
           <div id="mcp-list" class="memory-list"></div>
+          <p id="mcp-no-match" class="hint" hidden>没有匹配的工具，请换个词。</p>
           <details class="fold own-fold" id="mcp-own">
             <summary>自己加一个（粘贴配置）</summary>
-            <p class="hint">配置从那个 MCP 服务自己的网页（通常是 GitHub 页面）复制，是一段以 {"mcpServers": 开头的文字。粘贴到下面，点一下框外面就自动保存、连上。要 Key 的地方写成 ${变量名}，远黛从 .env 读。</p>
+            <p class="hint">从 MCP 服务的网页复制配置（通常以 {"mcpServers": 开头）。编辑后可点“保存当前编辑”，离开输入框时也会尝试保存；保存后查看上方工具的连接状态。Key 写成 ${变量名}，远黛从 .env 读。</p>
             <textarea id="mcp-config" class="mono" rows="6" spellcheck="false" placeholder="（空白）把从 MCP 服务网页复制的配置粘贴到这里"></textarea>
             <div class="ext-actions">
               <button type="button" class="primary small" id="mcp-save">保存当前编辑</button>
@@ -1087,15 +1199,28 @@
             <label id="mcp-disk-box" class="field" hidden><span>磁盘版本（只读，用于核对）</span><textarea id="mcp-disk-text" class="mono" rows="6" readonly spellcheck="false"></textarea></label>
           </details>
         </div>
+        <div class="card" id="platforms-card">
+          <h3 id="platforms-heading" tabindex="-1">已接入的平台 <span class="hint">查看来源或移除平台与凭据；相关工具也会显示在上方</span></h3>
+          <div class="test-row"><span id="platform-read-status" class="hint" role="status" aria-live="polite" hidden></span><button type="button" id="platform-read-retry" class="ghost small" hidden>重新读取平台列表</button></div>
+          <nav id="platform-owned-pages" class="mem-pages" aria-label="已接入平台翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
+          <div id="platform-owned" class="memory-list"></div>
+          <p class="hint" id="platform-result" role="status" aria-live="polite"></p>
+          <div class="platform-recovery" hidden><p class="hint platform-recovery-status" role="status" aria-live="polite"></p><div class="test-row"><button type="button" class="ghost small platform-check">重新读取接入状态</button><button type="button" class="ghost small platform-reviewed" disabled>已核对，允许操作</button></div></div>
+        </div>
+        </div>
+        <div class="installed-column">
         <div class="card">
           <h3>做事说明 <span class="hint">Skill：教她把某一类事做好</span> <span class="hint" id="skill-count"></span></h3>
+          <label class="installed-search" id="skill-search-box" hidden><input type="search" aria-label="搜索已安装的做事说明" id="skill-search" placeholder="按名称或说明搜索" autocomplete="off"></label>
+          <nav class="mem-pages installed-pages" id="skill-pages" aria-label="做事说明翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
           <div id="skill-list" class="memory-list"></div>
+          <p id="skill-no-match" class="hint" hidden>没有匹配的做事说明，请换个词。已删除记录和读取错误仍会显示。</p>
           <div class="ext-actions"><span id="skill-status" class="hint" role="status" aria-live="polite"></span><button type="button" id="skill-check" class="ghost small" hidden>重新读取技能和工具状态</button><button type="button" id="skill-reviewed" class="ghost small" hidden disabled>已核对，允许操作</button></div>
           <details class="fold own-fold" id="skill-own">
             <summary>自己装一个（从 GitHub）</summary>
             <p class="hint">在 GitHub 上找到 Skill，复制网页地址（整个仓库或某个 Skill 文件夹都行）粘贴到下面，点“安装”。也可以把 Skill 文件夹（里面有 SKILL.md）放进 Skills 文件夹，再点“刷新”。你给 Claude、Codex 装过的 Skills 也会自动出现在上面。</p>
             <div class="ext-actions">
-              <input id="skill-url" type="text" placeholder="粘贴 GitHub 地址，例如 https://github.com/anthropics/skills" style="flex:1;min-width:260px">
+              <input id="skill-url" type="text" placeholder="粘贴 GitHub 地址，例如 https://github.com/anthropics/skills">
               <button class="primary small" id="skill-install" disabled>安装</button>
             </div>
             <div class="ext-actions">
@@ -1105,9 +1230,11 @@
           </details>
         </div>
         </div>
+        </div>
+        </div>
         <div class="set-pane" data-pane="cloud">
         <div class="card" id="pi-card">
-          <h3>云端账号 <span class="hint">记忆、设置、API Key、外部服务、技能、提醒、网站经验和账本都存在你的账号里。换电脑登录，她还是上次的样子。</span></h3>
+          <h3>云端账号 <span class="hint">同步记忆、设置和已配置的服务；具体状态见下方</span></h3>
           <p id="pi-status" class="pi-status"></p>
           <p id="pi-settings" class="hint" hidden></p>
           <div id="pi-setup">
@@ -1136,9 +1263,11 @@
             </details>
           </div>
           <div id="pi-login">
-            <p class="hint" id="pi-login-how">第一次用：填邮箱和密码（至少 6 位），点“注册新账号” → 去邮箱打开 Supabase 发来的邮件，点里面的链接（在这台电脑上点会自动登录）→ 回到这里。以后换电脑：用同一个邮箱和密码点“登录”。</p>
-            <label class="field"><span>邮箱</span><input id="pi-email" type="email" autocomplete="username" spellcheck="false"></label>
-            <label class="field"><span>密码</span><input id="pi-password" type="password" autocomplete="current-password"></label>
+            <p class="hint" id="pi-login-how">已有账号可直接登录。注册时密码至少 6 位，还需打开确认邮件中的链接。</p>
+            <div class="pi-login-fields">
+              <label class="field"><span>邮箱</span><input id="pi-email" type="email" autocomplete="username" spellcheck="false"></label>
+              <label class="field"><span>密码</span><input id="pi-password" type="password" autocomplete="current-password"></label>
+            </div>
             <div class="test-row">
               <button type="button" id="pi-signin" class="primary small">登录</button>
               <button type="button" id="pi-signup" class="ghost small">注册新账号</button>
@@ -1153,78 +1282,95 @@
           <div id="pi-rejected" class="hint" hidden></div>
         </div>
         </div>
+        <div class="set-pane" data-pane="health">
+        <!-- 体检和待确认的程序改动放在一起。 -->
+        <div class="card" id="health-card">
+          <h3>每日体检 <span class="hint">每天检查本机功能使用情况，开发者在云端也可查看</span></h3>
+          <div class="health-head"><b id="health-overall"></b><span class="hint" id="health-when"></span>
+            <button class="ghost small" id="health-run" type="button" disabled>现在查一遍</button></div>
+          <div class="ext-actions"><span id="health-action-status" class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" id="health-check" hidden>重新读取体检结果</button><button type="button" class="ghost small" id="health-reviewed" hidden disabled>已核对，允许再查</button></div>
+          <div id="health-read-feedback" class="ext-actions" hidden><span id="health-read-status" class="hint err" role="status" aria-live="polite"></span><button type="button" id="health-read-retry" class="ghost small">重试读取</button></div>
+          <div id="health-list" class="health-list"></div>
+        </div>
+        <div class="card" id="repair-card">
+          <h3>她改的程序 <span class="count" id="repair-count" hidden></span></h3>
+          <p class="hint" id="repair-hint">修复先在副本中进行并运行测试；经你同意后应用，重启生效，也可撤回。</p>
+          <div class="hint" id="repair-state"></div>
+          <div class="ext-actions"><span id="repair-action-status" class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" id="repair-check" hidden>重新读取修复状态</button><button type="button" class="ghost small" id="repair-reviewed" hidden disabled>已核对，允许操作</button></div>
+          <p class="hint repair-limit">这里只显示最近 30 条记录，较早的记录不会显示。</p>
+          <nav id="repair-current-pages" class="mem-pages repair-pages" aria-label="待处理改动翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
+          <div id="repair-list" class="memory-list"></div>
+          <details class="fold-lite" id="repair-old-box" hidden>
+            <summary>以前的 <span id="repair-old-count"></span></summary>
+            <nav id="repair-old-pages" class="mem-pages repair-pages" aria-label="以前的改动翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
+            <div id="repair-old" class="memory-list"></div>
+          </details>
+        </div>
+        </div>
         <div class="set-pane" data-pane="evals">
-        <!-- 她的进步（12-06 重排）：先一句话“这周做得怎么样”，再是要你点头的（她改的程序），
-             再是她学到的（最近几条，其余收起来）；她自己的题、修过的程序记录都收起来 -->
+        <div id="eval-read-feedback" class="ext-actions" hidden><span class="hint err" role="status">读取失败，以下显示的是上次的结果；操作已暂停。</span><button type="button" class="ghost small" id="eval-read-retry">重新读取</button></div>
         <div class="card evolve-week" id="evolve-card">
           <h3>这周做得怎么样</h3>
           <div class="evolve-score" id="evolve-score"></div>
           <div class="hint" id="evolve-progress" hidden></div>
         </div>
-        <div class="card" id="health-card">
-          <h3>每日体检 <span class="hint">每个本事在你电脑上到底用上没有，一天查一次，开发者在云端也看得到</span></h3>
-          <div class="health-head"><b id="health-overall"></b><span class="hint" id="health-when"></span>
-            <button class="ghost small" id="health-run" type="button" disabled>现在查一遍</button></div>
-          <div class="ext-actions"><span id="health-action-status" class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" id="health-check" hidden>重新读取体检结果</button><button type="button" class="ghost small" id="health-reviewed" hidden disabled>已核对，允许再查</button></div>
-          <div id="health-list" class="health-list"></div>
-        </div>
-        <div class="card" id="repair-card">
-          <h3>她改的程序 <span class="count" id="repair-count" hidden></span></h3>
-          <p class="hint" id="repair-hint">她发现程序本身的毛病，会在副本里改好、跑完全部测试；你点“同意”才换上（重启后生效），换了也能撤回。</p>
-          <div class="hint" id="repair-state"></div>
-          <div class="ext-actions"><span id="repair-action-status" class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" id="repair-check" hidden>重新读取修复状态</button><button type="button" class="ghost small" id="repair-reviewed" hidden disabled>已核对，允许操作</button></div>
-          <div id="repair-list" class="memory-list"></div>
-          <details class="fold-lite" id="repair-old-box" hidden>
-            <summary>以前的 <span id="repair-old-count"></span></summary>
-            <div id="repair-old" class="memory-list"></div>
-          </details>
+        <div class="card" id="model-trial-card" hidden>
+          <h3>模型试用记录 <span class="hint" id="model-trial-count"></span></h3>
+          <nav id="model-trial-pages" class="mem-pages" aria-label="模型试用记录翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
+          <div id="model-trial-list" class="memory-list"></div>
         </div>
         <div class="card" id="evolve-learned-box" hidden>
           <h3>她学到的</h3>
-          <p class="hint">她自己学、自己验证；学错了会自己改，也可以点“撤回”。</p>
+          <p class="hint">显示最近 20 条学习记录；不合适的内容可以撤回。</p>
           <div class="ext-actions"><span id="learn-undo-status" class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" id="learn-undo-check" hidden>重新读取学习记录</button><button type="button" class="ghost small" id="learn-undo-reviewed" hidden disabled>已核对，允许操作</button></div>
           <div id="evolve-learned" class="memory-list"></div>
           <details class="fold-lite" id="evolve-learned-more" hidden>
-            <summary>更早的 <span id="evolve-learned-more-count"></span></summary>
+            <summary>其他记录 <span id="evolve-learned-more-count"></span></summary>
+            <nav id="evolve-learned-pages" class="mem-pages" aria-label="其他学习记录翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
             <div id="evolve-learned-old" class="memory-list"></div>
           </details>
         </div>
         <div class="ext-actions"><span id="eval-action-status" class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" id="eval-action-check" hidden>重新读取评估状态</button><button type="button" class="ghost small" id="eval-action-reviewed" hidden disabled>已核对，允许操作</button></div>
         <details class="card fold" id="evolve-cases-box">
-          <summary><b>她自己的题</b><span class="hint" id="evolve-count"></span></summary>
-          <p class="hint">你指出她哪里做错了，或者她复盘时发现说得不好，她会把那一次变成一道题，以后改做法要先在这些题上不变差才算数。</p>
+          <summary><b>经验练习题</b><span class="hint" id="evolve-count"></span></summary>
+          <p class="hint">根据你的纠正和复盘中发现的问题生成，用来检查改进后的表现。</p>
           <div class="ext-actions" id="evolve-actions">
-            <button class="ghost small" id="eval-own" disabled>用她自己的题考一遍</button>
+            <button class="ghost small" id="eval-own" disabled>运行经验练习题</button>
           </div>
           <div id="evolve-cases" class="memory-list"></div>
         </details>
         <!-- 固定题、记忆考试：开发者看模型 / 改动好不好用的，他平时用不到（12-04 他说这页不知道显示这些干嘛），收起来 -->
         <details class="card dev-fold" id="dev-evals">
           <summary>开发者测试 <span class="hint" id="eval-count"></span></summary>
-          <p class="hint">用一套固定的日常任务测试远黛，看看现在的模型和设置能做好多少。每个任务都在临时文件夹里进行，不会动你的文件。会调用模型几十次，大约需要几分钟。</p>
+          <p class="hint">固定任务评估使用临时工作目录并限制文件工具，不是系统级沙箱。测试会调用模型，可能产生费用；其他测试的用时和调用次数不同。</p>
           <div class="ext-actions">
             <button class="primary" id="eval-run" disabled>开始评估</button>
             <button class="ghost" id="eval-memory" disabled aria-describedby="eval-help-memory" title="把一段几个月的聊天交给她自动整理，再在新对话里问她 20 个问题：记没记住、改没改对、日期算没算对、没说过的会不会编">记忆考试</button>
-            <button class="ghost" id="eval-talk" disabled aria-describedby="eval-help-talk" title="她说话里出过的违和：拿自己的小名叫他、不肯按他喜欢的叫、把他没说过的话安到他头上、复读、他回“2.”却没听懂、没查说成查了……每道题照当时的记忆和聊天摆好再问一遍，看她还犯不犯">说话违和检查</button>
-            <button class="ghost" id="eval-browser" disabled aria-describedby="eval-help-browser" title="场景考试第二批·电脑操作：真开浏览器到离线小站上找信息、点按钮、填表、读数据——走她平时那条真实浏览器链路（要装过 Node；开不了会直接说原因）">浏览器真用</button>
-            <button class="ghost" id="eval-memory-big" disabled aria-describedby="eval-help-memory-big" title="同样的聊天和问题，但整理完再混进 300 条别的琐事（像用了几个月以后），记忆多到放不下，看她挑得准不准">记忆大考</button>
-            <button class="ghost small" id="eval-stop" hidden>停止评估</button>
-            <span class="hint" id="eval-progress"></span>
+            <button class="ghost" id="eval-talk" disabled aria-describedby="eval-help-talk">对话问题复查</button>
+            <button class="ghost" id="eval-browser" disabled aria-describedby="eval-help-browser">浏览器操作测试</button>
+            <button class="ghost" id="eval-memory-big" disabled aria-describedby="eval-help-memory-big">大量记忆测试</button>
           </div>
+          <p class="hint err" id="eval-suite-error" hidden></p>
           <div class="eval-help" aria-label="各项考试说明">
             <p id="eval-help-memory"><b>记忆考试</b>：整理一段聊天后提问，检查记忆和更正。</p>
-            <p id="eval-help-talk"><b>说话违和检查</b>：用以前出现过的问题检查回答。</p>
-            <p id="eval-help-browser"><b>浏览器真用</b>：在离线网站上测试查找、点击和填表；需要 Node。</p>
-            <p id="eval-help-memory-big"><b>记忆大考</b>：在记忆考试中混入更多琐事，检查记忆筛选。</p>
+            <p id="eval-help-talk"><b>对话问题复查</b>：用以前出现过的问题检查回答。</p>
+            <p id="eval-help-browser"><b>浏览器操作测试</b>：在离线网站上测试查找、点击和填表；需要 Node。</p>
+            <p id="eval-help-memory-big"><b>大量记忆测试</b>：在记忆考试中混入更多琐事，检查记忆筛选。</p>
           </div>
           <label class="switch-line small"><input type="checkbox" id="eval-noplan"> 对比用：这次关掉“任务计划和自我提醒”（这次更新之前的做法），看看它们有没有帮上忙</label>
-          <div id="eval-alert" class="eval-alert" hidden></div>
-          <div id="eval-results" class="memory-list"></div>
           <details class="eval-history" id="eval-history-box" hidden>
             <summary>以前的评估</summary>
+            <nav id="eval-history-pages" class="mem-pages" aria-label="以前的评估翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
             <div id="eval-history" class="memory-list"></div>
           </details>
         </details>
+        <section class="card eval-session" id="eval-session" aria-labelledby="eval-session-title" hidden>
+          <h3 id="eval-session-title">测试进度与结果</h3>
+          <div class="test-row"><span class="hint" id="eval-progress" role="status" aria-live="polite"></span><button type="button" class="ghost small" id="eval-stop" hidden>停止评估</button></div>
+          <div id="eval-alert" class="eval-alert" hidden></div>
+          <nav id="eval-results-pages" class="mem-pages" aria-label="测试结果翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
+          <div id="eval-results" class="memory-list"></div>
+        </section>
         </div>
       </div>
     </section>
@@ -1245,6 +1391,7 @@
 <div id="needs-card" class="needs-card" hidden>
   <button id="needs-head" class="needs-head" title="展开 / 收起" aria-expanded="false" aria-controls="needs-list"><b>要你做的事</b><span id="needs-count" class="nav-badge"></span></button>
   <p id="needs-refresh-note" class="hint" role="status" aria-live="polite" hidden></p>
+  <button id="needs-retry" type="button" class="ghost small" hidden>重新读取待办</button>
   <div id="needs-list" class="needs-list" hidden></div>
 </div>
 <div id="toast" class="toast" hidden></div>

@@ -94,6 +94,47 @@ def test_save_settings_validation(env):
     assert save(c, env["work"], working_dir=str(env["tmp"] / "nope")).status_code == 400
 
 
+def test_permissions_settings_do_not_require_or_change_model(env):
+    c, st, tmp = env["client"], env["state"], env["tmp"]
+    body = {"permissions": {"allow_shell": False, "allow_skill_scripts": False,
+                            "allow_read_outside_root": False, "allow_write_outside_root": False},
+            "verify": False, "stall_minutes": 17, "evolve_rate": "slow"}
+    # 首次使用、还没有模型时也能保存。
+    first = c.post("/api/permissions/settings", json=body)
+    assert first.status_code == 200, first.text
+    assert first.json()["state"]["configured"] is False
+    assert not (tmp / ".env").exists()
+    assert st.settings.stall_timeout == 17 * 60 and st.settings.evolve_rate == "slow"
+
+    assert save(c, env["work"]).status_code == 200
+    local = read_local_settings(st.local_path)
+    local["main_group"] = "existing-group"
+    local["budget"]["custom_value"] = 123
+    write_local_settings(local, st.local_path)
+    before = read_local_settings(st.local_path)
+    env_before = (tmp / ".env").read_bytes()
+    r = c.post("/api/permissions/settings", json={**body, "verify": True, "stall_minutes": 13, "evolve_rate": "off"})
+    assert r.status_code == 200, r.text
+    after = read_local_settings(st.local_path)
+    for key in ("provider", "model", "custom_providers", "recent", "main_group", "working_dir"):
+        assert after.get(key) == before.get(key)
+    assert after["budget"]["custom_value"] == 123
+    assert (tmp / ".env").read_bytes() == env_before
+    assert r.json()["state"]["settings"]["model"] == "deepseek-chat"
+    assert c.post("/api/permissions/settings", json={**body, "stall_minutes": 2}).status_code == 422
+    assert c.post("/api/permissions/settings", json={**body, "evolve_rate": "invalid"}).status_code == 422
+    assert c.post("/api/permissions/settings", json={**body, "permissions": {"allow_shell": False}}).status_code == 422
+    assert read_local_settings(st.local_path) == after
+    # 正在回答时按既有策略保存，等待本轮结束后重载，不动当前模型组。
+    st.busy = True
+    try:
+        busy = c.post("/api/permissions/settings", json={**body, "stall_minutes": 14})
+        assert busy.status_code == 200 and busy.json()["applied"] is False
+        assert st.reload_pending and read_local_settings(st.local_path)["main_group"] == "existing-group"
+    finally:
+        st.busy = False
+
+
 def test_models_and_connection_test(env):
     c = env["client"]
     probe = {"provider": "custom", "base_url": "https://example.test/v1", "api_key": "sk-good-key-1234"}

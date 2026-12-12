@@ -29,7 +29,7 @@ SCRIPT = Path(__file__).resolve()
 def child_environment(root: Path, token: str, port: int) -> dict[str, str]:
     # Do not inherit API keys, account data locations, proxy settings or the
     # user's application configuration. The absolute Python paths are for deps.
-    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "NODE_PATH", "CHROME_PATH", "UI_WIDTHS", "UI_HEIGHT") if k in os.environ}
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "NODE_PATH", "CHROME_PATH", "UI_WIDTHS", "UI_HEIGHT", "UI_AUDIT_SCAN", "UI_AUDIT_EMPTY") if k in os.environ}
     env.update({"HOME": str(root / "home"), "USERPROFILE": str(root / "home"),
                 "LOCALAPPDATA": str(root / "local"), "APPDATA": str(root / "appdata"),
                 "XDG_CONFIG_HOME": str(root / "xdg-config"), "XDG_DATA_HOME": str(root / "xdg-data"),
