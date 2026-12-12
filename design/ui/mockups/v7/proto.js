@@ -36,13 +36,22 @@ function wake() {
     if (!document.activeElement || !document.activeElement.matches("textarea, input")) body.classList.add("idle");
   }, 4200);
 }
+function syncXi() {
+  const awake = body.classList.contains("near-bottom") || body.classList.contains("typing") ||
+    $("#composer").matches(":focus-within") || $("#composer").classList.contains("has-text");
+  $("#xi").classList.toggle("awake", awake);
+  body.classList.toggle("engaged", awake);
+}
 window.addEventListener("pointermove", (e) => {
   wake();
   body.classList.toggle("near-bottom", e.clientY > innerHeight - 200);
-  body.classList.toggle("near-left", e.clientX < 130);
+  syncXi();
+});
+document.addEventListener("pointerdown", (e) => {
+  if (e.clientY > innerHeight - 200) { body.classList.add("near-bottom"); syncXi(); }
 });
 window.addEventListener("keydown", wake);
-document.addEventListener("pointerleave", () => body.classList.remove("near-bottom", "near-left"));
+document.addEventListener("pointerleave", () => body.classList.remove("near-bottom"));
 document.addEventListener("pointerdown", () => {
   if (!body.classList.contains("in-sea") && !body.classList.contains("in-call")) {
     body.classList.add("near-bottom");
@@ -145,8 +154,11 @@ function wireComposer(form, onSend) {
     form.classList.toggle("has-text", !!ta.value.trim());
     if (ta.tagName === "TEXTAREA") { ta.style.height = "auto"; ta.style.height = Math.min(132, ta.scrollHeight) + "px"; }
     body.classList.toggle("typing", !!$("#composer textarea").value.trim());
+    syncXi();
   };
   ta.addEventListener("input", sync);
+  ta.addEventListener("focus", syncXi);
+  ta.addEventListener("blur", syncXi);
   ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
   form.addEventListener("submit", (e) => {
     e.preventDefault();

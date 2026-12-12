@@ -130,30 +130,38 @@ body.in-call .stage-hush { opacity: 1; }
 .win:hover { background: var(--x-glass); color: var(--x-ink); }
 .win.close:hover { background: var(--x-accent); color: var(--x-accent-ink); }
 
-/* ---- 左边：五个去处。平时很淡，靠近才出字 ---- */
-.rail { position: fixed; left: 14px; top: 50%; transform: translateY(-50%); z-index: 9; display: flex; flex-direction: column; gap: 6px; opacity: .5; transition: opacity var(--ui) var(--ease-ui); }
-body.near-left .rail, .rail:hover, .rail:focus-within { opacity: 1; }
-.rail button { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%; color: var(--x-ink); text-shadow: var(--x-tshadow); }
-.rail .ico { width: 20px; height: 20px; filter: drop-shadow(var(--x-tshadow)); }
+/* ---- 去处：收进底部控制台，和输入框是一整块（跟着信纸左右让位） ---- */
+.rail { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; }
+.rail button { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; color: var(--x-ink); text-shadow: var(--x-tshadow); }
+.rail .ico { width: 19px; height: 19px; filter: drop-shadow(var(--x-tshadow)); }
 .rail button:hover .ico { color: var(--x-ink); transform: scale(1.12); }
 .rail button.on .ico { color: var(--x-accent); }
 .rail button:hover .ico { animation: mic-bob 420ms var(--spring) 1; }
 
 /* ---- 她说的话：屏幕上最重要的一行字 ---- */
-.sub { position: fixed; left: 50%; bottom: 96px; z-index: 4; width: min(680px, calc(100% - 64px)); transform: translateX(-50%); text-align: center; text-shadow: var(--x-tshadow); transition: transform var(--move) var(--spring), opacity var(--ui); pointer-events: none; }
-.sub small { display: flex; align-items: center; justify-content: center; gap: 8px; font: 400 12px var(--serif); letter-spacing: .4em; color: var(--x-muted); margin-bottom: 6px; }
+.sub { position: fixed; left: 50%; bottom: 104px; z-index: 4; width: min(680px, calc(100% - 64px)); transform: translateX(-50%); text-align: center; text-shadow: var(--x-tshadow); opacity: 1; transition: opacity .8s var(--ease-ui); pointer-events: none; }
+body.idle .sub, body.engaged .sub { opacity: 0; }
 .sub p { margin: 0; font: 400 21px/1.75 var(--serif); letter-spacing: .04em; color: var(--x-ink); pointer-events: auto; cursor: pointer; }
 .sub p .cur { display: inline-block; width: 2px; height: 1em; margin-left: 3px; vertical-align: -2px; background: var(--x-accent); animation: fd-blink 1s steps(2) infinite; }
-body.near-bottom .sub, body.typing .sub { transform: translate(-50%, -50px); }
 
 /* ---- 曦线：整个界面的脊梁。平时是地平线；靠近，输入框从线上升起来；她在想，光点沿着线走；打电话，它就是那条会呼吸的语音线 ---- */
-.xi { position: fixed; left: 50%; bottom: 30px; z-index: 6; width: min(560px, calc(100% - 48px)); height: 84px; transform: translateX(-50%); pointer-events: none; }
-.xi-line { position: absolute; left: 0; right: 0; top: 50%; height: 1px; border-radius: 1px; background: var(--x-horizon); animation: x-bar-breathe var(--breath) var(--ease-breath) infinite; opacity: 0; transition: opacity .7s var(--ease-ui) .12s; }
-body.near-bottom .xi-line, body.typing .xi-line, body.thinking .xi-line { opacity: 1; }
-.xi-star { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; background: var(--x-star) center / contain no-repeat; opacity: .5; transform: scale(.85); transition: opacity .7s var(--ease-ui), transform .8s var(--spring), filter .7s var(--ease-ui); pointer-events: none; }
-body.near-bottom .xi-star, body.typing .xi-star, body.thinking .xi-star { opacity: 0; transform: scale(1.9) translateY(-6px); filter: blur(7px); transition-delay: 0s; }
+/* ---- 曦线：整个界面的脊梁。静默只剩一颗星；靠近，星融成线、线长成对话框 ---- */
+.xi { position: fixed; left: 50%; bottom: 30px; z-index: 6; width: min(780px, calc(100% - 48px)); height: 84px; transform: translateX(-50%); pointer-events: none; transition: transform var(--move) var(--spring); }
+body.paper-open:not(.paper-left) .xi { transform: translateX(calc(-50% - clamp(120px, 17vw, 230px))); }
+body.paper-open.paper-left .xi { transform: translateX(calc(-50% + clamp(140px, 19vw, 250px))); }
+.xi-line { position: absolute; left: 0; right: 0; top: 50%; height: 1px; border-radius: 1px; background: var(--x-horizon); animation: x-bar-breathe var(--breath) var(--ease-breath) infinite; opacity: 0; transform: scaleX(.3); transform-origin: center; transition: opacity .5s var(--ease-ui) .08s, transform .6s var(--spring) .08s; }
+.xi.awake .xi-line, body.thinking .xi-line, body.near-bottom .sea-xi .xi-line { opacity: .9; transform: scaleX(1); }
+.xi-star { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; background: var(--x-star) center / contain no-repeat; opacity: .5; transform: scale(.85); transition: opacity .6s var(--ease-ui), transform .7s var(--spring), filter .6s var(--ease-ui); pointer-events: none; }
+.xi.awake .xi-star { opacity: 0; transform: scaleX(13) scaleY(.3); filter: blur(3px); }
+.xi-melt { position: absolute; left: 50%; top: 50%; width: 78%; height: 2px; margin: -1px 0 0 -39%; border-radius: 2px; pointer-events: none; opacity: 0; transform: scaleX(.1); background: linear-gradient(90deg, transparent, var(--x-horizon) 18%, var(--x-accent) 50%, var(--x-horizon) 82%, transparent); }
+.xi.awake .xi-melt { animation: xi-melt 1s var(--ease-ui) both; }
+@keyframes xi-melt { 0% { transform: scaleX(.1); opacity: 0; } 20% { opacity: .95; } 45% { transform: scaleX(1); opacity: .95; } 78% { opacity: .8; } 100% { transform: scaleX(1); opacity: 0; } }
 .xi-dot { position: absolute; top: 50%; left: 12%; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; background: radial-gradient(circle, #fff 0, var(--x-accent) 25%, transparent 70%); opacity: 0; transition: opacity .4s; }
 body.thinking .xi-dot { opacity: .85; animation: xi-walk 4.2s ease-in-out infinite; }
+.xi-dock { position: absolute; left: 0; right: 0; bottom: 50%; display: flex; align-items: flex-end; justify-content: center; gap: 14px; opacity: 0; transform: translateY(12px); transition: opacity .45s var(--ease-ui) .2s, transform .55s var(--spring) .2s; pointer-events: none; }
+.xi.awake .xi-dock { opacity: 1; transform: none; pointer-events: auto; }
+.xi-shell { flex: 1; min-width: 0; max-width: 560px; height: 2px; border-radius: 2px; border: 1px solid transparent; background: transparent; overflow: hidden; transition: height .55s var(--spring), border-radius .5s var(--spring), background .45s var(--ease-ui) .08s, border-color .45s var(--ease-ui) .08s, opacity .3s var(--ease-ui); }
+.xi.awake .xi-shell { height: 58px; border-radius: 16px; border-color: var(--x-line); background: var(--x-veil); backdrop-filter: blur(14px) saturate(1.1); -webkit-backdrop-filter: blur(14px) saturate(1.1); opacity: 1; }
 .composer { display: flex; align-items: flex-end; padding: 4px; background: var(--x-veil); border: 1px solid var(--x-line); backdrop-filter: blur(10px) saturate(1.1); -webkit-backdrop-filter: blur(10px) saturate(1.1); }
 .composer textarea, .composer input { flex: 1; min-width: 0; padding: 8px; border: 0; outline: 0; background: none; resize: none; font-size: 14px; line-height: 1.5; color: var(--x-ink); max-height: 132px; }
 .composer ::placeholder { color: var(--x-faint); }
@@ -167,9 +175,11 @@ body.thinking .xi-dot { opacity: .85; animation: xi-walk 4.2s ease-in-out infini
 .composer.has-text .send { color: var(--x-accent); filter: drop-shadow(0 0 6px var(--x-glow)); }
 .composer.has-text .send i { transform: scale(1.15); }
 .composer .send:hover i { animation: star-pop 420ms var(--spring) 1; }
-.xi .composer { position: absolute; left: 0; right: 0; bottom: 50%; border-bottom: 0; border-radius: 16px 16px 0 0; opacity: 0; transform: translateY(8px); transition: opacity var(--ui) var(--ease-ui), transform var(--move) var(--spring); }
-body.near-bottom .xi .composer, .xi .composer:focus-within, .xi .composer.has-text { opacity: 1; transform: none; pointer-events: auto; }
-.xi .composer:focus-within { border-color: var(--x-line-strong); }
+/* 主界面的输入框：皮在 .xi-shell 上，这里只管排版和显隐 */
+.xi .composer { position: relative; height: 100%; box-sizing: border-box; padding: 5px 8px; background: none; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; border-radius: 0; opacity: 0; transform: translateY(8px); transition: opacity .4s var(--ease-ui) .3s, transform .5s var(--spring) .3s; pointer-events: none; }
+.xi .composer textarea, .xi .composer input { max-height: 46px; }
+.xi.awake .composer, .xi.awake .composer.has-text { opacity: 1; transform: none; pointer-events: auto; }
+.xi .composer:focus-within textarea { caret-color: var(--x-accent); }
 
 /* 打电话：只留她和一条线（.voice-line 的尺寸、字幕、挂断钮照现在的） */
 #vl-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .5s var(--ease-ui); }
@@ -180,13 +190,13 @@ body.near-bottom .xi .composer, .xi .composer:focus-within, .xi .composer.has-te
 .vl-hang .ico { width: 17px; height: 17px; fill: currentColor; stroke: none; }
 .vl-hang:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
 body.in-call #vl-canvas { opacity: 1; }
-body.in-call .xi-line, body.in-call .xi-dot { opacity: 0; animation: none; }
-body.in-call .xi .composer { opacity: 0; pointer-events: none; }
+body.in-call .xi-line, body.in-call .xi-dot, body.in-call .xi-star, body.in-call .xi-melt { opacity: 0; animation: none; }
+body.in-call .xi-dock { opacity: 0 !important; transform: translateY(12px) !important; pointer-events: none !important; }
 body.in-call.near-bottom .vl-hang, body.in-call .vl-hang:focus-visible { opacity: 1; transform: none; pointer-events: auto; }
-body.in-call .sub, body.in-call .rail, body.in-call .corner { opacity: 0; pointer-events: none; }
+body.in-call .sub, body.in-call .corner { opacity: 0; pointer-events: none; }
 
 /* 没动静的时候：界面自己退下去，只剩她、她的话和那条线 */
-body.idle .rail, body.idle .corner { opacity: 0; }
+body.idle .corner { opacity: 0; }
 body.idle .presence { opacity: .45; }
 .presence, .corner { transition: opacity .8s var(--ease-ui), background var(--fast); }
 
@@ -291,7 +301,7 @@ body.pg-work #page, body.pg-self #page, body.pg-set #page-set { opacity: 1; visi
 .learn span { flex: 1; min-width: 0; color: var(--x-muted); }
 .learn span b { font-weight: 500; color: var(--x-ink); }
 /* 设置：左导航 + 右内容 */
-.set-nav { position: relative; display: flex; flex-direction: column; gap: 2px; }
+.set-nav { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 8px 4px !important; border: 0 !important; border-radius: 0 !important; background: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; animation: none !important; }
 .set-nav-pill { position: absolute; left: 4px; right: 4px; top: 0; height: 38px; border-radius: 12px; background: var(--x-ring); box-shadow: inset 0 0 0 1px var(--x-line-strong); opacity: 0; transition: transform var(--move) var(--spring), opacity var(--ui); pointer-events: none; }
 .set-nav button { position: relative; z-index: 1; }
 .set-nav button { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border-radius: 12px; font-size: 13.5px; color: var(--x-muted); text-align: left; letter-spacing: .04em; }
@@ -398,8 +408,10 @@ body.near-bottom .sea-xi .composer, .sea-xi .composer:focus-within, .sea-xi .com
 .proto output { color: rgba(237, 230, 234, .7); }
 
 @media (max-width: 760px) {
-  .rail { left: 50%; top: 66px; transform: translateX(-50%); flex-direction: row; }
-  .rail span { display: none; }
+  .xi-dock { flex-direction: column; align-items: stretch; gap: 8px; }
+  .rail { justify-content: center; margin-bottom: 0; }
+  .xi-shell { max-width: none; flex: none; width: 100%; }
+  body.paper-open .xi, body.paper-open.paper-left .xi { transform: none; }
   .capsule b { display: none; }
   .paper, body.paper-left .paper { left: 8px; right: 8px; top: 114px; bottom: 8px; width: auto; }
   .sub p { font-size: 18px; }
@@ -435,27 +447,32 @@ body.near-bottom .sea-xi .composer, .sea-xi .composer:focus-within, .sea-xi .com
   <button type="button" class="win close" aria-label="收到托盘"><svg class="ico" viewBox="0 0 24 24"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg></button>
 </div>
 
-<nav class="rail" id="rail" aria-label="去处">
-  <button type="button" data-go="letter" style="--i:0"><svg class="ico" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg></button>
-  <button type="button" data-go="sea" style="--i:1"><svg class="ico" viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path d="M12 0C12.9 7.6 16.4 11.1 24 12 16.4 12.9 12.9 16.4 12 24 11.1 16.4 7.6 12.9 0 12 7.6 11.1 11.1 7.6 12 0Z"/></svg></button>
-  <button type="button" data-go="work" style="--i:2"><svg class="ico" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></button>
-  <button type="button" data-go="self" style="--i:3"><svg class="ico" viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.500M6.500 10v9h11v-9M10 19v-5h4v5"/></svg></button>
-  <button type="button" data-go="set" style="--i:4"><svg class="ico" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
-</nav>
 
-<div class="sub" id="sub"><small><i class="xstar"></i>远黛</small><p id="sub-text" title="打开对话"></p></div>
+<div class="sub" id="sub"><p id="sub-text" title="打开对话"></p></div>
 
 <div class="xi" id="xi">
   <i class="xi-star"></i>
+  <i class="xi-melt"></i>
   <canvas id="vl-canvas" aria-hidden="true"></canvas>
   <div class="xi-line"></div>
   <i class="xi-dot"></i>
-  <form class="composer" id="composer">
-    <button type="button" class="clip" title="附件"><svg class="ico" viewBox="0 0 24 24"><path d="M20 11.500l-7.800 7.800a4.800 4.800 0 0 1-6.800-6.800l8-8a3.200 3.200 0 0 1 4.600 4.600l-8 8a1.600 1.600 0 0 1-2.300-2.300l7.300-7.300"/></svg></button>
-    <textarea rows="1" placeholder="和她说点什么" aria-label="和她说点什么"></textarea>
-    <button type="button" class="call" id="call" title="打电话（空格）"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4a2.500 2.500 0 0 0-2.500 2.500v5a2.500 2.500 0 0 0 5 0v-5A2.500 2.500 0 0 0 12 4zM6.500 11.500a5.500 5.500 0 0 0 11 0M12 17v3"/></svg></button>
-    <button type="submit" class="send" title="发送"><i></i></button>
-  </form>
+  <div class="xi-dock">
+    <nav class="rail" id="rail" aria-label="去处">
+      <button type="button" data-go="letter" style="--i:0"><svg class="ico" viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg></button>
+      <button type="button" data-go="sea" style="--i:1"><svg class="ico" viewBox="0 0 24 24" style="fill:currentColor;stroke:none"><path d="M12 0C12.9 7.6 16.4 11.1 24 12 16.4 12.9 12.9 16.4 12 24 11.1 16.4 7.6 12.9 0 12 7.6 11.1 11.1 7.6 12 0Z"/></svg></button>
+      <button type="button" data-go="work" style="--i:2"><svg class="ico" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></button>
+      <button type="button" data-go="self" style="--i:3"><svg class="ico" viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.500M6.500 10v9h11v-9M10 19v-5h4v5"/></svg></button>
+      <button type="button" data-go="set" style="--i:4"><svg class="ico" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
+    </nav>
+    <div class="xi-shell">
+      <form class="composer" id="composer">
+        <button type="button" class="clip" title="附件"><svg class="ico" viewBox="0 0 24 24"><path d="M20 11.500l-7.800 7.800a4.800 4.800 0 0 1-6.800-6.800l8-8a3.200 3.200 0 0 1 4.600 4.600l-8 8a1.600 1.600 0 0 1-2.300-2.300l7.300-7.300"/></svg></button>
+        <textarea rows="1" placeholder="和她说点什么" aria-label="和她说点什么"></textarea>
+        <button type="button" class="call" id="call" title="打电话（空格）"><svg class="ico" viewBox="0 0 24 24"><path d="M12 4a2.500 2.500 0 0 0-2.500 2.500v5a2.500 2.500 0 0 0 5 0v-5A2.500 2.500 0 0 0 12 4zM6.500 11.500a5.500 5.500 0 0 0 11 0M12 17v3"/></svg></button>
+        <button type="submit" class="send" title="发送"><i></i></button>
+      </form>
+    </div>
+  </div>
   <div class="vl-sub" id="vl-sub"></div>
   <button type="button" class="vl-hang" id="vl-hang" title="挂断（Esc）" aria-label="挂断"><svg class="ico" viewBox="0 0 24 24"><path d="M4.500 14.500c4.300-4 10.700-4 15 0l-1.800 2.200-3.200-1.200v-2.200a9 9 0 0 0-5 0v2.200l-3.200 1.200z"/></svg></button>
 </div>
@@ -484,7 +501,7 @@ body.near-bottom .sea-xi .composer, .sea-xi .composer:focus-within, .sea-xi .com
     <div><h2>设置</h2><p class="lead">只放配一次就不用再管的东西。</p></div>
   </header>
   <div class="page-body">
-    <div class="pcard set-nav" id="set-nav" style="padding:10px"></div>
+    <div class="pcard set-nav" id="set-nav"></div>
     <div id="set-panes"></div>
   </div>
 </section>
