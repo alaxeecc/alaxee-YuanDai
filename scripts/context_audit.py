@@ -223,13 +223,92 @@ def audit():
     return report
 
 
+# ------------------------------------------------------------ census
+def classify(rel: str) -> str:
+    """按用途归类：entry（开工必读）、skill（按需读）、spec（规格/文档按需查）、record（决策/复盘）、
+    history（项目状态/历史）、design（设计资产）、tooling（工具/模板）、human（人类入口）、other。"""
+    if rel == "AGENTS.md" or rel in {"memory/AGENTS.md", "memory/CLAUDE.md",
+                                     "memory/skills/alaxee-personal-intelligence/SKILL.md"}:
+        return "entry"
+    if rel.startswith("skills/") or rel.endswith("/SKILL.md"):
+        return "skill"
+    if rel.startswith("docs/decisions/") or rel.startswith("docs/postmortems/"):
+        return "record"
+    if rel.startswith("docs/archive/") or "/archive/" in rel:
+        return "history"
+    if rel == "PROJECT_STATE.md" or rel == "memory/PROJECT_STATE.md":
+        return "history"
+    if rel.startswith("memory/") or rel.startswith("docs/"):
+        return "spec"
+    if rel.startswith("design/"):
+        return "design"
+    if rel.startswith("templates/") or rel.startswith(".github/") or rel.startswith("tools/") or rel.startswith("tests/"):
+        return "tooling"
+    if rel == "README.md":
+        return "human"
+    if rel.startswith("stock/") or rel.startswith("yuandai/"):
+        return "research"
+    return "other"
+
+
+def census():
+    import subprocess
+    files = subprocess.check_output(["git", "ls-files", "-z", "*.md"], cwd=ROOT).split(b"\x00")
+    by_class = {}
+    for rel in [r.decode("utf-8", errors="replace") for r in files if r]:
+        p = ROOT / rel
+        if not p.is_file():
+            continue
+        text = p.read_text(encoding="utf-8", errors="replace")
+        cls = classify(rel)
+        by_class.setdefault(cls, {"count": 0, "bytes": 0, "tokens": 0, "files": []})
+        b = p.stat().st_size
+        by_class[cls]["count"] += 1
+        by_class[cls]["bytes"] += b
+        by_class[cls]["tokens"] += tokens_estimate(text)
+        by_class[cls]["files"].append(rel)
+    return by_class
+
+
+
+def census_report():
+    rows = sorted(census().items(), key=lambda kv: -kv[1]["bytes"])
+    print("=" * 72)
+    print("全仓 Markdown 语料盘点（tracked，git ls-files，token 为字符启发式估算）")
+    print("=" * 72)
+    print(f"  {'类别':<9} {'文件数':>6} {'字节':>10} {'约 token':>9}")
+    total_b = 0
+    for cls, d in rows:
+        print(f"  {cls:<9} {d['count']:>6} {d['bytes']:>10} {d['tokens']:>9}")
+        total_b += d["bytes"]
+    print(f"  {'合计':<9} {sum(d['count'] for _, d in rows):>6} {total_b:>10}")
+    print()
+    print("按需/入口阅读建议（不强制，仅供选择）：")
+    print("  开工必读：仅 entry + 技能目录（名字+描述）。")
+    print("  查规格/设计/PI/保存内容：spec 分类，按需。")
+    print("  只查历史：history 分类 + PROJECT_STATE.md（单文件）。")
+    print("  留档/记录：record 分类（决策/复盘，不读进开工链）。")
+    print("  工具/模板：tooling 分类（不读进开工链）。")
+
+
+def maybe_census(args):
+    if args.census:
+        census_report()
+        return 0
+    return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--check", action="store_true", help="超预算或发现坏引用时退出码 1")
     parser.add_argument("--catalog", action="store_true", help="只输出 Skills 目录")
+    parser.add_argument("--census", action="store_true", help="全仓 markdown 语料盘点")
     args = parser.parse_args(argv)
 
+    rc = maybe_census(args)
+    if rc is not None:
+        return rc
     report = audit()
     if args.catalog:
         print(json.dumps(report["catalog"], ensure_ascii=False, indent=2))

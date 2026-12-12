@@ -61,26 +61,41 @@ def load_evals(skill_dir: Path) -> dict:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as e:
         raise ValueError(f"evals/evals.json 不是合法的 JSON（第 {e.lineno} 行）：{e.msg}") from e
-    cases = data.get("evals") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise ValueError("evals/evals.json 顶层必须是对象")
+    skill_name = str(data.get("skill_name") or "").strip()
+    if skill_name != skill_dir.name:
+        raise ValueError(f"skill_name 应与技能文件夹同名（{skill_dir.name}），当前是 {skill_name!r}")
+    cases = data.get("evals")
     if not isinstance(cases, list) or not cases:
         raise ValueError("evals/evals.json 里没有 evals 列表")
-    out = []
-    for i, c in enumerate(cases[:MAX_CASES], 1):
+    if len(cases) > MAX_CASES:
+        raise ValueError(f"一次最多 {MAX_CASES} 个用例")
+    ids, out = set(), []
+    for i, c in enumerate(cases, 1):
         if not isinstance(c, dict) or not str(c.get("prompt") or "").strip():
             raise ValueError(f"第 {i} 个用例缺少 prompt")
+        cid = c.get("id", i)
+        if not isinstance(cid, int) or isinstance(cid, bool) or cid < 1:
+            raise ValueError(f"第 {i} 个用例的 id 必须是正整数")
+        if cid in ids:
+            raise ValueError(f"第 {i} 个用例的 id 重复了：{cid}")
+        ids.add(cid)
         files = c.get("files") or []
         assertions = c.get("assertions") or []
         if not isinstance(files, list) or not isinstance(assertions, list):
             raise ValueError(f"第 {i} 个用例的 files 和 assertions 必须是列表")
+        if assertions and not all(str(a).strip() for a in assertions):
+            raise ValueError(f"第 {i} 个用例的 assertions 不能有空字符串")
         root = skill_dir.resolve()
         for f in files:
             p = (skill_dir / str(f)).resolve()
             if root not in p.parents or not p.is_file():
                 raise ValueError(f"第 {i} 个用例要用的文件 {f} 不在技能文件夹里，或者不存在")
-        out.append({"id": c.get("id", i), "prompt": str(c["prompt"]).strip(),
+        out.append({"id": cid, "prompt": str(c["prompt"]).strip(),
                     "expected_output": str(c.get("expected_output") or "").strip(),
                     "files": [str(f) for f in files], "assertions": [str(a).strip() for a in assertions if str(a).strip()]})
-    return {"skill_name": str(data.get("skill_name") or ""), "evals": out}
+    return {"skill_name": skill_name, "evals": out}
 
 
 # ---------------------------------------------------------------- 运行一次

@@ -1,6 +1,6 @@
 # 生成测试记录（一句话索引）
 
-> 全文在 [`../look/PREFERENCES.md`](../look/PREFERENCES.md)（他的原话判断都在那）。
+> 全文在 [`../../look/PREFERENCES.md`](../../look/PREFERENCES.md)（他的原话判断都在那）。
 > 这里只留“第几轮、看了什么方向、结果是什么”，防止漏轮次；原图在 `../look/`。
 
 | 轮 | 方向 | 结果 |

@@ -1,7 +1,7 @@
 # 提示词库说明
 
 - `prompts.yaml` 是唯一要改的文件；改提示词 = 加新版本，不覆盖旧条目。
-- 抽卡记录（哪轮哪张被选中）不进这里；它在 [`../look/PREFERENCES.md`](../look/PREFERENCES.md)。
+- 抽卡记录（哪轮哪张被选中）不进这里；它在 [`../../look/PREFERENCES.md`](../../look/PREFERENCES.md)。
 - 这里记的是**能再复现出同一张脸方向**的提示词与参数，不是审美笔记。
 
 ## 怎么新增一条

@@ -258,3 +258,68 @@ def test_entry_rules_keep_mandatory_concepts():
 
     text = _rel("memory/skills/alaxee-personal-intelligence/SKILL.md").read_text(encoding="utf-8")
     assert "memory_sync" in text and "占位" in text
+
+
+def test_all_tracked_markdown_links_resolve():
+    """全仓 tracked .md 的相对链接必须可解析（历史/模板照样审，坏链接 = 读不到 = 规则失效）。
+
+    统计 200+ 个 Markdown 文件，这里不逐个断言，只断言“没有坏的”——这才是可机械化的门。
+    """
+    import os
+    import subprocess
+
+    files = subprocess.check_output(["git", "ls-files", "-z", "*.md"], cwd=ROOT).split(b"\x00")
+    files = [r.decode("utf-8", errors="replace") for r in files if r]
+    assert len(files) >= 200
+    SKIP_LINK2 = re.compile(r"^[a-z][a-z0-9+.-]*:|^#|^mailto:", re.I)
+    link_re = re.compile(r"\[([^\]\[\"]+)\]\(([^)]+)\)")
+    broken = []
+    for rel in files:
+        text = (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+        for m in link_re.finditer(text):
+            target = m.group(2).split("#", 1)[0].strip()
+            if not target or SKIP_LINK2.match(target):
+                continue
+            if target.startswith("<") and target.endswith(">"):
+                target = target[1:-1]
+            if not (ROOT / rel).parent.joinpath(target).exists():
+                broken.append(f"{rel} -> {target}")
+    assert not broken, "坏相对链接：\n" + "\n".join(broken[:40])
+
+
+# 开工必读的核心硬规则：瘦下的入口 + 它们链接的文档里都必须能找到这条硬规则。
+MANDATORY_FACTS = [
+    ("AGENTS.md", "授权"),
+    ("AGENTS.md", "main"),
+    ("AGENTS.md", "PI"),
+    ("AGENTS.md", "verify.py"),
+    ("AGENTS.md", "cloud_checks"),
+    ("AGENTS.md", "SELF_REPAIR_REVIEWS"),
+    ("AGENTS.md", "DEV_MAP"),
+    ("AGENTS.md", "REPO_MAP"),
+    ("memory/AGENTS.md", "Plan"),
+    ("memory/AGENTS.md", "Act"),
+    ("memory/AGENTS.md", "memory_sync"),
+    ("memory/AGENTS.md", "不采集硬件"),
+    ("memory/CLAUDE.md", "AGENTS.md"),
+    ("memory/skills/alaxee-personal-intelligence/SKILL.md", "占位"),
+]
+
+
+def test_entry_mandatory_facts_present():
+    for rel, fact in MANDATORY_FACTS:
+        text = _rel(rel).read_text(encoding="utf-8")
+        assert fact in text, f"{rel} 不再包含硬规则 {fact!r}（入口丢了规则 = 规则失效）"
+
+
+def test_mandatory_docs_are_linked_from_entries():
+    """关键文档（契约/审查/验证/体检）在入口里有出处：智能体看完入口就知道去哪。"""
+    root_text = _rel("AGENTS.md").read_text(encoding="utf-8")
+    for ref in ["docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md",
+                "docs/SELF_REPAIR_REVIEWS.md", "docs/cloud_checks.sql",
+                "docs/DEV_MAP.md", "docs/REPO_MAP.md"]:
+        assert ref in root_text, f"AGENTS.md 未引用 {ref}"
+    pi_text = _rel("memory/AGENTS.md").read_text(encoding="utf-8")
+    for ref in ["PERSONAL_INTELLIGENCE_MASTER_PLAN.md", "PROJECT_STATE.md",
+                "PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md", "PERSONAL_IDENTITY_AND_COMPANION.md"]:
+        assert ref in pi_text, f"memory/AGENTS.md 未引用 {ref}"

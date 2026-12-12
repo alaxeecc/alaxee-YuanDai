@@ -383,15 +383,40 @@ def test_load_evals_validation(roots):
     d = eval_skill(roots["builtin"])
     suite = se.load_evals(d)
     assert [c["id"] for c in suite["evals"]] == [1, 2] and suite["evals"][1]["assertions"] == []
-    bad = {"evals": [{"id": 1, "prompt": "x", "files": ["../../etc/passwd"]}]}
-    (d / "evals" / "evals.json").write_text(json.dumps(bad), encoding="utf-8")
+
+    def write(obj):
+        (d / "evals" / "evals.json").write_text(json.dumps(obj), encoding="utf-8")
+
+    write({"skill_name": "not-csv-report", "evals": [{"id": 1, "prompt": "x"}]})
+    with pytest.raises(ValueError, match="skill_name"):
+        se.load_evals(d)
+
+    write({"skill_name": "csv-report", "evals": [{"id": 1, "prompt": "x", "files": ["../../etc/passwd"]}]})
     with pytest.raises(ValueError, match="不在技能文件夹里"):
         se.load_evals(d)
+
     (d / "evals" / "evals.json").write_text("{bad", encoding="utf-8")
     with pytest.raises(ValueError, match="JSON"):
         se.load_evals(d)
-    (d / "evals" / "evals.json").write_text(json.dumps({"evals": [{"id": 1}]}), encoding="utf-8")
+
+    write({"skill_name": "csv-report", "evals": [{"id": 1}]})
     with pytest.raises(ValueError, match="prompt"):
+        se.load_evals(d)
+
+    write({"skill_name": "csv-report", "evals": [{"id": 1, "prompt": "x", "assertions": ["ok", "  "]}]})
+    with pytest.raises(ValueError, match="assertions"):
+        se.load_evals(d)
+
+    write({"skill_name": "csv-report", "evals": [{"id": 1, "prompt": "x"}, {"id": 1, "prompt": "y"}]})
+    with pytest.raises(ValueError, match="重复"):
+        se.load_evals(d)
+
+    write({"skill_name": "csv-report", "evals": [{"id": 0, "prompt": "x"}]})
+    with pytest.raises(ValueError, match="正整数"):
+        se.load_evals(d)
+
+    write({"skill_name": "csv-report", "evals": [{"id": True, "prompt": "x"}]})
+    with pytest.raises(ValueError, match="正整数"):
         se.load_evals(d)
 
 
