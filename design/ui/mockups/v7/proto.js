@@ -325,7 +325,7 @@ function placeSetNavPill() {
   let pill = nav.querySelector(".set-nav-pill");
   if (!pill) { pill = document.createElement("i"); pill.className = "set-nav-pill"; nav.prepend(pill); }
   const nr = nav.getBoundingClientRect(), pr = onBtn.getBoundingClientRect();
-  pill.style.transform = `translateY(${pr.top - nr.top - parseFloat(getComputedStyle(nav).paddingTop || 0)}px)`;
+  pill.style.transform = `translateY(${pr.top - nr.top - nav.clientTop}px)`;
   pill.style.height = `${pr.height}px`;
   pill.style.opacity = "1";
 }
