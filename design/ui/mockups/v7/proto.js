@@ -319,20 +319,28 @@ const SET_PANES = {
     </div>`,
 };
 let setPane = "model";
+let setPill = null;
 function placeSetNavPill() {
   const nav = $("#set-nav"), onBtn = nav && nav.querySelector("button.on");
   if (!nav || !onBtn) return;
-  let pill = nav.querySelector(".set-nav-pill");
-  if (!pill) { pill = document.createElement("i"); pill.className = "set-nav-pill"; nav.prepend(pill); }
+  // 指示条常驻 DOM（renderSetNav 只重建 button，不动它），transform 改动才能正常过渡
+  const first = !setPill;
+  if (first) {
+    setPill = document.createElement("i"); setPill.className = "set-nav-pill";
+    nav.prepend(setPill); setPill.style.transition = "none";
+  }
   const nr = nav.getBoundingClientRect(), pr = onBtn.getBoundingClientRect();
-  pill.style.transform = `translateY(${pr.top - nr.top - nav.clientTop}px)`;
-  pill.style.height = `${pr.height}px`;
-  pill.style.opacity = "1";
+  setPill.style.transform = `translateY(${pr.top - nr.top - nav.clientTop}px)`;
+  setPill.style.height = `${pr.height}px`;
+  setPill.style.opacity = "1";
+  if (first) { void setPill.offsetHeight; setPill.style.transition = ""; }
 }
 
 function renderSetNav() {
-  $("#set-nav").innerHTML = SET_GROUPS.map(([id, name, sub]) =>
-    `<button type="button" data-set="${id}" class="${id === setPane ? "on" : ""}"><svg class="ico" viewBox="0 0 24 24">${SET_ICONS[id]}</svg><span>${name}</span></button>`).join("");
+  const nav = $("#set-nav");
+  nav.querySelectorAll("button").forEach(b => b.remove());   // 只换按钮，指示条留在原地
+  nav.insertAdjacentHTML("beforeend", SET_GROUPS.map(([id, name, sub]) =>
+    `<button type="button" data-set="${id}" class="${id === setPane ? "on" : ""}"><svg class="ico" viewBox="0 0 24 24">${SET_ICONS[id]}</svg><span>${name}</span></button>`).join(""));
   placeSetNavPill();
 }
 function renderSetPanes() {
