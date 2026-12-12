@@ -334,3 +334,175 @@ def test_tools_doc_matches_server_tools():
     doc = (ROOT / "memory" / "mcp" / "TOOLS.md").read_text(encoding="utf-8")
     headings = set(re.findall(r"^### `([^`]+)`", doc, flags=re.M))
     assert set(names) == headings, f"TOOLS.md 工具节与服务端不同步：少 {set(names) - headings}，多 {headings - set(names)}"
+
+
+# ----- TOOLS.md 参数表与服务端签名逐行对齐 -----
+
+import ast  # noqa: E402
+
+
+def _py_signature(tool_name):
+    """server.py 中 {tool_name} 方法的 {name: (required, default)}。"""
+    text = (ROOT / "memory" / "mcp" / "server.py").read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.FunctionDef) and node.name == tool_name):
+            continue
+        all_args = node.args.posonlyargs + node.args.args
+        all_args = all_args[1:]  # 跳过 self
+        defaults = ([None] * (len(all_args) - len(node.args.defaults))
+                    + list(node.args.defaults))
+        params = {}
+        for a, d in zip(all_args, defaults):
+            default = _lit(d)
+            params[a.arg] = (d is None, default)
+        kw = node.args.kwonlyargs
+        kw_defaults = node.args.kw_defaults
+        for a, d in zip(kw, kw_defaults):
+            params[a.arg] = (d is None, _lit(d))
+            # kw_defaults 与 kwonlyargs 一一对应
+        return params
+    raise AssertionError(f"server.py 里找不到方法 {tool_name}")
+
+
+def _lit(node):
+    if node is None:
+        return None
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, SyntaxError):
+        return None  # 哨兵默认（如 _NOT_FOUND）：视为可选、无文字默认
+
+
+def _mjs_args(tool_name):
+    """server.mjs 中 {tool_name} 的 argumentsFor 第 1、3 元参数 → (required set, optional set, defaults)。"""
+    src = (ROOT / "memory" / "mcp" / "server.mjs").read_text(encoding="utf-8")
+    i = src.index(f"function {tool_name}(")
+    sig_close = src.index(")", i)
+    open_brace = src.index("{", sig_close)
+    depth = 0
+    for j in range(open_brace, len(src)):
+        if src[j] == "{":
+            depth += 1
+        elif src[j] == "}":
+            depth -= 1
+            if depth == 0:
+                body = src[open_brace:j + 1]
+                break
+    else:
+        raise AssertionError(f"server.mjs 里 {tool_name} 括号未闭合")
+    region = body
+    m = re.search(r"argumentsFor\(\s*[^,]+,\s*\[([^\]]*)\](?:\s*,\s*\[([^\]]*)\])?\s*\)", region)
+    assert m, f"server.mjs 里 {tool_name} 缺少 argumentsFor 声明"
+    required = set(re.findall(r"'([^']+)'", m.group(1)))
+    optional = set(re.findall(r"'([^']+)'", m.group(2) or ""))
+    # 解构默认值
+    defaults = {}
+    dm = re.search(r"const\s*\{([^}]*)\}\s*=\s*args", region)
+    if dm:
+        for item in dm.group(1).split(","):
+            item = item.strip()
+            if not item:
+                continue
+            if "=" in item:
+                name, val = item.split("=", 1)
+                defaults[name.strip()] = val.strip().strip("'\"")
+            else:
+                defaults[item] = None
+    return required, optional, defaults
+
+
+def _doc_table_rows():
+    """TOOLS.md 每工具节：(rows)，row = (参数名集合, 默认值单元格或 None)。"""
+    doc = (ROOT / "memory" / "mcp" / "TOOLS.md").read_text(encoding="utf-8")
+    sections = re.split(r"(?=^### `)", doc, flags=re.M)
+    result = {}
+    for sec in sections:
+        m = re.match(r"^### `([^`]+)`", sec)
+        if not m:
+            continue
+        name = m.group(1)
+        rows = []
+        for line in sec.splitlines():
+            if not line.strip().startswith("|"):
+                continue
+            parts = [c.strip() for c in line.strip().strip("|").split("|")]
+            if not parts:
+                continue
+            head = parts[0].replace(" ", "")
+            if head == "参数" or (head and set(head) <= {"-", ":"}):
+                continue
+            params = re.findall(r"`([^`]+)`", parts[0])
+            default = parts[2] if len(parts) >= 4 else None
+            if params:
+                rows.append((set(params), default))
+        result[name] = rows
+    return result
+
+
+_SERVER_NAMES = ("memory_search", "memory_get", "memory_record", "memory_update",
+                 "memory_history", "environment_check", "model_profile",
+                 "memory_sync", "memory_status")
+_NO_TABLE_TOOLS = ("environment_check", "memory_sync", "memory_status")
+
+
+def test_tools_doc_parameter_rows_match_signatures():
+    """TOOLS.md 参数表必须与两个服务端实现逐行对齐：参数名、必填性、默认值。"""
+    tables = _doc_table_rows()
+    for name in _SERVER_NAMES:
+        py = _py_signature(name)
+        required, optional, defaults = _mjs_args(name)
+        py_required = {p for p, (req, _) in py.items() if req}
+        py_optional = {p for p, (req, _) in py.items() if not req}
+
+        # 1) Python 签名与 Node 实现必须一致
+        assert py_required == required, f"{name}: py 必填 {py_required} != mjs {required}"
+        assert py_optional == optional, f"{name}: py 可选 {py_optional} != mjs {optional}"
+
+        # 2) JS 解构默认值与 Python 字面默认值必须一致（省略哨兵）
+        for p, default in defaults.items():
+            if default is None:
+                assert p in py and py[p][1] is None, f"{name}: mjs 无文字默认但 py 有 {py[p][1]!r}"
+            else:
+                expected = py[p][1] if p in py else None
+                assert isinstance(expected, str) and expected == default, (
+                    f"{name}.{p}: py 默认 {expected!r} != mjs 默认 {default!r}")
+
+        # 3) 文档参数表与实现对齐
+        rows = tables.get(name, [])
+        if not rows:
+            continue  # 无表格工具：内联文字由另一个测试覆盖
+        doc_params = set()
+        for params, default in rows:
+            doc_params |= params
+            if default is not None:
+                if default == "必填":
+                    assert params <= py_required, f"{name}: 文档标为必填但实现未必填 {params}"
+                else:
+                    quoted = default.strip("`").strip("'\"")
+                    for p in params:
+                        expected = py.get(p)
+                        assert expected is not None and expected[1] == quoted, (
+                            f"{name}.{p}: 文档默认 {quoted!r} != py 默认 {expected[1] if expected else None!r}")
+        # 必须声明的参数全在文档里
+        assert doc_params == (py_required | py_optional), (
+            f"{name}: 文档参数 {doc_params} != 实现参数 {py_required | py_optional}")
+
+
+def test_tools_doc_inline_params_match_signatures():
+    """没有表格的工具节必须如实描述参数：无参数的明说无参数；有参数的点名必填。"""
+    doc = (ROOT / "memory" / "mcp" / "TOOLS.md").read_text(encoding="utf-8")
+    sections = re.split(r"(?=^### `)", doc, flags=re.M)
+    for sec in sections:
+        m = re.match(r"^### `([^`]+)`", sec)
+        if not m:
+            continue
+        name = m.group(1)
+        py = _py_signature(name)
+        py_required = {p for p, (req, _) in py.items() if req}
+        if name in _NO_TABLE_TOOLS:
+            assert py_required == set(), f"{name}: 实现要求 {py_required}，文档说无参数"
+            assert "无参数" in sec, f"{name}: 文档应写无参数"
+        else:
+            for p in py_required:
+                assert f"`{p}`" in sec or f"{{{p}:" in sec, f"{name}: 文档未点名必填参数 {p}"
