@@ -15,9 +15,6 @@ on:
     branches: [main]
     paths:   # 只改文档、设计稿的 PR 不用跑
       - "AGENTS.md"
-      - "memory/AGENTS.md"
-      - "memory/CLAUDE.md"
-      - "memory/skills/**"
       - "skills/README.md"
       - "yuandai/**"
       - "skills/**"
