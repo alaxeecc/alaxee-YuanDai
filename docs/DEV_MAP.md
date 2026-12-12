@@ -63,6 +63,7 @@ flowchart TD
 | 批 3 圆角 + 间距 + 字号统一 | ✅ | 12-09 主人定“做”：圆角 4 档（`--radius` 20→16）、间距 4/8/12/16/24/40（margin/padding/gap 全站机械替换，白名单 1px/≥44px 结构位/calc 22px）、字号五档 11–15；`style.css`+`world.html`；全量 2214 passed；**观感待他电脑复验** |
 | 批 4 时长收敛 + !important 清算 | ✅ | UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；`test_webui_feel.py` +2 守门；全量 2214 passed |
 | 批 6 Logo 品牌位矩阵 | ✅ | 12-09 主人定“做”并裁定：`docs/BRAND_MATRIX.md`——软件内无框 V13 / Windows 位与 README 远山 C、12 个位逐行（源文件/尺寸/状态）、6 条禁用规则；裁定项全不采用（不加“关于远黛”卡 / README 维持二态 / 开屏不改） |
+| 界面 v7 全页重设计原型 | 🔄 | `design/ui/mockups/v7/`（可点原型，非产品代码）；Draft PR #456（`ui/v7-redesign`）；12-13 主人八条反馈已修一轮（logo 去虚化、左导航纯图标+星记忆钮、曦线星融线、设置页滑动指示条）；**星海潮汐+鱼动作灵动化搁置**（设计思路已在对话记录，等他发话再做）；原型点头后才分批移植 `yuandai/webui/` |
 
 ## D · 她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md）
 

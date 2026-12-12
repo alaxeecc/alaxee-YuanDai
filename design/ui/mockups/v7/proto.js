@@ -176,22 +176,22 @@ function esc(s) { return s; }   // 原型数据都是自己写的，不用转义
 /* ===== 她的事 ===== */
 function workPage() {
   return `
-  <div class="pcard" style="--i:0"><h3>等你决定 <span class="n">3 件</span></h3><p class="sub">她停下来等你点头的事。</p>
+  <div class="pcard" style="--i:0"><h3>等你决定 <span class="n">3 件</span></h3><p class="desc">她停下来等你点头的事。</p>
     <div class="trow"><div class="tx"><b>她想改自己的程序：记忆页加载慢</b><span>修复方案已在副本里跑过全部测试，同意后才生效</span></div><div class="meta">自修复</div><div class="ops"><button class="tbtn pri">同意</button><button class="tbtn">先看看</button><button class="tbtn">不同意</button></div></div>
     <div class="trow"><div class="tx"><b>接入新的模型服务商</b><span>要花钱，等你确认预算</span></div><div class="meta">任务</div><div class="ops"><button class="tbtn pri">同意</button><button class="tbtn">暂缓</button></div></div>
     <div class="trow"><div class="tx"><b>清掉 3 条她猜错的记忆</b><span>原话都留着，只是标成不再用</span></div><div class="meta">记忆</div><div class="ops"><button class="tbtn">看看是哪三条</button></div></div>
   </div>
-  <div class="pcard" style="--i:1"><h3>正在做 <span class="n">2 件</span></h3><p class="sub">做完了会告诉你；停下的能接着做。</p>
+  <div class="pcard" style="--i:1"><h3>正在做 <span class="n">2 件</span></h3><p class="desc">做完了会告诉你；停下的能接着做。</p>
     <div class="trow"><div class="tx"><b>整理本周记忆</b><span>计划 20 步，已做到 12 步<span class="prog"><i style="width:60%"></i></span></span></div><div class="meta">12 / 20 步</div><div class="ops"><button class="tbtn">接着看</button><button class="tbtn">停下</button></div></div>
     <div class="trow"><div class="tx"><b>写本周周报初稿</b><span>读了 6 份记录，还没开始写<span class="prog"><i style="width:30%"></i></span></span></div><div class="meta">准备中</div><div class="ops"><button class="tbtn">接着看</button><button class="tbtn">停下</button></div></div>
   </div>
-  <div class="pcard" style="--i:2"><h3>做完的 <span class="n">今天 4 件 · 本周 23 件</span></h3><p class="sub">每件带检查结论：通过 / 发现问题 / 无法确认。</p>
+  <div class="pcard" style="--i:2"><h3>做完的 <span class="n">今天 4 件 · 本周 23 件</span></h3><p class="desc">每件带检查结论：通过 / 发现问题 / 无法确认。</p>
     <div class="trow"><div class="tx"><b>整理昨天的对话</b><span>12:40 做完</span></div><span class="verdict ok">通过</span></div>
     <div class="trow"><div class="tx"><b>给记忆页加按意思找</b><span>15:02 做完</span></div><span class="verdict warn">发现问题</span></div>
     <div class="trow"><div class="tx"><b>检查她自己上网学到的 5 条</b><span>18:20 做完</span></div><span class="verdict ok">通过</span></div>
     <div class="trow"><div class="tx"><b>核对本周项目账本</b><span>20:05 做完</span></div><span class="verdict none">无法确认</span></div>
   </div>
-  <div class="pcard" style="--i:3"><h3>项目与收入 <span class="n">本月</span></h3><p class="sub">金额和用时来自记录，非到账或账单；用时可能含估算。</p>
+  <div class="pcard" style="--i:3"><h3>项目与收入 <span class="n">本月</span></h3><p class="desc">金额和用时来自记录，非到账或账单；用时可能含估算。</p>
     <div class="nums"><div class="num"><b>¥0</b><span>收入</span></div><div class="num"><b>¥12.4</b><span>模型花费</span></div><div class="num"><b>3.2 小时</b><span>用时</span></div></div>
     <div class="prow"><b>个人助手周更</b><span>本月 ¥0 · 花费 ¥3.1</span><em>进行中</em></div>
     <div class="prow"><b>记忆星图原型</b><span>本月 ¥0 · 花费 ¥5.8</span><em>进行中</em></div>
@@ -205,24 +205,24 @@ function selfPage() {
   const periods = ["跟着时间", "守夜", "破晓", "晨曦", "白昼"].map((p, i) =>
     `<button class="${i === 0 ? "on-auto" : ""}" data-per="${i === 0 ? "auto" : ["night", "day", "morning", "noon"][i - 1]}">${p}</button>`).join("");
   return `
-  <div class="pcard" style="--i:0"><h3>此刻 <span class="n">她现在在做什么</span></h3><p class="sub">她在哪个房间，画面就是哪里。</p>
+  <div class="pcard" style="--i:0"><h3>此刻 <span class="n">她现在在做什么</span></h3><p class="desc">她在哪个房间，画面就是哪里。</p>
     <div class="trow"><div class="tx"><b>在客厅 · 看书</b><span>守夜 · 天快亮了</span></div><div class="meta">现在</div></div>
     <div class="trow"><div class="tx"><b>今天做过的事</b><span>学会了 3 条做事方法 · 整理了 12 条记忆 · 自检全部通过</span></div><div class="meta">今天</div></div>
     <div class="trow"><div class="tx"><b>天色</b><span>跟着钟点走，也可以固定成一天四时里的一个</span></div><div class="ops"><div class="periods">${periods}</div></div></div>
   </div>
-  <div class="pcard" style="--i:1"><h3>她学到的 <span class="n">这周</span></h3><p class="sub">看了什么、学会了什么（带出处）、没学的为什么。</p>
+  <div class="pcard" style="--i:1"><h3>她学到的 <span class="n">这周</span></h3><p class="desc">看了什么、学会了什么（带出处）、没学的为什么。</p>
     <div class="srow"><div class="tx"><b>她自己上网</b><span>本周看了 14 个页面，学会 6 条，没学的 8 条都写了原因</span></div><div class="ctl"><button class="sw on"></button></div></div>
     <div class="learn"><span class="src">网页 · 12-11</span><span><b>整理文件先按时间排</b>，再按类型分，找起来快一倍</span></div>
     <div class="learn"><span class="src">网页 · 12-10</span><span><b>写周报先写结论</b>，读的人只看前三行</span></div>
     <div class="learn"><span class="src">网页 · 12-09</span><span><b>图片压缩别超过 80%</b>，再小就看不清了</span></div>
     <div class="learn"><span class="src">她自己 · 12-08</span><span><b>做完一件事先检查再说</b>，这是她自己总结的</span></div>
   </div>
-  <div class="pcard" style="--i:2"><h3>她的状态 <span class="n">体检与修复</span></h3><p class="sub">每天早上体检一次；她改自己程序的每一笔都有记录。</p>
+  <div class="pcard" style="--i:2"><h3>她的状态 <span class="n">体检与修复</span></h3><p class="desc">每天早上体检一次；她改自己程序的每一笔都有记录。</p>
     <div class="trow"><div class="tx"><b>每日体检</b><span>今天 08:00 · 全部正常，没有出问题的本事</span></div><span class="verdict ok">正常</span></div>
     <div class="trow"><div class="tx"><b>她改过的程序</b><span>已生效 2 次 · 撤回过 1 次 · 还在等你同意 1 次</span></div><div class="meta">自修复</div></div>
     <div class="trow"><div class="tx"><b>最近一次体检发现</b><span>记忆同步有 1 条超时，已经自己重试成功</span></div><span class="verdict warn">注意</span></div>
   </div>
-  <div class="pcard" style="--i:3"><h3>以后 <span class="n">还没做</span></h3><p class="sub">下面两件是想法，要后端开发才成真。</p>
+  <div class="pcard" style="--i:3"><h3>以后 <span class="n">还没做</span></h3><p class="desc">下面两件是想法，要后端开发才成真。</p>
     <div class="learn"><span class="src tag new" style="border-style:dashed">新想法</span><span><b>成长线</b>：哪天学会了什么、记忆的鱼哪天长到多大，一条时间线</span></div>
     <div class="learn"><span class="src tag new" style="border-style:dashed">新想法</span><span><b>她的样子</b>：形象定版以后，照片和视频放这里</span></div>
   </div>`;
@@ -239,7 +239,7 @@ const SET_GROUPS = [
 ];
 const SET_PANES = {
   model: `
-    <div class="pcard"><h3>选模型</h3><p class="sub">服务商用列表选，模型跟着服务商走。</p>
+    <div class="pcard"><h3>选模型</h3><p class="desc">服务商用列表选，模型跟着服务商走。</p>
       <div class="pick on"><div class="radio"></div><div class="tx"><b>云端 · 默认</b><span>她现在用的，速度快，花钱按量</span></div><span class="tag">当前</span></div>
       <div class="pick"><div class="radio"></div><div class="tx"><b>云端 · 备用</b><span>主力挂了自动换上</span></div><span class="tag">备用</span></div>
       <div class="pick"><div class="radio"></div><div class="tx"><b>本机模型</b><span>不联网也能用，慢一些</span></div><span class="tag">本机</span></div>
@@ -247,73 +247,73 @@ const SET_PANES = {
       <div class="srow"><div class="tx"><b>连接</b><span>上次测试：正常 · 38 tok/s</span></div><div class="ctl"><button class="tbtn">测试连接</button></div></div>
       <div class="srow"><div class="tx"><b></b><span></span></div><div class="ctl"><button class="tbtn pri" style="background:var(--x-accent);color:var(--x-accent-ink)">保存并开始使用</button></div></div>
     </div>
-    <div class="pcard"><h3>本机模型 <span class="n">她在本机跑的</span></h3><p class="sub">没联网也能说话；模型文件在本机，不占云端。</p>
+    <div class="pcard"><h3>本机模型 <span class="n">她在本机跑的</span></h3><p class="desc">没联网也能说话；模型文件在本机，不占云端。</p>
       <div class="srow"><div class="tx"><b>本机大脑</b><span>已加载 · 7B · 显存占用 5.8 GB</span></div><div class="ctl"><button class="sw on"></button></div></div>
       <div class="srow"><div class="tx"><b>本机语音</b><span>识别 + 朗读都在本机跑</span></div><div class="ctl"><button class="sw"></button></div></div>
     </div>
-    <div class="pcard"><h3>使用记录 <span class="n">最近</span></h3><p class="sub">哪条消息走了哪个模型，一眼能查。</p>
+    <div class="pcard"><h3>使用记录 <span class="n">最近</span></h3><p class="desc">哪条消息走了哪个模型，一眼能查。</p>
       <div class="trow"><div class="tx"><b>对话 · 12:40</b><span>云端 · 默认 · 1.2 秒</span></div><span class="verdict ok">通过</span></div>
       <div class="trow"><div class="tx"><b>记忆整理 · 11:05</b><span>本机 · 7B · 8.4 秒</span></div><span class="verdict ok">通过</span></div>
       <div class="trow"><div class="tx"><b>语音识别 · 昨天 22:10</b><span>本机语音 · 0.8 秒</span></div><span class="verdict none">无法确认</span></div>
     </div>`,
   voice: `
-    <div class="pcard"><h3>朗读</h3><p class="sub">她说的话怎么出声。</p>
+    <div class="pcard"><h3>朗读</h3><p class="desc">她说的话怎么出声。</p>
       <div class="srow"><div class="tx"><b>朗读</b><span>开：她说完自动念出来</span></div><div class="ctl"><button class="sw on"></button></div></div>
       <div class="srow"><div class="tx"><b>音色</b><span>现在：温柔女声</span></div><div class="ctl"><button class="tbtn">换一个</button></div></div>
       <div class="srow"><div class="tx"><b>语速</b><span>1.0 倍</span></div><div class="ctl"><button class="tbtn">调</button></div></div>
     </div>
-    <div class="pcard"><h3>语音对话</h3><p class="sub">打电话那条线的声音从哪来。</p>
+    <div class="pcard"><h3>语音对话</h3><p class="desc">打电话那条线的声音从哪来。</p>
       <div class="srow"><div class="tx"><b>实时语音</b><span>开：边说边听，像打电话</span></div><div class="ctl"><button class="sw on"></button></div></div>
       <div class="srow"><div class="tx"><b>打断</b><span>你说话时她会停下来听</span></div><div class="ctl"><button class="sw on"></button></div></div>
     </div>
-    <div class="pcard"><h3>语音识别</h3><p class="sub">你说的话怎么变成字。</p>
+    <div class="pcard"><h3>语音识别</h3><p class="desc">你说的话怎么变成字。</p>
       <div class="srow"><div class="tx"><b>本机识别</b><span>不开联网也能用，准确率够日常</span></div><div class="ctl"><button class="sw on"></button></div></div>
       <div class="srow"><div class="tx"><b>云端识别</b><span>更准，但要联网</span></div><div class="ctl"><button class="sw"></button></div></div>
     </div>`,
   able: `
-    <div class="pcard"><h3>文件与权限</h3><p class="sub">她能碰哪些文件、哪些操作要你点头。</p>
+    <div class="pcard"><h3>文件与权限</h3><p class="desc">她能碰哪些文件、哪些操作要你点头。</p>
       <div class="srow"><div class="tx"><b>工作文件夹</b><span>C:\\Users\\Alaxee\\Documents\\远黛工作区</span></div><div class="ctl"><button class="tbtn">改</button></div></div>
       <div class="srow"><div class="tx"><b>删除文件</b><span>永远要你同意，不自动做</span></div><div class="ctl"><span class="verdict">固定</span></div></div>
       <div class="srow"><div class="tx"><b>联网搜索</b><span>她自己上网时用</span></div><div class="ctl"><button class="sw on"></button></div></div>
     </div>
-    <div class="pcard"><h3>图像生成</h3><p class="sub">她能不能画图、用哪个模型。</p>
+    <div class="pcard"><h3>图像生成</h3><p class="desc">她能不能画图、用哪个模型。</p>
       <div class="srow"><div class="tx"><b>画图</b><span>关：现在只在冻结区，暂时不用</span></div><div class="ctl"><button class="sw"></button></div></div>
     </div>
-    <div class="pcard"><h3>扩展 · Skills / MCP</h3><p class="sub">外接的本事和外部服务。</p>
+    <div class="pcard"><h3>扩展 · Skills / MCP</h3><p class="desc">外接的本事和外部服务。</p>
       <div class="srow"><div class="tx"><b>MCP 服务</b><span>已接 2 个：文件系统、日历</span></div><div class="ctl"><button class="tbtn">管理</button></div></div>
       <div class="srow"><div class="tx"><b>Skills</b><span>已装 4 个：周报、记账、翻译、提醒</span></div><div class="ctl"><button class="tbtn">管理</button></div></div>
       <div class="srow"><div class="tx"><b>按意思找记忆的向量服务</b><span>记忆页搜索用它，配一次就不用管</span></div><div class="ctl"><button class="tbtn">配置</button></div></div>
     </div>`,
   look: `
-    <div class="pcard"><h3>启动时显示</h3><p class="sub">她一开机你先看到什么。</p>
+    <div class="pcard"><h3>启动时显示</h3><p class="desc">她一开机你先看到什么。</p>
       <div class="srow"><div class="tx"><b>开场动画</b><span>破晓开场：图标呼吸、辉光、飞回左上角</span></div><div class="ctl"><button class="sw on"></button></div></div>
       <div class="srow"><div class="tx"><b>开机进房间</b><span>动画放完直接进她的房间</span></div><div class="ctl"><button class="sw on"></button></div></div>
     </div>
-    <div class="pcard"><h3>显示选项</h3><p class="sub">界面怎么跟着你走。</p>
+    <div class="pcard"><h3>显示选项</h3><p class="desc">界面怎么跟着你走。</p>
       <div class="srow"><div class="tx"><b>天色</b><span>跟着钟点走，一天四时自动切</span></div><div class="ctl"><div class="periods"><button class="on-auto">跟着时间</button><button>守夜</button><button>破晓</button><button>晨曦</button><button>白昼</button></div></div></div>
       <div class="srow"><div class="tx"><b>界面缩放</b><span>100%</span></div><div class="ctl"><button class="tbtn">调</button></div></div>
       <div class="srow"><div class="tx"><b>字幕一直显示</b><span>她说的话在屏幕上方常驻</span></div><div class="ctl"><button class="sw on"></button></div></div>
     </div>
-    <div class="pcard"><h3>UE5 形象 · 摄像头</h3><p class="sub">冻结区：能用，坏了修，不主动加新功能。</p>
+    <div class="pcard"><h3>UE5 形象 · 摄像头</h3><p class="desc">冻结区：能用，坏了修，不主动加新功能。</p>
       <div class="srow"><div class="tx"><b>UE5 形象</b><span>关：现在用的是 2D 图标和房间</span></div><div class="ctl"><button class="sw"></button></div></div>
       <div class="srow"><div class="tx"><b>摄像头</b><span>关：她看不到你，只听声音</span></div><div class="ctl"><button class="sw"></button></div></div>
     </div>`,
   acct: `
-    <div class="pcard"><h3>云端账号</h3><p class="sub">记忆和同步都走这里。</p>
+    <div class="pcard"><h3>云端账号</h3><p class="desc">记忆和同步都走这里。</p>
       <div class="srow"><div class="tx"><b>已登录</b><span>alaxeecc · 同步正常</span></div><div class="ctl"><button class="tbtn">退出</button></div></div>
       <div class="srow"><div class="tx"><b>本机和云端谁新听谁的</b><span>改动发生的时间新，就以哪个为准</span></div><div class="ctl"><span class="verdict">固定</span></div></div>
     </div>
-    <div class="pcard"><h3>网络</h3><p class="sub">她怎么连外面。</p>
+    <div class="pcard"><h3>网络</h3><p class="desc">她怎么连外面。</p>
       <div class="srow"><div class="tx"><b>代理</b><span>直连</span></div><div class="ctl"><button class="tbtn">改</button></div></div>
       <div class="srow"><div class="tx"><b>同步间隔</b><span>每 5 分钟一次</span></div><div class="ctl"><button class="tbtn">改</button></div></div>
     </div>`,
   eval: `
-    <div class="pcard"><h3>模型试用记录</h3><p class="sub">给模型打分用的，不是日常功能。</p>
+    <div class="pcard"><h3>模型试用记录</h3><p class="desc">给模型打分用的，不是日常功能。</p>
       <div class="trow"><div class="tx"><b>云端 · 默认</b><span>上周试用 3 次 · 平均 38 tok/s · 通过</span></div><span class="verdict ok">通过</span></div>
       <div class="trow"><div class="tx"><b>云端 · 备用</b><span>上周试用 2 次 · 平均 21 tok/s · 通过</span></div><span class="verdict ok">通过</span></div>
       <div class="trow"><div class="tx"><b>本机 · 7B</b><span>试用 1 次 · 太慢，未采用</span></div><span class="verdict warn">发现问题</span></div>
     </div>
-    <div class="pcard"><h3>测试进度与结果</h3><p class="sub">界面体检和功能测试最近跑得怎么样。</p>
+    <div class="pcard"><h3>测试进度与结果</h3><p class="desc">界面体检和功能测试最近跑得怎么样。</p>
       <div class="trow"><div class="tx"><b>界面体检</b><span>今天 09:00 · 三种宽度全部通过</span></div><span class="verdict ok">通过</span></div>
       <div class="trow"><div class="tx"><b>全量测试</b><span>昨天 23:00 · 214 项通过，1 项跳过</span></div><span class="verdict ok">通过</span></div>
     </div>`,
