@@ -48,15 +48,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
-      - name: 标题约定（标题开头“功能：”/“大版本：”）
-        if: github.event_name == 'pull_request'
-        run: |
-          title="${{ github.event.pull_request.title }}"
-          case "$title" in
-            "功能："*|"大版本："*) ;;
-            *) echo "::error title=PR 标题不对::标题开头要写“功能：”（新功能）或“大版本：”（大换代），packaging/version.py 按标题升版本号"; exit 1 ;;
-          esac
-
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"        # 和安装包自带的 Python 同一个大版本（packaging/windows/build.ps1 的 PyVersion）

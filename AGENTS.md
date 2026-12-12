@@ -18,4 +18,4 @@
 
 仅当前功能分支，按路径暂存，保护他人改动；不直接推 main、不强推或破坏性清理。交接放仓内或 Draft PR，附验证证据。仅自己的远黛 PR 全测和快测通过后按授权合并，不代合他人。
 
-（自动机器检查：入口预算与链接 test_context_contracts.py；文件存在 + DEV_MAP 同步 + 图例 + 迁移授权 test_guards.py；黑框测试 test_no_console_window.py；CI 路径限定 + 标题约定 pre-merge-gate。）
+（自动机器检查：入口预算与链接 test_context_contracts.py；文件存在 + DEV_MAP 同步 + 图例 + 迁移授权 test_guards.py；黑框测试 test_no_console_window.py；CI 路径限定 pre-merge-gate。）
