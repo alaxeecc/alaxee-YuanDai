@@ -43,6 +43,13 @@ window.addEventListener("pointermove", (e) => {
 });
 window.addEventListener("keydown", wake);
 document.addEventListener("pointerleave", () => body.classList.remove("near-bottom", "near-left"));
+document.addEventListener("pointerdown", () => {
+  if (!body.classList.contains("in-sea") && !body.classList.contains("in-call")) {
+    body.classList.add("near-bottom");
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { if (!document.activeElement || !document.activeElement.matches("textarea, input")) body.classList.add("idle"); }, 4200);
+  }
+});
 
 /* ---------- 开场 ---------- */
 function playIntro() {
@@ -312,9 +319,21 @@ const SET_PANES = {
     </div>`,
 };
 let setPane = "model";
+function placeSetNavPill() {
+  const nav = $("#set-nav"), onBtn = nav && nav.querySelector("button.on");
+  if (!nav || !onBtn) return;
+  let pill = nav.querySelector(".set-nav-pill");
+  if (!pill) { pill = document.createElement("i"); pill.className = "set-nav-pill"; nav.prepend(pill); }
+  const nr = nav.getBoundingClientRect(), pr = onBtn.getBoundingClientRect();
+  pill.style.transform = `translateY(${pr.top - nr.top - parseFloat(getComputedStyle(nav).paddingTop || 0)}px)`;
+  pill.style.height = `${pr.height}px`;
+  pill.style.opacity = "1";
+}
+
 function renderSetNav() {
   $("#set-nav").innerHTML = SET_GROUPS.map(([id, name, sub]) =>
     `<button type="button" data-set="${id}" class="${id === setPane ? "on" : ""}"><svg class="ico" viewBox="0 0 24 24">${SET_ICONS[id]}</svg><span>${name}</span></button>`).join("");
+  placeSetNavPill();
 }
 function renderSetPanes() {
   $("#set-panes").innerHTML = SET_GROUPS.map(([id]) =>
@@ -327,6 +346,8 @@ $("#set-nav").addEventListener("click", (e) => {
   renderSetNav(); renderSetPanes();
 });
 renderSetNav(); renderSetPanes();
+window.addEventListener("resize", placeSetNavPill);
+document.fonts && document.fonts.ready.then(placeSetNavPill);
 
 /* ===== 页面切换 ===== */
 const PAGES = { work: { el: "#page", title: "她的事", lead: "她替你做的事：先看等你决定的，再看正在做的。", html: workPage },

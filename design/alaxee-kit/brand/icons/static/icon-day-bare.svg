@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="140" height="140">
 <defs>
 <filter id="bareF" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="9"/></filter>
-<mask id="bare" maskUnits="userSpaceOnUse" x="-10" y="-10" width="160" height="160"><rect x="16" y="14" width="108" height="112" rx="34" fill="#fff" filter="url(#bareF)"/></mask>
+<mask id="bare" maskUnits="userSpaceOnUse" x="-10" y="-10" width="160" height="160"><rect x="-20" y="-10" width="144" height="136" rx="34" fill="#fff" filter="url(#bareF)"/></mask>
 <path id="sp" d="M0 -1 C.05 -.18 .18 -.05 1 0 C.18 .05 .05 .18 0 1 C-.05 .18 -.18 .05 -1 0 C-.18 -.05 -.05 -.18 0 -1Z"/>
 <linearGradient id="ray" x1=".5" y1="1" x2=".5" y2="0"><stop offset="0" stop-color="#FFF4D0" stop-opacity=".72"/><stop offset=".55" stop-color="#FFB8DC" stop-opacity=".16"/><stop offset="1" stop-color="#FFB8DC" stop-opacity="0"/></linearGradient>
 <radialGradient id="moonG" cx=".78" cy=".32" r=".82"><stop offset="0" stop-color="#FFFEFA"/><stop offset=".28" stop-color="#FFF1F5"/><stop offset=".6" stop-color="#F9D2E2"/><stop offset=".85" stop-color="#E6A6C3"/><stop offset="1" stop-color="#EEADC9"/></radialGradient>
