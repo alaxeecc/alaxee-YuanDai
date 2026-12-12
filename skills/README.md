@@ -1,17 +1,17 @@
 # 技能（Skills）
 
-技能 = 一个文件夹，里面有一个 `SKILL.md`，告诉远黛“某类任务具体怎么做”。格式是开放的
-[Agent Skills](https://agentskills.io) 标准，为 Claude、Codex 等写的技能大多可以直接放进来用。
+技能 = 一个文件夹，放 `SKILL.md` 说明"某类任务怎么做"，可附 references/、assets/、scripts/、evals/。
+格式按开放标准 [Agent Skills](https://agentskills.io) ；完整契约见 `yuandai/skills.py` 的模块 docstring。
 
 ## 项目自带的技能
 
-在仓库根运行 `python -m scripts.context_audit --catalog` 查看当前内置清单、描述和评估数。带评估的 Skills（如 `meeting-minutes` 和 `korean-translation`）在“Skills / MCP”页点它的“详情” → “一键评估”，就能看到“装了 / 没装”的对比和她自己用上了几次；
-或者直接让她整理一段会议记录、翻译一句韩语，然后在“任务”页看她有没有“使用 Skill”。不需要的话点“停用”。
+运行 `python -m scripts.context_audit --catalog` 看当前内置清单、描述和评估数。带评估的 Skill（如 `meeting-minutes`、`korean-translation`）
+在“Skills / MCP”页点详情 → “一键评估”，看“装了 / 没装”差异与是否被用到；不需要就点“停用”。
 
 ## 怎么安装
 
-最简单：在网页界面“Skills / MCP”页，把 GitHub 上 Skill 的网页地址（整个仓库，或其中某个 Skill 文件夹）
-粘贴进去，点“安装”。装好的 Skill 记得来源，以后可以点“更新”。也可以手动把 Skill 文件夹放进 `data/skills/`。
+最简单：在网页界面“Skills / MCP”页把 GitHub 上 Skill 的网页地址（整个仓库，或其中某个 Skill 文件夹）粘贴进去，点“安装”。装好的保留来源，以后可“更新”。
+也可手动把 Skill 文件夹放进 `data/skills/`。
 
 ## 放在哪里
 
@@ -19,76 +19,26 @@
 |---|---|---|
 | `data/skills/` | 你装的、你自己放的、远黛自己写的技能 | 否（个人数据） |
 | `skills/`（这里） | 随项目提供的技能 | 是 |
-| `~/.agents/skills/`、`~/.claude/skills/` | 你给其他 AI 工具（Claude Code、Codex 等）装的技能，远黛也能用，但不会修改或删除它们 | — |
+| `~/.agents/skills/`、`~/.claude/skills/` | 你给其他 AI 工具装的技能，远黛也能读，但不会修改或删除 | — |
 
-同名时按上表从上到下优先，被盖住的会在页面上提示。每个技能都可以单独停用。网页界面有“打开 Skills 文件夹”按钮，
-会直接打开 `data/skills/`。
+同名时按上表从上到下优先，被盖住的会在页面上提示。每个技能都可以单独停用。网页“打开 Skills 文件夹”会直接打开 `data/skills/`。
 
 ## 一个技能长什么样
 
 ```
 data/skills/
-└── weekly-report/          ← 文件夹名 = 技能名（小写字母、数字、连字符）
-    ├── SKILL.md            ← 必需
+└── weekly-report/          ← 文件夹名 = 技能名（小写英文、数字、连字符）
+    ├── SKILL.md            ← 必需（头信息 name/description + 正文）
     ├── references/         ← 可选：参考资料，远黛需要时才读
     ├── assets/             ← 可选：模板等
-    ├── scripts/            ← 可选：脚本（运行脚本需要在设置里开启“执行系统命令”）
-    └── evals/evals.json    ← 可选：评估用例（见下文）
+    ├── scripts/            ← 可选：脚本（带脚本的技能要先过沙箱自测，再入库）
+    └── evals/evals.json    ← 可选：评估用例（见下）
 ```
 
-`SKILL.md` 开头是一段头信息，后面是正文：
-
-```markdown
----
-name: weekly-report
-description: 按公司格式写周报。用户提到“周报”“本周总结”时使用。
-metadata:
-  version: "2"              # 可选：版本号，任务记录里会写明用的是哪一版
-  yuandai-model: strong     # 可选：用这个技能时换成“复杂任务”的模型
----
-
-# 写周报
-
-1. 先问清楚本周做了哪些事……
-2. ……
-
-## 验收标准
-
-- 有“本周完成”和“下周计划”两部分
-- 不超过 300 字
-```
-
-- `description` 最重要：用哪个技能由远黛自己判断（你不需要、也没有办法手动指定），她平时只看到名字和这句描述，
-  据此决定要不要加载。要写清楚“做什么”和“什么时候用”。评估结果里会显示她自己用上了几次，描述写得不清楚一看便知。
-- 正文只在需要时才读进来，所以装很多技能也不会拖慢对话。同一个任务里只加载一次。
-- “验收标准”一节（可选）：用了这个技能的任务，检查员会逐条核对。
-- 技能管“怎么把事做对”和“交出去的东西长什么样”，不管远黛说话的口气：固定格式只用在交付物上（纪要、表格、要复制的译文），
-  她把结果交给你时还是平常说话的样子。写技能时不要规定“每次都按三段输出”这类回答模板。
-- 其他工具里的 `disable-model-invocation: true`（“只能手动调用”）在远黛这里不起作用：所有启用的技能都由她自己判断用不用。
-  不想让她用的技能，在 Skills 页停用。
-- 头信息里值带冒号又没加引号（其他工具能接受的写法）也能读；没有 `description` 的会跳过，并在页面上提示原因。
-
-## 版本和历史
-
-每个技能显示版本号（`metadata.version`）和“指纹”（全部文件内容的哈希，改过一个字就会变）。`data/skills/`
-里的技能被更新、换回旧版、删除之前，都会完整保存一份到 `data/skills-history/`，在技能“详情”里可以换回任意一版，
-删掉的可以在列表下方恢复。
+`SKILL.md` 头信息的 name/description 决定远黛平时看到哪些技能和用途；正文只在任务命中时加载。description 写不清（模糊、没含关键词）就换不到合适的时机——评估的 with/without 对比能看出她是否用到。版本（`metadata.version`）和指纹保存在技能库里；带脚本的技能须先真跑自测。
 
 ## 评估一个技能
 
-技能文件夹里有 `evals/evals.json`（[开放标准的格式](https://agentskills.io/skill-creation/evaluating-skills)）时，
-“详情”里可以点“一键评估”：每个用例“装了这个技能”和“没装”各做一遍（都在临时文件夹里，不碰你的文件）。
-装了的那次不告诉她用不用，和平时一样由她自己判断，所以结果同时看出“她会不会想到用它”和“用了有没有帮助”。
-评分员逐条核对 `assertions`，并列出她用上了几次、用时、token、模型调用次数。用来判断这个技能到底有没有用、改过之后是变好还是变差。
-评估的是技能，不会影响远黛的记忆和做法。报告保存在 `data/skill-evals/`。
-
-```json
-{"skill_name": "weekly-report", "evals": [
-  {"id": 1, "prompt": "帮我写这周的周报，我做了……", "expected_output": "按公司格式的周报",
-   "files": ["evals/files/notes.txt"], "assertions": ["有“下周计划”一节", "不超过 300 字"]}]}
-```
-
-## 远黛自己写技能
-
-远黛在对话中发现一套以后还会用到的做法（比如你纠正过她几次）时，会用 `save_skill` 写成技能，不带脚本的保存后生效，带脚本的须先通过自测，
-并告诉你写了什么。不对的话在“Skills / MCP”页停用或删除。她改进自己写的技能时会变成新版本，旧版本保留在历史里。
+`evals/evals.json` 格式见 [开放标准](https://agentskills.io/skill-creation/evaluating-skills)。
+“详情”点“一键评估”：每个用例“装了这个技能”和“没装”各做一遍，与临时目录隔离；装了的那次不告诉她用不用（与平时相同），评分员按 `assertions` 逐条打分；报告存 `data/skill-evals/`。
+评估的是技能是否有用、改过后是否变好，不是在给模型出考题。
