@@ -690,7 +690,7 @@ body.idle .page-nav { opacity:0; pointer-events:none; transform:translateX(-50%)
     document.getElementById('roomLiving').querySelector('img').src = roomImg['living'] ? '../../../../yuandai/webui/rooms/living_' + (daylight[period] ? daylight[period].img : 'day') + '.jpg' : '';
     document.getElementById('roomBedroom').querySelector('img').src = '../../../../yuandai/webui/rooms/bedroom_' + (daylight[period] ? daylight[period].img : 'day') + '.jpg';
     document.querySelectorAll('.period').forEach(b => b.classList.toggle('on', b.dataset.period === period));
-    document.getElementById('twink').style.opacity = r === 'night' ? 1 : 0;
+    document.getElementById('twink').style.opacity = d.css === 'night' ? 1 : 0;
   }
   function twinkle() {
     const t = document.getElementById('twink');
