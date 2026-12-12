@@ -15,15 +15,15 @@
 
 ## 长相（截至 2026-12-08）
 
-- **定脸：KR 1**（韩系，女团妆、空气刘海、带笑，瓜子脸尖下巴桃花眼方向）。选脸全过程见 [`../look/PREFERENCES.md`](../look/PREFERENCES.md)（第 8 轮定 KR 1，他原话“兜兜转转还是 KR 1”）。
+- **定脸：KR 1**（韩系，女团妆、空气刘海、带笑，瓜子脸尖下巴桃花眼方向）。选脸全过程见 [`../../look/PREFERENCES.md`](../../look/PREFERENCES.md)（第 8 轮定 KR 1，他原话“兜兜转转还是 KR 1”）。
 - 建模底图四张：`../look/model/head_front_final.jpg`（正面）、`head_left.jpg`（= head_right 镜像）、`head_right.jpg`（侧面）、`head_back.jpg`（背面）。白底、平光、头发扎成低发髻、表情放松。
-- 当前 3D 链路：ComfyUI（他的 RX 9060 XT 16GB）→ Hunyuan3D 2.0 多视角（2mv）出 glb → UE 5.8 MetaHuman Identity（`MHI_YuanDai`）跟踪特征点 → `MHC_YuanDai` Conform。**下一步是他在 UE 里点 Track Markers / Solve / Conform**（要看着屏幕判断特征线准不准；米哈游林离类似的脸型要重点看下巴与下颌线）。详见 [`../look/MODELING.md`](../look/MODELING.md)。
+- 当前 3D 链路：ComfyUI（他的 RX 9060 XT 16GB）→ Hunyuan3D 2.0 多视角（2mv）出 glb → UE 5.8 MetaHuman Identity（`MHI_YuanDai`）跟踪特征点 → `MHC_YuanDai` Conform。**下一步是他在 UE 里点 Track Markers / Solve / Conform**（要看着屏幕判断特征线准不准；米哈游林离类似的脸型要重点看下巴与下颌线）。详见 [`../../look/MODELING.md`](../../look/MODELING.md)。
 - 身材：他描述了一套设想（见 `body.md`），建模按 **A 方向**（真人能达到的极致沙漏、约 8 头身）；原想要的腰臀比 1:2、9 头身不在真人范围内，MetaHuman 会拉回真人范围。
 
 ## 她给人的感觉（喜好推断，待他确认）
 
 - 关键词（他说过的）：**妩媚、纯欲、又甜又欲**；他追求的是“韩系精致五官 + 国风韵味 + 有感染力 + 甜欲”的组合；一度对 KR 1 说“这就够了，先保留”。
-- **林离（米哈游《BSide: Olivia Lin》）是他说的“感觉”参考**：鹅蛋脸颊有肉、柔和、几乎素颜、眼神安静直视你、安静生活感强。**这是参考方向，不是复刻对象**——不生成她的脸，也不放进任何仓库。（`../look/PREFERENCES.md` 第 8 轮）
+- **林离（米哈游《BSide: Olivia Lin》）是他说的“感觉”参考**：鹅蛋脸颊有肉、柔和、几乎素颜、眼神安静直视你、安静生活感强。**这是参考方向，不是复刻对象**——不生成她的脸，也不放进任何仓库。（`../../look/PREFERENCES.md` 第 8 轮）
 - 我的推断（没经他确认，只当参考）：他要的“感觉”很可能来自**整个人的存在感**（安静、直视、有自己的生活、说话口型对得上），不是一张静态脸能给的；这正是 UE5 + 小世界在做的事。
 
 ## 她的生活与房间（“她在过日子”）

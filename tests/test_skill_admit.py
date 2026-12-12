@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+import json
+
 from yuandai.skills import SkillLibrary
 
 
@@ -35,7 +37,12 @@ def _settings(folder, skill_scripts: bool = False):
 
 GOOD_PY = "def main():\n    return 1\n"
 BAD_PY = "def main(:\n    return 1\n"                      # 语法错
-EVALS_OK = '{"evals": [{"id": "t1", "prompt": "问一句", "assertions": ["答了"]}]}'
+def _evals_ok(name):
+    return json.dumps({"skill_name": name, "evals": [{"id": 1, "prompt": "问一句", "assertions": ["答了"]}]}, ensure_ascii=False)
+
+
+def _evals_script(name):
+    return json.dumps({"skill_name": name, "evals": [{"id": 1, "prompt": "让它跑一遍", "assertions": ["跑通了"]}]}, ensure_ascii=False)
 
 
 @pytest.fixture
@@ -85,10 +92,10 @@ def test_bad_paths_and_shapes_rejected(lib):
 
 
 def test_evals_structure_gate(lib):
-    ok = lib.save_new("q-ask", "d", "i", files={"evals/evals.json": EVALS_OK})
+    ok = lib.save_new("q-ask", "d", "i", files={"evals/evals.json": _evals_ok("q-ask")})
     assert "evals/evals.json" in ok.files()
     with pytest.raises(ValueError) as e:
-        lib.save_new("q-bad", "d", "i", files={"evals/evals.json": '{"evals": []}'})
+        lib.save_new("q-bad", "d", "i", files={"evals/evals.json": '{"skill_name": "q-bad", "evals": []}'})
     assert "没有 evals 列表" in str(e.value)
     with pytest.raises(ValueError) as e:
         lib.save_new("q-syntax", "d", "i", files={"evals/evals.json": "{oops"})
@@ -96,12 +103,14 @@ def test_evals_structure_gate(lib):
 
 
 def test_evals_referenced_files_must_come_along(lib):
-    need = '{"evals": [{"prompt": "p", "files": ["references/data.csv"], "assertions": ["a"]}]}'   # noqa: E501
+    def _need(name):
+        return json.dumps({"skill_name": name, "evals": [{"id": 1, "prompt": "p", "files": ["references/data.csv"], "assertions": ["a"]}]}, ensure_ascii=False)
+
     with pytest.raises(ValueError) as e:
-        lib.save_new("q-miss", "d", "i", files={"evals/evals.json": need})
+        lib.save_new("q-miss", "d", "i", files={"evals/evals.json": _need("q-miss")})
     assert "不在技能文件夹里" in str(e.value)                # 引用的文件没一起给 → 拦
     s = lib.save_new("q-full", "d", "i",
-                     files={"evals/evals.json": need, "references/data.csv": "a,b\n1,2\n"})
+                     files={"evals/evals.json": _need("q-full"), "references/data.csv": "a,b\n1,2\n"})
     assert "references/data.csv" in s.files() and "evals/evals.json" in s.files()
 
 
@@ -130,7 +139,7 @@ def test_tool_wrapper_messages(lib):
     bad = fn(name="my-skill", description="d", instructions="i", files={"scripts/run.py": BAD_PY})
     assert bad.startswith("错误：") and "编译不过" in bad
     staged = fn(name="my-skill2", description="d", instructions="i",
-                files={"scripts/run.py": GOOD_PY, "evals/evals.json": EVALS_OK})
+                files={"scripts/run.py": GOOD_PY, "evals/evals.json": _evals_ok("my-skill2")})
     assert staged.startswith("已暂存") and "别在回答里依赖它" in staged   # 带脚本：暂存真跑，不直接进库
     no_quiz = fn(name="my-skill4", description="d", instructions="i", files={"scripts/run.py": GOOD_PY})
     assert "给自己出题" in no_quiz                     # 带脚本没题：不收
@@ -140,11 +149,8 @@ def test_tool_wrapper_messages(lib):
 
 # ===================== ⑥-2 第 2 层：暂存 + 真跑自测才入库 =====================
 
-EVALS_SCRIPT = '{"evals": [{"id": "t1", "prompt": "让它跑一遍", "assertions": ["跑通了"]}]}'
-
-
 def _stage_fixture(lib, name="demo-skill"):
-    return lib.stage_new(name, "演示", "1. 跑", files={"scripts/run.py": GOOD_PY, "evals/evals.json": EVALS_SCRIPT})
+    return lib.stage_new(name, "演示", "1. 跑", files={"scripts/run.py": GOOD_PY, "evals/evals.json": _evals_script(name)})
 
 
 def test_stage_new_pending_and_requires_own_questions(lib):
@@ -159,7 +165,7 @@ def test_stage_new_pending_and_requires_own_questions(lib):
         lib.stage_new("no-quiz", "d", "i", files={"scripts/run.py": GOOD_PY})
     assert "给自己出题" in str(e.value)
     with pytest.raises(ValueError) as e:                   # 没有脚本不走暂存
-        lib.stage_new("text-only", "d", "i", files={"evals/evals.json": EVALS_SCRIPT})
+        lib.stage_new("text-only", "d", "i", files={"evals/evals.json": _evals_script("text-only")})
     assert "只有带脚本" in str(e.value)
 
 
@@ -169,9 +175,9 @@ def test_save_skill_routes_scripts_to_staging(lib):
     register_skill_tools(reg, lib)
     fn = reg.tools["save_skill"].fn
     out = fn(name="demo-skill", description="演示", instructions="1. 跑",
-             files={"scripts/run.py": GOOD_PY, "evals/evals.json": EVALS_SCRIPT})
+             files={"scripts/run.py": GOOD_PY, "evals/evals.json": _evals_script("demo-skill")})
     assert out.startswith("已暂存") and "别在回答里依赖它" in out and lib.get("demo-skill") is None
-    out2 = fn(name="plain2", description="d", instructions="i", files={"evals/evals.json": EVALS_OK})
+    out2 = fn(name="plain2", description="d", instructions="i", files={"evals/evals.json": _evals_ok("plain2")})
     assert out2.startswith("已保存")                        # 没脚本：直接进库（layer1 照旧）
 
 
@@ -247,7 +253,7 @@ def test_run_stage_pass_admits_and_clears_stage(lib, tmp_path, monkeypatch):
     from yuandai import skill_admit
     skill_admit._run_stage(st, stage, {"name": "demo-skill", "description": "演示",
                                        "instructions": "1. 跑", "files": {"scripts/run.py": GOOD_PY,
-                                                                         "evals/evals.json": EVALS_SCRIPT}})
+                                                                         "evals/evals.json": _evals_script("demo-skill")}})
     s = lib.get("demo-skill")
     assert s is not None and "scripts/run.py" in s.files()  # 真进库了
     assert not stage.exists()                               # 暂存清掉
@@ -262,7 +268,7 @@ def test_run_stage_fail_keeps_stage_and_reports(lib, tmp_path, monkeypatch):
     _patch_run(monkeypatch, _report(pr=0.5, bad_ids=("t1",)), said=said)
     from yuandai import skill_admit
     meta = {"name": "demo-skill", "description": "演示", "instructions": "1. 跑",
-            "files": {"scripts/run.py": GOOD_PY, "evals/evals.json": EVALS_SCRIPT}}
+            "files": {"scripts/run.py": GOOD_PY, "evals/evals.json": _evals_script("demo-skill")}}
     skill_admit._run_stage(st, stage, meta)
     import json
     assert lib.get("demo-skill") is None
@@ -278,7 +284,7 @@ def test_run_stage_retries_on_flaky_then_errors(lib, tmp_path, monkeypatch):
     stage = _stage_fixture(lib)
     said = []
     meta = {"name": "demo-skill", "description": "演示", "instructions": "1. 跑",
-            "files": {"scripts/run.py": GOOD_PY, "evals/evals.json": EVALS_SCRIPT}}
+            "files": {"scripts/run.py": GOOD_PY, "evals/evals.json": _evals_script("demo-skill")}}
     _patch_run(monkeypatch, _report(failed_runs=2), said=said)
     skill_admit._run_stage(st, stage, meta)
     import json
