@@ -264,3 +264,61 @@ def test_standalone_dev_map_viewer_parser_works(tmp_path):
         [node, "-e", "const m=require(process.argv[1]);const fs=require('fs');const md=fs.readFileSync(process.argv[2],'utf8');const sec=m.parseDevMapMarkdown(md);const flat=sec.flatMap(s=>s.items);if(sec.length!==2)throw new Error('sections '+sec.length);if((sec.archived||[]).length!==1)throw new Error('archive '+(sec.archived||[]).length);if(flat.length!==3)throw new Error('items '+flat.length);if(m.summarize(sec).total!==4)throw new Error('summary total');if(sec[0].items[0].cls!=='ok'||sec[0].items[1].cls!=='hold'||sec[1].items[0].cls!=='doing')throw new Error('bad status mapping');if(sec[0].items[1].note!=='先别动，等我定')throw new Error('note not attached: '+sec[0].items[1].note);if((sec.unmatched||[]).length!==1)throw new Error('bad unmatched');const out=m.serializeDevMapWithNotes(md, sec, sec.unmatched);if(!out.includes('## ✎ 主人备注')||!out.includes('先别动'))throw new Error('serialize lost notes');const round=m.parseDevMapMarkdown(out);if(round[0].items[1].note!=='先别动，等我定')throw new Error('roundtrip note lost');if(m.normalizeGitHubInput('o/r').path!=='docs/DEV_MAP.md')throw new Error('bad normalize');console.log('ok')", str(js), str(md)],
         capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "ok"
+
+
+# ---------------------------------------------------------------- DEV_MAP 图例守门（2026-12-12）
+# 文档规则里“图例只有六种”只靠记忆，漏一步就是状态列再长出一种新图标。
+
+DEV_MAP_ICONS = ("✅", "🔄", "⬜", "⏸", "🌱", "🪓")
+
+
+def test_dev_map_legend_has_only_six_icons():
+    for rel in ("docs/DEV_MAP.md", "templates/dev-map/docs/DEV_MAP.md"):
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        legend = next((l for l in text.splitlines() if "图例" in l), None)
+        assert legend is not None, f"{rel} 缺少图例行"
+        for icon in DEV_MAP_ICONS:
+            assert icon in legend, f"{rel} 图例行缺 {icon}"
+        for line in text.splitlines():
+            s = line.strip()
+            if not s.startswith("|"):
+                continue
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if not cells:
+                continue
+            head = cells[0].replace(" ", "")
+            if set(head) <= {"-", ":"}:
+                continue
+            if cells[1] == "状态" if len(cells) >= 2 else False:
+                continue
+            if head.startswith("节点"):
+                continue
+            status = cells[1] if len(cells) >= 2 else ""
+            hits = [icon for icon in DEV_MAP_ICONS if icon in status]
+            assert len(hits) == 1, f"{rel} 状态列不是六种图例之一：{line.strip()!r}"
+
+
+# ----------------------------------------------------------- CI 路径限定守门（2026-12-12）
+# AGENTS.md 曾写“CI 只做路径限定的轻量检查、禁动 memory-postgrest-once 历史触发条件”：
+# 现在由这两道守门强制。
+
+def test_pre_merge_gate_paths_are_narrow_and_real():
+    text = (ROOT / ".github" / "workflows" / "pre-merge-gate.yml").read_text(encoding="utf-8")
+    m = re.search(r"paths:\s*#[^\n]*\n((?:\s*- .+\n)+)", text)
+    assert m, "pre-merge-gate 失去 paths: 限定（CI 只能做路径限定的轻量检查）"
+    paths = [q.strip("'\"") for q in re.findall(r"- ([^#\s]+)", m.group(1))]
+    assert len(paths) >= 8, f"CI paths 数量 {len(paths)} 太少了（路径限定被放宽？）"
+    for p in paths:
+        assert p != "**", f"pre-merge-gate 的 CI 路径限定没了：{p}"
+        assert list(ROOT.glob(p)), f"路径限定 {p} 匹配不到任何东西"
+
+
+def test_historical_postgrest_once_workflow_is_frozen():
+    text = (ROOT / ".github" / "workflows" / "memory-postgrest-once.yml").read_text(encoding="utf-8")
+    for needle in (
+        "arena/ea1d33df-alaxee-personal-intelligence",
+        ".github/workflows/memory-postgrest-once.yml",
+        "group: pi1-postgrest-synthetic-02",
+        "cancel-in-progress: false",
+    ):
+        assert needle in text, f"历史 memory-postgrest-once 触发条件被改了？缺 {needle}"

@@ -21,7 +21,6 @@ on:
       - "world/**"
       - "stock/**"
       - "memory/**"
-      - "mcp/**"
       - "tests/**"
       - "packaging/**"
       - "config.yaml"
