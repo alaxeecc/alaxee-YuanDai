@@ -151,20 +151,13 @@ PI 迁入后原仓库根目录就是 `memory/`（`memory/AGENTS.md`、`memory/CL
 
 ## 6. 远黛的日常工作流（操作者 #000 必知）
 
-1. **开工体检**：`docs/cloud_checks.sql` 第 0 条（`checkup.py`）——这是 AGENTS.md 的硬性开工顺序。（2026-12-09 起不再有“三家互验”规则；red=先查。）
-2. **多会话分工**：Arena（竞技场会话）/ 豆包 / Cline 等互不依赖的 AI 编码会话并行；**不直接推别人分支**；协作写进 PR 评论和 `docs/`。
-3. **分支纪律**：功能/修复都走 `arena/…`（或各自会话）分支 + PR；Arena 会话绑定固定分支就不切分支、不换名；不要直接 push main（紧急 exception=用户明确授权）。
-4. **测试**：`.venv\Scripts\python -m pytest tests/`；`test_architecture.py` 守 `server.py` 只能越来越短；PR 快测关卡在 ubuntu；全量测试在打包发版那一步（公共仓库 `alaxeecc/yuandai-releases`，公开仓库免费分钟）。
-5. **发版**：merge 进 main → 触发 release → 出包 → 用户机器上的远黛闲置十分钟后自动装上（“检查更新”也不用他操心）。版本号规则看 `packaging/version.py`；`packaging/VERSION` 已启用；仓库内 `packaging/installer/` 有安装包 scaffold。
-6. **验收口径**：只认「红字」(完整报错段)、`TRAIN_DONE`、tag/release 真实产物；"看起来跑完了"不算。
-7. **成对保险**：`data/` 只写不删（除非他明说垃圾）；记忆系统只能否定/纠正不能删；`.env` 永不提交。
-8. **本会话期间（2026-12-09）特有**：实例 617 跑 Kolors DreamBooth-LoRA 训练；文件下载本次判定走 IDM（或浏览器直连），不用 `curl -C -`（会因 LFS 指针烧文件头）；训练完→关机→下载 safetensors→挂/不挂各验收 4 张。
+协作与验证只维护在 [根规则](../AGENTS.md)（含体检门、分支纪律、版本号、验证）。自修复与运行版本核对见 [审查流程](SELF_REPAIR_REVIEWS.md)。发布见 `packaging/version.py` 和 `.github/workflows/trigger-release.yml`。
+
+两条唯一事项：**验收口径**只认红字（完整报错段）、TRAIN_DONE、tag/release 真实产物，"看起来跑完了"不算；**成对保险** `data/` 只写不删（除非他明说垃圾），记忆系统只能否定/纠正不能删，`.env` 永不提交。多会话（Arena / 豆包 / Cline）分工走 PR 评论和 `docs/` 留痕。
 
 ---
 
-## 7. 文档索引（哪份管什么，先读哪几份）
-
-**先读（任何会话开工）：** `AGENTS.md` → `README.md` → `PROJECT_STATE.md` 最新几条 → `docs/cloud_checks.sql` 第 0 条
+## 7. 文档索引（按任务选读，不是开工清单）
 
 **架构与边界：** `docs/ARCHITECTURE_OVERVIEW.md`（分层：交互/运行时/认知/记忆/工具/验证）→ `docs/architecture/CORE_COGNITIVE_ARCHITECTURE.md`（深）→ `docs/architecture/AGENT_HARNESS_AND_EVOLUTION.md` → `docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`（远黛↔PI 契约）
 

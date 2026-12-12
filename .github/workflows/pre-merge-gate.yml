@@ -84,7 +84,8 @@ jobs:
             tests/test_tasks.py \
             tests/test_core_stages.py \
             tests/test_cloud_settings.py \
-            tests/test_starmap_webgl.py > pytest-out.txt 2>&1
+            tests/test_starmap_webgl.py \
+            tests/test_context_contracts.py > pytest-out.txt 2>&1
           code=$?
           tail -n 200 pytest-out.txt
           grep -E "^(FAILED|ERROR) " pytest-out.txt | head -n 20 | while IFS= read -r line; do
