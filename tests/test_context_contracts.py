@@ -323,3 +323,14 @@ def test_mandatory_docs_are_linked_from_entries():
     for ref in ["PERSONAL_INTELLIGENCE_MASTER_PLAN.md", "PROJECT_STATE.md",
                 "PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md", "PERSONAL_IDENTITY_AND_COMPANION.md"]:
         assert ref in pi_text, f"memory/AGENTS.md 未引用 {ref}"
+
+
+def test_tools_doc_matches_server_tools():
+    """PI 工具参考（TOOLS.md）必须覆盖服务端注册的全部工具名——文档不再漏工具或自造工具名。"""
+    server = (ROOT / "memory" / "mcp" / "server.py").read_text(encoding="utf-8")
+    names = re.search(r'names = \(([^)]+)\)', server).group(1)
+    names = re.findall(r'"([^"]+)"', names)
+    assert len(names) == 9, f"服务端工具注册表不符合契约：{names}"
+    doc = (ROOT / "memory" / "mcp" / "TOOLS.md").read_text(encoding="utf-8")
+    headings = set(re.findall(r"^### `([^`]+)`", doc, flags=re.M))
+    assert set(names) == headings, f"TOOLS.md 工具节与服务端不同步：少 {set(names) - headings}，多 {headings - set(names)}"
