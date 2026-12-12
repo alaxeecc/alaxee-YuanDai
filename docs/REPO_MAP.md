@@ -133,7 +133,7 @@ chats/ · data/           （运行期生成，不入库）对话与数据
 - PI 数据库角色/Schema 语义：`pi` schema（Supabase 项目 `tctpvythljtfetyeyelc`）。迁移在 `memory/supabase/migrations/`；先在本地 Postgres 测过再上云端。
 - 远黛云端记忆/账本读写走 `pi_cloud.py` + `docs/cloud_checks.sql`；**"没看到体检0条出问题"才算心安**。
 
-PI 迁入后原仓库根目录就是 `memory/`（`memory/AGENTS.md`、`memory/CLAUDE.md` 也是规则文件）。
+PI 迁入后原仓库根目录就是 `memory/`（协作规则集中在根 `AGENTS.md`，PI 侧按需查阅 [memory/README.md](../memory/README.md)）。
 
 ---
 

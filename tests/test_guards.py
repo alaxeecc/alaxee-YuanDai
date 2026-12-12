@@ -322,3 +322,33 @@ def test_historical_postgrest_once_workflow_is_frozen():
         "cancel-in-progress: false",
     ):
         assert needle in text, f"历史 memory-postgrest-once 触发条件被改了？缺 {needle}"
+
+
+# ---------------------------------------------------------------- DEV_MAP 搁置行图表一致（2026-12-12 压力轮失败模式）
+# 压力轮里的智能体把一行 ⏸「需要机器验证」误标成 ✅ 再重建 HTML——等于图上的状态跟表上的状态打架。
+# 这道门：mermaid 图里的搁置节点（⏸/🌱/🪓），对应线的状态表里必须出现同图标的表行。
+
+def test_held_nodes_in_mermaid_match_active_table_rows():
+    text = (ROOT / "docs" / "DEV_MAP.md").read_text(encoding="utf-8")
+    mermaid = re.search(r"```mermaid(.*?)```", text, re.S).group(1)
+    sections: dict[str, set[str]] = {}
+    for m in re.finditer(r"^## ([A-H]) · (.+?)\n(.*?)(?=^## |\Z)", text, re.M | re.S):
+        letter, _heading, body = m.group(1), m.group(2), m.group(3)
+        icons: set[str] = set()
+        for line in body.splitlines():
+            line = line.strip()
+            if not line.startswith("|"):
+                continue
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            if len(cells) >= 2:
+                status = cells[1]
+                for icon in ("✅", "🔄", "⬜", "⏸", "🌱", "🪓"):
+                    if status.startswith(icon):
+                        icons.add(icon)
+        sections[letter] = icons
+    held = re.findall(r'^\s*([A-H]) --> ([A-H]\d)\["([⏸🌱🪓])[^"]*"\]', mermaid, re.M)
+    assert held, "mermaid 里找不到任何搁置节点（图格式变了？）"
+    for letter, node_id, icon in held:
+        assert icon in sections.get(letter, set()), (
+            f"mermaid {node_id} 标 {icon}，但 {letter} 线状态表没有同图标的行——状态在两个地方打架（压力轮误标搁置行的前兆）"
+        )

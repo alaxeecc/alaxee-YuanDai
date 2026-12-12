@@ -24,7 +24,7 @@
 | [`memory/`](memory/README.md) | ALAXEE Personal Intelligence：长期记忆的契约、本地数据库实现与验证。原 PI 仓库根目录完整迁入，保留全部提交历史 | Node.js 22 |
 | [`docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`](docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md) | 远黛与 PI 的边界契约（唯一副本） | — |
 
-放在同一个仓库不等于职责合并：两者的数据所有权、数据库角色与 Schema、API 和生命周期仍按契约分开，远黛只通过 PI 的接口使用记忆。协作规则见根目录 [AGENTS.md](AGENTS.md) 和 [memory/AGENTS.md](memory/AGENTS.md)。
+放在同一个仓库不等于职责合并：两者的数据所有权、数据库角色与 Schema、API 和生命周期仍按契约分开，远黛只通过 PI 的接口使用记忆。协作规则见根目录 [AGENTS.md](AGENTS.md)。
 
 ## 1. 项目定位
 

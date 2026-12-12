@@ -27,11 +27,8 @@ ROOT = Path(__import__("os").environ.get("CONTEXT_AUDIT_ROOT") or Path(__file__)
 # 本审计报告按“全量读取”上限和“本次重写后”两种口径分别给出数字。
 DEFAULT_READ = [
     ("AGENTS.md（根）", "AGENTS.md", "always"),
-    ("memory/AGENTS.md", "memory/AGENTS.md", "always"),
-    ("memory/CLAUDE.md", "memory/CLAUDE.md", "always"),
-    ("memory PI Skill", "memory/skills/alaxee-personal-intelligence/SKILL.md", "always"),
 ]
-# 重写前必读链：memory/AGENTS.md 第 1 条要求每次全量读取的 5 个文件（插入顺序 = 原文 §1 的顺序）。
+# 历史必读链：分支上的 memory/AGENTS.md §1 曾要求每次全量读取的 5 件套（已删除，历史快速参考，取自 HEAD）。
 READ_CHAIN_BEFORE = [
     ("memory/AGENTS.md", "memory/AGENTS.md"),
     ("PERSONAL_INTELLIGENCE_MASTER_PLAN.md", "memory/docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md"),
@@ -43,15 +40,10 @@ READ_CHAIN_BEFORE = [
 # 预算：超过 = CI 退出码 1（docs/decisions/0004-agent-context.md）
 BUDGETS = {
     "AGENTS.md": 3_000,
-    "memory/AGENTS.md": 2_000,
-    "memory/CLAUDE.md": 512,
-    "memory/skills/alaxee-personal-intelligence/SKILL.md": 1_500,
 }
 
 # 必须有、不能超的字段
-AGENT_SKILL_FILES = [
-    "memory/skills/alaxee-personal-intelligence/SKILL.md",
-]
+AGENT_SKILL_FILES: list[str] = []
 
 CJK = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\u3000-\u303f\uff00-\uffef]")
 
@@ -118,17 +110,6 @@ def catalog():
             "description": meta["description"],
             "description_len": len(meta["description"] or ""),
         })
-    for rel in AGENT_SKILL_FILES:
-        p = ROOT / rel
-        meta, body, err = read_frontmatter(p)
-        rows.append({
-            "name": meta["name"] if meta else p.parent.name,
-            "bytes": p.stat().st_size,
-            "tokens": tokens_estimate(body),
-            "description": (meta or {}).get("description"),
-            "description_len": len((meta or {}).get("description") or ""),
-            "errors": [err] if err else [],
-        })
     return rows
 
 
@@ -193,8 +174,7 @@ def audit():
             report["checks"].append(f"技能描述超出或为空：{name}（{dlen} 字符）")
 
     # 所有智能体入口 Markdown：相对引用必须可解析（缺失 = 写错了路径）
-    for rel in ["AGENTS.md", "memory/AGENTS.md", "memory/CLAUDE.md", "memory/README.md",
-                "skills/README.md"]:
+    for rel in ["AGENTS.md", "memory/README.md", "skills/README.md"]:
         p = ROOT / rel
         if not p.exists():
             report["ok"] = False
@@ -205,7 +185,7 @@ def audit():
             if not (p.parent / target).exists():
                 report["ok"] = False
                 report["checks"].append(f"坏引用在 {rel}：{target}")
-    for rel in AGENT_SKILL_FILES + [f"skills/{d}/SKILL.md" for d in [p.name for p in (ROOT / "skills").iterdir() if p.is_dir() and (p / "SKILL.md").is_file()]]:
+    for rel in [f"skills/{d}/SKILL.md" for d in [p.name for p in (ROOT / "skills").iterdir() if p.is_dir() and (p / "SKILL.md").is_file()]]:
         p = ROOT / rel
         if not p.exists():
             continue
@@ -227,8 +207,7 @@ def audit():
 def classify(rel: str) -> str:
     """按用途归类：entry（开工必读）、skill（按需读）、spec（规格/文档按需查）、record（决策/复盘）、
     history（项目状态/历史）、design（设计资产）、tooling（工具/模板）、human（人类入口）、other。"""
-    if rel == "AGENTS.md" or rel in {"memory/AGENTS.md", "memory/CLAUDE.md",
-                                     "memory/skills/alaxee-personal-intelligence/SKILL.md"}:
+    if rel == "AGENTS.md":
         return "entry"
     if rel.startswith("skills/") or rel.endswith("/SKILL.md"):
         return "skill"
@@ -329,11 +308,11 @@ def main(argv=None):
         print(f"  {row['file']:55} {row['bytes']:>8} B  ≈{row['tokens']:>5} tok")
     print(f"  {'合计':55} {report['default_chain_bytes']:>8} B")
     print()
-    print("重写前 memory/AGENTS.md §1 强制全量读取的 5 件套（历史 HEAD 实际值）：")
+    print("重写前 PI 指令曾要求全量读取的 5 件套（历史 HEAD 实际值）：")
     for row in report["before_chain"]:
         print(f"  {row['file']:55} {row['bytes']:>8} B  ≈{row['tokens']:>5} tok")
     print(f"  {'合计':55} {report['before_chain_bytes_current_head']:>8} B")
-    print("  历史值。重写前 memory/AGENTS.md §1 要求按顺序全量读取这 5 件；本次重写后链为下节 DEFAULT_READ。")
+    print("  历史值。重写前 PI 指令曾要求按顺序全量读取这 5 件（已删除）；现行 DEFAULT_READ 只有根 AGENTS.md。")
     print()
     print("预算：")
     for rel, d in report["budgets"].items():

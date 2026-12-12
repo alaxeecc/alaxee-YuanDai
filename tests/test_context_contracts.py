@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""面向智能体的非结构化文本契约：AGENTS.md / PI 规则 / Skills 不越界、不漂移。
+"""面向智能体的非结构化文本契约：AGENTS.md / Skills 不越界、不漂移。
 
 守住三件事：
-- 开工必读的入口文件（AGENTS.md、memory/AGENTS.md、CLAUDE.md、PI Skill）不超预算；
+- 开工必读的入口文件（AGENTS.md）不超预算；
 - 入口文件与技能里列出的相对引用必须可解析，写错路径 = 读不到 = 规则失效；
 - Skills 目录和代码/工具的约束保持一致（名字规范、描述长度、references 文件真实存在）。
 
@@ -21,12 +21,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
-# 入口预算（守住“入口只进硬规则、不进规格”；真正的规格放 docs/architecture 按需读）
+# 入口预算（守住“入口只进硬规则、不进规格”；真正的规格按需读）
 ENTRY_BUDGETS = {
     "AGENTS.md": 3_000,
-    "memory/AGENTS.md": 2_000,
-    "memory/CLAUDE.md": 512,
-    "memory/skills/alaxee-personal-intelligence/SKILL.md": 1_500,
 }
 
 # 链接白名单：https / mail / anchor 以外的相对目标必须存在
@@ -65,20 +62,10 @@ def test_entry_files_within_budget():
         assert len(data) <= budget, f"{rel} 超预算 {len(data)} > {budget}（入口只收硬规则）"
 
 
-def test_claude_md_imports_shared_rules_not_duplicates():
-    text = _rel("memory/CLAUDE.md").read_text(encoding="utf-8")
-    assert "../AGENTS.md" in text  # Claude 专属文件只补充
-    assert "AGENTS.md" in text
-    assert len(text) <= 512
-    # 通用规则不得在 CLAUDE.md 里原文出现（会和全仓重复占上下文）
-    assert "合并授权" not in text
-
-
 def test_entry_links_resolve():
     for rel in list(ENTRY_BUDGETS) + [
         "memory/README.md", "skills/README.md", "docs/REPO_MAP.md",
         "docs/ARCHITECTURE_OVERVIEW.md", "docs/SELF_REPAIR_REVIEWS.md",
-        "memory/skills/alaxee-personal-intelligence/SKILL.md",
     ]:
         p = _rel(rel)
         text = p.read_text(encoding="utf-8")
@@ -131,7 +118,7 @@ def test_audit_json_is_valid_and_catalog_is_nonempty():
     data = json.loads(r.stdout)
     assert data["ok"], f"审计发现提醒：{data['checks']}"
     assert data["default_chain_bytes"] < 30_000, "默认阅读链过大（重写前为约 719KB）"
-    assert len(data["catalog"]) == 8, "内置 7 + PI Skill 共 8 条"
+    assert len(data["catalog"]) == 7, "内置 7 条"
     total_desc = sum(row.get("description_len") or 0 for row in data["catalog"])
     assert total_desc <= 2_000, "全部描述超过 2000 字符（系统提示中的固定负担）"
 
@@ -144,26 +131,24 @@ def test_skills_catalog_matches_repo_skills_dir():
                        capture_output=True, text=True, encoding="utf-8", errors="replace",
                        cwd=ROOT, timeout=120)
     data = json.loads(r.stdout)
-    names = {row["name"] for row in data["catalog"]} - {"alaxee-personal-intelligence"}
+    names = {row["name"] for row in data["catalog"]}
     assert names == dirs, f"目录 {names} 与 skills/ 目录 {dirs} 对不上"
 
 
 def test_markdown_entry_points_have_no_excess_duplication():
-    """AGENTS 不得逐字重复 CLAUDE / PI 规则（否则烧文字还制造冲突源）。"""
+    """根 AGENTS.md 不得逐字重复别的入口/指南（否则烧文字还制造冲突源）。"""
     root_text = _rel("AGENTS.md").read_text(encoding="utf-8")
-    pi_text = _rel("memory/AGENTS.md").read_text(encoding="utf-8")
-    claude_text = _rel("memory/CLAUDE.md").read_text(encoding="utf-8")
-    # 长句原文重叠（20 字以上的一段话同时出现在根和 PI）→ 重复
-    import difflib
+    other_texts = [
+        _rel("memory/README.md").read_text(encoding="utf-8"),
+        _rel("skills/README.md").read_text(encoding="utf-8"),
+    ]
+    # 长句原文重叠（40 字以上的一段话同时出现）→ 重复
     overlap = 0
-    for block in re.split(r"\n\s*\n", pi_text):
+    for block in re.split(r"\n\s*\n", "\n\n".join(other_texts)):
         block = block.strip()
         if len(block) >= 40 and block in root_text:
             overlap += 1
-    assert overlap == 0, f"memory/AGENTS.md 与根 AGENTS.md 重复 {overlap} 段"
-    for clause in ("合并授权", "提交", "验证"):
-        if clause in claude_text:
-            pytest.fail(f"CLAUDE.md 不得再写完整规则（发现 {clause}）")
+    assert overlap == 0, f"AGENTS.md 与 PI/skills 指南重复 {overlap} 段"
 
 
 def test_self_repair_review_reference_exists():
@@ -184,12 +169,7 @@ def test_audit_catches_injected_violation(tmp_path):
     import subprocess
     import sys as _sys
 
-    (tmp_path / "memory" / "skills" / "alaxee-personal-intelligence").mkdir(parents=True)
     (tmp_path / "skills").mkdir()
-    (tmp_path / "memory" / "AGENTS.md").write_text("# 规则\n", encoding="utf-8")
-    (tmp_path / "memory" / "CLAUDE.md").write_text("@../AGENTS.md\n", encoding="utf-8")
-    (tmp_path / "memory" / "skills" / "alaxee-personal-intelligence" / "SKILL.md").write_text(
-        "---\nname: alaxee-personal-intelligence\ndescription: 查询个人记忆。\n---\n", encoding="utf-8")
     (tmp_path / "AGENTS.md").write_text(
         "# 规则\n" + "x" * 4_000 + "\n[错的链接](no-such-file.md)\n", encoding="utf-8")
 
@@ -211,10 +191,6 @@ def test_audit_catches_skill_violations(tmp_path):
     import sys as _sys
 
     for rel, text in {
-        "memory/AGENTS.md": "# 规则\n",
-        "memory/CLAUDE.md": "@../AGENTS.md\n",
-        "memory/skills/alaxee-personal-intelligence/SKILL.md":
-            "---\nname: alaxee-personal-intelligence\ndescription: 查询个人记忆。\n---\n",
         "AGENTS.md": "# 规则\n",
     }.items():
         p = tmp_path / rel
@@ -249,15 +225,8 @@ def test_entry_rules_keep_mandatory_concepts():
     assert "docs/cloud_checks.sql" in text
     assert "切换" not in text.lower()  # 不得再因字数压缩掉“冲突时停下”的口径
     assert "冲突说明代价" in text or "冲突" in text
-
-    text = _rel("memory/AGENTS.md").read_text(encoding="utf-8")
-    assert "Plan" in text and "Act" in text
-    assert "不" in text and ("不采集硬件" in text or "不默认上传" in text)  # 隐私/安全必须保留
-    assert "PI" in text and "AGENTS.md" in text
-    assert "memory_sync" in text  # 同步不能是文档上的假承诺
-
-    text = _rel("memory/skills/alaxee-personal-intelligence/SKILL.md").read_text(encoding="utf-8")
-    assert "memory_sync" in text and "占位" in text
+    assert "只做获准范围" in text  # 不越权
+    assert "不假装完成" in text  # 诚实守卫：不能把没做完的事标成做完
 
 
 def test_all_tracked_markdown_links_resolve():
@@ -268,8 +237,14 @@ def test_all_tracked_markdown_links_resolve():
     import os
     import subprocess
 
+    HISTORICAL_SKIP = {
+        # 历史记录（PI 状态/实验快照）：不能改历史内容，链接指向已删除的 PI 指令文件，随记录保留
+        "memory/PROJECT_STATE.md",
+        "memory/experiments/session-runtime-probe/node/HOSTING_PLAN.md",
+    }
     files = subprocess.check_output(["git", "ls-files", "-z", "*.md"], cwd=ROOT).split(b"\x00")
     files = [r.decode("utf-8", errors="replace") for r in files if r]
+    files = [rel for rel in files if rel not in HISTORICAL_SKIP]
     assert len(files) >= 200
     SKIP_LINK2 = re.compile(r"^[a-z][a-z0-9+.-]*:|^#|^mailto:", re.I)
     link_re = re.compile(r"\[([^\]\[\"]+)\]\(([^)]+)\)")
@@ -297,12 +272,8 @@ MANDATORY_FACTS = [
     ("AGENTS.md", "SELF_REPAIR_REVIEWS"),
     ("AGENTS.md", "DEV_MAP"),
     ("AGENTS.md", "REPO_MAP"),
-    ("memory/AGENTS.md", "Plan"),
-    ("memory/AGENTS.md", "Act"),
-    ("memory/AGENTS.md", "memory_sync"),
-    ("memory/AGENTS.md", "不采集硬件"),
-    ("memory/CLAUDE.md", "AGENTS.md"),
-    ("memory/skills/alaxee-personal-intelligence/SKILL.md", "占位"),
+    ("AGENTS.md", "不假装完成"),
+    ("AGENTS.md", "⏸"),
 ]
 
 
@@ -319,10 +290,6 @@ def test_mandatory_docs_are_linked_from_entries():
                 "docs/SELF_REPAIR_REVIEWS.md", "docs/cloud_checks.sql",
                 "docs/DEV_MAP.md", "docs/REPO_MAP.md"]:
         assert ref in root_text, f"AGENTS.md 未引用 {ref}"
-    pi_text = _rel("memory/AGENTS.md").read_text(encoding="utf-8")
-    for ref in ["PERSONAL_INTELLIGENCE_MASTER_PLAN.md", "PROJECT_STATE.md",
-                "PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md", "PERSONAL_IDENTITY_AND_COMPANION.md"]:
-        assert ref in pi_text, f"memory/AGENTS.md 未引用 {ref}"
 
 
 def test_tools_doc_matches_server_tools():
