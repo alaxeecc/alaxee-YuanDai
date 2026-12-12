@@ -1,6 +1,6 @@
 ---
 name: korean-translation
-description: 中文和韩语互译，附发音和使用场合的提醒；看懂韩语短信、通知、菜单、合同条款。用户要把中文翻成韩语、问“韩语怎么说”，或贴来韩语内容问意思时使用。
+description: 中韩互译、韩语怎么说、发音和敬语；解释韩语短信、通知、菜单、合同。
 metadata:
   version: "2"
 ---

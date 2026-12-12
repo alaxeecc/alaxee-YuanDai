@@ -12,7 +12,7 @@
 - [统一系统架构](docs/architecture/PERSONAL_INTELLIGENCE_SYSTEM_ARCHITECTURE.md)：Core / Memory API / Runtime / Card 分工、云端与客户端职责、第 16–17 节产品检查点和覆盖缺口
 - [长期记忆、个人身份与 AI 伴侣](docs/architecture/PERSONAL_IDENTITY_AND_COMPANION.md)：记忆类型、Profile、文字→语音→屏幕小世界、虚拟生活与贴屏互动体验
 - [PROJECT_STATE](PROJECT_STATE.md)：当前工作单元、真实进度、证据、授权、阻塞和下一步
-- [Agent 共享规则](AGENTS.md)：必读顺序、Plan / Act、验证、Git 与隐私约束
+- [Agent 共享规则](AGENTS.md)：按需查阅、Plan / Act、验证、Git 与隐私约束
 - [Engineering Intelligence 子路线](docs/architecture/engineering-intelligence-roadmap.md)：工程经验细化，服从总方案，不替代整体产品
 
 上述两份专项设计来自 PR #5 的既有公开方案，前置 PI-1.7 经批准在当前分支整合并纠正为单一伙伴；不是新建平行路线，也不是合并或修改原 PR #5。

@@ -1,34 +1,6 @@
-# Global Skill: alaxee-personal-intelligence
+---
+name: alaxee-personal-intelligence
+description: 在明确授权范围内查询本地 PI 个人记忆、偏好、变更历史或模型资产；不是远黛云端服务。
+---
 
-个人 AI 记忆与模型资产系统的 Global Skill。
-
-## 何时使用
-
-当任务涉及：
-- 跨任务/跨项目/跨电脑的记忆需求
-- 本地模型资产管理
-- 个人偏好、机器指纹、模型可用性查询
-
-## 工具列表
-
-| 工具 | 功能 | 参数 |
-|---|---|---|
-| `memory_search` | 搜索个人记忆 | `query` |
-| `memory_get` | 读取指定事实 | `fact_id` |
-| `memory_record` | 写入新事实 | `fact_id`, `entity_id`, `name`, `value`, `applies_to`, `source`, `unit`, `current_status` |
-| `memory_update` | 更新事实值与状态（追加历史） | `fact_id`, `new_value`, `new_status` |
-| `memory_history` | 查询事实变更历史 | `fact_id` |
-| `environment_check` | 报告当前机器环境 | 无 |
-| `model_profile` | 读取模型档案 | `model_key` |
-| `memory_sync` | 触发同步（本地 → GitHub） | 无 |
-| `memory_status` | 报告个人记忆系统状态 | 无 |
-
-## 安全边界
-
-- 写操作只能触及个人知识库允许路径
-- 不采集硬件序列号、MAC、设备品牌
-- Machine ID 使用随机 UUID
-
-## 语言
-
-面向用户自然语言使用简体中文。
+按 [本地工具契约](../../mcp/TOOLS.md) 选择查询；只用本次获准的数据。记录或更新事实先核实来源、范围、授权和备份。Machine ID 用随机 UUID，不采集硬件标识。`memory_sync` 只是兼容占位，返回命令不代表已同步，禁止执行历史脚本。用简体中文回答。

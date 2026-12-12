@@ -39,6 +39,8 @@ import yaml
 
 ENABLED, DISABLED, PENDING = "enabled", "disabled", "pending"
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+MAX_NAME = 64
+MAX_DESCRIPTION = 1024
 MAX_FILE_CHARS = 60_000
 MAX_SCAN_DIRS = 2000
 SOURCE_ORDER = ("user", "builtin", "agents", "claude")          # 同名时前面的优先
@@ -444,10 +446,10 @@ class SkillLibrary:
     @staticmethod
     def _valid_args(name: str, description: str, instructions: str) -> str:
         name = name.strip()
-        if not NAME_RE.fullmatch(name) or len(name) > 64:
+        if not NAME_RE.fullmatch(name) or len(name) > MAX_NAME:
             raise ValueError("技能名只能用小写英文字母、数字和连字符（如 weekly-report），最长 64 个字符")
         description = description.strip()
-        if not description or len(description) > 1024:
+        if not description or len(description) > MAX_DESCRIPTION:
             raise ValueError("描述必填，最长 1024 个字符；要写清楚“做什么、什么时候用”")
         if not instructions.strip():
             raise ValueError("说明内容不能为空")
@@ -547,11 +549,11 @@ def _load_skill(md: Path, source: str) -> tuple[Skill | None, str]:
     if not isinstance(desc, str) or not desc.strip():
         return None, "SKILL.md 开头缺少 description（技能的用途说明）"
     warnings = []
-    if not NAME_RE.fullmatch(name) or len(name) > 64:
+    if not NAME_RE.fullmatch(name) or len(name) > MAX_NAME:
         warnings.append("技能名不符合规范（应为小写字母、数字、连字符）")
     if name != folder.name:
         warnings.append(f"技能名 {name} 与文件夹名 {folder.name} 不一致")
-    return Skill(name=name, description=" ".join(desc.split())[:1024], path=folder,
+    return Skill(name=name, description=" ".join(desc.split())[:MAX_DESCRIPTION], path=folder,
                  source=source, meta=meta, warnings=warnings), ""
 
 
@@ -659,12 +661,13 @@ def register_skill_tools(registry, library: SkillLibrary, allow_shell=lambda: Tr
     save_tool = Tool(
         name="save_skill",
         description=("把一套反复用得上的做法保存成技能（例如用户纠正过你几次、或你摸索出了可靠的步骤），"
-                     "或改进你自己以前写的技能（同名覆盖，旧版本自动保留）。保存后马上生效。"
+                     "或改进你自己以前写的技能（同名覆盖，旧版本自动保留）。带脚本先暂存，实测通过才生效。"
                      "写之前先 load_skill skill-writing 看怎么写好。"),
         parameters={"type": "object", "properties": {
-            "name": {"type": "string", "description": "技能名：小写英文、数字、连字符，如 weekly-report"},
-            "description": {"type": "string", "description": "一句话说明做什么、什么时候用（模型据此判断是否加载）"},
-            "instructions": {"type": "string", "description": "完整做法，Markdown 格式：步骤、注意事项、例子；"
+            "name": {"type": "string", "pattern": NAME_RE.pattern, "maxLength": MAX_NAME},
+            "description": {"type": "string", "minLength": 1, "maxLength": MAX_DESCRIPTION,
+                            "description": "一句话说明做什么、什么时候用"},
+            "instructions": {"type": "string", "minLength": 1, "description": "完整做法，Markdown 格式：步骤、注意事项、例子；"
                                                              "可以有一节“## 验收标准”，列出做完要满足的条件"},
             "files": {"type": "object",
                       "description": "可选：随技能附带的文件，键 = 技能内相对路径（scripts/run.py、evals/evals.json、"
