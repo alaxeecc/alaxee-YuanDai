@@ -30,6 +30,10 @@ alaxee-kit/
 └─ tools/make_logo.py        换成你的名字，生成整套 logo
 ```
 
+## 流光 · 交互实验
+
+在 `tokens/tokens.css` 后引入 `ui/light.css` 和 `ui/light.js`。`AxLight.track(元素)` 给 `.ax-light` 内的按钮加连续的感应光和轻微磁吸；`AxLight.bloom(元素)` 返回开合函数，传 `true` 展开、`false` 逆向收起，第二个参数为 `true` 时直接定位。宿主 `.ax-bloom` 含 `.seed`、`.lens`、`.rim path` 和 `form`，`data-motion` 取 `dew`、`dawn` 或 `gravity`。输入控件本身不做横纵拉伸。完整示例见 [远黛 v8](../ui/mockups/v8/index.html) 右上「流光」。
+
 ## 图标
 
 ### 一天四时

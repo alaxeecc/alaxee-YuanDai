@@ -1,0 +1,88 @@
+<!doctype html>
+<!-- 远黛 · 流光。由同目录 build.py 生成，源稿 room.html / room.css / room.js。 -->
+<html lang="zh-CN" data-p="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>远黛 · 流光</title>
+<!-- styles -->
+</head>
+<body data-side="left" data-view="home">
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+  <path id="spark" d="M12 0C13 8 16 11 24 12Q13 13 12 24Q11 13 0 12Q11 11 12 0Z" stroke="none" fill="currentColor"/>
+  <g id="mic"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></g>
+  <path id="cross" d="M6 6l12 12M18 6 6 18"/>
+  <g id="tune"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></g>
+  <g id="cog"><path d="M10 2h4l.7 2.7 2.2 1.2 2.7-.6 2 3.4-2 2v2.6l2 2-2 3.4-2.7-.6-2.2 1.2L14 22h-4l-.7-2.7-2.2-1.2-2.7.6-2-3.4 2-2v-2.6l-2-2 2-3.4 2.7.6 2.2-1.2Z"/><circle cx="12" cy="12" r="3.4"/></g>
+</defs></svg>
+<div id="room" aria-hidden="true"><div id="scene"></div><div id="air"></div></div>
+<header id="mast">
+  <div class="brand"><img id="brand-icon" width="46" height="46" alt=""><div><b>远黛</b><span id="where"></span></div></div>
+  <div class="tools">
+    <button id="period" aria-label="切换天色"><i></i><span></span></button>
+    <button id="lab-toggle" aria-controls="lab" aria-expanded="false"><svg><use href="#tune"/></svg>流光</button>
+  </div>
+</header>
+<aside id="dock" aria-label="远黛侧栏">
+  <nav id="rail" aria-label="功能栏" class="ax-light">
+    <button data-go="letter" aria-label="对话"><svg><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H10L4 21v-3.8q-1-.4-1-1.7v-9a2 2 0 0 1 2-2Z"/><path d="M8 10h8"/></svg></button>
+    <button data-go="sea" aria-label="记忆"><svg><use href="#spark"/></svg></button>
+    <button data-go="work" aria-label="她的事"><svg><rect x="4" y="4" width="16" height="17" rx="4"/><path d="M9 2v4m6-4v4M8 13l3 3 5-6"/></svg></button>
+    <button data-go="self" aria-label="她自己"><svg><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-38 12 12)"/><path d="M6 6a8 8 0 0 1 11-1m1 13a8 8 0 0 1-11 1"/></svg></button>
+    <button data-go="set" aria-label="设置"><svg><use href="#cog"/></svg></button>
+    <button id="side" aria-label="停靠到右边" title="点击换边，或拖到另一侧"><svg><path d="M5 5v14m4-7h11m-5-5 5 5-5 5"/></svg></button>
+  </nav>
+  <div id="paper" inert>
+    <header class="head"><h1></h1><span class="rule"></span><button id="close" aria-label="收起页面"><svg><use href="#cross"/></svg></button></header>
+    <section id="letter" class="pane" aria-label="对话页面" hidden>
+      <div class="talk-tools"><button id="history">历史</button><button id="new">新对话</button></div>
+      <div id="threads" hidden></div><div id="msgs" class="scroll" aria-live="polite"></div>
+      <form id="letter-composer" class="entry"></form>
+    </section>
+    <section id="work" class="pane scroll" aria-label="她的事" hidden>
+      <div class="ledger"><svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle cx="60" cy="60" r="42"/><circle cx="60" cy="60" r="32"/><circle r="3.5" cx="60" cy="8"/><use href="#spark" transform="translate(49 49) scale(.92)"/></svg>
+        <div><small>本周进展</small><h2>完成了 <strong>23</strong> 件事</h2><span id="work-count"></span></div></div>
+      <h3>等你决定</h3><div id="decisions"></div>
+      <h3>进行中</h3><div id="jobs"></div>
+      <details open><summary>今天完成的 · 4</summary><div class="record">整理昨天的对话<em>通过</em></div><div class="record">记忆搜索<em>发现问题</em></div><div class="record">核对学习记录<em>通过</em></div><div class="record">本周账本<em>无法确认</em></div></details>
+      <details><summary>项目与收入 · 本月</summary><p>收入 ¥0　模型费用 ¥12.40　用时约 3.2 小时</p><p>个人助手周更 ¥3.10 · 记忆星图 ¥5.80 · 远黛 ¥3.50</p></details>
+    </section>
+    <section id="self" class="pane scroll" aria-label="她自己" hidden>
+      <div class="window"><div><small>此刻 · 客厅</small><h2 id="doing"></h2></div><svg viewBox="0 0 360 95" preserveAspectRatio="none"><path d="M0 86Q180 -65 360 86"/><use href="#spark" id="sun"/></svg></div>
+      <div class="times ax-light"></div>
+      <h3>今天</h3><div class="diary">
+        <details open><summary><time>16:40</time>写完了周报</summary><p>从十一段改到三段，数字和原文核对过了。</p></details>
+        <details><summary><time>12:10</time>整理了 12 条记忆</summary><p>有三条猜测需要你确认。</p><button data-open="work">去看看</button></details>
+        <details><summary><time>08:00</time>每日体检 · 正常</summary><p>记忆同步重试后成功。程序修复已生效 2 次，撤回 1 次。</p></details>
+      </div>
+      <h3>这周学到的</h3><div id="learning"></div>
+      <details><summary>整理文件，先按时间排</summary><p>12 月 11 日 · 网页笔记<br>先按时间，再按类型，找起来更快。</p></details>
+      <details><summary>周报先写结论</summary><p>12 月 10 日 · 网页笔记<br>把最重要的变化放在前三行。</p></details>
+    </section>
+    <section id="set" class="pane" aria-label="设置" hidden><nav id="set-nav" class="ax-light" aria-label="设置分类"></nav><div id="settings" class="scroll"></div></section>
+  </div>
+</aside>
+<main id="quiet">
+  <button id="sub" aria-label="查看新回复" hidden></button>
+  <div id="xi" class="ax-bloom" data-motion="dawn">
+    <button class="seed" aria-label="展开对话框"><i></i></button>
+    <div class="lens"></div><svg class="rim" aria-hidden="true"><defs><linearGradient id="dawn"><stop stop-color="var(--x-wave-a)"/><stop offset=".5" stop-color="var(--x-wave-b)"/><stop offset="1" stop-color="var(--x-wave-c)"/></linearGradient></defs><path fill="none" stroke="url(#dawn)"/></svg>
+    <form id="composer" class="entry" inert></form>
+  </div>
+</main>
+<template id="write"><button type="button" class="more" aria-label="打开对话页面"><svg><path d="M4 6h16M4 12h16M4 18h9"/></svg></button><textarea rows="1" aria-label="消息" placeholder="和她说点什么"></textarea><button type="button" class="call" aria-label="打电话"><svg><use href="#mic"/></svg></button><button type="submit" class="send" aria-label="发送"><svg><use href="#spark"/></svg></button></template>
+<div id="voice"><canvas id="vl-canvas"></canvas><div id="vl-sub"></div><button id="vl-hang" aria-label="挂断"><svg><path d="M2 14Q12 4 22 14l-3 4-4-2v-2a11 11 0 0 0-6 0v2l-4 2Z"/></svg></button></div>
+<!-- sea -->
+<aside id="lab" hidden aria-label="流光实验室">
+  <small>V8　/　交互原型 · 模拟数据</small>
+  <h3>对话框</h3><div class="choices ax-light"><button data-motion="dew">星露</button><button data-motion="dawn">破晓</button><button data-motion="gravity">引力</button></div>
+  <button id="replay">重播动效 ↻</button>
+  <h3>天色</h3><div id="p-period" class="times ax-light"></div>
+  <div class="links"><button id="p-intro">重播开场</button><button id="compare">月亮对照 ↗</button></div>
+  <details><summary>模拟通话</summary><div id="p-call"><button data-st="listening">听</button><button data-st="hearing">你说</button><button data-st="thinking">思考</button><button data-st="speaking">她说</button></div></details>
+  <details><summary>星海 · v7</summary><output id="p-n"></output><input aria-label="记忆数量" id="p-range" type="range" max="1000" value="485"><div id="p-mix"><button data-mix="even">均衡</button><button data-mix="talk">对话</button><button data-mix="self">自己</button><button data-mix="learn">学习</button></div><button id="p-grow">看它长大</button><output id="p-morph"></output></details>
+</aside>
+<dialog id="logos"><form method="dialog"><button aria-label="返回">×</button></form><h2>月光 · <span></span></h2><div class="times"></div><div id="variants"></div><p>选择一列，在房间中试用。</p></dialog>
+<div id="intro"><img alt="" width="176" height="176"><button>跳过</button></div>
+<!-- scripts -->
+</body></html>
