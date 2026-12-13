@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import re
@@ -334,6 +335,16 @@ def is_work(meta: dict) -> bool:
     """是不是一件“事”：动手做过（用过工具），或者他点过“继续”接着做。
     一个工具都没用、也没人接着做的，是聊天里的一轮回答，对话里本来就看得到。"""
     return int(meta.get("tool_calls") or 0) > 0 or int(meta.get("runs") or 1) > 1
+
+
+def weekly_completed(metas: list[dict], now: float | None = None) -> int:
+    """本地周一零点起完成的工作。归档、停止、检查没通过的都不能冒充完成。"""
+    now = time.time() if now is None else now
+    today = dt.date.fromtimestamp(now)
+    monday = dt.datetime.combine(today - dt.timedelta(days=today.weekday()), dt.time()).timestamp()
+    return sum(1 for m in metas if m.get("status") == COMPLETED and is_work(m)
+               and monday <= (m.get("updated") or m.get("created") or 0) <= now
+               and (m.get("verification") or {}).get("verdict") not in ("fail", "partial"))
 
 
 def group_tasks(metas: list[dict], now: float | None = None) -> dict[str, list[dict]]:

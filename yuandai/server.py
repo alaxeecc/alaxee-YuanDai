@@ -4627,7 +4627,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         """任务页：正在做的、没做完可以继续的（最近 STALE_DAYS 天）全列出；做完的（以及放了很久没继续的）分页，
         新的在前。任务记录一条都不删，只是不再堆在一个列表里。
         work=1：做完的只要真动手做过事的（用过工具）；只是聊天回了一句的在对话里看（12-05 任务页 300 多件，大半是聊天）。"""
-        from .tasks import group_tasks, is_work
+        from .tasks import group_tasks, is_work, weekly_completed
         task_actions_api.unstick(st)
         g = group_tasks(st.tasks.list(limit=0))
         if work:
@@ -4636,7 +4636,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {"running": [_benched(m) for m in g["running"]],
                 "unfinished": [_benched(m) for m in g["unfinished"]],
                 "done": [_benched(m) for m in g["done"][offset:offset + limit]],
-                "done_total": len(g["done"]), "offset": offset}
+                "week_completed": weekly_completed(g["done"]), "done_total": len(g["done"]), "offset": offset}
 
     def _benched(meta: dict) -> dict:
         """任务卡：动过他的项目的（workbench.py）带上改了什么、能不能撤回。"""

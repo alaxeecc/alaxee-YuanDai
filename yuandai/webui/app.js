@@ -28,7 +28,7 @@ async function api(path, body, method, timeoutMs) {
     }
     return data;
   } catch (e) {
-    if (e && e.name === "AbortError") throw new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒）：十成是接口没响应，先看“设置 → 网络”里是不是连不上`);
+    if (e && e.name === "AbortError") throw new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒），可在“设置 → 账号 → 网络”检查连接。`);
     throw e;
   } finally { if (timer) clearTimeout(timer); }
 }
@@ -187,6 +187,7 @@ function showSettingsTab(tab) {
   $("#view-settings").scrollTop = 0;
   if (TAB_LOADERS[tab]) TAB_LOADERS[tab]();
   if (tab === "appearance" || tab === "room-display") fillAppearance();
+  if (tab === "model") showModelSummary();
   placeSetTabPill();
   placeSetGroupPill();
   // 切换或恢复设置页时，窄窗口里的选中项必须在滚动区域内完整可见。
@@ -214,30 +215,41 @@ $("#camera-to-hello").addEventListener("click", () => {
 });
 
 function showView(name, tab) {
+  cancelClosing();
   if (name === "ext") { name = "settings"; tab = "skills"; }           // 以前的“Skills / MCP”页现在在 设置 → 能力
   if (name === "evals" || name === "improve") { tab = "evals"; name = "settings"; }   // 以前的“自我改进”页：现在她自己做，看结果在能力评估
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+  if (name !== "memory" && document.body.dataset.view === "memory") skyOpen(false);
   document.body.dataset.view = name;
+  $("#flow-head h1").textContent = $(`.nav[data-view="${name}"] span`)?.textContent || "";
+  const slot = name === "tasks" ? $("#decision-slot") : document.body;
+  if ($("#needs-card").parentElement !== slot) slot.append($("#needs-card"));
   if (name === "memory") { loadMemories(); loadMeaning(); }
   if (name === "tasks") { loadTasks(); loadMoney(); }
-  if (name === "room") renderRoomSheet();
+  if (name === "room") { renderRoomSheet(); loadSelfLearning(); }
   if (name === "settings") {
     let saved = null;
     try { saved = localStorage.getItem(SET_TAB_KEY); } catch (_) { /* 存不了 */ }
     showSettingsTab(tab || (state && !state.configured ? "model" : saved) || "model");
     loadVoice(); loadPI(); loadAvatar(); loadEyes();
   }
-  if (name === "chat") { if (!atHome()) $("#input").focus(); scrollDown(true); letterDate(); scheduleTableScrollHints(); }
+  if (name === "chat") { if (!atHome()) $("#input").focus(); scrollDown(true); scheduleTableScrollHints(); }
   if (name !== "chat") showHistory(false);
 }
-// 右边的圆按钮：点“对话”打开对话面板（聊天），其他的打开各自的面板；面板右上角的 × 或 Esc 回到她的房间
+// 再点已选页收起玻璃；星图退出时回到来处。
 document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => {
+  if (voice.on) return;
+  if (!atHome() && b.dataset.view === document.body.dataset.view && !closingTimer) return closePanel();
   cancelClosing();
+  if (b.dataset.view === "memory") {
+    seaReturn = {view:document.body.dataset.view, mode, tab:$(".set-tab.active")?.dataset.tab};
+    skyOpen(true);
+  }
   showView(b.dataset.view);
   if (b.dataset.view === "chat") setMode("chat");
 }));
-// 关面板：先让面板淡出、下沉一点（170 毫秒），再回到房间；房间本身的变清楚、变亮由样式里的过渡接上
+// 关面板：正文淡出，玻璃收回功能栏；中途选页取消收起。
 let closingTimer = 0;
 function cancelClosing() {
   if (!closingTimer) return;
@@ -246,12 +258,13 @@ function cancelClosing() {
   document.body.classList.remove("panel-closing");
 }
 function closePanel() {
+  if (document.body.dataset.view === "memory" && skyRoot.dataset.open === "1") return leaveSea();
   if (document.body.dataset.view === "chat" && document.body.classList.contains("mode-her")) return;
   const done = () => { closingTimer = 0; document.body.classList.remove("panel-closing"); showView("chat"); setMode("her"); };
   if (closingTimer) return;
-  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return done();
+  if (document.documentElement.classList.contains("calm") || matchMedia("(prefers-reduced-motion: reduce)").matches) return done();
   document.body.classList.add("panel-closing");
-  closingTimer = setTimeout(done, 170);
+  closingTimer = setTimeout(done, 350);
 }
 $("#panel-close").addEventListener("click", closePanel);
 // 12-04 他说：点屏幕空白的地方，对话（信笺）应该自己收回去。空白 = 后面的房间（#stage）；
@@ -273,11 +286,11 @@ $("#stage").addEventListener("click", (e) => {
   closePanel();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || e.defaultPrevented || voice.on) return;
+  if (e.key !== "Escape" || e.defaultPrevented || voice.on || e.isComposing || $("#flow-lab:popover-open") || !$("#flow-intro").hidden) return;
   if (document.body.dataset.view === "memory" && skyRoot.dataset.open === "1") return;
   if (!$("#switch-panel").hidden || document.querySelector("dialog[open]")) return;   // 先关掉弹出来的那个
   const t = e.target;
-  if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT")) return;
+  if (t && t.id !== "input" && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT")) return;
   if (document.body.dataset.view === "chat" && document.body.classList.contains("mode-her")) return;
   if (document.body.classList.contains("history-open")) { showHistory(false); return; }   // 先收起“以前的对话”
   closePanel();
@@ -299,7 +312,48 @@ function updateSidebar() {
   refreshCostLine();
   $("#model-dot").classList.toggle("ok", state.configured);
   updateSwitcher();
+  if (!$("#model-summary").hidden) fillModelSummary();
 }
+
+function fillModelSummary() {
+  const s = state.settings;
+  $("#edit-service span").textContent = providerName(s.provider) + " ﹀";
+  $("#select-model span").textContent = (state.group?.name || s.model) + " ﹀";
+  $("#brain-summary").textContent = brainNow?.model || "查看设置 ↗";
+  $("#speech-summary").textContent = voiceInfo?.settings?.tts === "local" ? "已选用 ↗" : "查看设置 ↗";
+}
+function showModelSummary(edit = false) {
+  const overview = !!state?.configured && !edit && !modelSettingsDirty() && !modelSettingsPending && !modelSettingsUncertain;
+  $("#model-summary").hidden = !overview;
+  $("#model-back").hidden = overview || !state?.configured || modelSettingsUncertain;
+  $("#view-settings").scrollTop = 0;
+  if (overview) {
+    fillModelSummary();
+    $("#probe-result").textContent = "";
+    loadRouteLog();
+  }
+}
+$("#edit-service").onclick = () => {
+  showModelSummary(true);
+  placeSetTabPill();
+  $("#model-back").focus({preventScroll:true});
+};
+$("#model-back").onclick = () => {
+  if (modelSettingsDirty()) return hintToast("请先保存修改，或切换服务并确认放弃修改。");
+  showModelSummary();
+};
+$("#select-model").onclick = e => { e.stopPropagation(); openSwitcher(); };
+$("#probe-service").onclick = async e => {
+  if (selectedProvider !== state.settings.provider || modelSettingsDirty() || $("#f-model").value !== state.settings.model) {
+    showModelSummary(true); return hintToast("请核对要测试的连接信息。");
+  }
+  const button = e.currentTarget;
+  button.disabled = true;
+  $("#probe-result").textContent = "正在测试…";
+  try { await testConnection(); $("#probe-result").textContent = $("#test-result").textContent; }
+  finally { button.disabled = false; }
+};
+document.querySelectorAll("[data-settings]").forEach(button => button.onclick = () => showSettingsTab(button.dataset.settings));
 
 let runningLocal = {};   // 查找本机程序的结果：id → 模型数
 let quietScanned = false;
@@ -1059,6 +1113,7 @@ function openSwitcher() {
   if (!state.configured) { showView("settings"); return; }
   $("#switch-panel").hidden = false;
   $("#switch-btn").setAttribute("aria-expanded", "true");
+  $("#select-model").setAttribute("aria-expanded", "true");
   fitSwitcher();
   renderRunCard(); runCardTick(); loadStronger(); loadPoolSwitch(); loadFavorites(); loadSwitchGroups();
   $("#switch-search").value = "";
@@ -1070,6 +1125,7 @@ function openSwitcher() {
 function closeSwitcher() {
   $("#switch-panel").hidden = true;
   $("#switch-btn").setAttribute("aria-expanded", "false");
+  $("#select-model").setAttribute("aria-expanded", "false");
   clearTimeout(runCardTimer);
 }
 
@@ -1119,15 +1175,19 @@ $("#model-switch-check").addEventListener("click", async () => {
 });
 
 $("#switch-btn").addEventListener("click", (e) => { e.stopPropagation(); $("#switch-panel").hidden ? openSwitcher() : closeSwitcher(); });
+$("#flow-period").addEventListener("click", () => {
+  const current = document.documentElement.dataset.p;
+  setPeriodPref(FIXED_PERIODS[(FIXED_PERIODS.indexOf(current) + 1) % FIXED_PERIODS.length]);
+});
 $("#switch-search").addEventListener("input", renderSwitchPanel);
 $("#switch-refresh").addEventListener("click", () => loadLibrary(true));
-$("#switch-manage").addEventListener("click", () => { closeSwitcher(); showView("settings", "model"); });
+$("#switch-manage").addEventListener("click", () => { closeSwitcher(); showView("settings", "model"); showModelSummary(true); placeSetTabPill(); });
 // 用 composedPath：点了筛选按钮后面板会重画，被点的那个按钮已经不在页面上了，closest 找不到 .switcher
-document.addEventListener("click", (e) => { if (!$("#switch-panel").hidden && !e.composedPath().some((n) => n.classList && n.classList.contains("switcher"))) closeSwitcher(); });
+document.addEventListener("click", (e) => { if (!$("#switch-panel").hidden && !e.composedPath().includes($("#switch-panel")) && !e.composedPath().includes($(".switcher"))) closeSwitcher(); });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#switch-panel").hidden) {
     closeSwitcher();
-    $("#switch-btn").focus();
+    (document.body.dataset.view === "settings" ? $("#select-model") : $("#switch-btn")).focus();
   }
 });
 
@@ -1267,7 +1327,7 @@ async function saveSettings(stay = false, use = true) {
     $("#welcome").hidden = true;
     (r.warnings || []).forEach((w) => toast(w, true));
     if (!(r.warnings || []).length) toast((stay ? "已保存" : "已保存，可以开始对话了") + laterNote(r));
-    if (!stay) showView("chat");
+    if (!stay) { showView("chat"); setMode("chat"); }
   } catch (_) {
     modelSettingsMarkUncertain();
     toast("模型设置结果未确认，请核对后再操作。", true);
@@ -2600,11 +2660,12 @@ function setRunning(on) {
   running = on;
   applyIcon(themeNow());
   $("#switch-btn").disabled = on;
+  $("#select-model").disabled = on;
   if (on) closeSwitcher();
   showStop();
   // 她回答的时候也能接着打字：发出去的是“补充”，不打断她（她在做好几步的事，下一步就看到；只是回一句话的，答完接着回）
   $("#send").title = on ? "补充（不会打断她）" : "发送（Enter）";
-  $("#input").placeholder = on ? "可以继续补充，不会打断她" : "和远黛说点什么…";
+  $("#input").placeholder = on ? "可以继续补充，不会打断她" : "和她说点什么";
 }
 
 // 她回答时他补充的话：[{text, note}]；done 里的 unread（她没来得及看的）和发晚了的（她刚好答完）答完一起接着发
@@ -3227,11 +3288,20 @@ function memorySuccessors(history, byId) {
 
 // ----- 记忆星图（starmap.js）：默认收着，只露一线星空；展开看全部。点星 → 下面这张卡（和列表里同一张：原话、来历、否定）
 const skyRoot = $("#mem-sky");
-let skyMounted = false;
+let skyMounted = false, seaReturn = null;
+function leaveSea() {
+  const previous = seaReturn;
+  seaReturn = null;
+  skyOpen(false);
+  if (!previous) return;
+  showView(previous.view, previous.tab);
+  if (previous.view === "chat") setMode(previous.mode);
+}
 function skyOpen(open) {
   skyRoot.dataset.open = open ? "1" : "0";
+  for (const node of document.querySelectorAll("#view-memory .page > :not(.memory-layout), .memory-main, .memory-tools")) node.inert = open;
+  if (open) $("#view-memory").scrollTop = 0;
   if (!open) skyHide();
-  try { localStorage.setItem("yuandai-sky-open", open ? "1" : "0"); } catch (_) { /* 无痕模式 */ }
 }
 function skyHide() {
   $("#sky-card").hidden = true;
@@ -3282,7 +3352,6 @@ function renderSky() {
       // 点开一颗星、或飞到某片星域后出现“← 回到星海”（星海上唯一一个“回去”的按钮：卡片上不再另放 ×）
       onMode: ({ picked, away }) => { $("#sky-back").hidden = !(picked || away); },
     });
-    try { if (localStorage.getItem("yuandai-sky-open") === "1") skyOpen(true); } catch (_) { /* 无痕模式 */ }
   }
   const active = memAll.filter((m) => memState_(m) === "active");
   const q = $("#sky-search").value;
@@ -3295,8 +3364,11 @@ function renderSky() {
   if (shown && !active.some((m) => m.id === shown.dataset.id)) skyHide();
   else if (shown) { const m = active.find((x) => x.id === shown.dataset.id); if (m) skyShow(m); }
 }
-$("#sky-open").addEventListener("click", () => skyOpen(true));
-$("#sky-close").addEventListener("click", () => skyOpen(false));
+$("#sky-open").addEventListener("click", () => { seaReturn = null; skyOpen(true); });
+$("#sky-close").addEventListener("click", () => {
+  skyOpen(false); $("#mem-listview").open = true; $("#mem-listview summary").focus();
+});
+$("#sea-exit").addEventListener("click", leaveSea);
 $("#sky-back").addEventListener("click", () => skyHide());
 // 搜星星同样加防抖（原来每敲一个字就重算整片星海）
 let skySearchTimer = 0;
@@ -3307,8 +3379,8 @@ document.addEventListener("keydown", (e) => {
     if (MemSky.step(e.key === "ArrowLeft" ? -1 : 1)) e.preventDefault();   // 同一片里按时间走到上一颗 / 下一颗
     return;
   }
-  if (e.key !== "Escape") return;
-  if (!$("#sky-back").hidden || !$("#sky-card").hidden) $("#sky-back").click(); else skyOpen(false);
+  if (e.key !== "Escape" || e.isComposing || $("#flow-lab:popover-open") || $("dialog[open]")) return;
+  if (!$("#sky-back").hidden || !$("#sky-card").hidden) $("#sky-back").click(); else leaveSea();
 });
 
 function renderMemoryPage() {
@@ -5243,6 +5315,8 @@ let taskData = null;
 // 顺序和别处统一（ced15dc）：按时间从上往下，最新的在最下面；“更早的”按钮放在列表上头
 function renderTaskGroups() {
   const r = taskData;
+  $("#v8-task-count").textContent = Number.isInteger(r.week_completed) ? String(r.week_completed) : "—";
+  $("#v8-task-sub").textContent = `${r.unfinished.length} 件待定　·　${r.running.length} 件进行中`;
   const now = $("#task-now");
   const focusedPage = document.activeElement?.closest("#task-now [data-task-page]")?.dataset.taskPage;
   const focusedRunningPage = document.activeElement?.closest("#task-now [data-running-page]")?.dataset.runningPage;
@@ -5322,7 +5396,7 @@ function renderTaskGroups() {
     const box = el("div", "mem-rows");
     items.slice(start, end).forEach((t) => box.append(renderTask(t)));
     sec.append(box);
-    now.append(sec);
+    now.prepend(sec);
     if (focusedPage) now.querySelector(`[data-task-page="${focusedPage}"]`)?.focus({ preventScroll: true });
   }
   if (!r.running.length && !r.unfinished.length) {
@@ -6391,28 +6465,6 @@ async function applyUpdate(btn) {
 }
 $("#update-pill").addEventListener("click", () => applyUpdate($("#update-pill")));
 
-// 顶上中间的“有新版本”和右边的模型按钮别叠在一起（12-04 他说：正常大小的窗口，模型名长一点就压到更新按钮上）。
-// 先让模型名收短（省略号）；收到 150 像素还放不下，更新按钮挪到模型按钮左边
-function fitTop() {
-  const pill = $("#update-pill"), btn = $("#switch-btn");
-  if (!pill || !btn) return;
-  btn.style.maxWidth = ""; pill.style.left = "";
-  if (pill.hidden) return;
-  const p = pill.getBoundingClientRect(), b = btn.getBoundingClientRect();
-  if (!p.width || !b.width) return;
-  const gap = 14, room = b.right - (p.right + gap);
-  if (room >= b.width) return;
-  if (room >= 150) { btn.style.maxWidth = Math.floor(room) + "px"; return; }
-  btn.style.maxWidth = "150px";
-  const nb = btn.getBoundingClientRect(), box = (pill.offsetParent || document.body).getBoundingClientRect();
-  pill.style.left = Math.round(nb.left - gap - p.width / 2 - box.left) + "px";
-}
-{
-  const again = () => requestAnimationFrame(fitTop);
-  window.addEventListener("resize", again);
-  new MutationObserver(again).observe($("#update-pill"), { attributes: true, attributeFilter: ["hidden"] });
-  new MutationObserver(again).observe($("#switch-label"), { childList: true, characterData: true, subtree: true });
-}
 $("#update-now").addEventListener("click", () => applyUpdate($("#update-now")));
 
 $("#stale-close").addEventListener("click", () => { staleDismissed = true; $("#stale-banner").hidden = true; });
@@ -6509,6 +6561,8 @@ function setVoiceState(st) {
 
 function setVoiceUi(on) {
   voice.on = on;
+  if (on) { voice.previousMode = mode; showView("chat"); setMode("her"); }
+  else if (voice.previousMode) { setMode(voice.previousMode); voice.previousMode = null; }
   $("#voice-btn").classList.toggle("on", on);
   $("#voice-label").textContent = on ? "挂断" : "语音";
   $("#voice-btn").title = on ? "结束语音对话" : "语音通话（在房间里按空格也可以）";
@@ -8449,6 +8503,7 @@ async function loadVoice() {
     const info = await api("/api/voice");
     if (revision !== voiceSettingsRevision || voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking) return;
     voiceInfo = info; renderVoiceForm();
+    if (!$("#model-summary").hidden) fillModelSummary();
   } catch (e) { if (revision === voiceSettingsRevision) { $("#v-result").textContent = "读取语音设置失败：" + e.message; $("#v-result").className = "test-result neg"; } }
 }
 
@@ -8716,6 +8771,8 @@ function applyTheme() {
   const p = iconPeriod(t);
   if (root.dataset.p !== p) root.dataset.p = p;
   $("#presence-period").textContent = PERIOD_NAMES[p] || "";
+  $("#flow-period span").textContent = PERIOD_NAMES[p];
+  $("#flow-period").setAttribute("aria-label", `切换天色，当前${PERIOD_NAMES[p]}`);
   applyIcon(t);
   document.querySelectorAll("img.xi").forEach((i) => { if (!i.src.endsWith(xiIcon())) i.src = xiIcon(); });
   root.classList.toggle("calm", lsGet(CALM_KEY, "0") === "1");
@@ -8987,11 +9044,10 @@ function poke() {
 document.addEventListener("mousemove", (e) => {
   poke();
   if (!atHome()) { if (peek.zone || peek.sub || peek.top) { peek.zone = peek.sub = peek.top = false; updatePeek(); } return; }
-  const nearRail = innerWidth <= 760 ? e.clientY > innerHeight - 90
-    : document.body.classList.contains("letter-left") ? e.clientX < 92 : e.clientX > innerWidth - 92;
+  const nearRail = document.body.classList.contains("letter-left") ? e.clientX < 92 : e.clientX > innerWidth - 92;
   const top = e.clientY < TOP_ZONE || nearRail;
   if (top !== peek.top) { peek.top = top; updatePeek(); }
-  const zone = e.clientY > innerHeight - 170 && Math.abs(e.clientX - innerWidth / 2) < Math.min(440, innerWidth / 2);
+  const zone = e.clientY > innerHeight - 176 && Math.abs(e.clientX - innerWidth / 2) < $("#xi").clientWidth / 2 + 18;
   const r = $("#stage-sub").getBoundingClientRect();
   const sub = r.width > 0 && e.clientX > r.left - 24 && e.clientX < r.right + 24 && e.clientY > r.top - 24 && e.clientY < r.bottom + 16;
   if (zone !== peek.zone || sub !== peek.sub) { peek.zone = zone; peek.sub = sub; updatePeek(); }
@@ -9045,7 +9101,7 @@ function renderPresence(info) {
     if (s.phase === "at_screen" || s.phase === "turned") doing = s.speaking ? "在跟你说话" : "在看着你";
     else if (s.move) doing = "正在走过去";
     if (s.thinking || running) doing = "在想事情";
-    where = `在${roomName}` + (doing ? ` · ${doing}` : "");
+    where = roomName + (doing ? ` · ${doing}` : "");
   } else if (info.error) {
     where = "在线";
   }
@@ -9059,7 +9115,11 @@ function renderPresence(info) {
   const bg = `url("${img}")`;
   if ($("#stage-img").dataset.src !== img) { $("#stage-img").dataset.src = img; $("#stage-img").style.backgroundImage = bg; }
   $("#stage-room").textContent = s ? `${roomName}${doing ? " · " + doing : ""}` : "";
+  $("#self-place").textContent = s ? `此刻 · ${roomName}` : "此刻";
+  $("#v8-self-doing").textContent = s ? doing || roomName : "房间状态暂不可用";
+  $("#room-now").style.setProperty("--room-image", bg);
   if (document.body.dataset.view === "room") renderRoomSheet();     // 开着“房间和时间”时她走动了：跟着换
+  renderSelfTimeline(info.today || []);
   // 今天：她家里最近的 4 件事，按时间从上往下（最新的在最下面）；小卡片里不套能滚的框
   const list = $("#today-list");
   list.innerHTML = "";
@@ -9077,6 +9137,40 @@ function renderPresence(info) {
     list.append(li);
   }
   list.hidden = !evs.length;
+}
+function renderSelfTimeline(events) {
+  const box = $("#v8-self-timeline");
+  const rows = events.filter(e => e.text && e.t).slice(-6).reverse();
+  const sig = JSON.stringify(rows.map(e => [e.t, e.text]));
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.replaceChildren();
+  if (!rows.length) box.append(el("p", "hint", "今天还没有记录。"));
+  for (const e of rows) {
+    const row = el("div", "v8-timeline-row");
+    row.append(el("time", "", new Date(e.t * 1000).toLocaleTimeString("zh-CN", {hour:"2-digit", minute:"2-digit"})), el("span", "", e.text));
+    box.append(row);
+  }
+}
+let learningRevision = 0;
+async function loadSelfLearning() {
+  const rev = ++learningRevision, box = $("#v8-self-learning");
+  box.textContent = "正在读取…";
+  try {
+    const data = await api("/api/memories", undefined, undefined, 15000);
+    if (rev !== learningRevision) return;
+    const start = new Date(); start.setHours(0,0,0,0); start.setDate(start.getDate() - (start.getDay()+6)%7);
+    const rows = data.memories.filter(m => ["knowledge","lesson"].includes(m.kind) && memState_(m) === "active" && m.created_at*1000 >= +start)
+      .sort((a,b) => b.created_at - a.created_at);
+    box.replaceChildren();
+    for (const m of rows.slice(0, 5)) {
+      const row = el("details");
+      row.append(el("summary", "", m.content), el("p", "hint", `${memDate(m.created_at)} · ${memWho(m)}`));
+      if (m.evidence) row.append(el("p", "", m.evidence));
+      box.append(row);
+    }
+    if (!rows.length) box.textContent = "本周还没有新的学习记录。";
+  } catch (_) { if (rev === learningRevision) box.textContent = "学习记录暂时读不到。"; }
 }
 async function loadPresence() {
   if (presenceBusy) return;
@@ -9109,6 +9203,7 @@ let currentChat = "", chatListRevision = 0, chatViewRevision = 0, chatTransition
 function chatTransitionControls() {
   const blocked = chatTransitionPending || chatTransitionUncertain;
   $("#new-chat").disabled = blocked;
+  $("#letter-new").disabled = blocked;
   $("#send").disabled = blocked;
   $("#chat-transition-notice").hidden = !chatTransitionUncertain;
   $("#chat-transition-check").disabled = chatTransitionPending;
@@ -9506,7 +9601,7 @@ setInterval(() => { if (document.visibilityState === "visible") loadNeeds(); }, 
   pollFeed();
   if (!ok) return;
   if (state.interrupted && state.interrupted.length) {
-    toast(`${state.interrupted.length} 个任务上次未完成，可在“任务”页继续`);
+    toast(`${state.interrupted.length} 个任务上次未完成，可在“她的事”里继续`);
   }
   if (!state.configured) showView("settings");
   else { $("#input").focus(); scrollDown(true); }
@@ -10639,9 +10734,18 @@ async function loadRouteLog() {
     if (revision !== routeRevision) return;
     status.hidden = false; status.classList.add("err");
     status.textContent = routeLoaded ? "调用记录读取失败，显示上次读取的数据；请刷新重试。" : "调用记录读取失败，请刷新重试。";
+    $("#flow-usage").textContent = "调用记录读取失败，请在全部记录中重试。";
   }
 }
 function renderRouteLog() {
+  const usage = $("#flow-usage");
+  usage.replaceChildren();
+  for (const row of routeRows.slice(0,3)) {
+    const item = el("div", "flow-row", KIND_WORD[row.kind] || row.kind || "模型调用");
+    item.append(el("span", "", [agoText(row.t), row.error ? "没答上" : row.s != null ? `${row.s} 秒` : row.used].filter(Boolean).join(" · ")));
+    usage.append(item);
+  }
+  if (!routeRows.length) usage.append(el("p", "hint", "还没有调用记录。"));
   const box = $("#mg-log");
   box.innerHTML = "";
   const start = routePage * ROUTE_PAGE_SIZE;
@@ -10896,18 +11000,10 @@ $("#winctl").addEventListener("click", (e) => {
 // ================================================================ 曦光 C：聊天是房间一边的信笺
 // 房间留在另一边看得见（不变暗、不模糊）；以前的对话收在“以前的”后面；放左边还是右边他自己选（12-03），记在这台电脑上。
 const LETTER_SIDE_KEY = "yuandai-letter-side";
-const WEEK = "日一二三四五六";
-function letterDate() {
-  const d = new Date();
-  $("#letter-date").textContent = `${d.getMonth() + 1}月${d.getDate()}日 周${WEEK[d.getDay()]}`;
-}
 function applyLetterSide(side) {
   const left = side === "left";
   document.body.classList.toggle("letter-left", left);
-  const b = $("#letter-side");
-  b.title = left ? "放到右边" : "放到左边";
-  b.setAttribute("aria-label", b.title);
-  $("#dock-side").setAttribute("aria-label", b.title);
+  $("#dock-side").setAttribute("aria-label", left ? "放到右边" : "放到左边");
 }
 function showHistory(on) {
   document.body.classList.toggle("history-open", !!on);
@@ -10915,13 +11011,7 @@ function showHistory(on) {
   $("#mobile-history-toggle").setAttribute("aria-expanded", on ? "true" : "false");
   if (on) loadChats();
 }
-applyLetterSide(lsGet(LETTER_SIDE_KEY, "right"));
-letterDate();
-$("#letter-side").addEventListener("click", () => {
-  const side = document.body.classList.contains("letter-left") ? "right" : "left";
-  lsSet(LETTER_SIDE_KEY, side);
-  applyLetterSide(side);
-});
+applyLetterSide(lsGet(LETTER_SIDE_KEY, "left"));
 $("#history-toggle").addEventListener("click", () => showHistory(!document.body.classList.contains("history-open")));
 $("#mobile-history-toggle").addEventListener("click", () => showHistory(!document.body.classList.contains("history-open")));
 $("#letter-new").addEventListener("click", () => $("#new-chat").click());
@@ -10931,42 +11021,22 @@ $("#letter-new").addEventListener("click", () => $("#new-chat").click());
 // 房间和时间：她在哪个房间（她自己走动，这里只看不指挥——没有“叫她去卧室”这种假按钮）；
 // 天色跟着钟点，也可以固定成一天四时里的一个（和设置 → 界面外观 → 天色是同一个）
 const PERIOD_INFO = { night: ["守夜", "19–5 点"], day: ["破晓", "5–7·17–19 点"], morning: ["晨曦", "7–10 点"], noon: ["白昼", "10–17 点"] };
+$("#room-now").addEventListener("click", closePanel);
 function renderRoomSheet() {
-  const s = presenceInfo && presenceInfo.state;
-  const here = (s && s.room) || "";
-  const name = (r) => (presenceInfo && presenceInfo.rooms && presenceInfo.rooms[r]) || ROOM_NAMES[r] || r;
-  const doing = $("#presence-where").textContent || "";
-  $("#room-now").textContent = s ? doing.replace(/^在/, "她现在在") : "她的房间还没打开";
-  const cards = $("#room-cards");
-  cards.innerHTML = "";
-  for (const r of Object.keys(ROOM_SHOTS).filter((k) => ROOM_SHOTS[k])) {
-    const mine = r === here;
-    const c = el(mine ? "button" : "div", "room-card" + (mine ? " here" : ""));
-    c.style.backgroundImage = `url("${roomImage(r)}")`;
-    const cap = el("span", "room-cap");
-    cap.append(el("b", "", name(r)));
-    if (mine) { cap.prepend(el("i", "xstar")); cap.append(el("small", "", "她在这儿")); }
-    c.append(cap);
-    if (mine) {
-      c.type = "button";
-      c.title = "回到她的房间";
-      c.addEventListener("click", () => { showView("chat"); setMode("her"); });
-    } else c.title = `${name(r)}：她现在不在这儿`;
-    cards.append(c);
-  }
-  const pref = lsGet(THEME_KEY, "auto"), nowP = autoPeriod();
+  if (!presenceInfo) loadPresence();
+  const pref = lsGet(THEME_KEY, "auto");
+  const x = {night:30, day:100, morning:167, noon:253}[document.documentElement.dataset.p];
+  $("#self-sun").style.transform = `translate(${x-12}px,${74-302*x/360*(1-x/360)}px)`;
   const pick = $("#period-pick");
-  pick.innerHTML = "";
-  const opt = (v, label, sub, icon) => {
-    const b = el("button", "period-opt" + (pref === v ? " on" : ""));
-    b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(pref === v));
-    if (icon) { const im = el("img"); im.src = `/static/icons/icon-${icon}-bare.svg`; im.alt = ""; b.append(im); }
-    b.append(el("b", "", label), el("small", "", sub));
-    b.addEventListener("click", () => setPeriodPref(v));
-    pick.append(b);
-  };
-  opt("auto", "跟着时间", `现在是${PERIOD_INFO[nowP][0]}`, nowP);
-  for (const [k, [n, t]] of Object.entries(PERIOD_INFO)) opt(k, n, t, k);
+  if (!pick.children.length) for (const [key, label] of Object.entries({auto:"自动", ...PERIOD_NAMES})) {
+    const b = el("button", "period-opt", label);
+    b.type = "button"; b.dataset.period = key; b.setAttribute("role", "radio");
+    b.addEventListener("click", () => setPeriodPref(key)); pick.append(b);
+  }
+  for (const b of pick.children) {
+    const selected = b.dataset.period === pref;
+    b.classList.toggle("on", selected); b.setAttribute("aria-checked", String(selected));
+  }
   loadOutings();
 }
 
@@ -11157,7 +11227,7 @@ function palBase() {
     ["打电话给她", "常用", () => { showView("chat"); setMode("her"); if (!voice.on) { voice.userHung = false; startVoice("", "palette"); } }],
     ["回到她的房间", "常用", () => { showView("chat"); setMode("her"); }],
     ["对话", "打开", () => { showView("chat"); setMode("chat"); }],
-    ["记忆", "打开", go("memory")], ["任务", "打开", go("tasks")], ["房间", "打开", go("room")], ["设置", "打开", go("settings")],
+    ["记忆", "打开", go("memory")], ["她的事", "打开", go("tasks"), "她的事 任务"], ["她自己", "打开", go("room"), "她自己 房间"], ["设置", "打开", go("settings")],
     ["天色跟着时间", "天色", () => setPeriodPref("auto")],
     ...Object.entries(PERIOD_INFO).map(([k, [n]]) => [`天色一直${n}`, "天色", () => setPeriodPref(k)]),
   ];
@@ -11262,10 +11332,3 @@ window.addEventListener("keydown", (e) => {
 
 // 面板外框（.views）自己不滚，只有里面的页面滚：万一被“滚进视野”带着滚了（老内核不认 overflow: clip），马上放回去
 $(".views").addEventListener("scroll", (e) => { if (e.target === $(".views") && $(".views").scrollTop) $(".views").scrollTop = 0; });
-// 右上角那排按钮有多宽：量出来给顶栏留位置（模型按钮不压上去；按钮多了少了、字体缩放都跟着）
-{
-  const dock = $(".sidebar .nav-list");
-  const setDock = () => document.documentElement.style.setProperty("--dock-w", Math.ceil(dock.getBoundingClientRect().width) + "px");
-  if (window.ResizeObserver) new ResizeObserver(setDock).observe(dock);
-  setDock();
-}

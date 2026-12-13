@@ -1113,6 +1113,17 @@ def test_memories_info_merge_and_split(env):
     assert got[ids[0]]["info"]["state"] == "active" and got[new.id]["status"] == "negated"
 
 
+def test_weekly_completed_respects_local_monday_boundary():
+    import datetime as dt
+    from yuandai.tasks import weekly_completed
+
+    monday = dt.datetime(2026, 12, 14).timestamp()
+    task = {"status": "completed", "tool_calls": 1, "created": monday - 3600}
+    rows = [dict(task, updated=t) for t in (monday - 1, monday, monday + 1)]
+    assert weekly_completed(rows, now=monday) == 1
+    assert weekly_completed(rows, now=monday + 1) == 2
+
+
 def test_tasks_overview_groups(env):
     """任务页：正在做 / 没做完 / 做完的（分页）；很久没继续的没做完任务归到做完那边。"""
     from yuandai.tasks import STALE_DAYS
@@ -1134,6 +1145,10 @@ def test_tasks_overview_groups(env):
     assert len(r2["done"]) == 7 and r2["done"][-1]["goal"] == "很久以前停下的" and r2["done"][-1]["resumable"]
     r3 = c.get("/api/tasks/overview?work=1").json()                   # 做过的事：只要动过手的
     assert [t["goal"] for t in r3["done"]] == ["很久以前停下的"] and r3["done_total"] == 1
+    assert r3["week_completed"] == 0
+    st.tasks.start("完成的工作").update(status="completed", tool_calls=1)
+    st.tasks.start("检查没过").update(status="completed", tool_calls=1, verification={"verdict": "fail"})
+    assert c.get("/api/tasks/overview?offset=20&limit=1&work=1").json()["week_completed"] == 1
 
 
 def test_ext_catalog_endpoints(env):

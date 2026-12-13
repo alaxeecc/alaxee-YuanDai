@@ -1,6 +1,6 @@
 /* 远黛 · 界面（设计见 design/ui/REDESIGN.md）
    间距/字号阶梯（批 3，12-09 主人定“做”）：4 的倍数 4/8/12/16/24/40；字号 11/12/13/14/15（16+ 是大标题，不动）。
-   特殊值（不归阶梯，别删注释里的理由）：1px = 细线描边；≥44px 的 padding-right/计算位 = 避开 34px 窗口按钮/更新胶囊的结构位（120/136px 跟 calc 里的 --dock-w 锚定）；
+   特殊值（不归阶梯，别删注释里的理由）：1px = 细线描边；≥44px 的 padding-right/计算位 = 避开 34px 窗口按钮/更新胶囊的结构位；
    负向数值 = 图标对齐微调；相对单位（em）与标题档（≥16px）不动；字体宋体/字族不按阶梯。此文件里 margin/padding/gap 只允许阶梯或 1px/结构位。*/
 /* 远黛 · 界面（设计见 design/ui/REDESIGN.md）
    颜色：她房间的暖粉（墙 #F2D6D3、丝绒 #E9A3B4）+ ALAXEE V11（樱粉 #E880BE、蜜桃 #FFA894、晨金 #FFD9A8）
@@ -1439,11 +1439,6 @@ body:not(.mode-her) .messages, body:not([data-view=chat]) .messages {
 .memory-read-feedback .hint { min-width: 0; overflow-wrap: anywhere; }
 .tasks-main, .tasks-projects { min-width: 0; }
 .tasks-projects:not(:has(#money-board:not([hidden]), #money-load-status:not([hidden]))) { display: none; }
-/* 任务和项目同时存在时，宽桌面并排显示；没有项目或窗口较窄时保持紧凑单栏。 */
-@media (min-width: 980px) {
-  body[data-view=tasks]:has(#task-now .task):has(#money-board:not([hidden])) .views { width: clamp(720px, 60vw, 900px); }
-  #view-tasks:has(#task-now .task):has(#money-board:not([hidden])) .tasks-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
-}
 
 /* 按下去、用键盘选中的反馈全站一样：按下轻轻缩一点；用 Tab 键走到的地方有一圈象牙白的框（鼠标点的不显示） */
 :where(button, a, summary, [role=tab], select) { -webkit-tap-highlight-color: transparent; }
@@ -1805,8 +1800,6 @@ body.mode-her[data-view=chat] .nav { color: var(--x-ink); text-shadow: var(--x-t
   .nav > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .nav .ico { width: 40px; height: 40px; padding: 12px; }
   .nav-badge { top: -2px; right: -4px; }
-  /* 给右上角那排按钮留位置，模型按钮在它们左边：按钮的实际宽度由页面量出来（--dock-w），多一个按钮也不会压上去（12-04 加了“房间和时间”后压住了） */
-  .topbar { padding-right: calc(var(--dock-w, 232px) + 22px + 14px); }   /* 22px = 和按钮的固定间隙，结构值，不归阶梯 */
   body:not(.mode-her) .views, body:not([data-view=chat]) .views { right: max(24px, calc((100vw - 1140px) / 2)); }
 }
 
@@ -1856,13 +1849,6 @@ body.win-max .winctl .w-two { display: inline; }
 body.mode-her[data-view=chat] .winctl button { color: var(--x-muted); filter: drop-shadow(var(--x-tshadow)); }
 body.mode-her[data-view=chat] .winctl button:hover { color: var(--x-ink); background: var(--x-glass); filter: none; }
 body.mode-her[data-view=chat] .winctl [data-win=close]:hover { color: #fff; background: var(--x-accent); }
-@media (min-width: 761px) {
-  body.frameless .sidebar { right: 136px; }
-  body.frameless .topbar { padding-right: calc(var(--dock-w, 232px) + 136px + 14px); }
-}
-@media (max-width: 760px) {
-  body.frameless .topbar { padding-right: 120px; }
-}
 
 /* =====================================================================
    曦光 C：聊天是房间一边的一张“信笺”（12-03 他说半屏的聊天可以选放左边还是右边）
@@ -1913,17 +1899,10 @@ body.mode-her[data-view=chat] .winctl [data-win=close]:hover { color: #fff; back
   body:not(.mode-her)[data-view=chat] .chat-body { position: relative; height: 100%; }
   body:not(.mode-her)[data-view=chat] .chat-col { padding: 0; }
   body:not(.mode-her)[data-view=chat] .letter-head { display: flex; align-items: center; gap: 8px; padding: 16px 58px 8px 24px; flex: none; }
-  .letter-day { font-family: var(--serif); font-size: 15px; letter-spacing: 2px; color: var(--ink); margin-right: auto; white-space: nowrap; }
-  .letter-day small { font-family: var(--font); font-size: 12px; letter-spacing: 0; color: var(--muted); margin-left: 8px; }
   .lh-btn { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: none;
     color: var(--muted); font-size: 12px; white-space: nowrap; transition: color var(--ui), border-color var(--ui), background var(--ui); }
-  .lh-btn .ico { width: 13px; height: 13px; }
   .lh-btn:hover, .lh-btn[aria-expanded=true] { color: var(--ink); border-color: var(--line-strong); }
   .lh-btn[aria-expanded=true] { background: var(--chip); }
-  .lh-btn.icon-only { width: 28px; padding: 0; justify-content: center; }
-  .lh-btn.icon-only .ico { width: 15px; height: 15px; }
-  #letter-side .ls-l, body.letter-left #letter-side .ls-r { display: none; }
-  body.letter-left #letter-side .ls-l { display: inline; }
   body:not(.mode-her)[data-view=chat] .panel-close { top: 13px; right: 14px; width: 30px; height: 30px; border-color: var(--line); }
   body:not(.mode-her)[data-view=chat] .panel-close .ico { width: 13px; height: 13px; }
   body:not(.mode-her)[data-view=chat] .messages { padding: 12px 24px 12px; scrollbar-width: thin;
@@ -2234,7 +2213,6 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
   body:is([data-view=settings], [data-view=tasks], [data-view=room]) .views,
   body[data-view=memory]:not(:has(.mem-sky[data-open="1"])) .views { bottom: auto; max-height: calc(100vh - 96px); }
   /* 设置内容需要操作空间：桌面窗口优先用足 860px，窄窗口仍保留边距。 */
-  body[data-view=settings] .views { width: min(860px, calc(100vw - 80px)); }
   body:is([data-view=settings], [data-view=tasks], [data-view=room]) :is(#view-settings, #view-tasks, #view-room).active,
   body[data-view=memory]:not(:has(.mem-sky[data-open="1"])) #view-memory.active { height: auto; max-height: calc(100vh - 98px); }
   /* 面板里所有零件用的颜色：跟着时段 */
@@ -3070,12 +3048,12 @@ button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px
   body:not(.mode-her)[data-view=chat] .mobile-history-toggle { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 16px; color: var(--ink); }
   body:not(.mode-her)[data-view=chat] .mobile-history-toggle[aria-expanded=true] { background: var(--chip); }
   body:not(.mode-her)[data-view=chat] .chat-side { gap: 8px; }
-  body.history-open:not(.mode-her)[data-view=chat] .chat-side .history { display: flex; position: absolute; z-index: 7; top: 64px; bottom: 0; left: 0; right: 0; padding: 12px 16px 16px; background: #1f1424; border-top: 1px solid var(--line); }
+  body.history-open:not(.mode-her)[data-view=chat] .chat-side .history { display: flex; position: absolute; z-index: 7; top: 48px; bottom: 0; left: 0; right: 0; padding: 12px 16px 16px; background: var(--x-solid); color: var(--ink); border-top: 1px solid var(--line); }
   body.history-open:not(.mode-her)[data-view=chat] .history-list { flex: 1; min-height: 0; }
-  body.history-open:not(.mode-her)[data-view=chat] #history-search { background: #342639; color: #fff; border-color: #817386; }
-  body.history-open:not(.mode-her)[data-view=chat] #history-search::placeholder { color: #ddd2dc; }
+  body.history-open:not(.mode-her)[data-view=chat] #history-search { background: var(--chip); color: var(--ink); border-color: var(--line-strong); }
+  body.history-open:not(.mode-her)[data-view=chat] #history-search::placeholder { color: var(--muted); }
   body.history-open:not(.mode-her)[data-view=chat] .history-scope,
-  body.history-open:not(.mode-her)[data-view=chat] #history-search-status { color: #ddd2dc; }
+  body.history-open:not(.mode-her)[data-view=chat] #history-search-status { color: var(--muted); }
   body.history-open:not(.mode-her)[data-view=chat] .h-del { opacity: 1; width: 40px; height: 40px; }
 }
 

@@ -46,6 +46,31 @@ def test_local_settings_survive_windows_reader_conflict(tmp_path, monkeypatch):
     assert not list(tmp_path.glob(".settings.yaml.*.tmp"))
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows 上替换时短暂占用")
+def test_read_local_settings_retries_busy_file_without_losing_settings(tmp_path, monkeypatch):
+    path = tmp_path / "settings.yaml"
+    config.write_local_settings({"version": "saved"}, path)
+    read = config._read_yaml
+    busy = True
+
+    def read_after_replace(target):
+        nonlocal busy
+        if busy:
+            busy = False
+            raise PermissionError("busy")
+        return read(target)
+
+    monkeypatch.setattr(config, "_read_yaml", read_after_replace)
+    assert config.read_local_settings(path) == {"version": "saved"}
+
+    def denied(target):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(config, "_read_yaml", denied)
+    with pytest.raises(PermissionError, match="denied"):
+        config.read_local_settings(path)
+
+
 def test_local_settings_dump_failure_keeps_previous_file(tmp_path, monkeypatch):
     path = tmp_path / "settings.yaml"
     config.write_local_settings({"old": 1}, path)

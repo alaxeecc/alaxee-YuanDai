@@ -34,7 +34,8 @@ try {
     ] }], main_group: '', current: null, modes: [{ id: 'order', name: '按顺序', note: '按顺序选用' }], templates: [], auto: [], models: [], candidates: [{ provider: 'example', model: 'candidate', name: '示例服务商' }] };
     await page.setBypassServiceWorker(true);
     await page.evaluateOnNewDocument(() => { window.WebSocket = class { constructor() { throw new Error('隔离测试禁止 WebSocket'); } }; });
-    let blockedWrites = 0, blockedOrigins = 0;
+    const blockedProbeMethods = [];
+    let blockedOrigins = 0;
     await page.setRequestInterception(true);
     page.on('request', request => {
       const target = new URL(request.url());
@@ -107,18 +108,19 @@ try {
         const row = { id: 'fixture', title: '示例项目标题需要在窄屏清晰显示', status: 'waiting', status_text: '等你处理', waiting: [{ what: '确认版本' }], doing: { t: 1765000000, summary: '说明很长，'.repeat(30), next: '下一步' }, day: 4, incomes: [], income_total: 0, his_minutes_month: 0, work_days: 0, stop_days: 30 };
         request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ month: '2026-12', running_id: '', totals: { income: 0, expense: 0, his_minutes: 0 }, rows: emptyAudit ? [] : [row] }) });
       } else if (!['GET', 'HEAD'].includes(request.method())) {
-        blockedWrites++; request.abort('blockedbyclient');
+        if (target.pathname === '/__ui_audit_unmatched_write') blockedProbeMethods.push(request.method());
+        request.abort('blockedbyclient');
       } else request.continue();
     });
     await page.goto(base, { waitUntil: 'networkidle2' });
-    const writesBeforeProbe = blockedWrites, originsBeforeProbe = blockedOrigins;
+    const originsBeforeProbe = blockedOrigins;
     await page.evaluate(async () => {
       for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
         try { await fetch('/__ui_audit_unmatched_write', {method}); } catch (_) { /* 预期被拦截 */ }
       }
       try { await fetch('https://example.invalid/__ui_audit_probe'); } catch (_) { /* 预期被拦截 */ }
     });
-    assert.equal(blockedWrites, writesBeforeProbe + 4, '未匹配的写请求没有被浏览器拦截');
+    assert.deepEqual(blockedProbeMethods, ['POST','PUT','PATCH','DELETE'], '未匹配的写请求没有被浏览器拦截');
     assert.equal(blockedOrigins, originsBeforeProbe + 1, '跨源请求没有被浏览器拦截');
     await new Promise(r => setTimeout(r, 2000)); // 启动阶段可能重载一次
     if (process.env.UI_AUDIT_SCAN === '1') {
@@ -226,7 +228,50 @@ try {
       } finally { feed.remove(); }
     });
     assert.deepEqual(localThoughtState, {closed:true,continued:true,finished:true,nextClosed:true}, '本地模型过程的思考折叠、刷新或焦点异常');
-    await page.evaluate(() => document.querySelector('.nav[data-view="settings"]').click());
+    await page.waitForSelector('#flow-intro[hidden]');
+    if (!await page.$('body[data-view=settings]')) await page.click('.nav[data-view="settings"]');
+    await page.waitForFunction(() => !document.querySelector('.views').getAnimations().some(a => a.playState === 'running'), {timeout:5000});
+    // 旧版用顶栏预留宽度推断可点性；直接检查 Windows 无边框、更新与长模型名同时出现的命中区。
+    const headerFits = await page.evaluate(async () => {
+      const controls = ['#winctl', '#win-drag', '#update-pill'].map(s => document.querySelector(s));
+      const hidden = controls.map(e => e.hidden), label = document.querySelector('#switch-label'), saved = label.textContent;
+      try {
+        document.body.classList.add('frameless');
+        controls.forEach(e => { e.hidden = false; });
+        label.textContent = '模型与服务名称'.repeat(20);
+        showView('chat'); setMode('chat');
+        await Promise.all(document.querySelector('.views').getAnimations().map(a => a.finished));
+        const buttons = [...document.querySelectorAll('#switch-btn, #update-pill, .flow-tools button, #winctl button, .nav-list button')];
+        return buttons.every(b => {
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.left >= 0 && r.right <= innerWidth && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        });
+      } finally {
+        document.body.classList.remove('frameless');
+        controls.forEach((e,i) => { e.hidden = hidden[i]; });
+        label.textContent = saved;
+        showView('settings','model');
+      }
+    });
+    assert.ok(headerFits, '窗口按钮、模型切换、更新或功能栏不可点击');
+    const dockFits = () => page.evaluate(() => {
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const rail = rect('.nav-list'), view = rect('.view.active'), sheet = rect('#flow-dock');
+      const paper = rect('#flow-dock > .views');
+      const edge = innerWidth <= 760 ? 12 : 16;
+      const left = document.body.classList.contains('letter-left');
+      return paper.left === sheet.left && paper.right === sheet.right && Math.abs((left ? sheet.left : innerWidth - sheet.right) - edge) < 1 &&
+        rail.left >= sheet.left && rail.right <= sheet.right && (left ? rail.right <= view.left : view.right <= rail.left) &&
+        [...document.querySelectorAll('.nav-list button')].every(b => {
+          const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+        });
+    });
+    for (let i=0; i<2; i++) {
+      assert.ok(await dockFits(), '功能栏必须在玻璃内、正文外，所有按钮可点');
+      const before = await page.$eval('body', b => b.classList.contains('letter-left'));
+      await page.click('#dock-side');
+      await page.waitForFunction(left => document.body.classList.contains('letter-left') !== left && !document.querySelector('#flow-dock').getAnimations().some(a => a.playState === 'running'), {timeout:5000}, before);
+    }
     assert.ok(await page.evaluate(() => {
       const panes = [...document.querySelectorAll('#view-settings .set-pane')];
       return panes.length > 10 && panes.every(pane => pane.parentElement === panes[0].parentElement);
@@ -260,28 +305,28 @@ try {
       try {
         welcome.hidden = true; showSettingsTab('avatar'); details.open = false;
         const compactHeight = panel.getBoundingClientRect().height, initialContent = view.scrollHeight;
-        const compact = innerWidth <= 760 || innerHeight < 750 || compactHeight < innerHeight - 250;
+        const compact = Math.abs(compactHeight - (innerHeight - (innerWidth <= 760 ? 80 : 94))) < 1;
         details.open = true;
-        const expanded = innerWidth <= 760 || panel.getBoundingClientRect().height > compactHeight || (view.scrollHeight > initialContent && view.scrollHeight > view.clientHeight);
+        const expanded = panel.getBoundingClientRect().height === compactHeight && view.scrollHeight >= initialContent && details.open;
         document.querySelector('#avatar-card').append(filler);
         view.scrollTop = view.scrollHeight;
         const panelRect = panel.getBoundingClientRect(), target = filler.getBoundingClientRect(), viewRect = view.getBoundingClientRect();
-        const bounded = innerWidth <= 760 || panelRect.bottom <= innerHeight - 20 + 1;
+        const bounded = panelRect.bottom === innerHeight - (innerWidth <= 760 ? 12 : 16);
         const reachable = view.scrollTop > 0 && target.bottom <= viewRect.bottom + 1 && target.bottom > viewRect.top;
         return {compact,expanded,bounded,reachable};
       } finally { filler.remove(); details.open = savedOpen; welcome.hidden = savedWelcome; showSettingsTab('model'); }
     });
-    assert.deepEqual(settingsSizing, {compact:true,expanded:true,bounded:true,reachable:true}, '短设置页收起或长内容滚动异常');
+    assert.deepEqual(settingsSizing, {compact:true,expanded:true,bounded:true,reachable:true}, '设置面板高度不稳或长内容无法滚动');
     if (width >= 980) {
       const panelWidth = await page.$eval('.views', el => el.getBoundingClientRect().width);
-      assert.ok(panelWidth >= Math.min(859, width - 81), '桌面设置面板未使用足够宽度');
+      assert.equal(panelWidth, 632, '设置面板应匹配流光宽度');
     }
     if (width > 760) {
       const stickyTabs = await page.evaluate(() => {
         const view = document.querySelector('#view-settings');
         const tabs = document.querySelector('#set-tabs');
         const filler = document.createElement('div'); filler.style.height = '1400px';
-        showSettingsTab('model'); document.querySelector('.set-pane.active').append(filler);
+        showSettingsTab('model'); showModelSummary(true); document.querySelector('.set-pane.active').append(filler);
         try {
           view.scrollTop = view.scrollHeight;
           const bar = tabs.getBoundingClientRect(), parent = view.getBoundingClientRect();
@@ -307,19 +352,19 @@ try {
             document.querySelectorAll('.view').forEach(e => e.classList.toggle('active', e === view));
             document.body.dataset.view = name;
             const shortHeight = panel.getBoundingClientRect().height;
-            const compact = innerWidth <= 760 || shortHeight < innerHeight - 150;
+            const compact = shortHeight === innerHeight - (innerWidth <= 760 ? 80 : 94);
             filler.style.height = '1400px'; view.scrollTop = view.scrollHeight;
             const bounds = view.getBoundingClientRect(), bottom = filler.getBoundingClientRect().bottom;
-            const bounded = innerWidth <= 760 || panel.getBoundingClientRect().bottom <= innerHeight - 19;
+            const bounded = panel.getBoundingClientRect().height === shortHeight && panel.getBoundingClientRect().bottom === innerHeight - (innerWidth <= 760 ? 12 : 16);
             result[name] = compact && bounded && view.scrollTop > 0 && bottom <= bounds.bottom + 1 && bottom > bounds.top;
           } finally { filler.remove(); children.forEach((e,i) => { e.style.display = displays[i]; }); view.scrollTop = 0; }
         }
       } finally { sky.dataset.open = skyState; document.body.dataset.view = oldView; document.querySelectorAll('.view').forEach(e => e.classList.toggle('active', e === active)); }
       return result;
     });
-    assert.deepEqual(sheetSizing, {tasks:true,room:true,memory:true}, '任务、房间或记忆面板的短内容收起、长内容滚动异常');
+    assert.deepEqual(sheetSizing, {tasks:true,room:true,memory:true}, '任务、房间或记忆面板的固定边距、长内容滚动异常');
     const modelLayout = await page.evaluate(() => {
-      showSettingsTab('model');
+      showSettingsTab('model'); showModelSummary(true);
       const pane = document.querySelector('.set-pane[data-pane="model"]');
       const cards = [...pane.querySelectorAll(':scope > .card')];
       const fold = document.querySelector('#local-fold'), previousOpen = fold.open;
@@ -348,18 +393,20 @@ try {
         });
       });
       assert.ok(categoriesVisible, '手机端设置大类未同时完整显示');
-      const categoriesClickable = await page.evaluate(() => {
+      const blockedGroups = await page.evaluate(async () => {
         const view = document.querySelector('#view-settings');
         view.scrollTop = view.scrollHeight;
-        const ok = [...document.querySelectorAll('#set-groups .set-group')].every(button => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const blocked = [];
+        for (const button of document.querySelectorAll('#set-groups .set-group')) {
           const r = button.getBoundingClientRect();
           const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-          return hit === button || button.contains(hit);
-        });
+          if (!button.contains(hit)) blocked.push({group:button.dataset.group, hit:hit?.id || hit?.className, x:r.x, y:r.y});
+        }
         view.scrollTop = 0;
-        return ok;
+        return blocked;
       });
-      assert.ok(categoriesClickable, '滚动后设置分类被关闭按钮或其他元素遮挡');
+      assert.deepEqual(blockedGroups, [], '滚动后设置分类被关闭按钮或其他元素遮挡');
       const navigationFits = await page.evaluate(() => {
         return [...document.querySelectorAll('#set-groups .set-group')].map(group => {
           group.click();
@@ -1010,7 +1057,7 @@ try {
     assert.deepEqual(skillEvalSafety, {locked:true, uncertain:true, noRetry:true, checked:true, targeted:true, stopUncertain:true}, '技能评估并发、停止身份或断线保护失败');
     await page.evaluate(() => document.querySelector('.set-group[data-group="models"]').click());
     await page.evaluate(() => document.querySelector('.set-tab[data-tab="groups"]').click());
-    await page.waitForSelector('#mg-list .mg-member');
+    await page.waitForSelector('#mg-list .mg-member', {visible:true});
     const groupLayout = await page.evaluate(() => [...document.querySelectorAll('.mg-m-name')].every(el => {
       const r = el.getBoundingClientRect(), parent = el.closest('.mg-group').getBoundingClientRect();
       return el.scrollWidth <= el.clientWidth + 1 && r.left >= parent.left - 1 && r.right <= parent.right + 1 && getComputedStyle(el).whiteSpace !== 'nowrap';
@@ -1371,11 +1418,8 @@ try {
       } finally { api = oldApi; if (brainOperationPending) brainEndOperation(); brainSavePending = false; renderBrain(originalInfo); }
     });
     assert.deepEqual(brainConcurrency, { busy: true, ignored: true, rejectedParallel: true, done: true }, '本地模型并发或过期状态保护不正确');
-    await Promise.all([
-      page.waitForResponse(r => new URL(r.url()).pathname === '/api/network' && r.request().method() === 'GET'),
-      page.evaluate(() => document.querySelector('.set-group[data-group="advanced"]').click()),
-    ]);
-    await page.evaluate(() => document.querySelector('.set-tab[data-tab="evals"]').click());
+    await page.click('.set-group[data-group="advanced"]');
+    await page.click('.set-tab[data-tab="evals"]');
     const improvementNavigation = await page.evaluate(() => {
       const visible = id => !!document.getElementById(id).getClientRects().length;
       window.switchAuditImprovementTab = tab => { const loader = TAB_LOADERS[tab]; TAB_LOADERS[tab] = () => {}; showSettingsTab(tab); TAB_LOADERS[tab] = loader; };
@@ -1778,7 +1822,11 @@ try {
     await page.focus(diffButton);
     await page.keyboard.press('Enter');
     assert.equal(await page.$eval(diffButton, el => el.getAttribute('aria-expanded')), 'false');
-    await page.evaluate(() => document.querySelector('.set-tab[data-tab="network"]').click());
+    await page.click('.set-group[data-group="account"]');
+    await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/network' && r.request().method() === 'GET'),
+      page.click('.set-tab[data-tab="network"]'),
+    ]);
     await page.waitForFunction(() => !document.querySelector('#net-check').disabled);
     await page.select('#net-mode', 'manual');
     await page.type('#net-proxy', '127.0.0.1:12345');
@@ -2923,12 +2971,13 @@ try {
         try { body.dataset.view = 'chat'; body.classList.remove('mode-her'); return document.querySelector('.views').getBoundingClientRect().width; }
         finally { body.dataset.view = view; body.classList.toggle('mode-her', her); }
       });
-      assert.ok(chatWidth >= Math.min(719, width - 281), '桌面对话内容区域过窄');
+      assert.equal(chatWidth,552,'对话页应匹配流光宽度');
     }
     await page.evaluate(() => document.querySelector('.nav[data-view="memory"]').click());
-    await page.waitForSelector('#sky-open', { visible: true });
+    await page.waitForSelector('#sky-close', { visible: true });
     assert.equal(await page.$eval('#mem-listview', el => el.open), false, '记忆列表默认应收起');
-    await page.click('#mem-listview summary');
+    await page.click('#sky-close');
+    await page.waitForSelector('#mem-listview[open]');
     const memoryLayout = await page.evaluate(() => {
       const sky = document.querySelector('#mem-sky'), main = document.querySelector('.memory-main'), tools = document.querySelector('.memory-tools');
       const s = sky.getBoundingClientRect(), m = main.getBoundingClientRect(), t = tools.getBoundingClientRect();
@@ -3224,9 +3273,12 @@ try {
     const roomLayout = await page.evaluate(() => {
       const scene = document.querySelector('.room-scene'), outings = document.querySelector('.room-outings');
       const a = scene.getBoundingClientRect(), b = outings.getBoundingClientRect();
-      const childrenFit = parent => [...parent.querySelectorAll('.period-opt, .room-card, .outing-go, .outing-switch')].every(child => {
+      const overflow = [];
+      const childrenFit = parent => [...parent.querySelectorAll('.period-opt, #room-now, .outing-go, .outing-switch')].every(child => {
         const r = child.getBoundingClientRect(), p = parent.getBoundingClientRect();
-        return !r.width || (r.left >= p.left - 1 && r.right <= p.right + 1 && child.scrollWidth <= child.clientWidth + 1);
+        const fits = !r.width || (r.left >= p.left - 1 && r.right <= p.right + 1 && child.scrollWidth <= child.clientWidth + 1);
+        if (!fits) overflow.push([child.id || child.className, r.left, r.right, p.left, p.right, child.scrollWidth, child.clientWidth]);
+        return fits;
       });
       const labelsFit = [...scene.querySelectorAll('.period-opt')].every(option => [...option.children].every(label => {
         const r = label.getBoundingClientRect(), p = option.getBoundingClientRect();
@@ -3235,9 +3287,9 @@ try {
       const period = scene.querySelector('.period-pick'), options = [...period.children];
       const oneRow = options.every(option => Math.abs(option.getBoundingClientRect().top - options[0].getBoundingClientRect().top) < 2);
       return {sideBySide:b.left >= a.right, fits:scene.scrollWidth <= scene.clientWidth + 1 && outings.scrollWidth <= outings.clientWidth + 1 && childrenFit(scene) && childrenFit(outings) && labelsFit,
-        cards:scene.querySelectorAll('.room-card').length, periods:options.length, periodWidth:period.clientWidth, oneRow};
+        cards:scene.querySelectorAll('button#room-now.here').length, periods:options.length, periodWidth:period.clientWidth, oneRow, overflow};
     });
-    assert.ok(roomLayout.sideBySide === (width >= 980) && roomLayout.fits && roomLayout.cards === 2 && roomLayout.periods === 5 && (width < 980 || roomLayout.oneRow), '房间与上网记录的分栏、卡片或天色选项不正确: ' + JSON.stringify(roomLayout));
+    assert.ok(!roomLayout.sideBySide && roomLayout.fits && roomLayout.cards === 1 && roomLayout.periods === 5 && roomLayout.oneRow, '她自己页应纵排，当前房间与五个天色选项完整可见: ' + JSON.stringify(roomLayout));
     const outingFits = await page.evaluate(() => {
       const row = document.querySelector('.outing > summary'), title = row.querySelector('.outing-did');
       return {title: title.getBoundingClientRect().width, client: row.clientWidth, scroll: row.scrollWidth};
@@ -3559,7 +3611,7 @@ try {
       board.hidden = false;
       return {hasTask:!!task, sideBySide: before.projects.left >= before.main.right, singleWithoutProjects, controlsFit, longTitleFits, fits:fits(main) && fits(projects)};
     });
-    assert.ok(taskColumns.hasTask && taskColumns.fits && taskColumns.controlsFit && taskColumns.longTitleFits && taskColumns.singleWithoutProjects && taskColumns.sideBySide === (width >= 980), '任务与项目的分栏、自适应、标题或空态不正确');
+    assert.ok(taskColumns.hasTask && taskColumns.fits && taskColumns.controlsFit && taskColumns.longTitleFits && taskColumns.singleWithoutProjects && !taskColumns.sideBySide, '任务与项目的纵排、自适应、标题或空态不正确：' + JSON.stringify(taskColumns));
     const moneyPaging = await page.evaluate(async () => {
       const oldApi = api;
       const make = (id,status) => ({id,title:`项目${id}`,status,status_text:status,waiting:[],doing:{t:1765000000,summary:'完整进度',next:''},day:1,incomes:[],income_total:0,his_minutes_month:0,work_days:0,stop_days:30});

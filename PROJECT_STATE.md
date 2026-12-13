@@ -5,6 +5,11 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-14 · 流光 v8 正式四页重做，待体验
+
+- `ui/flow-v8-live-implementation`：[原稿](design/ui/mockups/v8/preview.jpg) · [四页实拍](design/ui/flow-v8-live/four-pages.webp) · [房间输入](design/ui/flow-v8-live/home.webp) · [小窗口](design/ui/flow-v8-live/small.webp) · [手机宽度](design/ui/flow-v8-live/mobile.webp)。正式程序隔离副本、本机测试服务；[验收口径](docs/decisions/0007-flow-v8-live.md)。
+- pytest 2230 通过、66 跳过；主流程 87/87，含 OAuth、MCP 图片、语音、附件、召回与更正。云端记忆只检查界面。三尺寸与四时实拍审计 0 错误、0 提醒；隔离布局 1568 / 760 / 390 / 320 同轮通过。
+
 ## 2026-12-14 · #456 已合并，Windows 发布验证
 
 - 授权合并、仓库打包和软件内更新。`dd2985e` 已合入 main；[首次打包](https://github.com/alaxeecc/yuandai-releases/actions/runs/49145584684) 在发布前测试中止：2136 通过，133 跳过，3 项审计因 cp1252 无法输出中文失败。修复管道编码，保留全量测试门槛。最终发布状态与体验入口见 [#456](https://github.com/alaxeecc/alaxee-YuanDai/pull/456)。
