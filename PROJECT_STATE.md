@@ -5,6 +5,12 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-13 · 优先交付能日常使用的长期记忆
+
+- 已保存到 `e90ac58` 的审查、学习修正和语境实验留作基线。主人要求先补全记忆设计、接入正式程序并亲自使用，再继续其他开发。以下为拟验收场景，尚未验收。
+- 例：说一次“周报先写结论”，重启后新开对话，只说“写周报”也能照做；能查看依据、纠正或撤回，后续按新要求执行。玩笑、转述和猜测不能冒充本人确认的偏好。换模型后另验连续性。
+- 从正式界面 `yuandai/webui/app.js` 的 `renderMemoryPage()` 和 `Agent.memory_prompt()` 核对展示、检索与实际行为，复用 [PI 契约](docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md)。v8 星海仍是模拟稿。主动关心、语境实验与星海动效分别留档。
+
 ## 2026-12-13 · 交接：记忆与 Agent 可靠性优先
 
 - v8 离线交互原型已推送至 Draft PR #456（`e392b79`）。[核心审查报告](docs/research/MEMORY_AGENT_BASELINE.md)记录了 398 项相关测试通过，以及模拟对话、召回和学习中复现的五类风险。真实模型的长期相处效果待验证。

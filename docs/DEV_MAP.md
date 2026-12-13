@@ -91,7 +91,7 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
-| 记忆与 Agent 可靠性 | 🔄 | [审查与语境复测](research/MEMORY_AGENT_BASELINE.md)；[逐项验证与未核实评分](decisions/0005-learning-evidence.md)已本地修正。独立分类器新卷 4/10 对，保持离线；下一步分开判断转述归属和上轮纠错。 |
+| 记忆与 Agent 可靠性 | 🔄 | 12-13 优先补全正式程序的记忆体验：跨会话想起、实际用对、可查依据、可纠正撤回。验收见 [PROJECT_STATE](../PROJECT_STATE.md)；[语境复测](research/MEMORY_AGENT_BASELINE.md) `e90ac58` 留作基线。 |
 | 取出层评估 + 语义补题 | ⏸ | `47d99db`；补题需她机器验证，已排队 |
 
 ## H · 仓库与文档（本树所在线）
