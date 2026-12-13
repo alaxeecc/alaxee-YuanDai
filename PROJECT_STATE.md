@@ -5,6 +5,10 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-14 · #456 已合并，Windows 发布验证
+
+- 授权合并、仓库打包和软件内更新。`dd2985e` 已合入 main；[首次打包](https://github.com/alaxeecc/yuandai-releases/actions/runs/49145584684) 在发布前测试中止：2136 通过，133 跳过，3 项审计因 cp1252 无法输出中文失败。修复管道编码，保留全量测试门槛。最终发布状态与体验入口见 [#456](https://github.com/alaxeecc/alaxee-YuanDai/pull/456)。
+
 ## 2026-12-14 · 记忆更正、恢复和重启复验（#456）
 
 - 正式程序临时副本启动三次，测试模型只回显当轮送达的有效记录。先记花生，重启换模型后仍是花生；更正、再重启后只有腰果；用回旧说法后只有花生；撤回后两者均不作为有效记录。修复前恢复时两者同时生效。另测同一对话里过期背景失效和 PI 离线队列重放，见[决策](docs/decisions/0006-memory-restore.md)。真实模型是否遵循、跨设备同步仍待验证。
