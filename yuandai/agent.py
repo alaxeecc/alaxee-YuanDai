@@ -678,9 +678,6 @@ class Agent:
         # 常记着的事（memory_core.py）：不管聊什么都放进提示；后台的模型判断 + 她自己在实践里发现
         from .memory_core import CoreIndex
         self.core: CoreIndex | None = CoreIndex(settings.data_dir / "memory" / "core.json")
-        # 挑“学到的做事方法”时的战绩（evolve.usage_stats：放进提示几次、最近什么时候、有没有被指出没做好）。
-        # server 接上（进化缺口③“挑得准”）；接不上就只按相关程度挑，不影响对话
-        self.lesson_stats: Callable[[], dict] | None = None
         # 什么时候该想起它（memory_cues.py）：后台模型给每条记忆补的一句，找记忆时关键词也在这句里找
         # 索引跟着记忆服务走：同一份记忆的几个 Agent（聊天、后台）共用一个；练习用的临时记忆有自己的
         from . import memory_cues
@@ -938,11 +935,7 @@ class Agent:
             core_index.last_prompt = {m.id for m in chosen}
         # 工具经验（detours.py）写在工具说明里，每次都看得到，不占这里的字数
         from .detours import tool_of
-        try:
-            lstats = self.lesson_stats() if self.lesson_stats is not None else None
-        except Exception:  # noqa: BLE001 — 战绩读不出来：只按相关程度挑，不能影响这一句对话
-            lstats = None
-        lessons = select_lessons([m for m in memories if not tool_of(m)], query, meaning=self.meaning, stats=lstats)
+        lessons = select_lessons([m for m in memories if not tool_of(m)], query, meaning=self.meaning)
         episodes = select_episodes(memories, query, meaning=self.meaning, now=self.now())
         denied_lessons = [m for m in memories if m.kind == LESSON and is_denied(m)][-3:]
         total = sum(1 for m in facts if m.status == "active")
@@ -1207,7 +1200,7 @@ class Agent:
             _, related = self.memory_prompt(user_input)
         memory_cap = dict(self.last_memory_cap or {"outcome": "failed", "why": "没走到挑记忆那一步"})
         self._ledger_recall(memory_cap, len(related))
-        # 这一轮放进提示的“学到的做事方法”：记进对话日志，以后哪条常在出错的那几轮里，她自己能发现它学错了（evolve.py）
+        # 记录入选的方法，供练习时逐项核对；不据此推断模型实际采用了哪条。
         self.last_lessons = [m.id for m in related if m.kind == LESSON]
 
         # 会话上下文：最近的话原样带着（按字数），更早的话用她记的笔记（conversation.py）

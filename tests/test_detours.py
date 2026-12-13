@@ -48,7 +48,7 @@ def test_find_stumbles_and_recoveries():
 
 def turn(task_id="t1", user="看看 D 盘根目录有什么", t=None, **kw):
     return {"t": t or time.time(), "user": user, "assistant": "D 盘里有……", "task_id": task_id, "status": "completed",
-            "tool_calls": 3, **kw}
+            "tool_calls": 3, "verdict": "pass", **kw}
 
 
 class Teacher:

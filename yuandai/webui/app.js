@@ -5849,17 +5849,17 @@ function renderEvolve(ev) {
   const w = ev.week, score = $("#evolve-score");
   score.innerHTML = "";
   // 一句话结果；细的（没做完几件、出错几件、复盘）收成一行小字
-  if (!w || !w.valid) {
+  if (!w || !w.total) {
     score.append(el("div", "hint", "最近 7 天暂无记录。"));
   } else {
     const c = w.counts;
     const big = el("div", "evolve-big");
-    big.append(el("b", "", `${Math.round((w.rate || 0) * 100)}%`),
-      el("span", "", `最近 7 天帮你做了 ${w.valid} 件事，做好 ${c.ok} 件`));
+    big.append(el("b", "", w.rate == null ? "—" : `${Math.round(w.rate * 100)}%`),
+      el("span", "", w.valid ? `最近 7 天计入 ${w.valid} 件，通过 ${c.ok} 件` : "最近 7 天暂无可计分记录"));
     score.append(big);
     const m = ev.month;
     const bits = [c.corrected ? `你指出没做好 ${c.corrected} 件` : "", c.unfinished ? `没做完 ${c.unfinished} 件` : "",
-      w.doubt ? `检查员说没对上 ${w.doubt} 件（她会自己修；不算没做完）` : "",
+      w.doubt ? `检查存疑 ${w.doubt} 件` : "", c.unverified ? `未核实 ${c.unverified} 件，不计分` : "",
       c.failed ? `出错 ${c.failed} 件` : "", c.stopped ? `被你停下 ${c.stopped} 件` : "",
       w.ai_tells ? `${w.ai_tells} 次说得像客服，她会自己改` : "",
       m && m.valid > w.valid ? `30 天：做好 ${Math.round((m.rate || 0) * 100)}%` : ""].filter(Boolean);
@@ -6038,9 +6038,10 @@ function renderLearned(changes) {
     const meta = el("div", "m-meta");
     meta.append(el("span", "", memDate(c.at)));
     if (c.case_title) meta.append(el("span", "", `从“${c.case_title}”${c.kind === "retire" ? "发现的" : "学的"}`));
-    if (c.uses) meta.append(el("span", "", `平时用上 ${c.uses} 次` + (c.corrected ? `，其中你指出没做好 ${c.corrected} 次` : "")
-      + `，${memDate(c.last_used)}用上过`));                          // 多久没被用上（进化缺口③）
-    else if (c.kind !== "retire") meta.append(el("span", "", "还没用上过"));
+    const activity = c.kind === "skill" ? "调用" : "入选";
+    if (c.last_used) meta.append(el("span", "", `最近 30 天${activity} ${c.uses} 次` + (c.corrected ? `，其中 ${c.corrected} 轮有纠正` : "")
+      + `，上次${activity}：${memDate(c.last_used)}`));
+    else if (c.kind !== "retire") meta.append(el("span", "", `暂无${activity}记录`));
     if (c.undone) meta.append(el("span", "badge neg", "你撤回了"));
     else if (c.retired) meta.append(el("span", "badge neg", c.kind === "skill" ? "已停用" : "后来她自己改掉了"));
     body.append(meta);

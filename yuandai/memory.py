@@ -881,18 +881,11 @@ LESSON_BUDGET = 1500        # 系统提示里给“学到的做事方法”的�
 
 def select_lessons(memories: list[Memory], query: str, budget: int = LESSON_BUDGET, meaning=None,
                    stats: dict[str, dict] | None = None) -> list[Memory]:
-    """有效的“学到的”：放得下全放；放不下按和这句话的相关程度挑（关键词 + 意思）。
-    stats（进化 usage_stats，按记忆编号）给了时：放不下的里面，近期用上过、也没被指出没做好的排前面
-    （进化缺口③“挑得准”，12-07）——战绩说明它管用，别因为她换个说法就挑不中；组内仍按相关程度。"""
+    """优先选与当前请求相关的方法。兼容旧调用的 stats 只统计入选，不能证明方法有效。"""
     lessons = [m for m in memories if m.kind == LESSON and m.status == ACTIVE]
     if sum(len(m.content) + 30 for m in lessons) <= budget:
         return sorted(lessons, key=lambda m: m.created_at)
     ranked, _ = rank_memories(lessons, query, meaning)
-    if stats:
-        def proven(m: Memory) -> int:
-            s = stats.get(m.id) or {}
-            return 0 if int(s.get("uses") or 0) > 0 and not int(s.get("corrected") or 0) else 1
-        ranked = sorted(ranked, key=lambda p: proven(p[0]))     # 稳定排序：管用的整组提前，组内相关度顺序不变
     chosen, used = [], 0
     for m, _score in ranked:
         cost = len(m.content) + 30

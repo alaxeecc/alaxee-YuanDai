@@ -75,12 +75,13 @@ REVIEW_EVERY = 20 * 3600      # 每天复盘：离上次至少这么久
 REVIEW_IDLE = 30 * 60         # 你这么久没说话，才算她空闲下来
 REVIEW_SUITE_MAX = 20         # 复盘时用自己的题考一遍，最多考几道（最近出的）
 MAX_SUSPECTS = 3              # 一道题最多怀疑几条旧方法
-BAD_USES = 3                  # 一条方法用上时被指出没做好至少这么多次……
 SKILL_MAX_CHARS = 3000        # 她写的技能（做法说明）最长多少字
-BAD_SHARE = 0.5               # ……并且占用上次数的这么多，就当它在帮倒忙，改掉
 
 # 每一轮的结果
 OK, CORRECTED, UNFINISHED, FAILED, STOPPED_, MODEL_ERROR = "ok", "corrected", "unfinished", "failed", "stopped", "model_error"
+UNVERIFIED = "unverified"
+
+
 def _case_of(task_id) -> str:
     """变体 id 形如 own-xxx:v2，去掉 :v2 换回原题 id（原题本身不带 :v2）。"""
     tid = str(task_id or "")
@@ -88,7 +89,7 @@ def _case_of(task_id) -> str:
 
 
 SIGNAL_TEXT = {OK: "做好了", CORRECTED: "你指出没做好", UNFINISHED: "没做完", FAILED: "出错了", STOPPED_: "被停下",
-               MODEL_ERROR: "模型连不上"}
+               MODEL_ERROR: "模型连不上", UNVERIFIED: "未核实"}
 
 CASE_PROMPT = """你是远黛的出题员。远黛在下面这次真实对话里没做好，{who}。
 请把它变成一道以后可以反复考远黛的题，检验她以后遇到同样的情况会不会再犯。
@@ -141,8 +142,7 @@ LESSON_PROMPT = """你在教远黛。远黛平时用的模型在下面这道题�
 - 针对她错的根本原因；不要迎合检查的字面形式，不要让她因此变得啰嗦或过分保守。
 - 不要和她已经学到的重复；已经有类似的一条却没起作用，就写得更具体、更容易照做。
 - 她已经学到的方法也可能是错的（学歪了、太绝对、和别的冲突）。如果是某条旧方法把她带偏了，把它的编号写进 drop，
-  需要的话在 lesson 里写一条正确的替换它；只拿掉就够的话 lesson 可以留空。下面“可能带偏她的”是出事那次放进了提示、
-  或这道题上次做对以后才学的方法，优先看这些。
+  在 lesson 里写一条正确的替换它。drop 最多从下面“可能带偏她的”编号中选一个；没有就留空。
 只输出一个 JSON 对象，不要输出其他文字：
 {{"lesson": "……", "why": "她错在哪（一句话，给用户看）", "drop": []}}
 
@@ -252,7 +252,15 @@ def signal_of(turn: dict) -> str:
         return STOPPED_
     if status == "partial" or turn.get("verdict") == "fail":
         return UNFINISHED
-    return OK
+    return OK if status == "completed" and turn.get("verdict") == "pass" else UNVERIFIED
+
+
+def _recorded_signal(row: dict) -> str:
+    """旧版 ok 包括未检查和检查超时。只重算汇总，保留原记录与迟到的纠正。"""
+    sig = row.get("signal")
+    if sig == OK:
+        return signal_of(row)
+    return sig if sig in SIGNAL_TEXT else UNVERIFIED
 
 
 def _bigrams(text: str) -> set[str]:
@@ -377,7 +385,7 @@ class Evolver:
                 if slips:
                     rec["stumbles"] = [{"tool": x["tool"], "err": x["err"][:160]} for x in slips[:10]]
                     fixed = detours.recovered(events)
-                    if fixed and sig == OK and not fb:
+                    if fixed and sig == OK:
                         # 做成了，但中间走了弯路：等这批整理完总结一条经验（learn_detours）
                         st.setdefault("detours", []).append({
                             "t": rec["t"], "task_id": rec["task_id"], "user": str(t.get("user") or "")[:500],
@@ -397,7 +405,7 @@ class Evolver:
                 ai = tells(str(t.get("assistant") or ""), str(t.get("user") or ""), tool_calls=int(t.get("tool_calls") or 0))
                 if ai and sig != MODEL_ERROR:
                     rec["tells"] = ai
-                if not fb and ai and sig in (OK, UNFINISHED):
+                if not fb and ai and sig in (OK, UNFINISHED, UNVERIFIED):
                     # 用户没说什么，但程序看得出说话有 AI 腔：每天复盘时她自己拿来出题、练习（只挑程序有把握的毛病，
                     # 不拿“检查员说没做完”这种来出题——那样正确答案只能靠模型编，容易教错）
                     st.setdefault("candidates", []).append({
@@ -408,7 +416,7 @@ class Evolver:
                 limit, said = int(t.get("limit") or 0), len(str(t.get("assistant") or "").strip())
                 if limit and said > limit * OVER_LIMIT:
                     rec["over_limit"] = [said, limit]
-                    if not fb and sig in (OK, UNFINISHED) and not int(t.get("tool_calls") or 0):
+                    if not fb and sig in (OK, UNFINISHED, UNVERIFIED) and not int(t.get("tool_calls") or 0):
                         # 他要过“简短”（后台的模型换成了字数），这次却写长了：他不一定每次都说，她自己回看时能发现，
                         # 每天复盘时出题练（题里带着那条要求，检查用 answer_max_chars）
                         st.setdefault("candidates", []).append({
@@ -584,18 +592,20 @@ class Evolver:
         doubt = 0
         ai = 0
         for o in latest.values():
-            sig = o.get("signal", OK) if o.get("signal") in counts else OK
+            sig = _recorded_signal(o)
             if sig == UNFINISHED and o.get("verdict") == "fail" and str(o.get("status") or "") == "completed":
                 doubt += 1
             else:
                 counts[sig] += 1
             ai += int(bool(o.get("tells")) and o.get("signal") != MODEL_ERROR)
-        valid = sum(counts.values()) - counts[MODEL_ERROR] + doubt
+        # 闲聊通常没有验收结论，但仍可检查表达是否自然。
+        spoken = len(latest) - counts[MODEL_ERROR]
+        valid = spoken - counts[UNVERIFIED]
         return {"days": days, "total": sum(counts.values()) + doubt, "valid": valid, "counts": counts,
                 "doubt": doubt,
                 "rate": round(counts[OK] / valid, 3) if valid else None,
                 # 说话像真人：没有程序看得出的 AI 腔的比例（humanlike.py）
-                "ai_tells": ai, "humanlike": round(1 - ai / valid, 3) if valid else None}
+                "ai_tells": ai, "humanlike": round(1 - ai / spoken, 3) if spoken else None}
 
     def model_stats(self, days: int = 30, now: float | None = None) -> dict:
         """按模型看成绩（进化④，12-08）：
@@ -610,13 +620,13 @@ class Evolver:
                 latest[(o.get("t"), o.get("user"))] = o
         rows: dict[str, dict] = {}
         for o in latest.values():
-            if o.get("signal") == MODEL_ERROR:
+            sig = _recorded_signal(o)
+            if sig in (MODEL_ERROR, UNVERIFIED):
                 continue
             m = str(o.get("model") or "")
             r = rows.setdefault(m, {"model": m, "n": 0, "ok": 0, "corrected": 0, "unfinished": 0, "ai": 0,
                                     "chat_n": 0, "chat_ok": 0, "tools_n": 0, "tools_ok": 0, "grades": {},
                                     "last_at": 0.0})
-            sig = o.get("signal", OK) if o.get("signal") in SIGNAL_TEXT else OK
             r["n"] += 1
             r["ok"] += int(sig == OK)
             r["corrected"] += int(sig == CORRECTED)
@@ -897,14 +907,13 @@ class Evolver:
             return {"result": "already", "note": "带着现在学到的方法，平时用的模型已经能做对",
                     "model": self._study_weak_model}
 
-        # 1) 先看是不是以前学的方法 / 自己写的技能带偏了：拿掉再做一遍（一样一样试，最后全拿掉试一次）
+        # 1) 同轮出现只能产生候选。一次只移除一项，否则不能归因到具体方法或技能。
         sus = [("l", x) for x in (self._suspects(case, cur_l) if retire is not None else [])] \
             + [("s", x) for x in (self._suspect_skills(case, cur_s) if disable_skill is not None else [])]
-        trials = [[x] for x in sus] + ([sus] if len(sus) > 1 else [])
-        for drop in trials:
+        for category, candidate in sus:
             self._set_progress(f"在练：{task['title']}（看看是不是以前学的带偏了）")
-            dl = [x for k, x in drop if k == "l"]
-            ds = [x for k, x in drop if k == "s"]
+            dl = [candidate] if category == "l" else []
+            ds = [candidate] if category == "s" else []
             keep_l, keep_s = [x for x in cur_l if x not in dl], [x for x in cur_s if x not in ds]
             if not go(runner, task, keep_l, keep_s)["passed"]:
                 continue
@@ -947,12 +956,17 @@ class Evolver:
             if problem:
                 last_problem = problem
                 continue
-            drop = [x for x in cur_l if x[0] in drop_ids] if retire is not None else []
-            keep = [x for x in cur_l if x not in drop]
-            tried.append(lesson or "拿掉：" + "；".join(c for _, c in drop))
+            drop = [x for x in suspects if x[0] in drop_ids][:1]
+            tried.append(lesson)
             self._set_progress(f"在练：{task['title']}（带着新方法再做一遍）")
-            new = keep + ([("new", lesson)] if lesson else [])
+            # 先只加新方法。若已足够，就没有理由移除任何旧方法。
+            new = cur_l + [("new", lesson)]
             again = go(runner, task, new, cur_s)
+            if again["passed"]:
+                drop = []
+            elif drop:
+                new = [x for x in new if x not in drop]
+                again = go(runner, task, new, cur_s)
             if not again["passed"]:
                 last_problem = "带着这条方法再做还是没通过：" + _failed_text(again)
                 continue
@@ -960,17 +974,14 @@ class Evolver:
             if broke:
                 last_problem = f"这条方法让以前做对的“{broke}”变差了"
                 continue
-            mid = ""
-            if lesson:
-                mid = adopt(lesson, f"自己练习“{task['title']}”时学到的（那次的问题：{case.get('problem', '')}）")
-                if not mid:
-                    return {"result": "not_learned", "note": "这条方法没能记进记忆（可能和否定过的重复）", "lesson": lesson}
+            mid = adopt(lesson, f"自己练习“{task['title']}”时学到的（那次的问题：{case.get('problem', '')}）")
+            if not mid:
+                return {"result": "not_learned", "note": "这条方法没能记进记忆（可能和否定过的重复）", "lesson": lesson}
             for old_id, _c in drop:
-                retire(old_id, f"她自己在实践中发现这条不对，换成了：{lesson}" if lesson else "她自己在实践中发现这条不对")
-            kind = "revise" if drop and lesson else "retire" if drop else "lesson"
+                retire(old_id, f"她自己在实践中发现这条不对，换成了：{lesson}")
+            kind = "revise" if drop else "lesson"
             notice = (f"我练了“{task['title']}”那道题，学会了：{lesson}" if kind == "lesson" else
-                      f"我发现以前学的“{_short(drop[0][1])}”不对，换成了：{lesson}" if kind == "revise" else
-                      f"我发现以前学的“{_short(drop[0][1])}”不对，改掉了")
+                      f"我发现以前学的“{_short(drop[0][1])}”不对，换成了：{lesson}")
             change = self._log_change(kind, case, why=why, content=lesson, memory_id=mid, dropped=drop,
                                       teacher=teacher, strong_passed=strong_ok, checked=checked, notice=notice)
             return {"result": "learned", "note": why, "lesson": lesson, "change": change}
@@ -1146,21 +1157,20 @@ class Evolver:
         data = _parse_json(resp.get("content") or "")
         lesson = " ".join(str(data.get("lesson") or "").split())
         why = " ".join(str(data.get("why") or "").split())[:120]
-        known = {i for i, _c in current}
-        drop = [str(x).strip().strip("[]") for x in data.get("drop") or [] if str(x).strip().strip("[]") in known][:3]
-        if not lesson and not drop:
+        known = {i for i, _c in suspects}
+        drop = [str(x).strip().strip("[]") for x in data.get("drop") or [] if str(x).strip().strip("[]") in known][:1]
+        if not lesson:
             return "", "", [], "没写出方法"
-        if lesson:
-            if len(lesson) > LESSON_MAX_CHARS * 1.5:
-                return "", "", [], "写得太长了"
-            bad = leaks(lesson, specifics)
-            if bad:
-                return "", "", [], "写进了这道题的答案：" + "、".join(bad[:3])
-            if looks_secret(lesson):
-                return "", "", [], "像是密钥"
-            for old in [c for i, c in current if i not in drop] + tried:
-                if similar(lesson, old) >= SIMILAR:
-                    return "", "", [], "和已经学到的一条几乎一样"
+        if len(lesson) > LESSON_MAX_CHARS * 1.5:
+            return "", "", [], "写得太长了"
+        bad = leaks(lesson, specifics)
+        if bad:
+            return "", "", [], "写进了这道题的答案：" + "、".join(bad[:3])
+        if looks_secret(lesson):
+            return "", "", [], "像是密钥"
+        for old in [c for i, c in current if i not in drop] + tried:
+            if similar(lesson, old) >= SIMILAR:
+                return "", "", [], "和已经学到的一条几乎一样"
         return lesson, why, drop, ""
 
     def _record_study(self, case: dict, outcome: dict, now: float) -> None:
@@ -1190,10 +1200,10 @@ class Evolver:
         st.update(last_study=time.time(), study_error=error)
         self._save_state(st)
 
-    # ---------- 实践里发现学错了：自己改掉 ----------
+    # ---------- 使用记录：只描述共现，不判断对错 ----------
     def usage_stats(self, field: str = "lessons", days: int = 30, now: float | None = None) -> dict[str, dict]:
         """field="lessons"：每条学到的方法在真实对话里放进提示几次；field="skills"：每个技能被用上几次。
-        以及其中几次被用户指出没做好、最近一次是什么时候（last_used，能力页“多久没被用上”、进化缺口③挑得准用）。"""
+        corrected 统计发生纠正的轮次，last_used 是最近入选或调用时间。"""
         now = now or time.time()
         latest: dict[tuple, dict] = {}
         last_seen: dict[str, float] = {}          # 最近一次：全程算（超窗口的老方法才不会被误说成“还没用上过”）
@@ -1222,47 +1232,6 @@ class Evolver:
 
     def lesson_stats(self, days: int = 30, now: float | None = None) -> dict[str, dict]:
         return self.usage_stats("lessons", days, now)
-
-    def review_usage(self, lessons: list[tuple[str, str]], retire: Callable[[str, str], Any],
-                     notify: Callable[[str], None] | None = None, now: float | None = None,
-                     skills: list[str] | None = None, disable_skill: Callable[[str, str], Any] | None = None) -> list[dict]:
-        """不用模型、不用用户插手：一条方法放进提示（或她自己写的一个技能被用上）的那些对话里，用户指出没做好的
-        占了一半以上（至少 BAD_USES 次），说明它多半在帮倒忙——改掉（方法在记忆里否定、技能停用，原文都保留）。
-        改掉以后那几次失误出的题还会接着练，学一条更好的。skills：她自己写的、正在用的技能名。"""
-        out = []
-
-        def bad(s) -> bool:
-            return bool(s) and s["corrected"] >= BAD_USES and s["corrected"] / s["uses"] >= BAD_SHARE
-
-        def tell(change: dict) -> None:
-            out.append(change)
-            if notify:
-                try:
-                    notify(change["notice"])
-                except Exception:  # noqa: BLE001
-                    pass
-
-        with self._lock:
-            stats = self.usage_stats("lessons", now=now)
-            for mid, content in lessons:
-                s = stats.get(mid)
-                if not bad(s):
-                    continue
-                why = f"最近带着这条做的 {s['uses']} 次里，你指出没做好 {s['corrected']} 次"
-                retire(mid, "她自己在实践中发现这条不对：" + why)
-                tell(self._log_change("retire", None, why=why, dropped=[(mid, content)], checked=0,
-                                      notice=f"我发现以前学的“{_short(content)}”在帮倒忙，改掉了"))
-            if disable_skill is not None:
-                sstats = self.usage_stats("skills", now=now)
-                for name in skills or []:
-                    s = sstats.get(name)
-                    if not bad(s):
-                        continue
-                    why = f"最近用这个技能做的 {s['uses']} 次里，你指出没做好 {s['corrected']} 次"
-                    disable_skill(name, why)
-                    tell(self._log_change("retire", None, why=why, dropped_skills=[name], checked=0,
-                                          notice=f"我发现自己写的技能 {name} 在帮倒忙，先停用了"))
-        return out
 
     def undo(self, change_id: str, negate: Callable[[str, str], Any], restore: Callable[[str], Any] | None = None,
              set_skill: Callable[[str, bool], Any] | None = None) -> dict:
@@ -1320,15 +1289,12 @@ class Evolver:
             return picked
 
     def daily_review(self, retest: Callable[[dict], dict | None] | None = None,
-                     lessons: list[tuple[str, str]] | None = None, retire: Callable[[str, str], Any] | None = None,
-                     skills: list[str] | None = None, disable_skill: Callable[[str, str], Any] | None = None,
                      notify: Callable[[str], Any] | None = None, now: float | None = None) -> dict:
         """每天空闲时自己复盘一次（不用用户插手）：
         1. 看看这几天的真实成绩（做好了几成、说话像不像真人）；
         2. 用户没说什么、但她自己看得出说得不好的那几次（AI 腔），挑几次出成题——和被指出的一样把关；
         3. 用自己的题考一遍（retest：题库 → 报告），以前会、现在不会了的，重新排进练习；
-        4. 实践里常出问题的方法和她自己写的技能，自己停掉；
-        5. 记一条复盘记录；有值得说的，用一句话告诉用户。之后有该练的题，照常趁空闲练。"""
+        4. 记一条复盘记录；有值得说的，用一句话告诉用户。是否撤下旧方法由练习时的逐项对照决定。"""
         now = now or time.time()
         st = self._state()
         st["last_review"] = now
@@ -1363,8 +1329,6 @@ class Evolver:
                     passed += int(bool(r.get("passed")))
                     if before.get(r["id"]) and not r.get("passed"):
                         regressed.append(titles[r["id"]])
-        if lessons is not None and retire is not None:
-            self.review_usage(lessons, retire, notify=notify, skills=skills, disable_skill=disable_skill)
         variant_results = [r for r in (report.get("results") if report else []) or []
                           if str(r.get("id") or "").endswith(":v2") and not r.get("model_error")]
         rec = {"at": now, "rate": card["rate"], "humanlike": card.get("humanlike"), "turns": card["valid"],
@@ -1781,7 +1745,7 @@ def brief_case(c: dict) -> dict:
 def brief_change(c: dict, memory_status: str = "", stats: dict | None = None, skill_on: bool | None = None,
                  skill_stats: dict | None = None) -> dict:
     """memory_status：学到的这条在记忆里现在的状态（被否定了 = 已经不用了：她自己后来改掉的，或用户在记忆页否定的）。
-    stats：这条在真实对话里用上几次、其中几次被指出没做好（lesson_stats）。skill_on：她写的技能现在还启用着没有。"""
+    stats：入选次数及其中有纠正的轮次（lesson_stats）。skill_on：她写的技能现在还启用着没有。"""
     if c.get("kind") == "skill":
         s = (skill_stats or {}).get(c.get("skill") or "") or {}
         gone = skill_on is False

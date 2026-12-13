@@ -91,7 +91,7 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
-| 记忆与 Agent 可靠性 | 🔄 | [首轮本地审查与复现结果](research/MEMORY_AGENT_BASELINE.md)；下一步验证并修正无关方法被连带淘汰的问题。 |
+| 记忆与 Agent 可靠性 | 🔄 | [首轮审查](research/MEMORY_AGENT_BASELINE.md)；[逐项验证与未核实评分](decisions/0005-learning-evidence.md)已本地修正。下一步：玩笑与真实偏好误记的离线对照。 |
 | 取出层评估 + 语义补题 | ⏸ | `47d99db`；补题需她机器验证，已排队 |
 
 ## H · 仓库与文档（本树所在线）

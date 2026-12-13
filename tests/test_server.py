@@ -709,7 +709,7 @@ def test_her_own_scorecard_and_cases(env):
             break
         time.sleep(0.05)
     assert ev["count"] == 1 and ev["cases"][0]["title"] == "推荐晚饭避开花生"
-    assert ev["week"]["counts"]["corrected"] == 1 and ev["week"]["counts"]["ok"] == 1
+    assert ev["week"]["counts"]["corrected"] == 1 and ev["week"]["counts"]["unverified"] == 1
     # 自动练了一遍：带着记忆她已经会了，不用学
     assert ev["cases"][0]["study"]["result"] == "already" and ev["status"]["to_study"] == 0
     assert c.post("/api/evolve/study").status_code == 400
