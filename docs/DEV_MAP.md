@@ -170,4 +170,4 @@ flowchart TD
 | H · DEV_MAP 查看器升级：状态分栏、等你定/未收口/证据偏少一键筛、开发线折叠图；md→html 同步守门 | ✅ | `d32ec60`（12-09） |
 | H · 独立开发树查看器：`tools/dev-map-viewer.html`，双击即开，拖入任何 `docs/DEV_MAP.md` 或连 GitHub 仓库 | ✅ | `fd767e1`（12-09） |
 | H · 2026-12-09 仓库梳理：删 12-08 私人截图 9 张（6.1MB）、LoRA 定版联系表 2 张；`yuandai_home.glb`（22MB）移出 git 跟踪、由 `release-home-glb.yml` 从历史 blob 传 Releases `home-export-2026-09`（已上传，run 48418631934）；REVIEW_QUEUE 待复验/已验老账整体入档；AGENTS.md 三家协作/先合后验整体移除；DEV_MAP「本提交」证据改具体 commit | ✅ | 见 PROJECT_STATE.md「2026-12-09 · 仓库梳理」 |
-| H · 编码指令与 Skills 按需加载 | ✅ | `scripts/context_audit.py`、`tests/test_context_contracts.py`，测量边界见 `docs/decisions/0004-agent-context.md` |
+| H · 编码指令与 Skills 按需加载 | ✅ | `scripts/context_audit.py --census --json` 逐文件盘点；开发入口与运行时目录分计，复用技能解析，见[测量边界](decisions/0004-agent-context.md)。 |
