@@ -84,12 +84,15 @@ def test_skills_py_constants_are_single_source():
     assert '"minLength": 1' in src
 
 
-def test_audit_check_passes():
+@pytest.mark.parametrize("encoding", ["cp1252", "gbk"])
+def test_audit_check_passes(encoding, monkeypatch):
     """scripts/context_audit.py 的 --check 是 CI 入据，必须保持绿灯。"""
+    monkeypatch.setenv("PYTHONIOENCODING", encoding)
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "context_audit.py"), "--check"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       capture_output=True, text=True, encoding="utf-8",
                        cwd=ROOT, timeout=120)
     assert r.returncode == 0, f"context_audit --check 失败：\n{r.stdout}\n{r.stderr}"
+    assert "预算内，引用可解析" in r.stdout
 
 
 def test_audit_json_is_valid_and_catalog_is_nonempty():

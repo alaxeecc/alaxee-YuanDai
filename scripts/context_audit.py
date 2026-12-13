@@ -320,4 +320,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # Windows 管道默认可能是 cp1252 或 GBK；调用方按 UTF-8 读取中文审计报告。
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

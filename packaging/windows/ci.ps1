@@ -2,6 +2,8 @@
 # 当前目录是公开仓库，这个仓库的代码在 src\（工作流 checkout 的）。环境变量：GH_TOKEN、RELEASE_REPO。
 # 做法放在这里（不放在公开仓库的工作流里）：以后改打包只改这个仓库，公开仓库那个文件不用再动。
 $ErrorActionPreference = "Stop"
+# Windows runner 默认 cp1252。测试子进程及发布说明都要能写入中文和检查符号。
+$env:PYTHONUTF8 = "1"
 $global:BuildLog = Join-Path $env:RUNNER_TEMP "build.log"
 $src = (Resolve-Path "src").Path
 try {
