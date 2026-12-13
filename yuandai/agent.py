@@ -914,11 +914,14 @@ class Agent:
     def memory_prompt(self, query: str) -> tuple[str, list[Memory]]:
         """系统提示里的长期记忆一节，以及放进去的记忆。
         这一次怎么样记在 last_memory_cap（运行账本 checkup.py：用了 / 跳过 / 读不出来），_chat_turn 记进任务。"""
+        self._active_memory_ids, self._inactive_memory_ids = set(), set()
         try:
             memories = self.memory.list_all()
         except Exception as e:  # noqa: BLE001 — 记忆文件坏了也不能影响对话，但要留下痕迹（以前悄悄当成没有记忆）
             self.last_memory_cap = {"outcome": "failed", "why": f"读不出记忆：{type(e).__name__}: {str(e)[:200]}"}
             return "", []
+        for m in memories:
+            (self._active_memory_ids if m.status == "active" else self._inactive_memory_ids).add(m.id)
         from .memory import NOT_ABOUT_HIM
         from .memory_cues import annotate
         annotate(memories, getattr(self, "cues", None))
@@ -959,7 +962,8 @@ class Agent:
         picked = chosen + lessons + episodes + mine + known
         self.last_memory_cap = {"outcome": "used" if picked else "skipped",
                                 **({} if picked else {"why": "还没有记忆" if not memories else "没有和这句话有关的"}),
-                                "total": total, "chosen": len(chosen), "lessons": len(lessons), "episodes": len(episodes),
+                                "total": len(self._active_memory_ids), "chosen": len(chosen),
+                                "lessons": len(lessons), "episodes": len(episodes),
                                 "own": len(mine), "knowledge": len(known), "chars": len(text)}
         return text, picked
 
@@ -1206,13 +1210,14 @@ class Agent:
 
         # 会话上下文：最近的话原样带着（按字数），更早的话用她记的笔记（conversation.py）
         from .conversation import split
-        from .conversation import fresh_background, gap_note, seen_context, stamped, trim_contexts
+        from .conversation import fresh_background, gap_note, refresh_memory_contexts, seen_context, stamped, trim_contexts
         self._turn_started = self.now()
         self._drawn_before = self.painter.count if self.painter is not None else 0
         self._sung_before = self.singer.count if getattr(self, "singer", None) is not None else 0
         # 窗口开头尽量不动（上一句从哪开始，这句还从哪开始），长够了才一次跳一大步（conversation.split）
         from .conversation import msg_key
         earlier, recent = split(self._history, keep=getattr(self, "_window_key", None))
+        refresh_memory_contexts(recent, self._active_memory_ids, self._inactive_memory_ids)
         # 窗口往后跳了（更早的话多了几条）：这句本来就要整个窗口重读，顺便把附过的背景减少（以后几句重读的少）
         jumped = bool(earlier) and len(earlier) != getattr(self, "_window_start", None)
         self._window_start = len(earlier)
@@ -2580,6 +2585,8 @@ class Agent:
         acc = getattr(self, "_stats", None)
         t0 = getattr(self, "_stats_t0", None)
         out = stats_brief(acc, (time.time() - t0) if t0 else None, result.tool_calls)
+        if out and result.verify_calls:
+            out["verify_calls"] = result.verify_calls
         if out and getattr(self, "_swap", ""):
             out["swap"] = self._swap[:160]
         return out

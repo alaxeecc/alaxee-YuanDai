@@ -30,8 +30,15 @@ def child_environment(root: Path, token: str, port: int) -> dict[str, str]:
     # Do not inherit API keys, account data locations, proxy settings or the
     # user's application configuration. The absolute Python paths are for deps.
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "NODE_PATH", "CHROME_PATH", "UI_WIDTHS", "UI_HEIGHT", "UI_AUDIT_SCAN", "UI_AUDIT_EMPTY") if k in os.environ}
+    if os.name == "nt":  # Edge 定位安装目录；用户目录和浏览器配置仍指向临时副本。
+        env.update({k: os.environ[k] for k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA", "SYSTEMDRIVE",
+                                               "COMSPEC", "PUBLIC", "PROCESSOR_ARCHITECTURE", "PATHEXT") if k in os.environ})
+    local, roaming = root / "home/AppData/Local", root / "home/AppData/Roaming"
+    for folder in (local, roaming):
+        folder.mkdir(parents=True, exist_ok=True)
     env.update({"HOME": str(root / "home"), "USERPROFILE": str(root / "home"),
-                "LOCALAPPDATA": str(root / "local"), "APPDATA": str(root / "appdata"),
+                "TEMP": str(root), "TMP": str(root), "TMPDIR": str(root),
+                "LOCALAPPDATA": str(local), "APPDATA": str(roaming),
                 "XDG_CONFIG_HOME": str(root / "xdg-config"), "XDG_DATA_HOME": str(root / "xdg-data"),
                 "YUANDAI_HOME": str(root / "yuandai"), "YUANDAI_BACKUP_DIR": str(root / "backup"),
                 "YUANDAI_NO_PY_HOOK": "1", "YUANDAI_NO_BROWSER": "1", "PYTHONDONTWRITEBYTECODE": "1",
@@ -57,6 +64,9 @@ def serve() -> None:
         return isinstance(address, tuple) and address[0] in ("127.0.0.1", "::1", "localhost") and address[1] == port
 
     def connect(fn, sock, address):
+        # Windows 通过本机临时端口模拟 socketpair，asyncio 建事件循环时要用。
+        if sys.platform == "win32" and sys._getframe(2).f_code is getattr(socket.socketpair, "__code__", None):
+            return fn(sock, address)
         if not permitted(address):
             raise OSError("UI audit: outbound connection blocked")
         return fn(sock, address)

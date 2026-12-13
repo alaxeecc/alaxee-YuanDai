@@ -112,6 +112,7 @@ def sha(text: str) -> str:
 
 
 def _write(path: Path, text: str, private: bool) -> None:
+    from .config import replace_settings
     path.parent.mkdir(parents=True, exist_ok=True)
     # 不论内容是否私密，都独占创建随机临时文件，避免跟随残留的同名链接。
     # 私密内容从创建时就限制权限；非私密内容也使用相同的保守权限。
@@ -121,7 +122,7 @@ def _write(path: Path, text: str, private: bool) -> None:
                                          prefix=f".{path.name}.", suffix=".sync-tmp", delete=False) as f:
             tmp = Path(f.name)
             f.write(text)
-        os.replace(tmp, path)
+        replace_settings(tmp, path)
     finally:
         if tmp is not None:
             tmp.unlink(missing_ok=True)

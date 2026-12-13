@@ -187,6 +187,13 @@ class Handler(BaseHTTPRequestHandler):
             said = text.split("\n\n【")[0]          # 去掉远黛自己附上的“此刻的背景”
             msg = self._call("remember", {"content": "用户" + said[3:].lstrip("我"), "kind": "fact",
                                           "said_by_user": True, "evidence": said[3:]})
+        elif last["role"] == "user" and said == "点餐要避开什么？":
+            # 只回显本轮实际收到的有效记录；之前的消息、否定和旧版本都不能用来通过自检。
+            current = re.split(r"以前的情况（|否定过下面这些", text.partition(BG)[2])[0]
+            foods = re.findall(r"^- \[[^\]]+\].*?对(花生|腰果)过敏", current, re.M)
+            msg = {"role": "assistant", "content": "点餐避开：" + "、".join(foods)}
+        elif last["role"] == "user" and (change := re.fullmatch(r"请更正记忆 \[([^\]]+)\]，以这条新说法为准：(.+)", said)):
+            msg = self._call("correct_memory", {"memory_id": change[1], "reason": change[2], "new_content": change[2]})
         elif msgs[0]["role"] == "system" and msgs[0]["content"].startswith("你是远黛的独立检查员"):
             final = text.split("## 远黛的最终回答")[-1]
             if "初稿" in final:
@@ -251,7 +258,8 @@ class Handler(BaseHTTPRequestHandler):
         elif "接上示例平台" in said:     # 她自己接平台（platforms.py）：提申请，界面弹卡片
             msg = self._call("connect_platform", {
                 "name": "example", "title": "示例平台", "gives": "能在示例平台上办事",
-                "config": {"url": "https://mcp.example.invalid/mcp", "headers": {"Authorization": "Bearer ${EXAMPLE_PLATFORM_TOKEN}"}},
+                "config": {"url": os.environ.get("OAUTH_MCP_URL", "https://mcp.example.invalid/mcp"),
+                           "headers": {"Authorization": "Bearer ${EXAMPLE_PLATFORM_TOKEN}"}},
                 "secrets": [{"env": "EXAMPLE_PLATFORM_TOKEN", "label": "示例 Token", "url": "https://example.com/tokens",
                              "steps": "登录后点“生成 Token”，复制下来"}]})
         elif "截个图" in said:

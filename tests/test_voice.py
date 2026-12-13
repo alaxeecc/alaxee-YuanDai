@@ -960,10 +960,12 @@ def test_calling_back_while_she_works_continues_the_same_task(env):
 
     class Slow(MockLLM):
         def chat(self, messages, tools=None):
+            # 请求发出时就领走自己的脚本，挂断后的迟到回复不能抢走第二通电话的回答。
+            reply = super().chat(messages, tools)
             if not started.is_set():          # 只有第一次慢（被放下的那次还在后台睡着，不能让第二次也睡）
                 started.set()
                 time.sleep(3)
-            return super().chat(messages, tools)
+            return reply
 
     st.agent.llm = Slow([{"role": "assistant", "content": "", "tool_calls": [
                              {"id": "c1", "name": "web_search", "arguments": {"query": "天气"}}]},
@@ -980,7 +982,9 @@ def test_calling_back_while_she_works_continues_the_same_task(env):
     assert answer == "好，改查明天的。" and time.time() - t < 3
     note = str(st.agent.llm.calls[-1][-1]["content"])
     assert "查明天的" in note
-    assert st.tasks.list(limit=5)[0]["runs"] == 2
+    task = st.tasks.list(limit=5)[0]
+    assert task["runs"] == 2
+    assert not any(e["type"] == "tool.called" for e in st.tasks.events(task["task_id"]))
 
 
 def test_voice_brain_interjection_continues_the_same_task(env):

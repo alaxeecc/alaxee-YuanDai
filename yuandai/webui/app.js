@@ -22,7 +22,9 @@ async function api(path, body, method, timeoutMs) {
     try { data = await r.json(); } catch (_) { /* 非 JSON */ }
     if (!r.ok) {
       const err = new Error(typeof data.detail === "string" ? data.detail : (data.detail ? JSON.stringify(data.detail) : `请求失败（${r.status}）`));
-      err.status = r.status; throw err;
+      err.status = r.status;
+      err.catalogRejected = r.status === 400 && r.headers.get("X-Catalog-Result") === "rejected";
+      throw err;
     }
     return data;
   } catch (e) {
@@ -1855,7 +1857,9 @@ function setAnswer(turn, text, isErr, media) {
     scheduleTableScrollHints();
   }
   if (media.voice_failed) {
-    turn.row.append(el("div", "meta", "（这句想用语音发，没录成：" + media.voice_failed + "）"));
+    const why = el("details", "voice-failure");
+    why.append(el("summary", "", "这条语音没录成，已改发文字"), el("div", "", media.voice_failed));
+    turn.row.append(why);
   }
   if (media.song && media.song.file) {
     // 她唱的歌（singer.py）：带伴奏、几十秒，用能拖进度的播放器（语音条那种点一下从头放的不合适）
@@ -2109,6 +2113,7 @@ function runStats(st, seconds) {
   if (st.think) row("其中想", `${fmtTok(st.think)} token`);
   if (st.used) row("上下文", st.ctx ? `${fmtK(st.used)} / ${fmtK(st.ctx)}` : `用了 ${fmtK(st.used)}`);
   if (st.tools) row("工具", `${st.tools} 次`);
+  if (st.verify_calls) row("检查", `${st.verify_calls} 次`);
   if (st.calls > 1) row("问模型", `${st.calls} 次`);
   // 这件事内核六段各做了什么（core/stages.py 的分段账）：跳过的灰、出错的标红，没走到的不写
   const stages = (st.stages || []).filter(s => s && s.outcome !== "none");
@@ -2119,9 +2124,15 @@ function runStats(st, seconds) {
   if (det.childElementCount) {
     const more = el("button", "rs-more", "i");
     more.type = "button";
+    more.setAttribute("aria-label", "回复详情");
+    more.setAttribute("aria-expanded", "false");
     more.title = stages.length ? "读写多少、这件事每一段怎么做的" : "读了多少、写了多少";
     line.append(more);
-    more.addEventListener("click", () => { det.hidden = !det.hidden; more.classList.toggle("on", !det.hidden); });
+    more.addEventListener("click", () => {
+      det.hidden = !det.hidden;
+      more.classList.toggle("on", !det.hidden);
+      more.setAttribute("aria-expanded", String(!det.hidden));
+    });
     box.append(det);
   }
   const warns = [];
@@ -3746,9 +3757,9 @@ function renderMemory(m, byId = {}, showKind = false) {
       const r = await api(`/api/memories/${encodeURIComponent(m.id)}/split`, {});
       toast(`已拆开，恢复了 ${r.restored.length} 条`);
     });
-  } else if (state === "corrected" && info.newer) {   // 12-05 以新的为准：同一条只留最新的说法，用回这条它就是最新的
+  } else if (state === "corrected") {   // 用回这条后，同一更正链的别的说法失效
     act("用回这个说法", "以这条为准，现在的说法留着、标成被替代", () => api(`/api/memories/${encodeURIComponent(m.id)}/restore`, {}));
-  } else if (state === "denied" || state === "corrected") {
+  } else if (state === "denied") {
     act("撤回否定", "让这条记忆重新生效", () => api(`/api/memories/${encodeURIComponent(m.id)}/restore`, {}));
   }
   // 12-05 他说：语音转错、误输入的不是真的记忆，可以清掉。真的记忆用“否定”（原文保留）
@@ -4607,6 +4618,11 @@ async function catalogCall(url, btn, busyText, body = {}) {
     toast(r.message || "好了", !r.ok);
     loadExtensions(false); loadMcpConfig(false).catch(() => {});
   } catch (e) {
+    if (e.catalogRejected) {
+      out.textContent = e.message; out.className = "hint err";
+      toast(e.message, true);
+      return;
+    }
     catalogUncertain = true; catalogChecked = false;
     out.textContent = "操作结果未确认，可能仍在后台进行；请先读取并核对状态，Token 草稿仍保留。"; out.className = "hint err";
     toast(out.textContent, true);

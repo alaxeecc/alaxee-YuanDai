@@ -604,8 +604,9 @@ def test_nonprivate_sync_concurrent_writes_use_distinct_temps(tmp_path, monkeypa
     sources = []
 
     def synchronized_replace(source, target):
-        sources.append(source)
-        barrier.wait(timeout=5)
+        if source not in sources:  # 同一临时文件的 Windows 短暂占用重试不再等另一个已结束的线程
+            sources.append(source)
+            barrier.wait(timeout=5)
         replace(source, target)
 
     monkeypatch.setattr(cs.os, "replace", synchronized_replace)

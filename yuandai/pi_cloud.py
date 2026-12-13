@@ -35,7 +35,7 @@ from typing import Callable
 import httpx
 
 from .net import NET
-from .memory import ACTIVE, KINDS, NEGATED, NEWER_MARK, FileMemoryService, Memory, normalize, settle_versions
+from .memory import ACTIVE, KINDS, NEGATED, NEWER_MARK, FileMemoryService, Memory, normalize, restore_rivals, settle_versions
 from .tasks import redact
 
 DEFAULT_URL = "https://tctpvythljtfetyeyelc.supabase.co"
@@ -591,8 +591,17 @@ class CloudMemoryService:
                 return False
             if m.status == (NEGATED if action == "negated" else ACTIVE):
                 return True
-            (self.cache.negate(memory_id, reason) if action == "negated" else self.cache.restore(memory_id))
-            self.enqueue([status_op(memory_id, action, reason)])
+            op = status_op(memory_id, action, reason)
+            ops = [op]
+            if action == "negated":
+                self.cache.negate(memory_id, reason)
+            else:
+                # PI 的 restore 只替换同一父项下的说法。跨代的版本经现有接口显式否定，离线重放也能保留选择。
+                for other in restore_rivals(self.cache.list_all(), memory_id):
+                    if not m.replaces or other.replaces != m.replaces:
+                        ops.append(status_op(other.id, "negated", NEWER_MARK + memory_id, at=op["at"]))
+                self.cache.restore(memory_id)
+            self.enqueue(ops)
             return True
 
     def negate(self, memory_id: str, reason: str = "") -> bool:

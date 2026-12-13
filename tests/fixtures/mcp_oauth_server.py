@@ -23,6 +23,8 @@ BASE = f"http://127.0.0.1:{port}"
 server = MCPServer("oauth-like")
 CODES: dict[str, dict] = {}
 TOKENS: set[str] = set()
+if "--ui-demo" in sys.argv:
+    TOKENS.add("tok_example_e2e_123")  # 同一份临时服务也供网页自检的手动接入示例使用
 CLIENTS: dict[str, dict] = {}
 
 

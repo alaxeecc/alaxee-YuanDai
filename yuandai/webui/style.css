@@ -1704,7 +1704,7 @@ body.mode-her .voice-heard { color: #fff; }
   --x-star: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 0C12.9 7.6 16.4 11.1 24 12 16.4 12.9 12.9 16.4 12 24 11.1 16.4 7.6 12.9 0 12 7.6 11.1 11.1 7.6 12 0Z'/%3E%3C/svg%3E");
   /* 守夜（默认）：梅子夜、星最亮、樱粉 */
   --x-glass: rgba(26, 16, 30, .56); --x-ring: rgba(255, 236, 248, .06);
-  --x-ink: #F6EEF3; --x-muted: rgba(246, 238, 243, .66); --x-faint: rgba(246, 238, 243, .42);
+  --x-ink: #F6EEF3; --x-muted: rgba(246, 238, 243, .66); --x-faint: rgba(246, 238, 243, .54);
   --x-line: rgba(255, 222, 240, .14); --x-line-strong: rgba(255, 222, 240, .24);
   --x-accent: #F28DB8; --x-accent-ink: #2A1622; --x-glow: rgba(242, 141, 184, .55);
   --x-sky: linear-gradient(180deg, #181C5E 0%, #3A3E9E 30%, #6E5CD2 55%, #AB74D8 75%, #E880BE 100%);
@@ -1717,7 +1717,7 @@ body.mode-her .voice-heard { color: #fff; }
 :root[data-theme][data-p=day] {
   --x-veil: rgba(48, 26, 36, .22); --x-wave-a: #D9659C; --x-wave-b: #EE8FB0; --x-wave-c: #FFC9A4;
   --x-glass: rgba(48, 26, 36, .46); --x-ring: rgba(255, 240, 236, .07);
-  --x-ink: #FBF2EE; --x-muted: rgba(251, 242, 238, .7); --x-faint: rgba(251, 242, 238, .46);
+  --x-ink: #FBF2EE; --x-muted: rgba(251, 242, 238, .7); --x-faint: rgba(251, 242, 238, .57);
   --x-line: rgba(255, 228, 220, .16); --x-line-strong: rgba(255, 228, 220, .28);
   --x-accent: #F6A9BF; --x-accent-ink: #3A1E2A; --x-glow: rgba(255, 170, 160, .55);
   --x-sky: linear-gradient(180deg, #D9659C 0%, #EE8FB0 45%, #FFC9A4 100%);
@@ -2710,8 +2710,8 @@ body.mode-her .to-latest-wrap { display: none; }
 .rs-line b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .rs-tok, .rs-total { font-variant-numeric: tabular-nums; }
 .rs-model { opacity: .85; max-width: 15em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rs-more { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong, var(--line)); background: transparent;
-  color: var(--muted); font: italic 600 11px/16px Georgia, serif; cursor: pointer; }
+.rs-more { width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong, var(--line)); background: transparent;
+  color: var(--muted); font: italic 600 14px/1 Georgia, serif; cursor: pointer; }
 .rs-more:hover, .rs-more.on { border-color: var(--accent); color: var(--accent); }
 .rs-detail { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin-top: 8px; padding: 8px 12px; max-width: 440px;
   border-radius: 10px; border: 1px solid var(--line); background: var(--code); }

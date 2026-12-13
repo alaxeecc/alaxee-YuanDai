@@ -348,6 +348,22 @@ def settle_versions(memories: list["Memory"], new: "Memory") -> list["Memory"]:
     return targets
 
 
+def restore_rivals(memories: list[Memory], memory_id: str) -> list[Memory]:
+    """恢复原文或中间版本时，同一条更正链只能有一个有效说法。合并、相似内容不是更正关系。"""
+    links: dict[str, set[str]] = {}
+    for m in memories:
+        if m.id and m.replaces:
+            links.setdefault(m.id, set()).add(m.replaces)
+            links.setdefault(m.replaces, set()).add(m.id)
+    seen, todo = {memory_id}, [memory_id]
+    while todo:
+        for other in links.get(todo.pop(), ()):
+            if other not in seen:
+                seen.add(other)
+                todo.append(other)
+    return [m for m in memories if m.status == ACTIVE and m.id != memory_id and m.id in seen]
+
+
 def version_time(m: "Memory") -> float:
     """一个说法“新”到什么时候：说的时间，或他后来把它找回来的时间（取晚的）。和云端 pi.version_time 一样。"""
     restored = [float(e.get("at") or 0) for e in m.events if e.get("action") == "restored"]
@@ -544,11 +560,10 @@ class FileMemoryService:
                 if reason:
                     event["reason"] = reason
                 m.events.append(event)
-                if status == ACTIVE and m.replaces:   # 他把旧的一个说法找回来了：这是最新的改动，别的说法让给它
-                    for x in memories:
-                        if x is not m and x.status == ACTIVE and x.replaces == m.replaces:
-                            x.status = NEGATED
-                            x.events.append({"at": event["at"], "action": "negated", "reason": NEWER_MARK + m.id})
+                if status == ACTIVE:
+                    for x in restore_rivals(memories, m.id):
+                        x.status = NEGATED
+                        x.events.append({"at": event["at"], "action": "negated", "reason": NEWER_MARK + m.id})
                 self._save(memories)
                 return True
         return False

@@ -24,10 +24,14 @@ body.mode-her[data-view=chat] #xi #composer {
 body:not(.letter-left) #dock-side svg { rotate:180deg; }
 #open-letter svg, #dock-side svg { width:19px; height:19px; }
 #letter-side { display:none; }
+/* 首页保留切换入口；模型和速度跟着回复显示。 */
+body.mode-her[data-view=chat] #switch-btn[aria-expanded=false] :is(#switch-label,#switch-speed) { display:none; }
+body.mode-her[data-view=chat] #switch-btn[aria-expanded=false]::before { content:"模型"; order:1; }
+body.mode-her[data-view=chat] #switch-btn .caret { order:2; }
 #mem-kinds, #set-groups, #set-tabs { --light:var(--x-accent); }
 
-.recall { margin-top:6px; font-size:12px; color:var(--muted); }
-.recall summary { cursor:pointer; width:fit-content; padding:4px 0; }
+.recall, .voice-failure { margin-top:6px; font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+.recall summary, .voice-failure summary { cursor:pointer; width:fit-content; padding:4px 0; }
 .recall button { display:block; width:100%; text-align:left; font:inherit; color:var(--ink); background:none; border:0; border-top:1px solid var(--line); padding:9px 0; overflow-wrap:anywhere; }
 .recall button:hover { color:var(--accent); }
 .recall .recall-items { max-height:230px; overflow:auto; }
@@ -38,13 +42,15 @@ body:not(.letter-left) #dock-side svg { rotate:180deg; }
   body .sidebar .nav-list .nav { position:relative; flex:none; width:44px; height:44px; justify-content:center; }
   body .app .sidebar .nav-list .nav .ico { width:44px; height:44px; padding:11px; border:none; background:none; box-shadow:none; color:var(--x-ink); }
   body:not(.mode-her[data-view=chat]) .app .sidebar .nav-list .nav.active .ico { color:var(--x-accent); filter:drop-shadow(0 0 6px var(--x-glow)); }
-  body.mode-her[data-view=chat] .sidebar .nav-list { background:color-mix(in srgb,var(--flow-glass) 50%,transparent); backdrop-filter:blur(14px); }
+  body.mode-her[data-view=chat] .sidebar .nav-list, body:not([data-view=chat]) .sidebar .nav-list { background:color-mix(in srgb,var(--flow-glass) 72%,transparent); backdrop-filter:blur(14px); }
   body:not(.mode-her[data-view=chat]):not([data-view=memory]:has(#mem-sky[data-open="1"])) .app main .views {
-    top:74px; bottom:16px; max-height:none; left:auto; right:16px; width:min(var(--paper-width,708px),100vw - 32px);
+    top:74px; left:auto; right:16px; width:min(var(--paper-width,778px),100vw - 32px);
     padding:0 58px 0 0; border-radius:28px; background:radial-gradient(90% 44% at 5% 0%,color-mix(in srgb,var(--x-accent) 10%,transparent),transparent),var(--flow-glass);
   }
   body.letter-left:not(.mode-her[data-view=chat]):not([data-view=memory]:has(#mem-sky[data-open="1"])) .app main .views { left:16px; right:auto; padding:0 0 0 58px; }
   body[data-view=settings] { --paper-width:916px; }
+  body:not([data-view=chat]) .app main .views { min-height:min(360px,100vh - 96px); }
+  .memory-tools summary > b { flex:none; }
   body:not(.letter-left):not(.mode-her[data-view=chat]) .app main .views .panel-close { right:70px; }
   body[data-view=memory]:has(#mem-sky[data-open="1"]) .sidebar { visibility:hidden; }
   body[data-view=memory]:has(#mem-sky[data-open="1"]) .app main .views .panel-close { right:62px; }
@@ -55,6 +61,9 @@ body:not(.letter-left) #dock-side svg { rotate:180deg; }
   body.mode-her[data-view=chat] #xi { margin-bottom:96px; }
   #xi #composer { max-width:100%; }
   #xi #input { min-width:0; }
+  #xi :is(#image-btn,#voice-btn,#send,#stop), .rs-more, .code-actions button { min-width:36px; min-height:36px; }
+  .rs-line { column-gap:8px; }
+  .rs-model { max-width:min(15em,28vw); }
 }
 html.calm .ax-bloom .seed i { animation:none; }
 @media (prefers-reduced-motion:reduce) { .ax-bloom .seed i { animation:none; } }

@@ -450,17 +450,24 @@ try {
         });
       });
       const original = immPref('reply');
+      const composer = document.querySelector('#xi'), motion = composer.dataset.motion;
       try {
         const target = pane.querySelector('input[name="ui-reply"][value="fade"]');
         target.click();
         fillAppearance();
-        return {fits, saved: immPref('reply') === 'fade' && target.checked,
+        const motions = [...pane.querySelectorAll('[name="ui-motion"]')].map(option => {
+          option.click();
+          return option.checked && lsGet('yuandai-motion') === option.value && composer.dataset.motion === option.value ? option.value : null;
+        });
+        return {fits, saved: immPref('reply') === 'fade' && target.checked, motions,
           groups: [...pane.querySelectorAll('[role="radiogroup"]')].map(group => group.getAttribute('aria-label'))};
       } finally {
+        pane.querySelector(`[name="ui-motion"][value="${motion}"]`).click();
         lsSet(IMM.reply[0], original); fillAppearance(); applyImm();
       }
     });
-    assert.deepEqual(roomDisplay, {fits:true, saved:true, groups:['输入框','回复字幕','通话字幕','顶上的按钮']}, '房间显示选项布局或保存异常');
+    assert.deepEqual(roomDisplay, {fits:true, saved:true, motions:['dew','dawn','gravity'],
+      groups:['输入框','对话框动效','回复字幕','通话字幕','顶上的按钮']}, '房间显示选项布局或保存异常');
     const voiceNavigation = await page.evaluate(async () => {
       showSettingsTab('voice-chat');
       const visible = el => !!el.getClientRects().length;
@@ -613,8 +620,9 @@ try {
       }
     });
     assert.deepEqual(paintSafety, { rerender: true, locked: true, retained: true, uncertainKey: true, reviewedKey: true, priorImage: true, uncertainTest: true, reviewedTest: true, layout: true }, '画图设置布局、草稿或异步状态保护失败');
-    await page.evaluate(() => document.querySelector('.set-tab[data-tab="ext"]').click());
-    await page.waitForSelector('#catalog-list .cat-top');
+    // 手机前面已经遍历过设置页；切回时等本轮刷新替换掉旧按钮，再验证键盘焦点。
+    await page.evaluate(async () => { showSettingsTab('ext'); await loadCatalog(); });
+    await page.waitForSelector('#catalog-list .cat-top', {visible:true});
     const catalogLayout = await page.evaluate(() => {
       const card = document.querySelector('#catalog-card'), controls = document.querySelector('.catalog-controls'), results = document.querySelector('.catalog-results');
       const cr = controls.getBoundingClientRect(), rr = results.getBoundingClientRect();

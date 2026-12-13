@@ -5604,7 +5604,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                                           proxy=None if st.secret_check_transport or not sec.get("check")
                                           else NET.route(sec["check"]))
             except ValueError as e:
-                raise HTTPException(400, str(e)) from e
+                raise HTTPException(400, str(e), headers={"X-Catalog-Result": "rejected"}) from e
             cfg.write_env_value(st.env_path, sec["env"], token)
         try:
             ec.add_mcp(st.extensions.mcp.config_path, item)

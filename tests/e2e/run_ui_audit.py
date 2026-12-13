@@ -17,7 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from run_ui_check import ROOT, NO_WINDOW, find_browser, free_port, link_venv, wait_http  # noqa: E402
+from run_ui_check import ROOT, NO_WINDOW, app_environment, find_browser, free_port, link_venv, wait_http  # noqa: E402
 
 
 def main() -> int:
@@ -37,9 +37,7 @@ def main() -> int:
     (app / "hello.txt").write_text("远黛你好", encoding="utf-8")
     link_venv(app)
     model_port, ui_port = free_port(), free_port()
-    env = {k: v for k, v in os.environ.items() if not k.startswith("YUANDAI_")}
-    env["YUANDAI_HOME"] = str(app)
-    env["YUANDAI_BACKUP_DIR"] = str(tmp / "backup")    # 不从这台电脑别的远黛的备份里“找回”设置（见 run_ui_check.py）
+    env = app_environment(app, model_port, ui_port)
     procs = []
     try:
         procs.append(subprocess.Popen([sys.executable, str(HERE / "fake_model.py"), str(model_port)], creationflags=NO_WINDOW))

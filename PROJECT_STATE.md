@@ -5,6 +5,11 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-14 · 记忆更正、恢复和重启复验（#456）
+
+- 正式程序临时副本启动三次，测试模型只回显当轮送达的有效记录。先记花生，重启换模型后仍是花生；更正、再重启后只有腰果；用回旧说法后只有花生；撤回后两者均不作为有效记录。修复前恢复时两者同时生效。另测同一对话里过期背景失效和 PI 离线队列重放，见[决策](docs/decisions/0006-memory-restore.md)。真实模型是否遵循、跨设备同步仍待验证。
+- Edge 三种窗口的 `run_ui_check.py` 87/87，含呼吸线通话、附件、任务、查召回、发送更正、旧词定位和恢复。首页收起模型明细，回复详情可查检查次数。上轮测试误连本机网关的[复盘](docs/postmortems/2026-12-14-ui-test-gateway.md)。全量验证与发布以 [PR #456](https://github.com/alaxeecc/alaxee-YuanDai/pull/456) 最新记录为准。
+
 ## 2026-12-13 · 记忆与流光接入正式程序（#456）
 
 - 主人要求进度同步 GitHub，走仓库打包和软件内自动更新。以 [PR #456](https://github.com/alaxeecc/alaxee-YuanDai/pull/456) 记录验证和发布状态。先完成记忆与交互，再推进后续开发。
