@@ -203,7 +203,15 @@ def _pin_working_dir() -> None:
 
 
 def read_local_settings(path: Path | None = None) -> dict[str, Any]:
-    return _read_yaml(path or DEFAULT_LOCAL_PATH)
+    target = path or DEFAULT_LOCAL_PATH
+    for attempt in range(10):
+        try:
+            return _read_yaml(target)
+        except PermissionError:
+            # Windows 原子替换期间读者也可能短暂被拒绝。持续失败时不可把已有设置当作空文件。
+            if os.name != "nt" or attempt == 9:
+                raise
+            time.sleep(0.05)
 
 
 def replace_settings(tmp_path: Path, path: Path) -> None:

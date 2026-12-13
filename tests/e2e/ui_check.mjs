@@ -50,7 +50,8 @@ async function waitFor(fn, ms = 10000, msg = "等待超时") {
 
 // 每一步之后的通用检查
 async function invariants(name) {
-  const leaks = await page.$$eval("[hidden]", (xs) => xs.filter((e) => e.getBoundingClientRect().height > 0).map((e) => e.id || e.className));
+  // 在同一帧选取和测量，避免 CDP 传回节点期间异步加载已解除 hidden。
+  const leaks = await page.evaluate(() => [...document.querySelectorAll('[hidden]')].filter(e => e.getBoundingClientRect().height > 0).map(e => e.id || e.className));
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   const blanks = await page.$$eval(".model-item, .memory .m-content", (xs) => xs.filter((e) => e.getBoundingClientRect().height > 0 && !e.textContent.trim()).length);
   const errs = errors.splice(0);
@@ -67,7 +68,11 @@ async function invariants(name) {
 const MOVED = { ext: ["settings", "skills"], evals: ["settings", "evals"] };   // 能力 → “加本事”是推荐，“Skills / MCP”是已装的
 async function nav(view, tab) {
   if (MOVED[view]) [view, tab] = MOVED[view];
-  await page.click(`.nav[data-view="${view}"]`);
+  const target = `.nav[data-view="${view}"]`;
+  if (await page.$eval(target, b => b.getAttribute('aria-pressed') !== 'true')) await page.click(target);
+  await page.waitForSelector(`${target}[aria-pressed=true]`, {timeout:5000});
+  if (view === 'memory' && await visible('#sky-close')) await page.click('#sky-close');
+  await page.waitForFunction(() => !document.querySelector('.views').getAnimations().length, {timeout:3000});
   if (tab) {   // 设置页两层分栏：先点大类，再点这一类里的那一页（只有一页时第二排不显示）
     const group = await page.$eval(`.set-tab[data-tab="${tab}"]`, (e) => e.dataset.group);
     await page.click(`.set-group[data-group="${group}"]`);
@@ -75,7 +80,7 @@ async function nav(view, tab) {
     expect(await visible(`.set-pane[data-pane="${tab}"]`), `设置页 ${tab} 没显示`);
   }
   // 记忆页 12-04 起先看星图，列表（含“记住”那一栏）收在“列表”里：测试要先展开
-  if (view === "memory") await page.$eval("#mem-listview", (d) => { d.open = true; });
+  if (view === 'memory' && !await page.$eval('#mem-listview', d => d.open)) await page.click('#mem-listview summary');
   await sleep(300);
 }
 
@@ -92,6 +97,7 @@ async function run(viewport, label, full) {
 
   await step("打开首页", async () => {
     await page.goto(BASE, { waitUntil: "networkidle0" });
+    await page.waitForSelector('#flow-intro[hidden]', {timeout:5000});
     await sleep(500);
     expect(!(await visible("#stale-banner")), "不应显示“版本过期”提示");
     expect(!(await visible("#update-banner")), "不应显示“有新版本”");
@@ -127,25 +133,30 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#test-result")).startsWith("✓"), 10000, "测试连接没有成功：" + (await text("#test-result")));
     });
 
-    await step("设置：保存后欢迎提示消失、左下角显示模型", async () => {
+    await step("设置：保存后欢迎提示消失，模型概览可测试连接", async () => {
       await page.click("#save-btn");
-      await waitFor(async () => (await text("#switch-label")).includes("gpt-4o-mini"), 8000, "右上角没有显示新模型");
+      await waitFor(async () => (await text("#switch-label")).includes("gpt-4o-mini"), 8000, "对话工具栏没有显示新模型");
       await nav("settings", "model");
       expect(!(await visible("#welcome")), "保存后仍显示欢迎提示");
+      expect(await visible('#model-summary') && (await text('#select-model')).includes('gpt-4o-mini'), '模型概览没有显示保存后的模型');
+      await page.click('#probe-service');
+      await waitFor(async () => (await text('#probe-result')).includes('连接成功'), 8000, '概览连接测试失败');
     });
 
     await step("对话：发消息并收到回答", async () => {
       await nav("chat");
       await page.type("#input", "你好远黛");
       await page.click("#send");
-      await waitFor(async () => (await text(".msg.assistant .answer")).includes("收到：你好远黛"), 10000, "没有收到回答");
+      // 回答文字可能先于流结束显示；下一条应该是独立任务，不能变成上一轮的补充。
+      await waitFor(async () => (await text(".msg.assistant .answer")).includes("收到：你好远黛") && !(await visible('#stop')), 10000, "没有收到完整回答");
       expect(!(await visible("#empty")), "发消息后空白提示仍显示");
     });
 
     await step("对话：调用工具读文件", async () => {
       await page.type("#input", "帮我读文件 hello.txt");
       await page.click("#send");
-      await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("远黛你好")), 10000, "工具结果没有出现在回答里");
+      await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("远黛你好"))
+        && !(await visible("#stop")), 10000, "工具结果没有出现在回答里");
       expect(await visible(".tool .t-state.ok"), "工具卡片没有显示成功");
       await waitFor(async () => (await page.$$eval(".msg.assistant .verdict.ok", (xs) => xs.length)) === 1, 5000, "回答下面没有“已检查：通过”");
       expect(await visible(".msg.assistant .verdict.ok"), "检查结果不可见");
@@ -226,9 +237,11 @@ async function run(viewport, label, full) {
       expect(await page.$eval("#pool-on", (e) => e.checked), "免费备用默认应该开着");
       await page.click("#pool-show");
       await waitFor(async () => (await text("#pool-show")).includes("没找到"), 30000, "隔离环境未显示找不到备用模型");
-      await page.click("#pool-on");
+      await waitFor(() => page.$eval("#pool-on", e => !e.disabled), 5000, "免费备用开关还没读取完");
+      await page.locator("#pool-on").setTimeout(5000).click();
       await waitFor(async () => (await page.evaluate(() => fetch("/api/free_pool").then((r) => r.json()))).enabled === false, 5000, "关掉没生效");
-      await page.click("#pool-on");
+      await waitFor(() => page.$eval("#pool-on", e => !e.disabled), 5000, "免费备用开关还没读取完");
+      await page.locator("#pool-on").setTimeout(5000).click();
       await waitFor(async () => (await page.evaluate(() => fetch("/api/free_pool").then((r) => r.json()))).enabled === true, 5000, "打开没生效");
       await shot("free-pool");
       await page.keyboard.press("Escape");
@@ -457,7 +470,13 @@ async function run(viewport, label, full) {
 
     await step("对话：她自己接要网页登录的平台——同意 → 去登录 → 跳回远黛 → 连上", async () => {
       await page.type("#input", "帮我接上要登录的平台");
+      const hit = await page.$eval('#send', b => {
+        const r = b.getBoundingClientRect(), target = document.elementFromPoint(r.x+r.width/2, r.y+r.height/2);
+        return b.contains(target) ? 'send' : target?.id || target?.tagName;
+      });
+      expect(hit === 'send', `发送按钮被 ${hit} 遮挡`);
       await page.click("#send");
+      await waitFor(() => page.$eval('#input', e => !e.value), 2000, '点击后消息仍在草稿中');
       await waitFor(async () => (await text("#platform-asks")).includes("她想接入 登录示例"), 15000, "没有弹出接入卡片");
       expect((await text("#platform-asks")).includes("不用贴 Token"), "网页登录的卡片应该说不用贴 Token");
       await page.click("#platform-asks .pa-foot .primary");
@@ -702,7 +721,7 @@ async function run(viewport, label, full) {
       expect((await page.$$("#eval-results .memory")).length === 0, "连接失败时不应该有任务结果");
     });
 
-    await step("设置 → 高级 → 网络：显示找没找到代理、自己填代理、改回自动", async () => {
+    await step("设置 → 账号 → 网络：显示找没找到代理、自己填代理、改回自动", async () => {
       await nav("settings", "network");
       await waitFor(async () => (await text("#net-state")) !== "正在看…", 10000, "网络状态没显示");
       expect(await visible("#net-mode") && !(await visible("#net-proxy-field")), "自动模式下不该显示代理地址框");
@@ -723,6 +742,7 @@ async function run(viewport, label, full) {
 
     await step("设置：再添加一个自定义接口，原来的保留", async () => {
       await nav("settings", "model");
+      await page.click('#edit-service');
       const before = await page.$$eval("#providers-custom .provider:not(.add)", (xs) => xs.map((e) => e.textContent));
       expect(before.length === 1, "应该已有 1 个自定义接口：" + before.join(" | "));
       await page.click("#providers-custom .provider.add");
@@ -734,6 +754,7 @@ async function run(viewport, label, full) {
       await page.click("#save-btn");
       await waitFor(async () => (await text("#switch-label")).includes("备用接口"), 8000, "保存后标签没显示新接口名：" + (await text("#switch-label")));
       await nav("settings", "model");
+      await page.click('#edit-service');
       const after = await page.$$eval("#providers-custom .provider:not(.add)", (xs) => xs.map((e) => e.textContent));
       expect(after.length === 2 && after.some((t) => t.includes("备用接口")) && after.some((t) => t.includes(before[0].slice(0, 6))),
         "两个自定义接口应该都在：" + after.join(" | "));
@@ -745,6 +766,7 @@ async function run(viewport, label, full) {
       await page.click("#save-btn");
       await waitFor(async () => !(await text("#switch-label")).includes("备用接口"), 8000, "没有切回原来的接口");
       await nav("settings", "model");
+      await page.click('#edit-service');
       await page.evaluate(() => [...document.querySelectorAll("#providers-custom .provider:not(.add)")].find((b) => b.textContent.includes("备用接口")).click());
       await page.click("#delete-provider");
       await waitFor(async () => (await page.$$("#providers-custom .provider:not(.add)")).length === 1, 8000, "删除后还剩不止 1 个");
@@ -1081,11 +1103,11 @@ async function run(viewport, label, full) {
       await sleep(300);
       expect(await visible("#messages") && (await visible("#letter-new") || await visible("#new-chat")), "点“对话”没有打开对话面板");
       await page.click("#panel-close");
-      await sleep(300);
+      await page.waitForSelector('body.mode-her[data-view=chat]');
       expect(!(await visible("#messages")), "点 × 没有回到她的房间");
       await nav("tasks");
       await page.keyboard.press("Escape");
-      await sleep(300);
+      await page.waitForSelector('body.mode-her[data-view=chat]');
       expect(!(await visible("#view-tasks")) && await visible("#input"), "按 Esc 没有关掉面板");
     });
     await step("对话页：切换面板", async () => {

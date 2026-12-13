@@ -6,6 +6,7 @@
 //   字和背景对比度不够、字号种类太多、同一个信息在屏幕上出现好几次、空卡片、面板开关没有过渡、
 //   同一组列表的时间顺序不一致。
 import fs from "node:fs";
+import assert from "node:assert/strict";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
 
@@ -19,6 +20,8 @@ const FONT_DIRS = [process.env.CJK_FONT_DIR, "node_modules/@fontsource/noto-sans
 const FONT_DIR = FONT_DIRS.find((d) => fs.existsSync(path.join(d, "noto-sans-sc-chinese-simplified-400-normal.woff2")));
 async function newPage(vp) {
   const p = await browser.newPage();
+  // 常规三尺寸固定同一天色，避免按执行机器的时钟随机改变截图基准。四时切换见 flowPreview。
+  await p.evaluateOnNewDocument(() => { if (!localStorage.getItem('yuandai-theme')) localStorage.setItem('yuandai-theme','night'); });
   if (vp) await p.setViewport(vp);
   if (FONT_DIR) {
     await p.setRequestInterception(true);
@@ -159,11 +162,12 @@ function pageAudit(opts) {
     }
   }
 
-  // 5. 对比度（只算能确定背景的：一路往上叠背景色，到不透明为止；面板里没叠到底时按面板的深色算）
+  // 5. 对比度：房间、照片和浮层直接取浏览器渲染的背景；其余逐层叠加。
   const parse = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return { r: v[0], g: v[1], b: v[2], a: v.length > 3 ? v[3] : 1 }; };
   const lum = ({ r, g, b }) => { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
   const over = (top, bot) => ({ r: top.r * top.a + bot.r * (1 - top.a), g: top.g * top.a + bot.g * (1 - top.a), b: top.b * top.a + bot.b * (1 - top.a), a: 1 });
-  const PANEL = { r: 20, g: 16, b: 18, a: 1 };
+  // 玻璃现在画在功能栏与页面的共同底板上，按当时天色取样。
+  const panel = parse(getComputedStyle(document.querySelector('#flow-dock'), '::before').backgroundColor);
   let lowContrast = 0;
   for (const e of vis) {
     if (!ownText(e) || e.closest(".stage, #stage")) continue;
@@ -173,11 +177,13 @@ function pageAudit(opts) {
     for (let p = e; p; p = p.parentElement) {
       const bg = parse(getComputedStyle(p).backgroundColor);
       if (bg && bg.a > 0) { layers.push(bg); if (bg.a >= 0.99) { base = bg; break; } }
-      if (p.matches(".views")) { base = PANEL; break; }
+      if (p.matches(".views")) { base = panel; break; }
     }
-    if (!base) continue;                      // 直接在房间画面上的字：背景是图，算不了
+    const sample = opts.samples.find(s => s.selector && e.matches(s.selector));
+    if (!base && !sample) continue;
     let bg = base;
-    for (let k = layers.length - 1; k >= 0; k--) if (layers[k] !== base) bg = over(layers[k], bg);
+    if (sample) bg = sample.color;
+    else for (let k = layers.length - 1; k >= 0; k--) if (layers[k] !== base) bg = over(layers[k], bg);
     const fg0 = parse(cs.color); if (!fg0) continue;
     const fg = over({ ...fg0, a: fg0.a * +cs.opacity }, bg);
     const L1 = lum(fg), L2 = lum(bg);
@@ -225,9 +231,42 @@ const browser = await launchBrowser();
 const report = [];
 let page;
 
+// 隐去文字后截图；按文字框中部的 9 个点取最不利值（浅色字取最亮底色）。
+async function sampleBackgrounds() {
+  const selectors = ['#presence b','#presence-where','#flow-period span','#flow-lab-btn span','#self-place','#v8-self-doing'];
+  const style = await page.addStyleTag({content:`${selectors.join(',')} { -webkit-text-fill-color:transparent; text-shadow:none; }`});
+  let pixels;
+  try { pixels = await page.screenshot({encoding:'base64'}); }
+  finally { await style.evaluate(e => e.remove()); }
+  return page.evaluate(async (selectors, pixels) => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + pixels;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = innerWidth; canvas.height = innerHeight;
+    const ctx = canvas.getContext('2d', {willReadFrequently:true});
+    ctx.drawImage(image, 0, 0, innerWidth, innerHeight);
+    const samples = [];
+    for (const selector of selectors) {
+      const e = document.querySelector(selector), rect = e.getBoundingClientRect();
+      if (!rect.width || !rect.height || rect.bottom < 0 || rect.top >= innerHeight) continue;
+      const light = Number(getComputedStyle(e).color.match(/\d+/)[0]) > 128;
+      const colors = [];
+      for (const x of [.1,.5,.9]) for (const y of [.3,.5,.7]) {
+        const [r,g,b] = ctx.getImageData(rect.x + rect.width*x,rect.y + rect.height*y,1,1).data;
+        colors.push({r,g,b,brightness:.2126*r+.7152*g+.0722*b});
+      }
+      colors.sort((a,b) => a.brightness-b.brightness);
+      samples.push({selector,color:light ? colors.at(-1) : colors[0]});
+    }
+    return samples;
+  }, selectors, pixels);
+}
+
 async function check(view, label) {
   await sleep(700);
-  const items = await page.evaluate(pageAudit, {});
+  const samples = await sampleBackgrounds();
+  const items = await page.evaluate(pageAudit, {samples});
   const file = `${label}-${view}.png`;
   await page.screenshot({ path: path.join(OUT, file) });
   // 面板里的页面很长时，再截一张滚到另一头的（任务页打开时停在最下面，就截最上面），人看截图时不漏掉下半页
@@ -264,38 +303,43 @@ async function transitionCheck(label) {
 }
 
 async function send(msg) {
+  const before = await page.$$eval('#messages .msg.user', rows => rows.length);
   await page.type("#input", msg);
   await page.click("#send");
-  await page.waitForFunction(() => !document.querySelector("#stop") || document.querySelector("#stop").hidden
-    || getComputedStyle(document.querySelector("#stop")).display === "none", { timeout: 20000 }).catch(() => {});
-  await sleep(1500);
+  await page.waitForFunction(n => document.querySelectorAll('#messages .msg.user').length === n + 1 &&
+    document.querySelector('#stop').hidden && document.querySelector('#messages .msg.assistant:last-child .answer'), {timeout:20000}, before);
 }
 
 async function setup() {
   // 第一次打开（还没选模型）：用户看到的第一眼
   for (const [label, vp] of [["桌面", { width: 1280, height: 800 }], ["手机", { width: 390, height: 844 }]]) {
     page = await newPage(vp);
-    await page.goto(BASE, { waitUntil: "networkidle0" });
+    await openApp();
     await check("第一次打开", label);
     await page.click('.nav[data-view="memory"]');
     await check("她记得的-空", label);
     await page.close();
   }
   page = await newPage({ width: 1280, height: 800 });
-  await page.goto(BASE, { waitUntil: "networkidle0" });
-  await sleep(400);
+  await openApp();
   // 设好假模型
-  await page.evaluate(() => [...document.querySelectorAll(".provider")].find((b) => b.textContent.includes("自定义接口")).click());
-  await page.$eval("#f-base-url", (e, v) => { e.value = v; }, MODEL_BASE);
-  await page.click("#fetch-models");
-  await page.waitForSelector("#settings-model-list .model-item", { timeout: 10000 });
-  await page.type("#settings-model-search", "deepseek-chat");
-  await sleep(200);
-  await page.click("#settings-model-list .model-item");
-  await page.click("#save-btn");
-  await sleep(800);
+  await page.locator('#providers-custom .provider.add').setTimeout(8000).click().catch(async error => {
+    await page.screenshot({path:path.join(OUT,'模型配置失败.png')});
+    console.error(await page.evaluate(() => ({view:document.body.dataset.view, mode:document.body.className,
+      active:document.querySelector('.set-pane.active')?.dataset.pane, configured:state?.configured,
+      count:document.querySelectorAll('#providers-custom .provider.add').length})));
+    throw error;
+  });
+  await page.waitForSelector('#name-field', {visible:true, timeout:8000});
+  await page.locator('#f-base-url').fill(MODEL_BASE);
+  await page.locator('#fetch-models:enabled').setTimeout(8000).click();
+  await page.waitForSelector('#settings-model-list .model-item', {visible:true, timeout:10000});
+  await page.locator('#settings-model-search').fill('deepseek-chat');
+  await page.locator('#settings-model-list .model-item').setTimeout(8000).click();
+  assert.equal(await page.$eval('#f-model', e => e.value), 'deepseek-chat');
+  await page.locator('#save-btn:enabled').setTimeout(8000).click();
+  await page.waitForSelector('#messages', {visible:true});
   // 一段有内容的对话：普通回答、读文件、分步任务
-  await page.click('.nav[data-view="chat"]');
   for (const msg of ["你好远黛", "帮我读文件 hello.txt", "分步任务：读 hello.txt 告诉我里面写了什么"]) await send(msg);
   // 一些记忆：各个类别、很长的一条、带标签的、被否定的（记忆页有内容时才看得出排版问题）
   await page.evaluate(async () => {
@@ -312,27 +356,102 @@ async function setup() {
       body: JSON.stringify({ reason: "其实是美式" }) });
   });
   // 第二段对话：很长的回答（标题、列表、表格、代码、很长的网址）和一次出错
-  await page.click("#letter-new");
-  await sleep(600);
+  await page.locator('#letter-new').setTimeout(8000).click();
+  await page.waitForSelector('#messages .msg', {hidden:true});
   for (const msg of ["帮我做个长回答：周末去釜山的安排", "模拟出错一次看看"]) await send(msg);
   await page.close();
 }
 
+async function openApp() {
+  await page.goto(BASE, { waitUntil: "networkidle0" });
+  if (await page.$('#flow-intro:not([hidden])')) await page.click('#flow-intro button');
+  await page.waitForSelector('#flow-intro[hidden]');
+}
+
+// 与 v8/preview.jpg 的四格同构图。只操作正式入口，使用隔离副本里的对话、任务和设置。
+async function flowPreview() {
+  page = await newPage({width:1110, height:766});
+  await openApp();
+  await page.click('.nav[data-view=settings]');
+  await page.click('.set-group[data-group=voice]');
+  await page.click('.set-tab[data-tab=voice-chat]');
+  await page.waitForSelector('#v-chat-voice option[value=sometimes]');
+  await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/voice/settings' && r.ok()),
+    page.select('#v-chat-voice','sometimes'),
+  ]);
+  await page.click('.nav[data-view=chat]');
+  await page.locator('#letter-new').setTimeout(8000).click();
+  await page.waitForSelector('#messages .msg', {hidden:true});
+  await send('周报已经写好了。');
+  await page.click('#panel-close');
+  await page.waitForSelector('body.mode-her[data-view=chat]');
+  const period = async key => {
+    await page.click('#flow-lab-btn');
+    await page.waitForSelector('#flow-lab:popover-open');
+    await page.click(`#flow-times [data-key="${key}"]`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#flow-lab:not(:popover-open)');
+    if (key !== 'auto') assert.equal(await page.$eval('html', e => e.dataset.p), key);
+  };
+  const dock = async left => {
+    if (await page.$eval('body', b => b.classList.contains('letter-left')) !== left) {
+      await page.click('#dock-side');
+      await page.waitForFunction(l => document.body.classList.contains('letter-left') === l &&
+        !document.querySelector('#flow-dock').getAnimations().some(a => a.id === 'cross'), {}, left);
+    }
+    await page.mouse.move(555, 36);
+  };
+  await period('night');
+  for (const motion of ['dew','gravity','dawn']) {
+    await page.click('#flow-lab-btn');
+    await page.click(`#flow-motions [data-key="${motion}"]`);
+    await page.waitForFunction(key => {
+      const form = document.querySelector('#composer');
+      return form.parentElement.dataset.motion === key && !form.inert && +getComputedStyle(form).opacity === 1;
+    }, {timeout:3000}, motion);
+  }
+  await page.type('#input', '周报的标题用哪一个？');
+  await page.mouse.move(555, 36);
+  await check('房间-输入', '流光');
+  assert.ok(await page.evaluate(() => document.querySelector('#stage-sub').getBoundingClientRect().bottom <=
+    document.querySelector('#composer').getBoundingClientRect().top), '房间字幕被输入框遮挡');
+  await page.click('#open-letter');
+  await dock(true);
+  assert.equal(await page.$eval('#input', e => e.value), '周报的标题用哪一个？');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#stop[hidden]');
+  await page.waitForFunction(() => document.querySelector('#messages .msg.assistant:last-child .answer')?.textContent.includes('周报的标题'), {timeout:15000});
+  await check('对话', '流光');
+  for (const [view, key, left, label] of [['settings','morning',false,'设置'],['tasks','day',true,'她的事'],['room','noon',false,'她自己']]) {
+    await page.click(`.nav[data-view="${view}"]`);
+    await period(key);
+    await dock(left);
+    if (view === 'settings') await page.click('.set-group[data-group=models]');
+    if (view === 'tasks') await page.locator('#task-history summary').setTimeout(8000).click();
+    await page.waitForSelector(`body[data-view=${view}] #view-${view}.active`, {visible:true});
+    await check(label, '流光');
+  }
+  await period('auto');
+  await dock(true);
+  await page.close();
+}
 await setup();
 for (const [label, vp] of [["桌面", { width: 1280, height: 800 }], ["小窗口", { width: 900, height: 700 }], ["手机", { width: 390, height: 844 }]]) {
   page = await newPage(vp);
-  await page.goto(BASE, { waitUntil: "networkidle0" });
+  await openApp();
   await sleep(800);
   await page.click("#panel-close").catch(() => {});
   await check("房间", label);
-  for (const v of ["chat", "tasks", "memory"]) {
+  for (const v of ["chat", "tasks", "room", "memory"]) {
     await page.click(`.nav[data-view="${v}"]`);
-    await check({ chat: "对话", tasks: "她在做的事", memory: "她记得的" }[v], label);
+    await check({ chat: "对话", tasks: "她在做的事", room:"她自己", memory: "她记得的" }[v], label);
+    if (v === 'memory') { await page.click('#sky-close'); await check('记忆列表', label); }
     if (v !== "chat") continue;
     // 往上滚到长回答那里看一眼；再开一个新对话（空白页）；再打开前一段（工具调用、分步任务）
     await page.evaluate(() => { const m = document.querySelector("#messages"); m.scrollTop = Math.max(0, m.scrollHeight - m.clientHeight * 2); });
     await check("对话-往上翻", label);
-    await page.click(vp.width <= 760 ? "#new-chat" : "#letter-new");
+    await page.locator(vp.width <= 760 ? '#new-chat' : '#letter-new').setTimeout(8000).click();
     await check("对话-新对话", label);
     const openHistory = async (title, answer) => {
       await page.click(vp.width <= 760 ? "#mobile-history-toggle" : "#history-toggle");
@@ -348,7 +467,7 @@ for (const [label, vp] of [["桌面", { width: 1280, height: 800 }], ["小窗口
     await openHistory("长回答", "模拟出错一次看看");
     await page.reload({ waitUntil: "networkidle0" });
     await sleep(600);
-    await page.click('.nav[data-view="chat"]');
+    await page.waitForSelector('#messages', {visible:true});
   }
   await page.click('.nav[data-view="settings"]');
   for (const g of await page.$$eval(".set-group", (xs) => xs.map((x) => [x.dataset.group, x.textContent.trim()]))) {
@@ -358,6 +477,7 @@ for (const [label, vp] of [["桌面", { width: 1280, height: 800 }], ["小窗口
   await transitionCheck(label);
   await page.close();
 }
+await flowPreview();
 await browser.close();
 
 // ---------------------------------------------------------------- 报告

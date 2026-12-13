@@ -28,15 +28,16 @@
     })();
   </script>
   <script>
-    // 先定颜色再画页面（不闪一下白）：跟着时间 6–18 点晨粉，其余暮粉；设置 → 形象与房间 → 界面外观 里可以固定
+    // 第一帧也遵守“显示 → 界面外观”固定的天色。
     (function () {
       var pref = "auto", calm = false;
       try { pref = localStorage.getItem("yuandai-theme") || "auto"; calm = localStorage.getItem("yuandai-calm") === "1"; } catch (e) {}
       var h = new Date().getHours();
-      var t = pref === "a" || pref === "b" ? pref : (h >= 6 && h < 18 ? "a" : "b");
+      var fixed = pref === 'a' ? 'noon' : pref === 'b' ? 'night' : pref;
+      var t = ['night','day'].includes(fixed) ? 'b' : ['morning','noon'].includes(fixed) ? 'a' : (h >= 6 && h < 18 ? "a" : "b");
       document.documentElement.dataset.theme = t;
       if (calm) document.documentElement.classList.add("calm");
-      var p = pref === "b" ? "night" : (h >= 19 || h < 5) ? (pref === "a" ? "day" : "night") : (h < 7 || h >= 17) ? "day" : h < 10 ? "morning" : "noon";
+      var p = ['night','day','morning','noon'].includes(fixed) ? fixed : (h >= 19 || h < 5) ? "night" : (h < 7 || h >= 17) ? "day" : h < 10 ? "morning" : "noon";
       document.documentElement.dataset.p = p;          // 曦光 v5：一天四时，房间和界面颜色一起换
       document.getElementById("favicon").href = "/static/icons/icon-" + p + "-small.svg";
     })();
@@ -63,21 +64,19 @@
     <div class="stage-room" id="stage-room"></div>
     <div class="stage-sub empty" id="stage-sub"><small id="stage-sub-who">远黛</small><span id="stage-sub-text" title="打开对话" tabindex="-1"></span></div>
   </div>
+  <main>
+  <div id="flow-dock">
   <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-text"><b class="wordmark">远黛</b><small>Yuandai</small></div>
-    </div>
     <nav class="nav-list ax-light" aria-label="功能栏">
-      <button class="nav active" data-view="chat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/></svg><span>对话</span></button>
-      <button class="nav" data-view="memory"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3C12 9 13 11 19 12C13 13 12 15 11 21C10 15 9 13 3 12C9 11 10 9 11 3ZM19 3v4m-2-2h4"/></svg><span>记忆</span></button>
-      <button class="nav" data-view="tasks"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span>任务</span><b class="nav-badge" id="tasks-badge" hidden></b></button>
-      <button class="nav" data-view="room"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5M6.5 10v9h11v-9M10 19v-5h4v5"/></svg><span>房间</span></button>
+      <button class="nav active" data-view="chat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H10L4 21v-3.8q-1-.4-1-1.7v-9a2 2 0 0 1 2-2Z M8 10h8"/></svg><span>对话</span></button>
+      <button class="nav" data-view="memory"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 0C13 8 16 11 24 12Q13 13 12 24Q11 13 0 12Q11 11 12 0Z" stroke="none" fill="currentColor"/></svg><span>记忆</span></button>
+      <button class="nav" data-view="tasks"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="17" rx="4"/><path d="M9 2v4m6-4v4M8 13l3 3 5-6"/></svg><span>她的事</span><b class="nav-badge" id="tasks-badge" hidden></b></button>
+       <button class="nav" data-view="room"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-38 12 12)"/><path d="M6 6a8 8 0 0 1 11-1m1 13a8 8 0 0 1-11 1"/></svg><span>她自己</span></button>
       <button class="nav" data-view="settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4z"/></svg><span>设置</span></button>
       <button type="button" id="dock-side" aria-label="换边" title="点击换边，或拖到另一侧"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14m4-7h11m-5-5 5 5-5 5"/></svg></button>
     </nav>
   </aside>
 
-  <main>
     <header class="topbar">
       <!-- 顶栏空白处按住拖窗口（放在顶栏里面、按钮下面：放在外面会盖住右上角那排按钮，12-03 他说按了没反应） -->
       <div class="win-drag" id="win-drag" hidden></div>
@@ -144,7 +143,18 @@
           </div>
         </div>
       </div>
-      <!-- 有新版本：顶上中间一个和右上角一样的圆按钮（12-03 他说底下弹出的“一键更新”太违和）。点一下就更新；不点，她闲下来自己装 -->
+      <div class="flow-tools">
+      <button type="button" id="flow-period" class="flow-period" title="切换天色" aria-label="切换天色"><i></i><span>守夜</span></button>
+      <button type="button" id="flow-lab-btn" popovertarget="flow-lab" aria-label="流光设置" title="打开流光设置"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg><span>流光</span></button>
+      </div>
+      <aside id="flow-lab" popover aria-label="流光设置">
+        <h3>对话框</h3><div id="flow-motions" class="ax-light"></div>
+        <button id="flow-replay">重播动效 ↻</button>
+        <h3>天色</h3><div id="flow-times" class="ax-light"></div>
+        <label>显示标志 <input id="flow-logo" class="toggle" type="checkbox"></label>
+        <label>开场动画 <input id="flow-intro-on" class="toggle" type="checkbox"></label>
+        <div><button id="flow-play">重播开场</button><button id="flow-settings">房间显示 ↗</button></div>
+      </aside>
       <button type="button" class="update-pill" id="update-pill" hidden aria-label="有新版本，点击更新" aria-describedby="update-tip">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18.5V7M7.5 11.5 12 7l4.5 4.5"/><path d="M6.5 20.5h11"/></svg>
         <i class="up-spark" aria-hidden="true"></i>
@@ -153,7 +163,10 @@
     </header>
 
     <div class="views">
-    <button type="button" class="panel-close" id="panel-close" title="回到她的房间（Esc）" aria-label="关掉，回到她的房间"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <header id="flow-head"><h1>对话</h1><span></span>
+      <button class="ghost small" id="tasks-refresh">刷新</button>
+    <button type="button" class="panel-close" id="panel-close" title="收起页面（Esc）" aria-label="收起页面"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </header>
     <!-- 对话（聊天为主 / 陪伴：她为主） -->
     <section id="view-chat" class="view active">
       <div class="chat-body">
@@ -183,10 +196,8 @@
         <div class="chat-col">
           <!-- 曦光 C：聊天是房间一边的一张信笺（房间不变暗、不模糊）；以前的对话收在按钮后面；放左边还是右边自己选 -->
           <div class="letter-head" id="letter-head">
-            <div class="letter-day">今天<small id="letter-date"></small></div>
-            <button type="button" class="lh-btn" id="history-toggle" title="以前的对话" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4M12 8v4.5l3 2"/></svg><span>历史</span></button>
-            <button type="button" class="lh-btn" id="letter-new" title="新对话（当前对话会保存到历史）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>新对话</span></button>
-            <button type="button" class="lh-btn icon-only" id="letter-side" title="放到左边"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3"/><path class="ls-r" d="M14 5v14"/><path class="ls-l" d="M10 5v14"/></svg></button>
+            <button type="button" class="lh-btn" id="history-toggle" title="以前的对话" aria-controls="history" aria-expanded="false">历史</button>
+            <button type="button" class="lh-btn" id="letter-new" title="新对话（当前对话会保存到历史）">新对话</button>
           </div>
           <div id="plan-dock" class="plan-dock" hidden aria-live="polite"></div>
           <div id="messages" class="messages">
@@ -231,7 +242,7 @@
             <button type="button" id="image-btn" class="image-btn" title="图片或文件：PDF、Word、Excel、PPT、文本，也可以粘贴或拖进来">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg><span>附件</span>
             </button>
-            <textarea id="input" aria-label="消息内容" rows="1" placeholder="和远黛说点什么…" title="Enter 发送，Shift+Enter 换行；图片和文件可以直接粘贴或拖进来"></textarea>
+            <textarea id="input" aria-label="消息内容" rows="1" placeholder="和她说点什么" title="Enter 发送，Shift+Enter 换行；图片和文件可以直接粘贴或拖进来"></textarea>
             <button type="button" id="voice-btn" class="voice-btn" title="语音通话（在房间里按空格也可以）">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><span id="voice-label">语音</span>
             </button>
@@ -248,7 +259,6 @@
          一行只有内容和一两个要紧的标记，否定 / 依据点开那一行再看；整理和按意思找收在最下面 -->
     <section id="view-memory" class="view">
       <div class="page">
-        <header class="page-head"><h2>记忆</h2></header>
         <div id="memory-read-feedback" class="memory-read-feedback" hidden>
           <span id="memory-read-status" class="hint" role="status" aria-live="polite"></span>
           <button type="button" id="memory-read-retry" class="ghost small" hidden>重新读取</button>
@@ -279,9 +289,8 @@
             </div>
             <button type="button" class="sky-back" id="sky-back" hidden title="收起这颗星，回到整片星海">← 回到星海</button>
             <span class="sky-legend hint">点星飞进去 · 拖动环视 · 滚轮远近 · 右键转向</span>
-            <button type="button" class="sky-close" id="sky-close" aria-label="收起星图" title="收起">
-              <svg viewBox="0 0 24 24"><path d="M6 14c3-3.2 9-3.2 12 0"/></svg>
-            </button>
+            <button type="button" class="sky-close" id="sky-close">记忆列表</button>
+            <button type="button" class="sky-close" id="sea-exit" aria-label="返回上一页">×</button>
           </div>
           <aside class="sky-card" id="sky-card" hidden>
             <!-- 上一颗 / 下一颗：同一片星云里按时间走（键盘 ← → 也行）；“收起”只留这一行，星海全露出来 -->
@@ -377,16 +386,19 @@
     <!-- 房间和时间（曦光 H，12-04）：她在哪个房间（她自己走动，这里只看不指挥）；天色跟着钟点，也可以固定成一天四时里的一个 -->
     <section id="view-room" class="view">
       <div class="page">
-        <header class="page-head"><h2>房间</h2></header>
         <div class="room-layout">
         <section class="room-scene" aria-label="房间和天色">
-        <p class="room-sub">画面跟随所在房间；天色可随时间变化，也可手动固定。</p>
-        <p class="room-now" id="room-now"></p>
-        <div class="room-cards" id="room-cards"></div>
-        <div class="room-label">天色</div>
+        <div id="room-cards">
+          <button type="button" class="v8-self-window here" id="room-now" title="回到她的房间">
+            <small id="self-place">此刻</small><strong id="v8-self-doing"></strong>
+            <svg viewBox="0 0 360 95" preserveAspectRatio="none" aria-hidden="true"><path d="M0 86Q180 -65 360 86"/><path id="self-sun" d="M12 0C13 8 16 11 24 12Q13 13 12 24Q11 13 0 12Q11 11 12 0Z"/></svg>
+          </button>
+        </div>
         <div class="period-pick" id="period-pick" role="radiogroup" aria-label="天色"></div>
+        <h3>今天</h3><div id="v8-self-timeline"></div>
         </section>
         <section class="room-outings" aria-label="自主上网">
+        <h3>这周学到的</h3><div id="v8-self-learning"></div>
         <!-- 她自己上网（12-04）：她真的坐到电脑前上网——看了什么、学会了什么（带出处）、没学的为什么、跳过了什么 -->
         <div class="room-label outing-label"><span>她自己上网</span>
           <label class="outing-switch" title="关掉以后她不再自己上网（学会的照样留着）"><input type="checkbox" id="outing-on" disabled aria-label="允许她自己上网" aria-describedby="outing-note"><i></i></label>
@@ -409,10 +421,11 @@
     <!-- 她在做的事（12-06 重排）：先看她正在做什么、哪些等你决定、赚钱；做过的收起来，只是聊天回一句的不算“事”（对话里看） -->
     <section id="view-tasks" class="view">
       <div class="page">
-        <header class="page-head page-head-row">
-          <h2>任务</h2>
-          <button class="ghost small" id="tasks-refresh">刷新</button>
-        </header>
+        <section class="v8-ledger" aria-label="本周进展">
+          <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52"/><circle cx="60" cy="60" r="42"/><circle cx="60" cy="60" r="32"/><circle cx="60" cy="8" r="3.5"/><path d="M60 49c1 8 4 11 12 12-8 1-11 4-12 12-1-8-4-11-12-12 8-1 11-4 12-12Z"/></svg>
+          <div><small>本周进展</small><h3>完成了 <strong id="v8-task-count">—</strong> 件事</h3><span id="v8-task-sub">正在读取</span></div>
+        </section>
+        <div id="decision-slot"></div>
         <div class="tasks-columns">
         <div class="tasks-main">
         <div id="task-stop-feedback" hidden>
@@ -434,7 +447,7 @@
         <p class="hint" id="task-overview-status" role="status" aria-live="polite" hidden></p>
         <div id="task-now"></div>
         <details class="card fold task-history" id="task-history">
-          <summary><b>已完成</b><span class="hint" id="task-history-count"></span></summary>
+          <summary><b>任务记录</b><span class="hint" id="task-history-count"></span></summary>
           <nav class="task-history-pages" id="task-history-pages" aria-label="已完成任务翻页" hidden>
             <button type="button" class="ghost small" id="tasks-more" aria-disabled="false">更早</button>
             <span class="hint" id="task-history-position"></span>
@@ -466,8 +479,8 @@
           <b>先选一个模型</b>
           <span>选择服务，填入 Key，选模型，保存。之后可以随时更换。</span>
         </div>
-        <header class="page-head"><h2>设置</h2>
-          <!-- 程序版本和一键更新：以前藏在“高级 → 能力评估”最底下，他找不到（12-02）。放在设置最上面，哪一页都看得到 -->
+        <header class="page-head"><h2>版本</h2>
+          <!-- 各设置子页共用版本与更新操作；有更新时顶栏另有直接入口。 -->
           <div class="update-line" id="update-card"
                title="每半小时检查一次。空闲十分钟后自动更新并重新打开，也可以手动更新。">
             <span class="update-label">程序版本</span>
@@ -484,14 +497,14 @@
         <nav class="set-groups" id="set-groups" role="tablist">
           <button type="button" class="set-group" role="tab" data-group="models">模型</button>
           <button type="button" class="set-group" role="tab" data-group="voice">声音</button>
-          <button type="button" class="set-group" role="tab" data-group="look">形象与房间</button>
           <button type="button" class="set-group" role="tab" data-group="abilities">能力</button>
-          <button type="button" class="set-group" role="tab" data-group="account">账号与同步</button>
-          <button type="button" class="set-group" role="tab" data-group="advanced">高级</button>
+          <button type="button" class="set-group" role="tab" data-group="look">显示</button>
+          <button type="button" class="set-group" role="tab" data-group="account">账号</button>
+          <button type="button" class="set-group" role="tab" data-group="advanced">评估</button>
         </nav>
         </div>
         <nav class="set-tabs" id="set-tabs" role="tablist">
-          <button type="button" class="set-tab" role="tab" data-group="models" data-tab="model">选模型</button>
+          <button type="button" class="set-tab" role="tab" data-group="models" data-tab="model">模型服务</button>
           <button type="button" class="set-tab" role="tab" data-group="models" data-tab="groups">模型组</button>
           <!-- 本地模型放回“模型”下面（12-06 他：本地模型设置放在模型里面比较合适；12-02 收进“高级”时他还没用本地模型） -->
           <button type="button" class="set-tab" role="tab" data-group="models" data-tab="brain">本地模型</button>
@@ -508,12 +521,26 @@
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="ext">扩展</button>
           <button type="button" class="set-tab" role="tab" data-group="abilities" data-tab="skills">已安装</button>
           <button type="button" class="set-tab" role="tab" data-group="account" data-tab="cloud">云端账号</button>
-          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="network">网络</button>
-          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="health">体检与修复</button>
+          <button type="button" class="set-tab" role="tab" data-group="account" data-tab="network">网络</button>
           <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="evals">学习与评估</button>
+          <button type="button" class="set-tab" role="tab" data-group="advanced" data-tab="health">体检与修复</button>
         </nav>
 
         <div class="set-pane" data-pane="model">
+        <section id="model-summary" hidden>
+          <h3>模型服务</h3>
+          <button class="flow-row" id="edit-service">服务商 <span></span></button>
+          <button class="flow-row" id="select-model" aria-expanded="false" aria-controls="switch-panel">模型 <span></span></button>
+          <div class="flow-row">连接 <button id="probe-service">测试连接</button></div>
+          <div id="probe-result" role="status"></div>
+          <h3>本机</h3>
+          <button class="flow-row" data-settings="brain">本机大脑 <span id="brain-summary"></span></button>
+          <button class="flow-row" data-settings="voice">本机语音 <span id="speech-summary"></span></button>
+          <h3>使用记录</h3><div id="flow-usage"></div>
+          <button class="flow-row" data-settings="model-usage">全部记录 <span>查看 ↗</span></button>
+          <button class="flow-row" data-settings="groups">模型组 <span>管理 ↗</span></button>
+        </section>
+        <button id="model-back" class="link" hidden>← 模型服务</button>
         <div class="card">
           <h3><span class="step">1</span>选择模型服务</h3>
           <div class="provider-group-title">云端服务</div>
@@ -1390,8 +1417,10 @@
       </div>
     </section>
     </div>
+  </div>
   </main>
 </div>
+<div id="flow-intro" hidden><img alt="" width="176" height="176"><button type="button">跳过</button></div>
 <div id="stale-banner" class="stale-banner" hidden>
   <b>远黛已更新，但仍在运行旧版本，部分功能可能异常。</b>
   <span id="stale-how">请关闭远黛后重新打开。</span>

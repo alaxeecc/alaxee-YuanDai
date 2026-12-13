@@ -608,7 +608,8 @@ class SelfRepair:
             self._drop_worktree(old)
         mine = [i for i in still if i not in before]
         if mine:
-            return False, head + "\n这次改坏的：" + "、".join(mine[:10]) + "\n" + out2[-1200:]
+            # 界面只显示最后 600 字，结论放在 pytest 的输出和警告之后。
+            return False, head + "\n" + out2[-1200:] + "\n这次改坏的：" + "、".join(mine[:10])
         return True, head + f"\n挂了的 {len(still)} 个在原来的版本上也挂（本来就过不了，不是这次改坏的）：" + "、".join(still[:10])
 
     def _drop_worktree(self, path: Path) -> None:
