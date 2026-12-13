@@ -361,7 +361,18 @@ def is_denied(m: "Memory") -> bool:
 
 def describe(memories: list["Memory"]) -> dict[str, dict]:
     """每条记忆的来龙去脉：{id: {"state": active|merged|corrected|denied, "into": 新的编号, "parts": [合并来的编号]}}。"""
-    by_replaces = {m.replaces: m.id for m in memories if m.replaces and m.status == ACTIVE}
+    # A → B → C：从仍生效的末端回溯，保留每一跳，避免把 A 显示成单独否定。
+    by_id = {m.id: m for m in memories}
+    by_replaces = {}
+    for current in memories:
+        if current.status != ACTIVE:
+            continue
+        while current.replaces in by_id and current.replaces not in by_replaces:
+            previous = by_id[current.replaces]
+            if previous.status == ACTIVE:
+                break
+            by_replaces[previous.id] = current.id
+            current = previous
     out: dict[str, dict] = {m.id: {"state": "active" if m.status == ACTIVE else "denied", "into": "", "parts": []}
                             for m in memories}
     for m in memories:
@@ -988,8 +999,10 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
     # asks：后台的模型判断出的“他对你的要求”（memory_core）。知道的话，要求单独放最后，别的喜好（爱吃什么、周末做什么）
     # 和关于他的事放在一起——记忆大考里混进几百条以后，“回答简短”被埋在三十几条“周末常去爬山”这类喜好中间，又写了 261 字。
     asks = asks or set()
-    req = [m for m in chosen if m.id in asks]
-    prefs = req if asks else [m for m in chosen if m.kind == "preference"]
+    # 分类索引可能过期或误判，不能把推测升级成用户要求。
+    stated = [m for m in chosen if m.source == "user_stated"]
+    req = [m for m in stated if m.id in asks]
+    prefs = req or [m for m in stated if m.kind == "preference"]
     pref_ids = {m.id for m in prefs}
     facts = [m for m in chosen if m.id not in pref_ids]
     if facts or denied:
@@ -1023,7 +1036,7 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
     if prefs:
         if out:
             out.append("")
-        out.append("## 他对你的要求（这次回答前逐条对照）" if asks else "## 用户的喜好和对你的要求（这次回答前逐条对照）")
+        out.append("## 他对你的要求（这次回答前逐条对照）" if req else "## 用户的喜好和对你的要求（这次回答前逐条对照）")
         # 12-04 他说：别给她定死规矩、写“必须”，要她自己明白怎么做才对。所以这里讲为什么，不再替他加“不要列表格”这类他没说过的话
         out.append("这些是他亲口说过希望你怎么做的。上面写的说话习惯是一般情况下的样子，他本人说的才是他真正想要的，"
                    "两者不一样时照他说的来（他这次明确要别的除外）。说话方式的（多长、先说什么、格式、语气）是他每次读你回答时的感受："

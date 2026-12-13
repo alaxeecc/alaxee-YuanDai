@@ -22,7 +22,7 @@ from typing import Callable
 
 from .memory import (ACTIVE, EPISODE, KINDS, LESSON, SELF, FileMemoryService, as_him, stated_answer, day_label, fix_relative_dates, is_denied,
                      negation_reason, week_calendar)
-from .memory_tools import correct, remember
+from .memory_tools import correct, evidence_issue, remember
 from .selfhood import KEEPER_PROMPT as _SELF_PROMPT, MAX_NOTES as _MAX_SELF
 
 SELF_RULES = _SELF_PROMPT.format(max_self=_MAX_SELF)
@@ -480,9 +480,21 @@ class MemoryKeeper:
                 self._feedback.append({"turn": by_no[no], "problem": problem[:300], "evidence": evidence[:300]})
 
         added, corrected = [], []
-        user_text = "\n".join(str(t.get("user") or "") for t in turns)
+        messages = [str(t.get("user") or "") for t in turns]
+        user_text = "\n".join(messages)
+
+        def held(evidence: str, allow_guess: bool = False) -> bool:
+            issue = evidence_issue(messages, evidence)
+            if not issue or (allow_guess and issue == "缺少原话"):
+                return False
+            from .checkup import mark
+            mark(None, "memory_evidence", "skipped", issue)
+            return True
+
         for c in data.get("corrections") or []:
             if not isinstance(c, dict) or not c.get("memory_id"):
+                continue
+            if held(str(c.get("reason") or "")):
                 continue
             msg, new = correct(self.memory, str(c["memory_id"]), str(c.get("reason") or ""),
                                str(c.get("new_content") or ""), via="auto",
@@ -496,7 +508,9 @@ class MemoryKeeper:
             said = item.get("said_by_user", True) is not False
             evidence = str(item.get("evidence") or "")
             # 模型说“用户说的”，但给的原话在对话里找不到 → 按“远黛猜的”记，不冒充用户的话
-            if said and not _quoted(evidence, user_text):
+            if held(evidence, allow_guess=True):
+                continue
+            if said and evidence_issue(messages, evidence):
                 said = False
             kind = str(item.get("kind") or "other")
             if kind in (LESSON, EPISODE, SELF):   # 这几类有自己的栏目和规矩，不从这里混进来
@@ -515,7 +529,7 @@ class MemoryKeeper:
                 continue
             lesson, evidence = str(item.get("lesson") or "").strip(), str(item.get("evidence") or "").strip()
             # 只从用户明确说过的纠正里学：给的原话在对话里找不到就不学（不凭空总结）
-            if not lesson or not _quoted(evidence, user_text):
+            if not lesson or held(evidence):
                 continue
             msg, m = remember(self.memory, lesson, LESSON, False, evidence, via="auto", created_at=said_when(evidence))
             if m is not None:

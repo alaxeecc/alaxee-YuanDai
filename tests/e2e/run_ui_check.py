@@ -95,6 +95,14 @@ def start_pi_shim():
     return (p, line) if line.startswith("{") else None
 
 
+def link_venv(app: Path) -> None:
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(app / ".venv"), str(ROOT / ".venv")],
+                       check=True, capture_output=True, creationflags=NO_WINDOW)
+    else:
+        (app / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
+
+
 def main() -> int:
     venv_py = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not venv_py.exists():
@@ -132,21 +140,7 @@ def main() -> int:
         "evidence": "", "source": "self", "key": "", "status": "proposed", "attempts": 1, "files": ["calc.py", "tests/test_calc.py"],
         "lines": 6, "answer": "原因：加法写成了减法\n改了什么：改回加法\n怎么验证的：加了测试",
         "tests": "全部测试：2 passed in 0.01s"}], ensure_ascii=False), encoding="utf-8")
-    if os.name == "nt":
-        try:
-            # Windows 上目录符号链接要开发者模式/管理员权限；junction 不需要，临时测试目录够用
-            subprocess.run(["cmd", "/c", "mklink", "/J", str(app / ".venv"), str(ROOT / ".venv")],
-                           check=True, capture_output=True,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except (OSError, subprocess.CalledProcessError):
-            print("无法创建 .venv 链接（Windows 的目录 junction 也没成功）")
-            return 2
-    else:
-        try:
-            (app / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
-        except OSError:
-            print("无法创建 .venv 链接")
-            return 2
+    link_venv(app)
 
     model_port, ui_port = free_port(), free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith("YUANDAI_")}
@@ -189,7 +183,7 @@ def main() -> int:
                     "DEMO_MCP": str(ROOT / "tests" / "fixtures" / "mcp_demo_server.py"),
                     "SHOTS": str(tmp / "shots"),
                     "PI_SHIM": shim[1] if shim else ""}
-        code = subprocess.call(["node", str(HERE / "ui_check.mjs")], env=node_env, cwd=HERE, creationflags=NO_WINDOW)
+        code = subprocess.call(["node", str(HERE / "ui_check.mjs")], env=node_env, cwd=HERE, stdout=sys.stdout, stderr=sys.stderr, creationflags=NO_WINDOW)
         print(f"截图：{tmp / 'shots'}    远黛日志：{tmp / 'yuandai.log'}")
         return code
     finally:

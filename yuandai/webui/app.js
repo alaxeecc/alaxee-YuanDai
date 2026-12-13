@@ -226,7 +226,7 @@ function showView(name, tab) {
     showSettingsTab(tab || (state && !state.configured ? "model" : saved) || "model");
     loadVoice(); loadPI(); loadAvatar(); loadEyes();
   }
-  if (name === "chat") { $("#input").focus(); scrollDown(true); letterDate(); scheduleTableScrollHints(); }
+  if (name === "chat") { if (!atHome()) $("#input").focus(); scrollDown(true); letterDate(); scheduleTableScrollHints(); }
   if (name !== "chat") showHistory(false);
 }
 // 右边的圆按钮：点“对话”打开对话面板（聊天），其他的打开各自的面板；面板右上角的 × 或 Esc 回到她的房间
@@ -271,7 +271,8 @@ $("#stage").addEventListener("click", (e) => {
   closePanel();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || e.defaultPrevented) return;
+  if (e.key !== "Escape" || e.defaultPrevented || voice.on) return;
+  if (document.body.dataset.view === "memory" && skyRoot.dataset.open === "1") return;
   if (!$("#switch-panel").hidden || document.querySelector("dialog[open]")) return;   // 先关掉弹出来的那个
   const t = e.target;
   if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT")) return;
@@ -2558,6 +2559,7 @@ function handleEvent(turn, ev) {
       const extra = ev.verify_calls ? ` · 检查 ${ev.verify_calls} 次` : "";
       turn.row.append(el("div", "meta", `${ev.seconds} 秒 · 模型调用 ${ev.model_calls} 次 · 工具 ${ev.tool_calls} 次${extra}`));
     }
+    if (ev.ok) addRecall(turn.row, ev.task_id);
     if (!ev.ok) showSpeed(lastSpeed, false);
     if (ev.resumable && ev.task_id) {
       addResumeButton(turn, ev.status, ev.task_id, turn.goal);
@@ -2999,6 +3001,7 @@ async function loadHistory(snapshot = null) {
         noteModel(m.stats, true);
         if (m.stats.tps && !staleStats(m.stats)) lastSpeed = m.stats.tps;
       }
+      addRecall(turn.row, m.task_id);
     }
   });
   // 最后一句是别的本地模型答的（她后来换了）：顶栏写现在这个模型平时的速度
@@ -3050,7 +3053,7 @@ function memoryAutoControls() {
   $("#memory-auto-check").disabled = memoryAutoPending;
 }
 let memAll = [];                 // 全部记忆（新的在前），每条带 info：来龙去脉
-const memState = { tab: "about", shown: 0, query: "", targetId: null };
+const memState = { tab: "about", shown: 0, query: "", targetId: null, guesses: false };
 const MEMORY_ARCHIVE_PAGE = 10;
 let deletedItems = [], deletedPage = 0, oldMemoryItems = [], oldMemoryPage = 0, oldMemoryQuery = null, oldMemoryById = {};
 function memoryArchive(box, items, page, renderItem, setPage, label) {
@@ -3191,10 +3194,24 @@ const MEM_TABS = [   // [id, 名字, 包含的类别, 一句话说明]
 const MEM_PAGE = 10;
 function kindOf(m) { return KIND_ORDER.includes(m.kind) ? m.kind : "other"; }
 function tabOf(m) { return (MEM_TABS.find((t) => t[2].includes(kindOf(m))) || MEM_TABS[0])[0]; }
+function isMemoryGuess(m) { return m.source === "agent_inferred" && tabOf(m) === "about"; }
 function memMatches(m, q) {
   if (!q) return true;
-  const hay = (m.content + " " + (m.evidence || "") + " " + (m.tags || []).join(" ")).toLowerCase();
+  const hay = [m.content, m.evidence, m.id, ...(m.tags || [])].join(" ").toLowerCase();
   return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
+
+// 只跟随已经记录的更正、合并关系；历史内容本身不回到生效栏。
+function memorySuccessors(history, byId) {
+  const found = new Set(), visited = new Set();
+  for (let m of history) {
+    while (m && !visited.has(m.id)) {
+      visited.add(m.id);
+      if (memState_(m) === "active") { found.add(m.id); break; }
+      m = m.info?.into && byId[m.info.into];
+    }
+  }
+  return found;
 }
 
 // ----- 记忆星图（starmap.js）：默认收着，只露一线星空；展开看全部。点星 → 下面这张卡（和列表里同一张：原话、来历、否定）
@@ -3290,12 +3307,19 @@ function renderMemoryPage() {
   const old = memAll.filter((m) => memState_(m) !== "active");
   const byId = Object.fromEntries(memAll.map((m) => [m.id, m]));
   const q = memState.query.trim();
+  const guesses = active.filter(isMemoryGuess);
+  if (!guesses.length || memState.targetId !== null) memState.guesses = false;
+  $("#mem-overview-count").textContent = active.length ? `生效 ${active.length} 条` + (guesses.length ? ` · 推测 ${guesses.length} 条` : "") : "查找、添加和更正";
+  const filter = $("#mem-guesses");
+  filter.setAttribute("aria-pressed", String(memState.guesses));
+  filter.textContent = memState.guesses ? "显示全部" : `只看推测 · ${guesses.length}`;
   // 顺序和别处统一（ced15dc）：按时间从上往下，最新的在最下面；“更早的”按钮在列表上头
   const oldest = (xs) => [...xs].sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
   // 类别
   const counts = {};
   for (const m of active) counts[tabOf(m)] = (counts[tabOf(m)] || 0) + 1;
   if (!counts[memState.tab] && active.length) memState.tab = (MEM_TABS.find((t) => counts[t[0]]) || MEM_TABS[0])[0];
+  filter.hidden = !guesses.length || memState.targetId !== null || (!q && memState.tab !== "about");
   const kinds = $("#mem-kinds");
   const focusedKind = kinds.contains(document.activeElement) ? document.activeElement.dataset.tab : null;
   kinds.innerHTML = "";
@@ -3306,7 +3330,7 @@ function renderMemoryPage() {
     b.append(el("span", "", label), el("b", "", String(counts[id])));
     b.addEventListener("click", () => {
       clearTimeout(memSearchTimer);
-      memState.tab = id; memState.shown = 0; memState.query = ""; memState.targetId = null; $("#mem-search").value = "";
+      memState.tab = id; memState.shown = 0; memState.query = ""; memState.targetId = null; memState.guesses = false; $("#mem-search").value = "";
       renderMemoryPage();
     });
     kinds.append(b);
@@ -3315,14 +3339,18 @@ function renderMemoryPage() {
   // 这一类一句话说明 + 要紧的数字（她猜的有几条：最该他看一眼的）
   const tab = MEM_TABS.find((t) => t[0] === memState.tab) || MEM_TABS[0];
   const inTab = active.filter((m) => tabOf(m) === tab[0]);
-  const guessed = inTab.filter((m) => m.source === "agent_inferred" && !NOT_ABOUT_YOU.includes(m.kind)).length;
-  $("#mem-sub").textContent = q ? "" : tab[3] + (guessed ? `。其中 ${guessed} 条是她猜的` : "");
-  $("#mem-sub").hidden = !!q || !active.length;
+  $("#mem-sub").textContent = memState.guesses ? "推测仅供参考，点开可核对依据。" : tab[3];
+  $("#mem-sub").hidden = (!!q && !memState.guesses) || !active.length;
+  filter.parentElement.hidden = filter.hidden && $("#mem-sub").hidden;
   document.querySelector(".mem-overview").hidden = !memAll.length;
   // 列表
   const list = $("#memory-list");
   list.innerHTML = "";
-  const items = oldest(memState.targetId !== null ? active.filter((m) => m.id === memState.targetId) : q ? active.filter((m) => memMatches(m, q)) : inTab);
+  oldMemoryItems = oldest(old.filter((m) => memMatches(m, q))).reverse();
+  const successors = q ? memorySuccessors(oldMemoryItems, byId) : new Set();
+  const pool = memState.guesses ? guesses : q ? active : inTab;
+  const items = oldest(memState.targetId !== null ? active.filter((m) => m.id === memState.targetId)
+    : pool.filter((m) => successors.has(m.id) || memMatches(m, q)));
   if (!active.length && !old.length) {
     const e = el("div", "card empty-list mem-empty");
     e.append(el("b", "", "她还不记得你的事"),
@@ -3331,7 +3359,7 @@ function renderMemoryPage() {
   } else if (!active.length) {
     list.append(el("div", "card empty-list", "现在没有生效的记忆。已更正与已否定的在下面。"));
   } else if (!items.length) {
-    list.append(el("div", "card empty-list", `没有找到和“${q}”有关的记忆`));
+    list.append(el("div", "card empty-list", oldMemoryItems.length ? `下方有 ${oldMemoryItems.length} 条匹配的历史记录。` : `没有找到和“${q}”有关的记忆`));
   } else {
     const sec = el("section", "card mem-group");
     sec.dataset.kind = q ? "search" : tab[0];
@@ -3364,22 +3392,32 @@ function renderMemoryPage() {
       sec.append(nav);
     }
     const box = el("div", "mem-rows");
-    for (const m of items.slice(start, end)) box.append(renderMemory(m, byId, !!q));
+    for (const m of items.slice(start, end)) {
+      const card = renderMemory(m, byId, !!q);
+      if (successors.has(m.id) && !memMatches(m, q)) card.querySelector(".m-meta").append(el("span", "tag", "匹配旧说法"));
+      box.append(card);
+    }
     sec.append(box);
     list.append(sec);
     if (focusedPage) list.querySelector(`[data-mem-page="${focusedPage}"]`)?.focus({ preventScroll: true });
   }
   // 改过的和否定的
   $("#mem-history").hidden = !old.length;
-  $("#mem-history-count").textContent = old.length ? `${old.length} 条` : "";
   if (q !== oldMemoryQuery) { oldMemoryQuery = q; oldMemoryPage = 0; }
-  oldMemoryItems = oldest(old.filter((m) => memMatches(m, q))).reverse();
+  $("#mem-history-count").textContent = q ? `匹配 ${oldMemoryItems.length} / ${old.length} 条` : `${old.length} 条`;
   oldMemoryById = byId;
   memoryArchive($("#memory-old"), oldMemoryItems, oldMemoryPage, (m) => renderMemory(m, oldMemoryById, true),
     (page) => { oldMemoryPage = page; }, "已更正与已否定翻页");
   if (q && old.length && !oldMemoryItems.length) $("#memory-old").append(el("p", "hint", "没有匹配的历史记忆。"));
 }
 let memSearchTimer = null;
+$("#mem-guesses").addEventListener("click", () => {
+  clearTimeout(memSearchTimer);
+  memState.query = $("#mem-search").value;
+  memState.guesses = !memState.guesses; memState.shown = 0;
+  if (memState.guesses) memState.tab = "about";
+  renderMemoryPage();
+});
 $("#mem-search").addEventListener("input", (e) => {
   clearTimeout(memSearchTimer);
   memState.targetId = null;
@@ -3387,7 +3425,6 @@ $("#mem-search").addEventListener("input", (e) => {
 });
 
 const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的", episode: "聊过的事", self: "她自己", knowledge: "网上学会的" };
-const NOT_ABOUT_YOU = ["lesson", "episode", "self", "knowledge"];            // 不是“关于你”的：不算“远黛猜的”
 const SELF_RETIRED = ["做到了或不用了：", "她后来说："];        // 她自己收起来的“她自己”（selfhood.py）
 const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加", evolve: "自己练习学到", outing: "自己上网学到" };
 
@@ -3551,6 +3588,7 @@ $("#memory-auto-check").addEventListener("click", async () => {
 
 function memWho(m) {
   if (m.kind === "lesson" && (m.tags || []).some((t) => t.startsWith("tool:"))) return "她做事时自己摸索的";
+  if (m.kind === "lesson" && m.via === "evolve") return "她练习时总结的";
   if (m.kind === "self" && m.source === "agent_inferred") return "她自己说的";
   if (m.kind === "knowledge") return "她自己上网学的";
   return m.kind === "lesson" ? "她从你的纠正里学的" : m.kind === "episode" ? "聊天后整理" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
@@ -3567,6 +3605,67 @@ function memDate(t) {
   return (d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()} 年 `) + `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
 }
 
+// 任务事件只记录召回编号。展开时读取当前版本，避免在聊天里再存一份记忆正文。
+function addRecall(row, taskId) {
+  if (!taskId) return;
+  const detail = el("details", "recall");
+  const items = el("div", "recall-items");
+  const summary = el("summary", "", "本轮召回");
+  detail.append(summary, items);
+  row.append(detail);
+  let revision = 0;
+  detail.addEventListener("toggle", async () => {
+    const request = ++revision;
+    items.replaceChildren();
+    if (!detail.open) return;
+    items.textContent = "正在读取…";
+    try {
+      const task = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
+      const ids = task.events.find(event => event.type === "task.started")?.data?.memories;
+      if (request !== revision) return;
+      if (!Array.isArray(ids)) throw new Error();
+      if (!ids.length) { items.textContent = "开始时未选入记忆"; return; }
+      const data = await api("/api/memories");
+      if (request !== revision || !detail.isConnected) return;
+      const records = new Map(data.memories.map(m => [m.id, m]));
+      summary.textContent = `本轮召回 · ${ids.length} 条`;
+      items.textContent = "开始时选入的记忆，按当前状态显示。";
+      for (const id of ids) {
+        const m = records.get(id);
+        if (!m) { items.append(el("div", "hint", "记录已不可用")); continue; }
+        const label = memState_(m) === "active" ? memWho(m) : "已失效";
+        const open = el("button", "", `${label} · ${m.content}`);
+        open.type = "button";
+        open.addEventListener("click", () => {
+          cancelClosing();
+          clearTimeout(memSearchTimer);
+          skyOpen(false);
+          $("#mem-listview").open = true;
+          $("#mem-history").open = memState_(m) !== "active";
+          $("#mem-search").value = id;
+          Object.assign(memState, {query:id, targetId:null, guesses:false, shown:0});
+          showView("memory");
+        });
+        items.append(open);
+      }
+    } catch (_) {
+      if (request === revision) items.textContent = "召回记录暂不可用，重新展开可重试。";
+    }
+  });
+}
+
+function draftMemoryCorrection(m) {
+  const input = $("#input");
+  if (running || voice.on || chatTransitionPending || chatTransitionUncertain) return hintToast("请等当前对话结束后再更正。");
+  if (input.value || pendingFiles.length || pendingImages.length) return hintToast("对话中还有草稿或附件，请先处理后再更正。");
+  const replacement = prompt(`更正这条记忆：\n${m.content}\n\n输入新的说法。会先放进对话框，发送后再由远黛处理。`, "");
+  if (!replacement?.trim()) return;
+  if (replacement.trim().length > 300) return hintToast("新的说法请控制在 300 字以内。");
+  cancelClosing(); showView("chat"); setMode("chat");
+  input.value = `请更正记忆 [${m.id}]，以这条新说法为准：${replacement.trim()}`;
+  input.dispatchEvent(new Event("input", { bubbles: true })); input.focus();
+}
+
 function renderMemory(m, byId = {}, showKind = false) {
   const state = memState_(m);
   const info = m.info || {};
@@ -3579,7 +3678,7 @@ function renderMemory(m, byId = {}, showKind = false) {
   body.append(content);
   const meta = el("div", "m-meta");
   // 一行里只摆要紧的：是不是她猜的（不对就该否定）、什么时候记的、合并 / 更正过；“你说的 · 自动整理”这类来历点开再看
-  const guess = m.source === "agent_inferred" && !NOT_ABOUT_YOU.includes(m.kind);
+  const guess = isMemoryGuess(m);
   if (guess) meta.append(el("span", "who guess", "她猜的"));
   else if (m.via === "manual" && memWho(m) === "你说的") meta.append(el("span", "who", "你写的"));
   if (m.created_at) meta.append(el("span", "", memDate(m.created_at)));
@@ -3609,7 +3708,7 @@ function renderMemory(m, byId = {}, showKind = false) {
   });
   const more = body;
   const inner = el("div", "m-more-body m-more");
-  if (m.evidence) inner.append(el("div", "m-evidence", toolNote ? `那次：${m.evidence}` : m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”`
+  if (m.evidence) inner.append(el("div", "m-evidence", toolNote || m.via === "evolve" ? `依据：${m.evidence}` : m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”`
     : m.kind === "episode" ? `那天你先说的是：“${m.evidence}”` : m.kind === "self" && m.source === "agent_inferred" ? `她说的：“${m.evidence}”`
     : `依据：“${m.evidence}”`));
   if ((info.parts || []).length) {
@@ -3618,7 +3717,11 @@ function renderMemory(m, byId = {}, showKind = false) {
     for (const id of info.parts) ul.append(el("li", "", (byId[id] && byId[id].content) || id));
     inner.append(ul);
   }
-  if (info.into && byId[info.into]) inner.append(el("div", "m-sub", (state === "merged" ? "合并进了：" : "现在的说法：") + byId[info.into].content));
+  if (info.into && byId[info.into]) {
+    const next = byId[info.into];
+    const label = state === "merged" ? "合并进了：" : memState_(next) === "active" ? "现在的说法：" : "后来改为：";
+    inner.append(el("div", "m-sub", label + next.content));
+  }
   if (m.replaces && byId[m.replaces]) inner.append(el("div", "m-sub", "以前记的是：" + byId[m.replaces].content));
   if (!inner.children.length) inner.append(el("div", "m-sub", "没有记下原话"));
   inner.append(el("div", "m-sub m-origin", [memWho(m), MEMORY_VIA[m.via] && m.kind !== "episode" ? MEMORY_VIA[m.via] : "",
@@ -3656,7 +3759,13 @@ function renderMemory(m, byId = {}, showKind = false) {
       toast("已删除。30 天内可以在“最近删除”找回");
     });
   }
-  if (acts.children.length) inner.append(acts);              // 否定 / 拆开 / 撤回 / 删除：点开这一行才出现
+  if (state === "active" && tabOf(m) === "about" && !(info.parts || []).length && m.id && /^[A-Za-z0-9._:-]{1,80}$/.test(m.id)) {
+    const edit = el("button", "ghost small memory-record-action mem-correct", "在对话中更正");
+    edit.type = "button"; edit.disabled = memoryActionPending || memoryActionUncertain;
+    edit.addEventListener("click", () => draftMemoryCorrection(m));
+    acts.append(edit);
+  }
+  if (acts.children.length) inner.append(acts);
   return card;
 }
 
@@ -3686,7 +3795,7 @@ $("#memory-form").addEventListener("submit", async (e) => {
     const unchanged = revision === memoryAddRevision && $("#memory-content").value === raw && $("#memory-kind").value === kind;
     if (unchanged) $("#memory-content").value = "";
     if (unchanged && $("#mem-search").value === search && memState.tab === tab) {
-      clearTimeout(memSearchTimer); memState.query = ""; memState.targetId = null; $("#mem-search").value = "";
+      clearTimeout(memSearchTimer); memState.query = ""; memState.targetId = null; memState.guesses = false; $("#mem-search").value = "";
       memState.tab = tabOf({ kind }); memState.shown = 0;
     }
     $("#memory-add-status").textContent = unchanged ? "已记住。" : "之前的内容已记住，当前编辑尚未提交。";
@@ -8657,7 +8766,7 @@ function setMode(m) {
   });
   lsSet(MODE_KEY, mode);
   placeSegPill();
-  if (mode === "chat") { scrollDown(true); scheduleTableScrollHints(); }
+  if (mode === "chat") { $("#composer").inert = false; $("#input").focus(); scrollDown(true); scheduleTableScrollHints(); }
   if (presenceInfo) renderPresence(presenceInfo);
   else if (!$("#stage-img").dataset.src) {
     $("#stage-img").dataset.src = roomImage("bedroom");
@@ -8862,7 +8971,9 @@ function poke() {
 document.addEventListener("mousemove", (e) => {
   poke();
   if (!atHome()) { if (peek.zone || peek.sub || peek.top) { peek.zone = peek.sub = peek.top = false; updatePeek(); } return; }
-  const top = e.clientY < TOP_ZONE;
+  const nearRail = innerWidth <= 760 ? e.clientY > innerHeight - 90
+    : document.body.classList.contains("letter-left") ? e.clientX < 92 : e.clientX > innerWidth - 92;
+  const top = e.clientY < TOP_ZONE || nearRail;
   if (top !== peek.top) { peek.top = top; updatePeek(); }
   const zone = e.clientY > innerHeight - 170 && Math.abs(e.clientX - innerWidth / 2) < Math.min(440, innerWidth / 2);
   const r = $("#stage-sub").getBoundingClientRect();
@@ -10780,6 +10891,7 @@ function applyLetterSide(side) {
   const b = $("#letter-side");
   b.title = left ? "放到右边" : "放到左边";
   b.setAttribute("aria-label", b.title);
+  $("#dock-side").setAttribute("aria-label", b.title);
 }
 function showHistory(on) {
   document.body.classList.toggle("history-open", !!on);

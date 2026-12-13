@@ -903,7 +903,11 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .mem-rows > .memory .m-body { cursor: pointer; min-width: 0; }
 .mem-rows > .memory .m-content { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .mem-rows > .memory.open .m-content { display: block; }
-.m-more-body .m-acts { opacity: 1; margin-top: 8px; }
+.m-more-body .m-acts { opacity: 1; margin-top: 8px; flex-wrap: wrap; }
+.m-more-body .mem-correct, #mem-guesses { color: var(--accent); }
+#mem-guesses[aria-pressed=true] { background: var(--accent-soft); }
+.mem-overview .mem-note { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mem-overview .mem-note[hidden] { display: none; }
 .m-origin { color: var(--faint); font-size: 12px; }
 .mem-overview { display: grid; grid-template-columns: 1fr minmax(200px, 280px); gap: 12px 16px; align-items: center; }
 .mem-overview .mem-kinds { grid-column: 1; grid-row: 1; border: 0; padding: 0; }

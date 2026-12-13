@@ -42,6 +42,8 @@
     })();
   </script>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/light.css">
+  <link rel="stylesheet" href="/static/flow.css">
 </head>
 <body data-view="chat">
 <!-- 远黛自己的窗口没有标题栏（12-03）：顶上空白处按住拖动、双击最大化；最上沿几个像素拖着改大小；右上角三个按钮 -->
@@ -65,12 +67,13 @@
     <div class="brand">
       <div class="brand-text"><b class="wordmark">远黛</b><small>Yuandai</small></div>
     </div>
-    <nav class="nav-list">
+    <nav class="nav-list ax-light" aria-label="功能栏">
       <button class="nav active" data-view="chat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/></svg><span>对话</span></button>
       <button class="nav" data-view="memory"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6c0 2.2 1.2 3.6 2.2 4.6.6.6.8 1.1.8 1.9V18h6v-2.5c0-.8.2-1.3.8-1.9 1-1 2.2-2.4 2.2-4.6a6 6 0 0 0-6-6zM9.5 21h5"/></svg><span>记忆</span></button>
       <button class="nav" data-view="tasks"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span>任务</span><b class="nav-badge" id="tasks-badge" hidden></b></button>
       <button class="nav" data-view="room"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5M6.5 10v9h11v-9M10 19v-5h4v5"/></svg><span>房间</span></button>
       <button class="nav" data-view="settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4z"/></svg><span>设置</span></button>
+      <button type="button" id="dock-side" aria-label="换边" title="点击换边，或拖到另一侧"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14m4-7h11m-5-5 5 5-5 5"/></svg></button>
     </nav>
   </aside>
 
@@ -218,7 +221,12 @@
           <div id="pending-images" class="pending-images" role="region" aria-label="待发送附件" tabindex="0" hidden></div>
           <div id="pending-status" class="pending-status" role="status" aria-live="polite"></div>
           <div id="chat-transition-notice" class="pending-status" hidden><span id="chat-transition-status" role="status" aria-live="polite"></span> <button type="button" id="chat-transition-check" class="ghost small">重新读取当前对话</button></div>
+          <div id="xi" class="ax-bloom" data-motion="dawn">
+          <button type="button" class="seed" aria-label="展开对话框"><i></i></button>
+          <div class="lens"></div>
+          <svg class="rim" aria-hidden="true"><defs><linearGradient id="dawn"><stop stop-color="var(--x-wave-a)"/><stop offset=".5" stop-color="var(--x-wave-b)"/><stop offset="1" stop-color="var(--x-wave-c)"/></linearGradient></defs><path fill="none" stroke="url(#dawn)"/></svg>
           <form id="composer" class="composer">
+            <button type="button" id="open-letter" title="打开对话页面" aria-label="打开对话页面"><svg class="ico" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h9"/></svg></button>
             <input type="file" id="image-file" multiple hidden>
             <button type="button" id="image-btn" class="image-btn" title="图片或文件：PDF、Word、Excel、PPT、文本，也可以粘贴或拖进来">
               <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg><span>附件</span>
@@ -230,6 +238,7 @@
             <button type="submit" id="send" class="send-btn" title="发送（Enter）"><svg class="ico star-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5c.8 6.4 3.7 9.3 10.5 10.5-6.8 1.2-9.7 4.1-10.5 10.5-.8-6.4-3.7-9.3-10.5-10.5C8.3 10.8 11.2 7.9 12 1.5z"/></svg><span>发送</span></button>
             <button type="button" id="stop" class="stop-btn" hidden title="停止"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span>停止</span></button>
           </form>
+          </div>
         </div>
       </div>
     </section>
@@ -288,14 +297,14 @@
 
         <div class="memory-main">
         <details class="mem-listview" id="mem-listview">
-        <summary><span>记忆列表</span><small class="hint">查找、添加和修改</small></summary>
+        <summary><span>记忆列表</span><small class="hint" id="mem-overview-count">查找、添加和更正</small></summary>
         <div class="card mem-overview">
           <div class="mem-kinds" id="mem-kinds" role="group" aria-label="按类别看"></div>
           <div class="mem-search">
             <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
             <input id="mem-search" aria-label="搜索记忆" type="search" placeholder="找一条记忆" autocomplete="off">
           </div>
-          <p id="mem-sub" class="hint mem-note"></p>
+          <div class="mem-note"><span id="mem-sub" class="hint"></span><button type="button" id="mem-guesses" class="ghost small" aria-pressed="false" hidden>只看推测</button></div>
         </div>
 
         <form id="memory-form" class="card memory-form mem-add">
@@ -935,6 +944,12 @@
               <label class="theme-opt"><input type="radio" name="ui-composer" value="hover"><b>平时收起</b><small>移到窗口底部、打字、粘贴或拖入文件时显示</small></label>
               <label class="theme-opt"><input type="radio" name="ui-composer" value="always"><b>一直显示</b></label>
             </div></div>
+          <div class="imm-row"><b>流光</b>
+            <div class="theme-pick" role="radiogroup" aria-label="对话框动效">
+              <label class="theme-opt"><input type="radio" name="ui-motion" value="dew"><b>星露</b></label>
+              <label class="theme-opt"><input type="radio" name="ui-motion" value="dawn"><b>破晓</b></label>
+              <label class="theme-opt"><input type="radio" name="ui-motion" value="gravity"><b>引力</b></label>
+            </div></div>
           <div class="imm-row"><b>回复字幕</b>
             <div class="theme-pick" role="radiogroup" aria-label="回复字幕">
               <label class="theme-opt"><input type="radio" name="ui-reply" value="auto"><b>只显示未朗读部分</b><small>完整朗读时收起字幕；未朗读内容显示片段后淡出</small></label>
@@ -1411,6 +1426,8 @@
 <!-- 记忆星海（真三维）：有 WebGL 就接管 MemSky；three（vendor/three.min.js，随包发）第一次打开记忆页时才加载 -->
 <script src="/static/starmap-webgl.js"></script>
 <script src="/static/markdown.js"></script>
+<script src="/static/light.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/flow.js"></script>
 </body>
 </html>

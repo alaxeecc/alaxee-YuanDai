@@ -194,7 +194,7 @@ class Oracle:
         if item == "CORRECT":  # 只有系统提示里给了记忆编号才能更正
             system = "\n".join(str(m.get("content") or "") for m in messages)
             mid = re.search(r"\[(m\d+)\][^\n]*北京", system)
-            args = {"memory_id": mid.group(1) if mid else "m0", "reason": "用户说已经搬到杭州",
+            args = {"memory_id": mid.group(1) if mid else "m0", "reason": "我上个月已经搬到杭州了",
                     "new_content": "用户住在杭州"}
             return {"role": "assistant", "content": None, "tool_calls": [{
                 "id": f"c{self.step}", "name": "correct_memory", "arguments": args,

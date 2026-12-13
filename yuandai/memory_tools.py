@@ -25,6 +25,32 @@ _SECRET = re.compile(
 )
 
 
+# 按整句核对模型截取的引文，避免丢掉说话人和紧随其后的撤回。
+_REPORTED = re.compile(r"(?:同事|朋友|老师|老板|客户|家人|室友|他|她|别人|小[\u4e00-\u9fff])(?:刚才|刚刚|曾经|跟我|对我)?(?:说|提到|要求|原话|写道|告诉我)|代.{1,6}问|替.{1,6}问|假如|假设|举个例子|转述|台词")
+_JOKE = re.compile(r"(?:^|[，,。！!；;：:\s])(?:哈哈+[，, ]*)?(?:(?:刚才|刚刚|上面|前面)(?:那句|说的)?话?)?(?:我)?(?:只是|是)?(?:逗你(?:玩)?的|开个?玩笑的?|说着玩的?|别当真)[啊呀啦呢。！!\s]*(?:$|[，,；;：:])")
+_RESET = re.compile(r"(?:说真的|认真地说|我(?:是)?认真的|我不是开玩笑的|不开玩笑了|[，,](?:但|不过|可是)是?)[：:，, ]*")
+
+
+def evidence_issue(messages: list[str], quote: str) -> str:
+    from .memory import normalize
+    key = normalize(quote)
+    if not key:
+        return "缺少原话"
+    for index in reversed(range(len(messages))):
+        text = messages[index]
+        if key not in normalize(text):
+            continue
+        # 仅检查引文所在的表达。明确转回本人意见后，前面的转述不再管后面。
+        parts = _RESET.split(text)
+        scope = next((part for part in reversed(parts) if key in normalize(part)), text)
+        if _REPORTED.search(scope):
+            return "转述或假设"
+        if _JOKE.search(scope) or (index + 1 < len(messages) and _JOKE.fullmatch(messages[index + 1].strip())):
+            return "玩笑或已撤回"
+        return ""
+    return "缺少原话"
+
+
 def looks_secret(text: str) -> bool:
     return bool(_SECRET.search(text or ""))
 
@@ -82,8 +108,13 @@ def correct(memory: FileMemoryService, memory_id: str, reason: str, new_content:
     if old is None:
         return f"错误：没有编号为 {memory_id} 的记忆", None
     reason = " ".join(str(reason or "").split())[:200] or "用户说这条不对"
-    if old.status == ACTIVE:
-        memory.negate(old.id, reason)
+    replacement = " ".join(str(new_content or "").split())
+    if looks_secret(reason) or looks_secret(evidence) or looks_secret(replacement) or len(replacement) > 300:
+        return "错误：请去掉敏感信息，并把新说法控制在 300 字以内", None
+    if replacement and not re.search(r"[^\W_]", replacement):
+        return "错误：新说法缺少正文", None
+    if old.status == ACTIVE and not memory.negate(old.id, reason):
+        return "错误：原记忆已变化，请先重新读取", None
     msg = f"已否定 [{old.id}]：{old.content}（原文保留，用户可以在记忆页撤回）"
     new = None
     if str(new_content or "").strip():
@@ -322,7 +353,7 @@ def register_memory_tools(registry: ToolRegistry, memory: FileMemoryService, mea
             "type": "object",
             "properties": {
                 "memory_id": {"type": "string", "description": "要否定的记忆编号，例如 m1731800000000"},
-                "reason": {"type": "string", "description": "为什么不对，尽量用用户的原话"},
+                "reason": {"type": "string", "description": "引用用户本轮说明变更的原话，保留条件和说话人"},
                 "new_content": {"type": "string", "description": "正确的说法（一句完整的话）；用户只是让你忘掉时留空"},
                 "kind": {"type": "string", "enum": kinds, "description": "新说法的类别，留空则沿用旧的"},
             },

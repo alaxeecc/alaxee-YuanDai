@@ -1097,7 +1097,8 @@ class Agent:
         else:
             rem.add(what[:200], in_minutes=1, said=detail, by=VENTURE)
 
-    def dynamic_context(self, query: str = "", lead: str = "", whole_world: bool = False) -> str:
+    def dynamic_context(self, query: str = "", lead: str = "", whole_world: bool = False,
+                        memory_block: str | None = None) -> str:
         """每句话都可能变的背景：她此刻在家里做什么、和这句话相关的记忆。没有就是空字符串。
         whole_world：连世界的不变说明一起（老的整段写法，给 life.py 这类只用 system_prompt() 的地方）。"""
         out = ""
@@ -1156,7 +1157,7 @@ class Agent:
             if block:
                 out += lead + block
                 lead = "\n\n"
-        block, _ = self.memory_prompt(query)
+        block = self.memory_prompt(query)[0] if memory_block is None else memory_block
         if block:
             out += lead + block
         return out
@@ -1197,7 +1198,7 @@ class Agent:
         # 长期记忆放在系统提示里（记忆不多时全部放进去，多了按和这句话的相关程度挑）
         self.last_memory_cap = {}
         with led.time(RECALL):
-            _, related = self.memory_prompt(user_input)
+            memory_block, related = self.memory_prompt(user_input)
         memory_cap = dict(self.last_memory_cap or {"outcome": "failed", "why": "没走到挑记忆那一步"})
         self._ledger_recall(memory_cap, len(related))
         # 记录入选的方法，供练习时逐项核对；不据此推断模型实际采用了哪条。
@@ -1223,7 +1224,7 @@ class Agent:
         gap = gap_note(self._history, self._turn_started)
         odd = self.rhythm.note_now(self._turn_started) if getattr(self, "rhythm", None) is not None else ""
         gap = "\n".join(x for x in (gap, odd) if x)      # 比他平时晚 / 早很多：和“上一句是多久以前”放在一起
-        background = self.dynamic_context(user_input, lead="\n\n" if notes else "")
+        background = self.dynamic_context(user_input, lead="\n\n" if notes else "", memory_block=memory_block)
         if gap:                                        # 放在“此刻几点”后面
             head, sep, rest = background.partition("\n")
             background = (head + "\n" + gap + sep + rest) if head.startswith("此刻") else (gap + "\n\n" + background if background else gap)
@@ -1741,6 +1742,17 @@ class Agent:
         elif self.planning and (same := self._watch.blocked(name, args)):
             tool_result = same                              # 一模一样地失败过、环境也没变：不再跑（12-06 同一段代码跑了 6 次）
             run.event("loop.blocked", name=name)
+        elif name in ("remember", "correct_memory"):
+            from .memory_tools import evidence_issue
+            from .checkup import mark
+            quotes = [str(run.meta.get("goal") or ""), *(text for text, _ in self._added_heard)]
+            quote = args.get("reason" if name == "correct_memory" else "evidence")
+            issue = evidence_issue(quotes, str(quote or ""))
+            if issue and (name == "correct_memory" or args.get("said_by_user", True) or issue != "缺少原话"):
+                mark(run, "memory_evidence", "skipped", issue)
+                tool_result = f"没有记：{issue}。请先向本人核实，不能改成猜测重试。"
+            else:
+                tool_result = self.tools.call(name, args)
         elif name == PLAN_TOOL or self.tools.is_bookkeeping(name):
             tool_result = self.tools.call(name, args)       # 只改远黛自己的记录，很快，不用另开线程
         else:
@@ -2501,7 +2513,7 @@ class Agent:
             if result.checks:
                 emit(StepRecord("checks", {"checks": result.checks}))
             result.stats = self._stats_brief(result)
-            self._history.append({"role": "assistant", "content": answer, "t": round(now, 3),
+            self._history.append({"role": "assistant", "content": answer, "t": round(now, 3), "task_id": run.task_id,
                                   "did": did_list(messages),      # 这一轮实际做了什么（plain_context 跟着这句话给她看）
                                   **({"stats": result.stats} if result.stats else {}),
                                   **({"worked": True} if self._used_real_tools(messages) else {}),

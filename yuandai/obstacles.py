@@ -97,11 +97,14 @@ ADVICE = {
 
 
 def recall_text(memories: list, max_items: int = RECALL_MAX, max_chars: int = RECALL_CHARS) -> str:
+    from .memory import NOT_ABOUT_HIM
     lines, used = [], 0
     for m in memories[:max_items]:
         text = str(getattr(m, "content", "") or "").strip().replace("\n", " ")
         if not text:
             continue
+        if getattr(m, "source", "") == "agent_inferred" and getattr(m, "kind", "") not in NOT_ABOUT_HIM:
+            text = "（远黛猜的，仅供参考）" + text
         room = max_chars - used
         if room <= 20:
             break

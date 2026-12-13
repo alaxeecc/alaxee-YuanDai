@@ -17,7 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from run_ui_check import ROOT, free_port, wait_http  # noqa: E402
+from run_ui_check import ROOT, NO_WINDOW, find_browser, free_port, link_venv, wait_http  # noqa: E402
 
 
 def main() -> int:
@@ -35,25 +35,27 @@ def main() -> int:
     (app / "design" / "home").mkdir(parents=True)
     shutil.copy2(ROOT / "design" / "home" / "floorplan.yaml", app / "design" / "home" / "floorplan.yaml")
     (app / "hello.txt").write_text("远黛你好", encoding="utf-8")
-    (app / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
+    link_venv(app)
     model_port, ui_port = free_port(), free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith("YUANDAI_")}
+    env["YUANDAI_HOME"] = str(app)
     env["YUANDAI_BACKUP_DIR"] = str(tmp / "backup")    # 不从这台电脑别的远黛的备份里“找回”设置（见 run_ui_check.py）
     procs = []
     try:
-        procs.append(subprocess.Popen([sys.executable, str(HERE / "fake_model.py"), str(model_port)]))
+        procs.append(subprocess.Popen([sys.executable, str(HERE / "fake_model.py"), str(model_port)], creationflags=NO_WINDOW))
         log = open(tmp / "yuandai.log", "w", encoding="utf-8")
         procs.append(subprocess.Popen([sys.executable, "launch.py", "--no-browser", "--port", str(ui_port)], cwd=app,
-                                      env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=os.name != "nt"))
+                                      env=env, creationflags=NO_WINDOW, stdout=log, stderr=subprocess.STDOUT, start_new_session=os.name != "nt"))
         if not wait_http(f"http://127.0.0.1:{ui_port}/api/ping") or not wait_http(f"http://127.0.0.1:{model_port}/v1/models"):
             print("远黛或假模型服务没有启动，日志：", tmp / "yuandai.log")
             return 1
         out = tmp / "audit"
-        code = subprocess.call(["node", str(HERE / "ui_audit.mjs")], cwd=HERE, env={
+        result = subprocess.run(["node", str(HERE / "ui_audit.mjs")], cwd=HERE, capture_output=True, creationflags=NO_WINDOW, env={
             **os.environ, "BASE": f"http://127.0.0.1:{ui_port}", "MODEL_BASE": f"http://127.0.0.1:{model_port}/v1",
-            "OUT": str(out)})
+            "CHROME_PATH": find_browser() or "", "OUT": str(out)})
         print(f"截图和报告：{out}")
-        return code
+        print((result.stdout + result.stderr).decode('utf8', 'replace'))
+        return result.returncode
     finally:
         for p in procs:
             if os.name != "nt":
@@ -62,7 +64,7 @@ def main() -> int:
                 except (ProcessLookupError, PermissionError):
                     p.terminate()
             else:
-                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
         for p in procs:
             try:
                 p.wait(timeout=10)

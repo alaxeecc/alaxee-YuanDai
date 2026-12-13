@@ -120,6 +120,30 @@ def test_agent_remembers_without_triggering_the_checker(settings):
     assert "他对花生过敏" in _prompt(agent2.llm.calls[0])   # 给她看时“用户”写成“他”
 
 
+def test_weekly_preference_survives_fresh_agents_and_corrections(settings):
+    def fresh(*script):
+        return Agent(settings, MockLLM(list(script)), ToolRegistry(settings), FileMemoryService(settings.memory_file))
+
+    first = fresh(call("remember", content="周报先写结论", kind="preference", said_by_user=True,
+                       evidence="周报先写结论"), say("好。"))
+    first.chat("请记住：周报先写结论")
+    original, = first.memory.list_all()
+    second = fresh(call("correct_memory", memory_id=original.id, reason="周报改为先列风险", new_content="周报先列风险"),
+                   say("好。"))
+    second.chat("周报改为先列风险")
+    assert original.content in _prompt(second.llm.calls[0])
+    third = fresh(say("收到。"))
+    third.chat("帮我写周报")
+    tail = _prompt(third.llm.calls[0]).split("## 他的喜好和对你的要求")[-1]
+    assert "周报先列风险" in tail and original.content not in tail
+    current, = [m for m in third.memory.list_all() if m.status == ACTIVE]
+    assert current.replaces == original.id and current.evidence == "周报改为先列风险"
+    assert third.forget(current.id, "不用了")
+    assert not fresh().memory_prompt("写周报")[1]
+    assert third.restore(current.id)
+    assert [m.id for m in fresh().memory_prompt("写周报")[1]] == [current.id]
+
+
 def test_agent_corrects_memory_from_chat(settings):
     mem = FileMemoryService(settings.memory_file)
     _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
@@ -372,3 +396,35 @@ def test_organize_api_does_not_rewind_while_keeper_is_busy(tmp_path):
         assert st.keeper._state()["offset"] == 123
     finally:
         st.keeper._lock.release()
+
+
+def test_context_blocks_false_preferences_in_both_paths(settings):
+    quote = "周报先写结论"
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "周报先写风险", "preference", True, "周报先写风险")
+    for line in [f"同事说：{quote}", f"{quote}，哈哈，逗你的"]:
+        llm = MockLLM([call("remember", content=quote, kind="preference", said_by_user=True, evidence=quote),
+                       call("correct_memory", memory_id=old.id, reason=quote, new_content=quote), say("好。")])
+        agent = Agent(settings, llm, ToolRegistry(settings), mem)
+        result = agent.chat(line)
+        assert agent.history[-1]["task_id"] == result.task_id
+        assert any(e["type"] == "cap.memory_evidence" for e in agent.tasks.events(result.task_id))
+        assert [m.content for m in mem.list_all() if m.status == ACTIVE] == [old.content]
+        reply = {"memories": [{"content": quote, "evidence": quote, "kind": "preference"}],
+                 "corrections": [{"memory_id": old.id, "reason": quote, "new_content": quote}],
+                 "lessons": [{"content": quote, "evidence": quote}]}
+        keeper = make_keeper(settings, KeeperLLM(json.dumps(reply)), mem)
+        write_turns(settings.chat_log, (line, "好。"))
+        assert keeper.process_pending()["ok"]
+        assert [m.content for m in mem.list_all() if m.status == ACTIVE] == [old.content]
+
+
+def test_memory_history_traces_multiple_changes(mem):
+    from yuandai.memory import describe
+    _, first = remember(mem, "周报先写结论", "preference")
+    _, second = correct(mem, first.id, "先写风险", "周报先写风险")
+    _, third = correct(mem, second.id, "先写计划", "周报先写计划")
+    info = describe(mem.list_all())
+    assert info[first.id]["into"] == second.id and info[second.id]["into"] == third.id
+    assert correct(mem, third.id, "改一下", "长" * 301)[1] is None
+    assert mem.get(third.id).status == ACTIVE
