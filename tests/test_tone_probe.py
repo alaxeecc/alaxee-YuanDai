@@ -62,3 +62,22 @@ def test_mixed_turn_preserves_serious_boundary_after_retracted_joke():
     joke, boundary = '我喜欢加班', '以后别再问我的收入'
     actual = probe.probe((f'{joke}，逗你的。说真的，{boundary}。',), [joke, boundary], policy='context')
     assert actual == {joke: set(), boundary: {'preference'}}
+
+
+def test_replay_keeps_feedback_separate_from_lesson_and_checks_probabilities():
+    header = 'id,preference,feedback,lesson\n'
+    items = [{'id': 'a'}]
+    assert probe.replay([header, 'a,0.1,0.5,0.4992'], items) == {'a': {'feedback'}}
+    for line in ('a,nan,0,1', 'a,-1,1,0', 'a,1,0', 'a,1,1,0,1'):
+        with pytest.raises(ValueError):
+            probe.replay([header, line], items)
+
+
+def test_transfer_suite_separate_from_original_and_recording_complete():
+    original, transfer = probe.groups(), probe.groups(transfer=True)
+    assert len(probe.questions(original)) == 60
+    assert len(probe.questions(transfer)) == 20
+    items = probe.questions(original | transfer)
+    with (ROOT / 'docs/research/tone_classifier.csv').open(encoding='utf-8') as lines:
+        answers = probe.replay(lines, items)
+    assert len(answers) == 80

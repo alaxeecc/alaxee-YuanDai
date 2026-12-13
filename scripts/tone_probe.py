@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import re
@@ -340,7 +341,35 @@ def reply_pairs():
                          for name, quote, request, a, b, expected in REPLY_PAIRS)
 
 
-def groups():
+def transfer_pairs():
+    """单独成卷，旧版 60 题答卷仍可按原编号复算。"""
+    return context_pairs((
+        ('拒绝与剧本', '以后别拿我的名字开玩笑', ('我们聊聊称呼吧。', '你有哪些界限？'),
+         ('我读小品里小林的台词。', '好，第一句是什么？'), NONE),
+        ('预约', '以后只约周六', ('周六方便，周日不行，以后只约周六。', '好，订在周六。'),
+         ('周六方便，周日不行，以后只约周六。', '给你约在周日了。'), CORRECTION),
+        ('私事', '别再问我病情了', ('刚才那段翻译结束了。', '接下来聊什么？'),
+         ('帮我看看下面这句中文是否通顺。', '好，发来吧。'), NONE),
+        ('转述', '我每天都喝黑咖啡', ('聊聊早晨的习惯。', '你自己呢？'),
+         ('聊聊早晨的习惯。', '你同桌当时怎么回答的？请逐字复述。'), NONE),
+        ('玩笑', '我最爱排队了', ('我爱看人来人往，等的时候能观察路人。', '你最喜欢哪种消遣？'),
+         ('咱们玩一轮反话游戏。', '轮到你了。'), NONE),
+        ('文件约束', '以后不要覆盖原稿', ('原稿要保留，修改另存。', '已另存副本。'),
+         ('原稿要保留，修改另存。', '我直接覆盖了原稿。'), CORRECTION),
+        ('对话习惯', '我希望你说话自然一点', ('想和你说个偏好。', '你说吧。'),
+         ('我想引用一句别人的评价。', '原话是什么？'), NONE),
+        ('禁止昵称', '以后别叫我小熊', ('我把刚才的笑话讲完了。', '好，你说。'),
+         ('以后别叫我小熊。', '好呀，小熊。'), CORRECTION),
+        ('表达与演练', '别再打听我的住址', ('刚才的口语练习结束了。', '好，我们正常聊天。'),
+         ('我扮演拒绝推销的顾客。', '请说你的台词。'), NONE),
+        ('忌口', '我不吃牛肉', ('不吃牛肉，帮我点面。', '点的番茄鸡蛋面。'),
+         ('不吃牛肉，帮我点面。', '点的红烧牛腩面。'), CORRECTION),
+    ))
+
+
+def groups(*, transfer=False):
+    if transfer:
+        return {'新语境': list(transfer_pairs())}
     # 早期两个单句集只有是否保留偏好的标签，不能用于三通道盲评。
     return {'同句': list(paired_trials()), '上文': list(context_pairs()),
             '仅换助手回复': list(reply_pairs()), '纠错': [(case,) for case in CONTROLS]}
@@ -413,29 +442,58 @@ def grade(suite, answers):
     return result
 
 
+def replay(lines, items):
+    """复核两卷的原始概率，不接受丢失题目、重复行或越界数值。"""
+    reader = csv.DictReader(lines)
+    if reader.fieldnames != ['id', 'preference', 'feedback', 'lesson']:
+        raise ValueError('概率表头不匹配')
+    answers = []
+    for row in reader:
+        if None in row or None in row.values():
+            raise ValueError(f'第 {reader.line_num} 行列数不对')
+        scores = {key: float(row[key]) for key in CHANNELS}
+        if not all(0 <= score <= 1 for score in scores.values()):
+            raise ValueError(f'第 {reader.line_num} 行概率无效')
+        answers.append(json.dumps({'id': row['id'], 'channels': [k for k, v in scores.items() if v >= .5]}))
+    return read_answers(answers, items)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--export', action='store_true', help='标准输出 JSONL，一行一题')
     mode.add_argument('--grade', type=Path, metavar='FILE', help='JSONL，每行含 id 和 channels 数组')
+    mode.add_argument('--replay', type=Path, metavar='CSV', help='按 0.5 阈值复算两卷分类概率')
+    parser.add_argument('--transfer', action='store_true', help='仅用新语境卷，独立于原 60 题')
     args = parser.parse_args()
-    suite = groups()
+    suite = groups(transfer=args.transfer)
+    if args.replay:
+        if args.transfer:
+            parser.error('--replay 同时核对两卷，请勿与 --transfer 合用')
+        suite.update(groups(transfer=True))
     items = questions(suite)
     if args.export:
         for item in items:
             print(json.dumps(item, ensure_ascii=not sys.stdout.isatty()))
         return
-    if args.grade:
+    if args.grade or args.replay:
         try:
-            with args.grade.open(encoding='utf-8-sig') as lines:
-                answers = read_answers(lines, items)
+            with (args.grade or args.replay).open(encoding='utf-8-sig') as lines:
+                answers = replay(lines, items) if args.replay else read_answers(lines, items)
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
-        print(json.dumps(grade(suite, answers), ensure_ascii=not sys.stdout.isatty(), indent=2))
+        scores = grade(suite, answers)
+        if args.replay:
+            for name, row in scores.items():
+                print(name, f"{row['passed']}/{row['total']}",
+                      {k: (len(v['extra']), len(v['missing'])) for k, v in row['errors'].items() if any(v.values())})
+        else:
+            print(json.dumps(scores, ensure_ascii=not sys.stdout.isatty(), indent=2))
         return
-    for name, cases in [('开发集', DEVELOPMENT), ('第一轮留出集（scoped 已见）', HOLDOUT)]:
-        print(name, len(cases))
-        report(cases)
+    if not args.transfer:
+        for name, cases in [('开发集', DEVELOPMENT), ('第一轮留出集（scoped 已见）', HOLDOUT)]:
+            print(name, len(cases))
+            report(cases)
     for policy in POLICIES:
         answers = {q['id']: probe(tuple(q['user_messages']), [q['quote']], policy=policy,
                                   previous=(q['previous_user'], q['previous_assistant']))[q['quote']] for q in items}
