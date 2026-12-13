@@ -190,7 +190,8 @@ class Moments:
         self.delivered = True
         query = "\n".join([self.goal[:GOAL_CHARS], *plan.requirements, *(s["text"] for s in plan.steps),
                            *sorted(self.places | self.names)])
-        pool = [m for m in memories if m.kind not in (EPISODE, SELF, LESSON) and CAUTION.search(m.content)]
+        pool = [m for m in memories if m.source == "user_stated" and m.kind not in (EPISODE, SELF, LESSON)
+                and CAUTION.search(m.content)]
         rules = situational(pool, query, meaning)
         # 程序给她的提示（做自己的项目时“这条不是他发的”）不是他的原话，不摆
         long = tool_calls >= LONG_TASK and bool(self.goal.strip()) and not self.goal.startswith(PROGRAM_SAID)

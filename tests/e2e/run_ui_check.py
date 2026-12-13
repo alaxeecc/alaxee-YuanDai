@@ -95,6 +95,23 @@ def start_pi_shim():
     return (p, line) if line.startswith("{") else None
 
 
+def link_venv(app: Path) -> None:
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(app / ".venv"), str(ROOT / ".venv")],
+                       check=True, capture_output=True, creationflags=NO_WINDOW)
+    else:
+        (app / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
+
+
+def app_environment(app: Path, *ports: int) -> dict[str, str]:
+    # 仅给临时副本及其 Python 子进程装守卫。否则“免费备用”会发现本机正在用的网关并试问真实模型。
+    env = {k: v for k, v in os.environ.items() if not k.startswith("YUANDAI_") and not k.endswith("_API_KEY")}
+    env.update(YUANDAI_HOME=str(app), YUANDAI_BACKUP_DIR=str(app.parent / "backup"),
+               PYTHONPATH=str(app), PIP_NO_INDEX="1", UI_TEST_PORTS=",".join(map(str, ports)))
+    shutil.copy2(HERE / "fixture_network.py", app / "sitecustomize.py")
+    return env
+
+
 def main() -> int:
     venv_py = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not venv_py.exists():
@@ -132,37 +149,21 @@ def main() -> int:
         "evidence": "", "source": "self", "key": "", "status": "proposed", "attempts": 1, "files": ["calc.py", "tests/test_calc.py"],
         "lines": 6, "answer": "原因：加法写成了减法\n改了什么：改回加法\n怎么验证的：加了测试",
         "tests": "全部测试：2 passed in 0.01s"}], ensure_ascii=False), encoding="utf-8")
-    if os.name == "nt":
-        try:
-            # Windows 上目录符号链接要开发者模式/管理员权限；junction 不需要，临时测试目录够用
-            subprocess.run(["cmd", "/c", "mklink", "/J", str(app / ".venv"), str(ROOT / ".venv")],
-                           check=True, capture_output=True,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except (OSError, subprocess.CalledProcessError):
-            print("无法创建 .venv 链接（Windows 的目录 junction 也没成功）")
-            return 2
-    else:
-        try:
-            (app / ".venv").symlink_to(ROOT / ".venv", target_is_directory=True)
-        except OSError:
-            print("无法创建 .venv 链接")
-            return 2
+    link_venv(app)
 
     model_port, ui_port = free_port(), free_port()
-    env = {k: v for k, v in os.environ.items() if not k.startswith("YUANDAI_")}
     # 备份放临时目录：不然 keepsafe 会把这台电脑上别的远黛的备份（设置、代理……）“找回”到这份全新的程序里，
     # 后面一串检查跟着失败（2026-12-04 发现：保存设置后模型没换上、对话没有回答，都是这个原因）
     # Windows 的远黛默认把数据放在 %LOCALAPPDATA%\YuanDai\data，界面自检必须把自己关在临时 app 目录里，
     # 不然读到的是开发者真数据（507 条记忆、真 MCP），几十步都跟着错（2026-12-03 实测）
-    env["YUANDAI_HOME"] = str(app)
-    env["YUANDAI_BACKUP_DIR"] = str(tmp / "backup")
+    oauth_port = free_port()
+    env = app_environment(app, model_port, ui_port, oauth_port)
     env["YUANDAI_LOCAL_QUIET"] = "10"   # 假模型在本机：别让她等 3 分钟才去想自己的事（“她的房间”那步只等 60 秒）
     procs = []
     try:
-        oauth_port = free_port()      # 要网页登录的假平台（她自己接平台 → 去登录 → 跳回远黛）
         # 测试用的 MCP / 假模型也是远黛的依赖：用同一个 .venv，别依赖开发者全局 Python
         py = str(venv_py)
-        procs.append(subprocess.Popen([py, str(ROOT / "tests" / "fixtures" / "mcp_oauth_server.py"), str(oauth_port)],
+        procs.append(subprocess.Popen([py, str(ROOT / "tests" / "fixtures" / "mcp_oauth_server.py"), str(oauth_port), "--ui-demo"],
                                       creationflags=NO_WINDOW))
         procs.append(subprocess.Popen([py, str(HERE / "fake_model.py"), str(model_port)],
                                       env={**os.environ, "OAUTH_MCP_URL": f"http://127.0.0.1:{oauth_port}/mcp"},
@@ -188,8 +189,9 @@ def main() -> int:
                     "PY": str(venv_py),
                     "DEMO_MCP": str(ROOT / "tests" / "fixtures" / "mcp_demo_server.py"),
                     "SHOTS": str(tmp / "shots"),
+                    "OAUTH_MCP_URL": f"http://127.0.0.1:{oauth_port}/mcp",
                     "PI_SHIM": shim[1] if shim else ""}
-        code = subprocess.call(["node", str(HERE / "ui_check.mjs")], env=node_env, cwd=HERE, creationflags=NO_WINDOW)
+        code = subprocess.call(["node", str(HERE / "ui_check.mjs")], env=node_env, cwd=HERE, stdout=sys.stdout, stderr=sys.stderr, creationflags=NO_WINDOW)
         print(f"截图：{tmp / 'shots'}    远黛日志：{tmp / 'yuandai.log'}")
         return code
     finally:

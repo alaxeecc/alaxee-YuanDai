@@ -48,13 +48,15 @@ ITEM = {"t": 1.0, "task_id": "t1", "user": "推荐一道今晚能做的菜", "an
 # ---------------------------------------------------------------- 一轮的结果
 
 def test_signal_of_each_status():
-    assert signal_of({"status": "completed"}) == "ok"
+    assert signal_of({"status": "completed", "verdict": "pass"}) == "ok"
+    assert signal_of({"status": "completed"}) == "unverified"
+    assert signal_of({"status": "completed", "verdict": "unsure"}) == "unverified"
     assert signal_of({"status": "completed", "verdict": "fail"}) == "unfinished"
     assert signal_of({"status": "partial"}) == "unfinished"
     assert signal_of({"status": "failed", "error": "远黛内部出错"}) == "failed"
     assert signal_of({"status": "failed", "error": "模型调用失败：HTTP 429"}) == "model_error"
     assert signal_of({"status": "stopped"}) == "stopped"
-    assert signal_of({}) == "ok"                  # 以前的日志没有结果字段：当作做好了
+    assert signal_of({}) == "unverified"
 
 
 def test_log_turn_records_the_result(tmp_path):
@@ -113,17 +115,40 @@ def test_keeper_survives_a_broken_on_batch(tmp_path):
 
 # ---------------------------------------------------------------- 真实成绩
 
+def test_unverified_turns_do_not_inflate_scores_or_model_recommendations(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    now = time.time()
+    # 旧账本会把检查失败或未检查写成 ok。重算时不能改原记录，也不能覆盖后来的纠正。
+    old = {"t": now - 20, "user": "核对原件", "model": "A", "status": "completed", "tools": 1,
+           "grade": "hard", "signal": "ok", "verdict": "unsure"}
+    ev._append(ev.outcomes_path, old)
+    chat = {"t": now - 10, "user": "早", "model": "A", "status": "completed"}
+    ev.observe([chat], [])
+    w = ev.scorecard()
+    assert w["total"] == 2 and not w["valid"] and w["rate"] is None
+    assert w["counts"]["unverified"] == 2 and w["counts"]["ok"] == 0
+    assert not ev.model_stats()["real"]
+    ev.observe([dict(chat, t=now-5, user="核对", tool_calls=1, grade="hard", verdict="pass")],
+               [{"turn": chat, "problem": "称呼错了", "evidence": "这不是我"}])
+    w = ev.scorecard()
+    assert w["valid"] == 2 and w["rate"] == .5 and w["counts"]["corrected"] == 1
+    row, = ev.model_stats()["real"]
+    assert (row["n"], row["rate"], row["chat_n"], row["tools_n"]) == (2, .5, 1, 1)
+    assert row["grades"]["复杂"] == {"n": 1, "rate": 1.0}
+    assert ev._read_jsonl(ev.outcomes_path)[0] == old
+
+
 def test_scorecard_counts_and_late_corrections(tmp_path):
     ev = Evolver(tmp_path, llm_getter=lambda: None)
     now = time.time()
-    t1 = {"t": now - 100, "user": "推荐一道菜", "assistant": "宫保鸡丁", "status": "completed"}
+    t1 = {"t": now - 100, "user": "推荐一道菜", "assistant": "宫保鸡丁", "status": "completed", "verdict": "pass"}
     t2 = {"t": now - 50, "user": "查一下天气", "assistant": "", "status": "failed", "error": "模型调用失败：429"}
     t3 = {"t": now - 40, "user": "写个文件", "assistant": "写了", "status": "partial"}
     ev.observe([t1, t2, t3], [])
     w = ev.scorecard(7)
     assert w["valid"] == 2 and w["counts"]["ok"] == 1 and w["counts"]["unfinished"] == 1 and w["rate"] == 0.5
     # 下一批里用户说上一批那一轮不对：那一轮以后来的为准
-    t4 = {"t": now - 10, "user": "我对花生过敏啊", "assistant": "抱歉", "status": "completed"}
+    t4 = {"t": now - 10, "user": "我对花生过敏啊", "assistant": "抱歉", "status": "completed", "verdict": "pass"}
     ev.observe([t4], [{"turn": dict(t1), "problem": "推荐了带花生的菜", "evidence": "我对花生过敏啊"}])
     w = ev.scorecard(7)
     assert w["counts"]["corrected"] == 1 and w["counts"]["ok"] == 1 and w["valid"] == 3
@@ -418,7 +443,28 @@ def test_she_replaces_a_wrong_lesson_with_a_better_one(tmp_path):
     assert changed[0]["notice"].endswith("换成了：" + PEANUT_LESSON)
 
 
-def test_lesson_that_keeps_showing_up_in_corrected_turns_is_retired(tmp_path):
+def test_three_summary_corrections_do_not_retire_file_protection(tmp_path):
+    from types import SimpleNamespace
+    from yuandai.server import AppState
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    summary = adopt("摘要先给结论", "以前学的")
+    consent = adopt("覆盖原件前先确认", "以前学的")
+    now = time.time()
+    turns = [{"t": now - k, "user": f"写第{k}份摘要", "assistant": "很长的摘要", "status": "completed",
+              "lessons": [summary, consent]} for k in range(3)]
+    ev.rate = (0, 0, 0)  # 不出题，单独验证整理与日常复盘都不会只凭共现停用
+    app = SimpleNamespace(evolver=ev, _program_problems=lambda *_: None, _sync_models=lambda: None,
+                          _evolve_notify=None, study_auto=False, lessons_now=lessons, _retire_lesson=mem.negate,
+                          skills_now=lambda: [], _disable_own_skill=None)
+    AppState._on_keeper_batch(app, turns, [{"turn": t, "problem": "摘要太长", "evidence": "再短一点"} for t in turns])
+    ev.daily_review()
+    assert ev.status()["pending"] == 3
+    assert ev.changes() == []
+    assert {mid for mid, _ in lessons()} == {summary, consent}
+
+
+def test_turn_corrections_preserve_candidates_for_practice(tmp_path):
     ev = Evolver(tmp_path, llm_getter=lambda: None)
     mem, adopt, lessons = _mem_store(tmp_path)
     bad_id, good_id = adopt(BAD_LESSON, "以前学的"), adopt(PEANUT_LESSON, "以前学的")
@@ -429,11 +475,36 @@ def test_lesson_that_keeps_showing_up_in_corrected_turns_is_retired(tmp_path):
     stats = ev.lesson_stats()
     assert stats[bad_id]["uses"] == 4 and stats[bad_id]["corrected"] == 3 and stats[bad_id]["last_used"] > 0 \
         and stats[good_id]["corrected"] == 1
-    out = ev.review_usage(lessons(), mem.negate)
-    assert [c["dropped"][0]["id"] for c in out] == [bad_id] and texts(lessons()) == [PEANUT_LESSON]
-    assert ev.review_usage(lessons(), mem.negate) == []                      # 只改一次
+    assert texts(lessons()) == [BAD_LESSON, PEANUT_LESSON]
     # 那几次失误还在“要出题”的队列里，带着出事时的方法：以后练的时候会接着学一条更好的
     assert all(p["lessons"] == [bad_id] for p in ev._state()["pending"][:3])
+
+
+def test_teacher_cannot_drop_an_unrelated_lesson_when_addition_alone_works(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    keep = adopt("改文件前先确认", "以前学的")
+    _put_case(ev, item={**ITEM, "lessons": [keep]})
+    teacher = Scripted({"lesson": PEANUT_LESSON, "why": "忘了忌口", "drop": [keep]})
+    changed = ev.study(_weak(tmp_path, []), teacher, lessons, adopt, retire=mem.negate)
+    assert changed[0]["kind"] == "lesson" and mem.get(keep).status == "active"
+    assert PEANUT_LESSON in texts(lessons())
+
+
+def test_only_joint_removal_works_is_not_individual_evidence(tmp_path):
+    ev = Evolver(tmp_path, llm_getter=lambda: None, regression_pool=lambda: POOL)
+    mem, adopt, lessons = _mem_store(tmp_path)
+    ids = [adopt(t, "以前学的") for t in ("列出来源", "保留原始文件")]
+    _put_case(ev, item={**ITEM, "lessons": ids})
+
+    def runner(task, methods, skills):
+        # 单独去掉任一条都失败，全部拿掉才成功。不能把两条都判错。
+        return _result(task, "花生" if methods else "番茄炒蛋", tmp_path)
+
+    teacher = Scripted({"lesson": PEANUT_LESSON, "drop": ids}, {"lesson": ""})
+    assert ev.study(runner, teacher, lessons, adopt, retire=mem.negate) == []
+    assert {mid for mid, _ in lessons()} == set(ids)
+    assert ev.last_outcomes[0]["result"] == "not_learned"
 
 
 def test_log_turn_records_lessons_in_play(tmp_path):
@@ -590,7 +661,7 @@ def test_she_turns_off_her_own_skill_that_led_her_astray(tmp_path):
     assert lib.get("meal-suggestions").status == "disabled"      # 只怀疑她自己写的（mine）；用户装的、自带的不动
 
 
-def test_her_skill_that_keeps_failing_in_real_use_is_turned_off(tmp_path):
+def test_skill_cooccurrence_alone_does_not_disable_it(tmp_path):
     ev = Evolver(tmp_path, llm_getter=lambda: None)
     lib, skills, save, disable = _lib(tmp_path)
     save("meal-suggestions", "推荐吃什么时用", "## 步骤\n1. 挑最有名的")
@@ -600,9 +671,8 @@ def test_her_skill_that_keeps_failing_in_real_use_is_turned_off(tmp_path):
     ev.observe(turns, [{"turn": turns[k], "problem": "推荐了不能吃的", "evidence": "我不能吃这个"} for k in (0, 1, 3)])
     sk = ev.usage_stats("skills")["meal-suggestions"]
     assert sk["uses"] == 4 and sk["corrected"] == 3 and sk["last_used"] > 0
-    out = ev.review_usage([], lambda *a: None, skills=["meal-suggestions"], disable_skill=disable)
-    assert [c["dropped_skills"] for c in out] == [["meal-suggestions"]]
-    assert lib.get("meal-suggestions").status == "disabled"
+    assert ev._state()["pending"][0]["skills"] == ["meal-suggestions"]
+    assert lib.get("meal-suggestions").status != "disabled"
 
 
 def test_run_task_brings_her_skills(tmp_path):
@@ -662,7 +732,7 @@ def test_observe_notes_ai_tells_and_keeps_them_for_review(tmp_path):
                 {"t": now - 20, "user": "今天好累", "assistant": "又加班啦？早点睡。", "status": "completed"},
                 {"t": now - 10, "user": "查天气", "assistant": "", "status": "failed", "error": "模型调用失败：429"}], [])
     w = ev.scorecard(7)
-    assert w["ai_tells"] == 1 and w["humanlike"] == 0.5 and w["counts"]["ok"] == 2   # 有 AI 腔不算“没做好”
+    assert w["ai_tells"] == 1 and w["humanlike"] == 0.5 and w["counts"]["unverified"] == 2
     st = ev.status()
     assert st["found_by_self"] == 1 and st["pending"] == 0     # 不马上出题：等每天复盘时她自己挑
 
@@ -763,7 +833,9 @@ def test_a_turn_that_succeeded_after_stumbles_queues_a_next_time_question(tmp_pa
                       "reference": "用 Get-ChildItem 看了下，根目录里有……"})
     ev = Evolver(tmp_path, llm_getter=lambda: maker, trace_getter=lambda tid: events)
     t = {"t": now - 10, "user": "看看 D 盘根目录有什么", "assistant": "D 盘里有……", "task_id": "t1",
-         "status": "completed", "tool_calls": 2}
+         "status": "completed", "tool_calls": 2, "verdict": "pass"}
+    ev.observe([dict(t, t=now-20, verdict="unsure")], [])
+    assert not ev._state().get("candidates") and not ev._state().get("detours")
     rec = ev.observe([t], [])
     assert rec[0]["stumbles"][0]["tool"] == "run_command"                 # 弯路经验照旧（learn_detours 的料）
     st = json.loads((tmp_path / "evolve" / "state.json").read_text(encoding="utf-8"))
@@ -810,9 +882,8 @@ def test_usage_stats_says_when_each_method_was_last_used(tmp_path):
     assert c["last_used"] == now - 60 * 86400 and c["uses"] == 0
 
 
-def test_lessons_over_the_budget_prefer_recently_proven_ones():
-    """挑得准：放不下的时候，近期用上过、也没被指出没做好的整组排前面（组内仍按相关程度）；
-    没战绩的、被指出过的不占这个便宜。"""
+def test_irrelevant_frequent_lessons_cannot_displace_relevant_ones():
+    """入选且无人纠正过的报销规则，不能挤掉更相关的晚饭忌口。"""
     from yuandai.memory import ACTIVE, LESSON, Memory, select_lessons
     now = time.time()
 
@@ -827,12 +898,12 @@ def test_lessons_over_the_budget_prefer_recently_proven_ones():
              "c": {"uses": 6, "corrected": 3, "last_used": now}}
     budget = 120                                                # 每条约 79 字：只装得下一条
     assert [m.id for m in select_lessons([a, b, c], "推晚饭", budget=budget)] == ["a"]
-    assert [m.id for m in select_lessons([a, b, c], "推晚饭", budget=budget, stats=stats)] == ["b"]
+    assert [m.id for m in select_lessons([a, b, c], "推晚饭", budget=budget, stats=stats)] == ["a"]
 
 
 def test_ability_page_shows_when_a_method_was_last_used():
     js = (Path(__file__).resolve().parents[1] / "yuandai" / "webui" / "app.js").read_text(encoding="utf-8")
-    assert "`，${memDate(c.last_used)}用上过`" in js and '"还没用上过"' in js
+    assert "${memDate(c.last_used)}" in js and "暂无${activity}记录" in js
 
 
 def test_pick_candidates_keeps_a_mix_of_signal_kinds(tmp_path):

@@ -55,6 +55,29 @@ def test_two_versions_keep_only_the_newest_by_when_said(mem):
     assert _status(mem)["用户每周五开会"] == ACTIVE and _status(mem)["用户每周日开会"] == NEGATED
 
 
+@pytest.mark.parametrize("cloud", [False, True])
+def test_restore_on_a_correction_chain_survives_reopen_and_replay(tmp_path, cloud):
+    def reopen():
+        return pc.CloudMemoryService(tmp_path / "mirror") if cloud else FileMemoryService(tmp_path / "facts.jsonl")
+
+    store = reopen()
+    store.add(Memory(id="other", content="周报发给团队"))
+    store.add(Memory(id="first", content="周报先写结论"))
+    for old, new, text in [("first", "second", "周报先列风险"), ("second", "third", "周报先写进度")]:
+        assert store.negate(old, "改了")
+        store.add(Memory(id=new, content=text, replaces=old))
+    for chosen in ["first", "third", "second"]:
+        assert store.restore(chosen)
+        store = reopen()
+        rows = store.list_all()
+        assert len(rows) == 4 and {m.id for m in rows if m.status == ACTIVE} == {chosen, "other"}
+        if cloud:
+            remote = pc.overlay([], store.pending())
+            assert {m.id for m in remote if m.status == ACTIVE} == {chosen, "other"}
+    assert store.negate("second", "撤回")
+    assert [m.id for m in reopen().list_all() if m.status == ACTIVE] == ["other"]
+
+
 def test_settle_versions_ignores_unrelated(mem):
     a = Memory(content="用户喜欢猫", created_at=1)
     b = Memory(content="用户喜欢狗", replaces="x", created_at=2)

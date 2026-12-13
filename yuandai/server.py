@@ -508,8 +508,6 @@ class AppState(TrialHooks):
         self.agent = Agent(settings, llms["main"], memory=self.memory,
                            extensions=self.extensions, tasks=self.tasks)
         self.agent.strong_llm, self.agent.verify_llm = llms["strong"], llms["verify"]
-        # 挑“学到的做事方法”时看战绩（进化缺口③“挑得准”）：用 lambda 读当前 evolver，reload 重建也不脱节
-        self.agent.lesson_stats = lambda: (self.evolver.lesson_stats() if self.evolver is not None else {})
         # 在 UE 编辑器里运行 Python（ue_body.py）：打开了 UE5 形象才有这个工具
         ue_py = ue_body.python_tool(lambda: self.settings,
                                     lambda: self.avatar_settings(cfg.read_local_settings(self.local_path)))
@@ -1813,9 +1811,7 @@ class AppState(TrialHooks):
                     evals.save_report(report, settings.data_dir)
                 return report
 
-            rec = self.evolver.daily_review(
-                retest, self.lessons_now(), self._retire_lesson, skills=[s["name"] for s in self.skills_now() if s["mine"]],
-                disable_skill=self._disable_own_skill, notify=self._evolve_notify)
+            rec = self.evolver.daily_review(retest, notify=self._evolve_notify)
         finally:
             self.reviewing = False
         if isinstance(rec, dict):
@@ -1982,9 +1978,7 @@ class AppState(TrialHooks):
             self._program_problems(recorded, changes)
         except Exception:  # noqa: BLE001
             diag.report_exc('记程序毛病')
-        # 实践里发现学错了：某条方法常出现在你指出没做好的那几轮里，就自己改掉（不用模型，也不用你插手）
-        ev.review_usage(self.lessons_now(), self._retire_lesson, notify=self._evolve_notify,
-                        skills=[s["name"] for s in self.skills_now() if s["mine"]], disable_skill=self._disable_own_skill)
+        # 整轮纠正只产生练习题；逐项移除并通过回归后才允许停用。
         self._sync_models()              # 设置里出现没见过的模型就登记排队（进化④b）
         if self.study_auto and not self.busy:
             self.start_study()           # 有该练的题就趁空闲练一练（一天最多几道，你一说话就停）
@@ -5610,7 +5604,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                                           proxy=None if st.secret_check_transport or not sec.get("check")
                                           else NET.route(sec["check"]))
             except ValueError as e:
-                raise HTTPException(400, str(e)) from e
+                raise HTTPException(400, str(e), headers={"X-Catalog-Result": "rejected"}) from e
             cfg.write_env_value(st.env_path, sec["env"], token)
         try:
             ec.add_mcp(st.extensions.mcp.config_path, item)

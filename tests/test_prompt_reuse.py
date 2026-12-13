@@ -65,6 +65,28 @@ def test_new_and_changed_background_is_still_attached(tmp_path):
     assert "团子" not in last and "她在看书" not in last
 
 
+def test_cached_background_does_not_resurrect_replaced_or_withdrawn_facts(tmp_path):
+    from yuandai.memory_tools import correct
+
+    agent, llm = _agent(tmp_path, [{"content": "好"} for _ in range(4)])
+    old = agent.remember("周报发给甲组")
+    agent.chat("先看周报")
+    _, new = correct(agent.memory, old.id, "收件人改了", "周报发给乙组")
+    agent.chat("确认收件人")
+    assert "周报发给甲组" not in llm.calls[-1][1]["content"]
+    current, history = llm.calls[-1][-1]["content"].split("以前的情况（")
+    assert "周报发给乙组" in current and "周报发给甲组" in history
+    assert agent.restore(old.id)
+    agent.chat("再确认一次")
+    prompt = "\n".join(m["content"] for m in llm.calls[-1])
+    assert "周报发给甲组" in prompt and "周报发给乙组" not in prompt
+    assert agent.forget(old.id, "取消")
+    agent.chat("现在呢")
+    prompt = "\n".join(m["content"] for m in llm.calls[-1])
+    assert "先看周报" in prompt and "周报发给甲组" not in prompt.split("否定过下面这些")[0]
+    assert new.id not in prompt
+
+
 def test_what_he_asks_of_her_stays_next_to_every_question():
     """“他对你的要求”每句都附（要紧挨着要回答的地方才管用）；一般的记忆附过就不重复。"""
     bg = ("此刻：11-17 周二 14:05\n\n## 你记得的关于他的事（长期记忆）\n说明\n- [m1] 他养猫\n- [m2] 他在上海\n\n"

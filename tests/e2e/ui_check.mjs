@@ -29,11 +29,12 @@ function record(name, ok, detail = "") {
 }
 async function step(name, fn) {
   try { await fn(); await invariants(name); }
-  catch (e) { record(name, false, String(e.message || e).split("\n")[0]); await shot("FAIL-" + name); }
+  catch (e) { record(name, false, [String(e.message || e).split("\n")[0], ...errors.splice(0)].join("；")); await shot("FAIL-" + name); }
 }
 async function shot(name) {
   shotNo += 1;
-  await page.screenshot({ path: path.join(SHOTS, `${String(shotNo).padStart(2, "0")}-${viewportName}-${name}.png`), fullPage: true }).catch(() => {});
+  // 页面在固定窗口内滚动。Edge 的 fullPage 会重排并把隐藏的历史层画进截图。
+  await page.screenshot({ path: path.join(SHOTS, `${String(shotNo).padStart(2, "0")}-${viewportName}-${name}.png`) });
 }
 const visible = (sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; }).catch(() => false);
 const text = (sel) => page.$eval(sel, (e) => e.textContent.trim()).catch(() => "");
@@ -86,7 +87,8 @@ async function run(viewport, label, full) {
   // 浏览器对 4xx/断线的网络日志不算错误（有些是故意测试的）；服务器 5xx 才算
   page.on("console", (m) => { if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(m.text()); });
   page.on("response", (r) => { if (r.status() >= 500) errors.push(`服务器错误 ${r.status()} ${r.url()}`); });
-  page.on("dialog", (d) => d.accept(d.type() === "prompt" ? "自检：不再适用" : undefined));
+  page.on("dialog", (d) => d.accept(d.type() === "prompt" ?
+    (d.message().startsWith("更正这条记忆") ? "我对腰果过敏" : "自检：不再适用") : undefined));
 
   await step("打开首页", async () => {
     await page.goto(BASE, { waitUntil: "networkidle0" });
@@ -157,7 +159,8 @@ async function run(viewport, label, full) {
       await page.click(".msg.assistant:last-child .reasoning summary");
       expect(await page.$eval(".msg.assistant:last-child .reasoning", (d) => d.open), "点击后思考框没有展开");
       await waitFor(async () => (await text(".msg.assistant:last-child .answer")).includes("答案是 42"), 10000, "没有收到回答");
-      const body = await text(".msg.assistant:last-child .reasoning .r-body");
+      await waitFor(() => page.$eval("#stop", b => b.hidden), 5000, "回答未结束");
+      const body = await page.$$eval(".msg.assistant:last-child .reasoning .r-body", nodes => nodes.map(n => n.textContent).join(""));
       expect(body.includes("第6步") && body.includes("再核对一遍"), "思考过程不完整：" + body);
       expect(!(await text(".msg.assistant:last-child .answer")).includes("第1步"), "回答里混进了思考过程");
       expect(await page.$eval(".msg.assistant:last-child .reasoning", (d) => d.open), "回答完成后不应覆盖手动展开的选择");
@@ -217,12 +220,12 @@ async function run(viewport, label, full) {
     });
 
     await step("对话页：免费模型备用（用完了自动换）", async () => {
-      // 测试用的假模型在本机（本机的不算免费备用），Kilo 在沙箱里连不上：这里只看开关和“找”的反馈，挑选和接上在 tests/test_free_pool.py
+      // 只连假模型（本机的不算免费备用）。挑选和接上另见 tests/test_free_pool.py。
       await page.click("#switch-btn");
       await waitFor(() => visible("#switch-pool"), 8000, "换模型的面板里没有“用完了自动换免费模型”");
       expect(await page.$eval("#pool-on", (e) => e.checked), "免费备用默认应该开着");
       await page.click("#pool-show");
-      await waitFor(async () => /已备好|没找到/.test(await text("#pool-show")), 60000, "点了找免费模型没有结果：" + (await text("#pool-show")));
+      await waitFor(async () => (await text("#pool-show")).includes("没找到"), 30000, "隔离环境未显示找不到备用模型");
       await page.click("#pool-on");
       await waitFor(async () => (await page.evaluate(() => fetch("/api/free_pool").then((r) => r.json()))).enabled === false, 5000, "关掉没生效");
       await page.click("#pool-on");
@@ -256,7 +259,7 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#memory-list")).includes("我喜欢简洁的回答"), 3000, "清空搜索后没有恢复");
     });
 
-    await step("记忆：聊天里说“记住”，远黛真的记下（新对话也带着）", async () => {
+    await step("记忆：聊天里说“记住”，核对原话与依据", async () => {
       await nav("chat");
       await page.type("#input", "记住：我对花生过敏");
       await page.keyboard.press("Enter");
@@ -358,6 +361,8 @@ async function run(viewport, label, full) {
 
     await step("给她加本事：GitHub 账号（粘贴 Token、先核对）", async () => {
       const gh = '#catalog-list .cat-item[data-id="github"]';
+      await page.type("#catalog-search", "GitHub");
+      await page.click(`${gh} .cat-top`);
       expect(await visible(gh), "推荐里没有 GitHub");
       const href = await page.$eval(`${gh} .cat-secret a`, (a) => a.href);
       expect(href.startsWith("https://github.com/settings/tokens/new") && href.includes("scopes=repo"), "去拿 Token 的链接不对：" + href);
@@ -366,8 +371,8 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#toast")).includes("先粘贴"), 3000, "没贴 Token 时没有提示");
       await page.type(`${gh} .cat-secret input`, "abc");
       await page.click(`${gh} .cat-foot button`);
-      await waitFor(async () => (await text(gh)).includes("没加上") && (await text(gh)).includes("不像"), 5000,
-        "明显不对的 Token 没有说清楚：" + (await text(gh)).slice(-200));
+      await waitFor(async () => (await text("#catalog-result.err")).includes("不像"), 5000, "没有说明 Token 格式错误");
+      expect(await text(`${gh} .cat-foot button:enabled`) === "加上", "格式错误后不能直接修改重试");
     });
 
     await step("扩展：技能列表、停用和启用", async () => {
@@ -393,11 +398,12 @@ async function run(viewport, label, full) {
       expect(res.includes("1/1") && res.includes("0/1") && res.includes("50") && res.includes("1/1 次"), "对比表不对：" + res.slice(0, 300));
       // 删除（自动确认）→ 从历史恢复
       await page.evaluate(`${card("ui-demo")}.querySelector("button.danger").click()`);
-      await waitFor(async () => (await text("#skill-list")).includes("已删除：ui-demo") &&
+      await waitFor(async () => (await text("#skill-list .skill-removed-history")).includes("ui-demo") &&
         !(await page.evaluate(`!!${card("ui-demo")}`)), 5000, "删除没有生效");
-      await page.click("#skill-list .skill-removed button");
+      await page.click("#skill-list .skill-removed-history summary");
+      await page.click('#skill-list .skill-removed button[aria-label="恢复 ui-demo"]');
       await waitFor(async () => page.evaluate(`!!${card("ui-demo")}`), 5000, "恢复没有生效");
-      expect(!(await text("#skill-list")).includes("已删除：ui-demo"), "恢复后还显示“已删除”");
+      expect(!(await text("#skill-list .skill-removed-history")).includes("ui-demo"), "恢复后还显示“已删除”");
     });
 
     await step("扩展：错误的 MCP 配置给出中文提示且不保存", async () => {
@@ -412,7 +418,8 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#mcp-list")).includes("已连接"), 30000, "MCP 服务没有连上：" + (await text("#mcp-list")));
       const t = await text("#mcp-list");
       expect(/已连接 · \d+ 个功能/.test(t) && t.includes("连接失败") && t.includes("找不到要启动的程序"), "MCP 列表内容不对：" + t.slice(0, 200));
-      expect((await page.$eval("#mcp-list .badge.ok", (e) => e.title)).includes("add"), "指上去看不到有哪些功能");
+      await page.click("#mcp-list .mcp-tools summary");
+      expect((await text("#mcp-list .mcp-tool-list")).includes("add"), "展开后没有功能列表");
       await page.reload({ waitUntil: "networkidle0" });
       await nav("ext");
       await waitFor(async () => (await page.$eval("#mcp-config", (e) => e.value)).includes("demo"), 5000, "刷新后配置丢了");
@@ -430,7 +437,7 @@ async function run(viewport, label, full) {
       await page.click("#send");
       await waitFor(async () => visible("#platform-asks .platform-ask"), 15000, "她提了接入申请，但对话框下面没有卡片");
       const card = await text("#platform-asks");
-      expect(card.includes("她想接入 示例平台") && card.includes("mcp.example.invalid") && card.includes("生成 Token"),
+      expect(card.includes("她想接入 示例平台") && card.includes(new URL(process.env.OAUTH_MCP_URL).hostname) && card.includes("生成 Token"),
         "卡片内容不对：" + card.slice(0, 200));
       expect(await page.$eval("#platform-asks input", (i) => i.type) === "password", "Token 框应该是密码框");
       await page.click("#platform-asks .pa-foot .primary");
@@ -443,7 +450,7 @@ async function run(viewport, label, full) {
       await waitFor(async () => !(await visible("#platform-asks")), 3000, "点“知道了”卡片没收起");
       await nav("settings", "skills");
       await waitFor(async () => (await text("#platform-owned")).includes("示例平台"), 5000, "设置里没有她接入的平台");
-      await page.click("#platform-owned button");
+      await page.click('#platform-owned [data-platform-name="example"] button');
       await waitFor(async () => (await text("#platform-owned")).includes("还没有"), 15000, "拿掉没有生效");
       await nav("chat");
     });
@@ -469,12 +476,13 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#mcp-list")).includes("loginapp") && (await text("#mcp-list")).includes("退出登录"), 8000,
         "MCP 列表里没有网页登录的服务或“退出登录”");
       await waitFor(async () => (await text("#platform-owned")).includes("登录示例"), 5000, "设置里没有她接入的平台");
-      await page.click("#platform-owned button");
+      await page.click('#platform-owned [data-platform-name="loginapp"] button');
       await waitFor(async () => !(await text("#platform-owned")).includes("登录示例"), 15000, "拿掉没有生效");
       await nav("chat");
     });
 
     await step("对话：MCP 工具返回的截图直接显示在工具记录里", async () => {
+      await nav("chat");
       await page.type("#input", "帮我截个图");
       await page.click("#send");
       await waitFor(async () => (await page.$$(".tool-shot img")).length > 0, 15000, "工具记录里没有显示截图");
@@ -538,6 +546,7 @@ async function run(viewport, label, full) {
       await page.type("#input", "分步任务：看看 hello.txt");
       await page.click("#send");
       await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("分步任务完成")), 15000, "多步骤任务没有完成");
+      await waitFor(() => page.$eval("#stop", b => b.hidden), 5000, "计划未归档");
       const info = await page.$$eval(".msg.assistant", (xs) => {
         const m = xs[xs.length - 1];
         return { plans: m.querySelectorAll(".plan").length, plan: (m.querySelector(".plan") || {}).textContent || "",   // 做完后计划收起，innerText 只剩标题
@@ -553,10 +562,13 @@ async function run(viewport, label, full) {
       await page.type("#input", "要修正的读文件任务");
       await page.click("#send");
       await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("修正后的完整回答")), 15000, "没有出现修正后的回答");
+      await waitFor(() => visible(".msg.assistant:last-child .rs-more"), 5000, "没有本轮统计");
       const last = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
       expect(last.includes("检查发现问题：初稿不完整") && last.includes("正在让远黛修正"), "没有显示检查发现的问题：" + last.slice(0, 200));
       expect(last.includes("✓ 已检查：通过"), "修正后没有显示检查通过");
-      expect(last.includes("检查 2 次"), "统计里没有检查次数");
+      await page.click(".msg.assistant:last-child .rs-more");
+      expect(await page.$eval(".msg.assistant:last-child .rs-detail", e => [...e.querySelectorAll('.k')].some(k =>
+        k.innerText === "检查" && k.nextElementSibling.innerText === "2 次")), "统计里没有正确的检查次数");
     });
 
     await step("对话：模型还在想时点停止 → 马上停、说明做到哪一步，再点“继续这个任务”", async () => {
@@ -617,12 +629,28 @@ async function run(viewport, label, full) {
       expect(ev2.includes("停止") && ev2.includes("你点了停止"), "慢任务过程记录不完整：" + ev2.slice(0, 300));
     });
 
+    async function startEval(model) {
+      const settings = await page.evaluate(async () => (await (await fetch("/api/state")).json()).settings);
+      expect(settings.model === model && settings.base_url === MODEL_BASE, "评估未选中本机测试接口");
+      await waitFor(async () => await visible("#eval-run:enabled") && /\d+ 个任务/.test(await text("#eval-count")), 15000, "评估入口尚未就绪");
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url() === BASE + "/api/evals/run" && r.request().method() === "POST", {timeout:15000}),
+        page.locator("#eval-run:enabled").setTimeout(8000).click(),
+      ]);
+      const started = await response.json();
+      expect(response.ok() && started.ok && started.run_id, "评估未启动：" + (started.detail || response.status()));
+    }
+
     await step("设置 → 高级：能力评估跑完并显示结果", async () => {
       await nav("settings", "evals");
       await page.evaluate(() => { document.querySelector("#dev-evals").open = true; });   // 开发者用的测试收在一行里
       expect(await visible("#eval-noplan"), "没有“关掉计划对比”的选项");
-      await page.click("#eval-run");
-      await waitFor(async () => (await text("#eval-progress")).startsWith("完成"), 90000, "评估没有跑完：" + (await text("#eval-progress")));
+      await startEval("deepseek-chat");
+      await waitFor(async () => {
+        const progress = await text("#eval-progress");
+        if (progress.startsWith("评估出错") || await visible("#eval-alert")) throw new Error(progress + (await text("#eval-alert")));
+        return progress.startsWith("评估完成：通过");
+      }, 90000, "评估没有跑完");
       const rows = await page.$$("#eval-results .memory");
       const want = Number(((await text("#eval-count")).match(/\d+/) || [0])[0]);   // 页面显示的任务数
       expect(want >= 16 && rows.length === want, `评估结果应有 ${want} 行，实际 ${rows.length}`);
@@ -645,7 +673,7 @@ async function run(viewport, label, full) {
       await waitFor(() => visible("#repair-card"), 5000, "没有“她自己修程序”");
       await waitFor(async () => (await text("#repair-list")).includes("界面自检：加法写成了减法"), 5000, "没显示她修好的那一处");
       const card = await text("#repair-card");
-      expect(card.includes("1 个等你同意") && card.includes("原因：加法写成了减法") && card.includes("改了 2 个文件"),
+      expect(card.includes("1 个待确认") && card.includes("原因：加法写成了减法") && card.includes("改了 2 个文件"),
         "改动建议显示不全：" + card.slice(0, 300));
       expect(card.includes("现在修不了") && card.includes("不是 git 仓库"), "复制出来的程序不是 git 仓库，应该说修不了");
       // 程序版本（updates.py）：复制出来的程序不是 git 仓库，照实说没法自动更新；顶上不出“有新版本”
@@ -667,7 +695,7 @@ async function run(viewport, label, full) {
       const sw = (model) => page.evaluate(async (m) => (await fetch("/api/switch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: m }) })).ok, model);
       expect(await sw("bad-key-model"), "切换到测试模型失败");
       await page.evaluate(() => { document.querySelector("#dev-evals").open = true; });
-      await page.click("#eval-run");
+      await startEval("bad-key-model");
       await waitFor(() => visible("#eval-alert"), 30000, "没有显示评估没开始的原因");
       const alert = await text("#eval-alert");
       expect(alert.includes("评估没有开始") && alert.includes("Key"), "原因说明不对：" + alert);
@@ -737,13 +765,13 @@ async function run(viewport, label, full) {
 
     await step("设置：分栏——一次只显示一类、刷新后回到同一栏、权限（含最多几步）单独保存", async () => {
       await nav("settings", "voice");
-      expect(await visible("#voice-card"), "点“语音”后没显示语音设置");
+      expect(await visible("#voice-pick-card"), "点“语音”后没显示语音设置");
       expect(!(await visible("#avatar-card")) && !(await visible("#providers-cloud")) && !(await visible("#p-shell")), "别的栏不该同时显示");
       await page.reload({ waitUntil: "networkidle0" });
       await nav("settings");
-      expect(await visible("#voice-card"), "刷新后没回到上次看的那一栏");
+      expect(await visible("#voice-pick-card"), "刷新后没回到上次看的那一栏");
       await nav("settings", "perm");
-      expect(await visible("#p-shell") && await visible("#perm-save") && !(await visible("#voice-card")), "权限栏不对");
+      expect(await visible("#p-shell") && await visible("#perm-save") && !(await visible("#voice-pick-card")), "权限栏不对");
       const before = await page.$eval("#p-verify", (e) => e.checked);
       expect((await page.$eval("#p-stall", (e) => e.value)) === "10", "卡住多久就停下默认应是 10 分钟");
       const stall = await page.$eval("#p-stall", (e) => e.getBoundingClientRect().width);
@@ -799,7 +827,8 @@ async function run(viewport, label, full) {
       await page.select("#v-tts", "local");
       expect(await visible("#voice-pick-card"), "没有“她的声音”");
       const rows = await page.$$eval("#voice-pick .voice-row", (rs) => rs.length);
-      expect(rows === 3, `本机 VoxCPM2 应该有 3 个预设声音，现在 ${rows} 行`);
+      expect(rows === 1 && (await text("#voice-pick .voice-name")).includes("酥酥"), "新装时应只有默认声音酥酥");
+      expect(await visible('#voice-pick button[aria-label^="试听"]') && await visible("#voice-pick button.primary"), "无法试听或选用默认声音");
       const opts = await page.$$eval("#v-tts option", (os) => os.map((o) => o.textContent));
       expect(opts[0].includes("VoxCPM2") && !opts.join().includes("Qwen"), `朗读模型的选项不对：${opts.join(" / ")}`);
       const q = await page.$$eval("#v-quality option", (os) => os.map((o) => o.textContent));
@@ -815,9 +844,9 @@ async function run(viewport, label, full) {
       expect(VOICE_WAV, "没有找到测试录音（语音组件没装？）");
       await nav("chat");
       await page.click("#voice-btn");
-      await waitFor(async () => await visible("#voice-bar"), 3000, "点“语音”后没有显示状态条");
-      expect((await text("#voice-label")) === "挂断", "通话中按钮不是“挂断”");
-      await waitFor(async () => /正在听|远黛/.test(await text("#voice-state")), 15000, "语音没连上：" + (await text("#voice-state")));
+      await waitFor(() => visible("#vl-canvas"), 3000, "点“语音”后没有显示呼吸线");
+      expect(await visible('#vl-hang[aria-label="挂断"]'), "通话中没有“挂断”");
+      await waitFor(async () => /正在听|远黛/.test(await text("#vl-state")), 15000, "语音没连上");
       await waitFor(async () => (await text(".msg.user .bubble.voice")).includes("现在几点了"), 30000, "没看到识别出来的话");
       await waitFor(async () => (await text("#messages")).includes("语音模式：现在是下午三点"), 30000, "没看到远黛的语音回答（或系统提示里没有语音要求）");
       const bytes = await page.evaluate(async () => {
@@ -827,17 +856,23 @@ async function run(viewport, label, full) {
       });
       expect(bytes > 2000, `浏览器没有收到远黛的声音（${bytes} 字节）`);
       await page.screenshot({ path: path.join(SHOTS, `${viewportName}-语音对话.png`) });
-      await page.click("#voice-btn");
-      await sleep(500);
-      expect(!(await visible("#voice-bar")), "挂断后状态条还在");
+      await page.click("#vl-hang");
+      await waitFor(async () => !(await visible("#voice-line")) && await visible("#voice-btn"), 5000, "挂断后呼吸线还在");
       expect((await text("#voice-label")) === "语音", "挂断后按钮没恢复");
       const st = await (await fetch(BASE + "/api/voice")).json();
       expect(!st.active, "挂断后远黛那边的通话还在");
     });
 
-    await step("她的房间：从侧栏打开，房间画出来、她在做事，连接正常", async () => {   // 也检查转头说话和凑近
-      const href = await page.$eval(".nav-link[href='/world']", (e) => e.getAttribute("href")).catch(() => "");
-      expect(href === "/world", "侧栏没有“她的房间”入口");
+    await step("她的房间：功能栏打开当前房间，回到首页", async () => {
+      await nav("room");
+      await waitFor(() => visible("#room-cards button.here"), 5000, "没标出她所在的房间");
+      await page.click("#room-cards button.here");
+      await waitFor(() => visible("body.mode-her #stage-img"), 5000, "没有回到房间");
+      expect(!await visible("#switch-label") && !await visible("#switch-speed"), "首页常驻了模型或速度");
+      await nav("chat");
+    });
+
+    await step("独立房间：房间画出来、她在做事，连接正常", async () => {
       const main = page;
       page = await browser.newPage();
       await page.setViewport(viewport);
@@ -951,6 +986,69 @@ async function run(viewport, label, full) {
       const last = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
       expect(!last.includes("换成"), "多步骤任务又换了模型：" + last.slice(0, 200));
     });
+
+    await step("记忆：换模型、新对话、查召回、更正并核对下轮收到的版本", async () => {
+      await nav("chat");
+      const readReply = async () => {
+        const row = ".msg.assistant:last-child";
+        await waitFor(async () => await visible(`${row} .recall summary`) && !(await visible("#stop")), 15000, "没有收到完整回复");
+        if (await visible(`${row} .answer`)) return text(`${row} .answer`);
+        await page.click(`${row} .vn-text-btn`);
+        expect(await visible(`${row} .vn-text`), "语音回复无法转文字");
+        return text(`${row} .vn-text`);
+      };
+      const ask = async food => {
+        await page.click("#letter-new");
+        await waitFor(async () => !(await page.$("#messages .msg")) && await page.$eval("#new-chat", e => !e.disabled), 5000, "没有新开对话");
+        await page.type("#input", "点餐要避开什么？");
+        await page.click("#send");
+        const answer = await readReply();
+        expect(answer === `点餐避开：${food}`, `新对话收到的有效记录不对：${answer}`);
+      };
+      await page.click("#switch-btn");
+      await waitFor(() => visible("#switch-body .model-item"), 5000, "没有可选模型");
+      await page.evaluate(() => [...document.querySelectorAll("#switch-body .model-item")].find(b => b.textContent.includes("gpt-4o-mini")).click());
+      await waitFor(async () => (await text("#switch-label")).includes("gpt-4o-mini"), 5000, "没有切到另一个测试模型");
+      await ask("花生");
+      expect((await text(".msg.assistant:last-child .rs-model")).includes("gpt-4o-mini"), "回复未使用新模型");
+      await page.click(".recall summary");
+      const recall = ".recall-items button";
+      await waitFor(async () => (await text(".recall-items")).includes("花生过敏"), 5000, "召回记录缺少原文");
+      const buttons = await page.$$(recall);
+      for (const b of buttons) if (await b.evaluate(e => e.textContent.includes("花生过敏"))) { await b.click(); break; }
+      await waitFor(async () => await visible("#memory-list .m-content") && (await text("#memory-list .m-content")).includes("花生过敏"), 5000, "没有定位到原记忆");
+      const id = await page.$eval("#memory-list .memory", e => e.dataset.id);
+      expect(id && id === await page.$eval("#mem-search", e => e.value), "没有按原编号定位");
+      await page.click("#memory-list .m-content");
+      await page.click("#memory-list .mem-correct");
+      const draft = `请更正记忆 [${id}]，以这条新说法为准：我对腰果过敏`;
+      await waitFor(() => visible("#input"), 3000, "没有返回对话");
+      expect(await page.$eval("#input", e => e.value) === draft && (await page.$$(".msg.user")).length === 1, "更正没有停在草稿");
+      await page.click("#send");
+      await waitFor(async () => (await page.$$(".msg.user")).length === 2, 3000, "没有发送更正");
+      const reply = await readReply();
+      expect(reply.includes(`已否定 [${id}]`) && reply.includes("已记住"), "更正工具未确认旧版本和新版本：" + reply);
+      await page.reload({waitUntil:"networkidle0"});
+      await nav("chat");
+      await ask("腰果");
+      await nav("memory");
+      await page.type("#mem-search", "花生");
+      await waitFor(async () => (await text('#memory-list .mem-group[data-kind="search"] .m-content')).includes("腰果"), 5000, "搜旧说法没有找到新版本");
+      if (!await page.$eval("#mem-history", e => e.open)) await page.click("#mem-history summary");
+      const old = `#memory-old .memory[data-id="${id}"]`;
+      await page.click(`${old} .m-content`);
+      expect(await text(`${old} .m-acts button`) === "用回这个说法", "没有恢复原版的入口");
+      await page.click(`${old} .m-acts button`);
+      await waitFor(async () => (await text("#memory-list .m-content")).includes("花生"), 5000, "原版没恢复");
+      await nav("chat");
+      await ask("花生");
+      await nav("memory");
+      await page.click("#memory-list .m-content");
+      await page.click("#memory-list .m-acts button");
+      await waitFor(async () => (await text("#memory-action-status")).includes("“否定”已完成"), 5000, "原版没有撤回");
+      await nav("chat");
+      await ask("");
+    });
   } else {
     // 其他窗口大小：已配置好，逐页查看
     for (const v of ["chat", "tasks", "memory", "settings"]) {
@@ -981,7 +1079,7 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#pi-login-result")).includes("请填写邮箱和密码"), 3000, "停在陪伴时刷新后，点“登录”没反应");
       await nav("chat");
       await sleep(300);
-      expect(await visible("#messages") && await visible("#new-chat"), "点“对话”没有打开对话面板");
+      expect(await visible("#messages") && (await visible("#letter-new") || await visible("#new-chat")), "点“对话”没有打开对话面板");
       await page.click("#panel-close");
       await sleep(300);
       expect(!(await visible("#messages")), "点 × 没有回到她的房间");

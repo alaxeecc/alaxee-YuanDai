@@ -184,6 +184,25 @@ def test_agent_puts_core_memories_into_every_prompt(settings):
     assert "t1" not in {m.id for m in chosen}
 
 
+def test_guess_cannot_become_a_request_or_limit_even_with_a_stale_index(settings):
+    from yuandai.memory import format_memory_prompt
+
+    mem = FileMemoryService(settings.memory_file)
+    guess = Memory(id="g", content="他希望周报只写二十字", kind="preference", source="agent_inferred")
+    real = Memory(id="r", content="周报先写结论", kind="preference")
+    mem.add(guess)
+    mem.add(real)
+    agent = Agent(settings, MockLLM([]), ToolRegistry(settings), mem)
+    agent.core._load()["items"]["g"] = {"core": True, "ask": True, "limit": 20}
+    block, _ = agent.memory_prompt("写周报")
+    assert agent.last_reply_limit == 0
+    assert "远黛猜的" in block and "亲口说过" in block
+    assert real.content in block.split("亲口说过")[-1] and guess.content not in block.split("亲口说过")[-1]
+    for asks in (set(), {"g"}):
+        text = format_memory_prompt([guess], [], 1, asks=asks, limits={"g": 20})
+        assert "亲口说过" not in text and "20 字以内" not in text and "远黛猜的" in text
+
+
 def test_follow_up_questions_use_the_previous_message(settings):
     mem = FileMemoryService(settings.memory_file)
     mems, _ = crowd(400)

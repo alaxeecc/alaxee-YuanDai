@@ -312,7 +312,7 @@ async function setup() {
       body: JSON.stringify({ reason: "其实是美式" }) });
   });
   // 第二段对话：很长的回答（标题、列表、表格、代码、很长的网址）和一次出错
-  await page.click("#new-chat");
+  await page.click("#letter-new");
   await sleep(600);
   for (const msg of ["帮我做个长回答：周末去釜山的安排", "模拟出错一次看看"]) await send(msg);
   await page.close();
@@ -332,20 +332,20 @@ for (const [label, vp] of [["桌面", { width: 1280, height: 800 }], ["小窗口
     // 往上滚到长回答那里看一眼；再开一个新对话（空白页）；再打开前一段（工具调用、分步任务）
     await page.evaluate(() => { const m = document.querySelector("#messages"); m.scrollTop = Math.max(0, m.scrollHeight - m.clientHeight * 2); });
     await check("对话-往上翻", label);
-    await page.click("#new-chat");
+    await page.click(vp.width <= 760 ? "#new-chat" : "#letter-new");
     await check("对话-新对话", label);
-    const opened = await page.evaluate(() => {
-      const it = [...document.querySelectorAll(".history-item")].find((x) => x.offsetParent && x.textContent.includes("你好远黛"));
-      if (it) it.click();
-      return !!it;
-    });
-    if (opened) await check("对话-工具和分步", label);
+    const openHistory = async (title, answer) => {
+      await page.click(vp.width <= 760 ? "#mobile-history-toggle" : "#history-toggle");
+      const selector = `.history-item .h-open[title*="${title}"]:enabled`;
+      // 展开历史会异步重建列表；定位器在点击前重新检查目标仍挂在页面上。
+      await page.locator(selector).setTimeout(8000).click();
+      await page.waitForFunction(s => !document.body.classList.contains("history-open") &&
+        document.querySelector("#messages").textContent.includes(s), {timeout:8000}, answer);
+    };
+    await openHistory("你好远黛", "分步任务完成");
+    await check("对话-工具和分步", label);
     // 回到有长回答和出错的那段（下一种窗口宽度也从这段开始看）
-    await page.evaluate(async () => {
-      const r = await (await fetch("/api/chats")).json();
-      const c = r.chats.find((x) => (x.title || "").includes("长回答"));
-      if (c) await fetch(`/api/chats/${c.id}/open`, { method: "POST" });
-    });
+    await openHistory("长回答", "模拟出错一次看看");
     await page.reload({ waitUntil: "networkidle0" });
     await sleep(600);
     await page.click('.nav[data-view="chat"]');

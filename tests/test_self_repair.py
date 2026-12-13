@@ -257,9 +257,14 @@ def test_installed_build_gets_git_itself_and_needs_shipped_tests(tmp_path, monke
 
     def fake_fetch(target: Path):
         fetched.append(target)
-        (target / "cmd").mkdir(parents=True)
-        exe = target / "cmd" / ("git.exe" if os.name == "nt" else "git")
-        exe.symlink_to(real)
+        if os.name == "nt":
+            import subprocess
+            target.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(target / "cmd"), str(Path(real).parent)],
+                           check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        else:
+            (target / "cmd").mkdir(parents=True)
+            (target / "cmd" / "git").symlink_to(real)
 
     rp = SelfRepair(tmp_path / "data", app, installed=lambda: info, git="no-such-git-here", fetch_git=fake_fetch)
     assert rp.unavailable() == ""

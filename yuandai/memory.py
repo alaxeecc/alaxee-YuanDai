@@ -348,6 +348,22 @@ def settle_versions(memories: list["Memory"], new: "Memory") -> list["Memory"]:
     return targets
 
 
+def restore_rivals(memories: list[Memory], memory_id: str) -> list[Memory]:
+    """恢复原文或中间版本时，同一条更正链只能有一个有效说法。合并、相似内容不是更正关系。"""
+    links: dict[str, set[str]] = {}
+    for m in memories:
+        if m.id and m.replaces:
+            links.setdefault(m.id, set()).add(m.replaces)
+            links.setdefault(m.replaces, set()).add(m.id)
+    seen, todo = {memory_id}, [memory_id]
+    while todo:
+        for other in links.get(todo.pop(), ()):
+            if other not in seen:
+                seen.add(other)
+                todo.append(other)
+    return [m for m in memories if m.status == ACTIVE and m.id != memory_id and m.id in seen]
+
+
 def version_time(m: "Memory") -> float:
     """一个说法“新”到什么时候：说的时间，或他后来把它找回来的时间（取晚的）。和云端 pi.version_time 一样。"""
     restored = [float(e.get("at") or 0) for e in m.events if e.get("action") == "restored"]
@@ -361,7 +377,18 @@ def is_denied(m: "Memory") -> bool:
 
 def describe(memories: list["Memory"]) -> dict[str, dict]:
     """每条记忆的来龙去脉：{id: {"state": active|merged|corrected|denied, "into": 新的编号, "parts": [合并来的编号]}}。"""
-    by_replaces = {m.replaces: m.id for m in memories if m.replaces and m.status == ACTIVE}
+    # A → B → C：从仍生效的末端回溯，保留每一跳，避免把 A 显示成单独否定。
+    by_id = {m.id: m for m in memories}
+    by_replaces = {}
+    for current in memories:
+        if current.status != ACTIVE:
+            continue
+        while current.replaces in by_id and current.replaces not in by_replaces:
+            previous = by_id[current.replaces]
+            if previous.status == ACTIVE:
+                break
+            by_replaces[previous.id] = current.id
+            current = previous
     out: dict[str, dict] = {m.id: {"state": "active" if m.status == ACTIVE else "denied", "into": "", "parts": []}
                             for m in memories}
     for m in memories:
@@ -533,11 +560,10 @@ class FileMemoryService:
                 if reason:
                     event["reason"] = reason
                 m.events.append(event)
-                if status == ACTIVE and m.replaces:   # 他把旧的一个说法找回来了：这是最新的改动，别的说法让给它
-                    for x in memories:
-                        if x is not m and x.status == ACTIVE and x.replaces == m.replaces:
-                            x.status = NEGATED
-                            x.events.append({"at": event["at"], "action": "negated", "reason": NEWER_MARK + m.id})
+                if status == ACTIVE:
+                    for x in restore_rivals(memories, m.id):
+                        x.status = NEGATED
+                        x.events.append({"at": event["at"], "action": "negated", "reason": NEWER_MARK + m.id})
                 self._save(memories)
                 return True
         return False
@@ -881,18 +907,11 @@ LESSON_BUDGET = 1500        # 系统提示里给“学到的做事方法”的�
 
 def select_lessons(memories: list[Memory], query: str, budget: int = LESSON_BUDGET, meaning=None,
                    stats: dict[str, dict] | None = None) -> list[Memory]:
-    """有效的“学到的”：放得下全放；放不下按和这句话的相关程度挑（关键词 + 意思）。
-    stats（进化 usage_stats，按记忆编号）给了时：放不下的里面，近期用上过、也没被指出没做好的排前面
-    （进化缺口③“挑得准”，12-07）——战绩说明它管用，别因为她换个说法就挑不中；组内仍按相关程度。"""
+    """优先选与当前请求相关的方法。兼容旧调用的 stats 只统计入选，不能证明方法有效。"""
     lessons = [m for m in memories if m.kind == LESSON and m.status == ACTIVE]
     if sum(len(m.content) + 30 for m in lessons) <= budget:
         return sorted(lessons, key=lambda m: m.created_at)
     ranked, _ = rank_memories(lessons, query, meaning)
-    if stats:
-        def proven(m: Memory) -> int:
-            s = stats.get(m.id) or {}
-            return 0 if int(s.get("uses") or 0) > 0 and not int(s.get("corrected") or 0) else 1
-        ranked = sorted(ranked, key=lambda p: proven(p[0]))     # 稳定排序：管用的整组提前，组内相关度顺序不变
     chosen, used = [], 0
     for m, _score in ranked:
         cost = len(m.content) + 30
@@ -995,8 +1014,10 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
     # asks：后台的模型判断出的“他对你的要求”（memory_core）。知道的话，要求单独放最后，别的喜好（爱吃什么、周末做什么）
     # 和关于他的事放在一起——记忆大考里混进几百条以后，“回答简短”被埋在三十几条“周末常去爬山”这类喜好中间，又写了 261 字。
     asks = asks or set()
-    req = [m for m in chosen if m.id in asks]
-    prefs = req if asks else [m for m in chosen if m.kind == "preference"]
+    # 分类索引可能过期或误判，不能把推测升级成用户要求。
+    stated = [m for m in chosen if m.source == "user_stated"]
+    req = [m for m in stated if m.id in asks]
+    prefs = req or [m for m in stated if m.kind == "preference"]
     pref_ids = {m.id for m in prefs}
     facts = [m for m in chosen if m.id not in pref_ids]
     if facts or denied:
@@ -1030,7 +1051,7 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
     if prefs:
         if out:
             out.append("")
-        out.append("## 他对你的要求（这次回答前逐条对照）" if asks else "## 用户的喜好和对你的要求（这次回答前逐条对照）")
+        out.append("## 他对你的要求（这次回答前逐条对照）" if req else "## 用户的喜好和对你的要求（这次回答前逐条对照）")
         # 12-04 他说：别给她定死规矩、写“必须”，要她自己明白怎么做才对。所以这里讲为什么，不再替他加“不要列表格”这类他没说过的话
         out.append("这些是他亲口说过希望你怎么做的。上面写的说话习惯是一般情况下的样子，他本人说的才是他真正想要的，"
                    "两者不一样时照他说的来（他这次明确要别的除外）。说话方式的（多长、先说什么、格式、语气）是他每次读你回答时的感受："

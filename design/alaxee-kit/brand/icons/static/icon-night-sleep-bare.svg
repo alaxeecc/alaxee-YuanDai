@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="140" height="140">
 <defs>
 <filter id="bareF" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="9"/></filter>
-<mask id="bare" maskUnits="userSpaceOnUse" x="-10" y="-10" width="160" height="160"><rect x="16" y="14" width="108" height="112" rx="34" fill="#fff" filter="url(#bareF)"/></mask>
+<mask id="bare" maskUnits="userSpaceOnUse" x="-10" y="-10" width="160" height="160"><rect x="16" y="14" width="108" height="112" rx="34" fill="#fff" filter="url(#bareF)"/><rect x="2" y="12" width="110" height="110" fill="#fff"/></mask>
 <path id="sp" d="M0 -1 C.05 -.18 .18 -.05 1 0 C.18 .05 .05 .18 0 1 C-.05 .18 -.18 .05 -1 0 C-.18 -.05 -.05 -.18 0 -1Z"/>
 <radialGradient id="milky" ><stop offset="0" stop-color="#FFB8D2" stop-opacity=".28"/><stop offset="1" stop-color="#FFB8D2" stop-opacity="0"/></radialGradient>
 <radialGradient id="moonNight" cx=".78" cy=".32" r=".82"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".5" stop-color="#FFE6EE"/><stop offset="1" stop-color="#E2A2C0"/></radialGradient>

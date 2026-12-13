@@ -34,6 +34,7 @@ flowchart TD
     C --> C1["✅ 批 1/2/5 + 主页面 D-1..D-6"]
     C --> C2["✅ 批 3 圆角/间距/字号 · 批 4 时长"]
     C --> C3["✅ 批 6 Logo 矩阵<br/>docs/BRAND_MATRIX.md"]
+    C --> C4["🔄 流光 v8 · 正式界面联调 #456"]
     B --> B1["🌱 赚钱线<br/>12-06 venture/flip 不做，无进展"]
     F --> F1["✅ 本机模型页改版已实现<br/>待他电脑复验"]
     H --> H1["✅ 12-08 第二轮梳理 66d3c0c"]
@@ -63,6 +64,7 @@ flowchart TD
 | 批 3 圆角 + 间距 + 字号统一 | ✅ | 12-09 主人定“做”：圆角 4 档（`--radius` 20→16）、间距 4/8/12/16/24/40（margin/padding/gap 全站机械替换，白名单 1px/≥44px 结构位/calc 22px）、字号五档 11–15；`style.css`+`world.html`；全量 2214 passed；**观感待他电脑复验** |
 | 批 4 时长收敛 + !important 清算 | ✅ | UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；`test_webui_feel.py` +2 守门；全量 2214 passed |
 | 批 6 Logo 品牌位矩阵 | ✅ | 12-09 主人定“做”并裁定：`docs/BRAND_MATRIX.md`——软件内无框 V13 / Windows 位与 README 远山 C、12 个位逐行（源文件/尺寸/状态）、6 条禁用规则；裁定项全不采用（不加“关于远黛”卡 / README 维持二态 / 开屏不改） |
+| 界面 v8 · 流光 | 🔄 | 12-14 [可交互原型](../design/ui/mockups/v8/index.html) · Draft PR #456；v7 留作对照。正式界面已接入双侧停靠、流光对话框、回复召回与检查详情。三种窗口主流程自检 87/87，待体验；[星海潮汐与鱼](../design/ui/TIDE_DESIGN.md) 搁置。 |
 
 ## D · 她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md）
 
@@ -89,6 +91,7 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
+| 记忆与 Agent 可靠性 | 🔄 | 12-14 单次召回、推测筛选、历史追溯、对话更正和明确转述/玩笑拦截已接入。正式程序隔离重启，复验换模型、更正、[恢复与撤回](decisions/0006-memory-restore.md)；真实模型遵循、跨端同步待验证。见 [PROJECT_STATE](../PROJECT_STATE.md)；[语境复测](research/MEMORY_AGENT_BASELINE.md) `e90ac58` 留作基线。 |
 | 取出层评估 + 语义补题 | ⏸ | `47d99db`；补题需她机器验证，已排队 |
 
 ## H · 仓库与文档（本树所在线）
@@ -167,4 +170,4 @@ flowchart TD
 | H · DEV_MAP 查看器升级：状态分栏、等你定/未收口/证据偏少一键筛、开发线折叠图；md→html 同步守门 | ✅ | `d32ec60`（12-09） |
 | H · 独立开发树查看器：`tools/dev-map-viewer.html`，双击即开，拖入任何 `docs/DEV_MAP.md` 或连 GitHub 仓库 | ✅ | `fd767e1`（12-09） |
 | H · 2026-12-09 仓库梳理：删 12-08 私人截图 9 张（6.1MB）、LoRA 定版联系表 2 张；`yuandai_home.glb`（22MB）移出 git 跟踪、由 `release-home-glb.yml` 从历史 blob 传 Releases `home-export-2026-09`（已上传，run 48418631934）；REVIEW_QUEUE 待复验/已验老账整体入档；AGENTS.md 三家协作/先合后验整体移除；DEV_MAP「本提交」证据改具体 commit | ✅ | 见 PROJECT_STATE.md「2026-12-09 · 仓库梳理」 |
-| H · 编码指令与 Skills 按需加载 | ✅ | `scripts/context_audit.py`、`tests/test_context_contracts.py`，测量边界见 `docs/decisions/0004-agent-context.md` |
+| H · 编码指令与 Skills 按需加载 | ✅ | `scripts/context_audit.py --census --json` 逐文件盘点；开发入口与运行时目录分计，复用技能解析，见[测量边界](decisions/0004-agent-context.md)。 |

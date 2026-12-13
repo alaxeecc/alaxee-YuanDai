@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import threading
 import time
 from typing import Callable
@@ -324,6 +325,23 @@ SAME_AS_BEFORE = "（前面几句话后面附过的背景照样有效，这里�
 def seen_context(recent: list[dict]) -> str:
     """窗口里还留着的、以前附过的背景（拼在一起，用来查哪些已经给过了）。"""
     return "\n".join(str(m.get("context") or "") for m in recent if m.get("role") == "user" and m.get("context"))
+
+
+def refresh_memory_contexts(recent: list[dict], active: set[str], inactive: set[str]) -> None:
+    """旧背景里的同一句原文可能已换了状态。只丢弃过期的附加背景，不动双方原话。"""
+    for msg in recent:
+        if msg.get("role") != "user" or not msg.get("context"):
+            continue
+        historical = False
+        for line in msg["context"].splitlines():
+            if line.startswith("## "):
+                historical = False
+            elif line.startswith(("以前的情况（", "他否定过下面这些", "用户否定过下面这些")):
+                historical = True
+            elif match := re.match(r"^- \[([^\]]+)\] ?[（(]", line):
+                if match[1] not in (inactive if historical else active):
+                    msg.pop("context")
+                    break
 
 
 def trim_contexts(earlier: list[dict], recent: list[dict], keep: int = CONTEXT_KEEP, jumped: bool = False) -> int:

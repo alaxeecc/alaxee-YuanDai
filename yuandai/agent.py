@@ -678,9 +678,6 @@ class Agent:
         # 常记着的事（memory_core.py）：不管聊什么都放进提示；后台的模型判断 + 她自己在实践里发现
         from .memory_core import CoreIndex
         self.core: CoreIndex | None = CoreIndex(settings.data_dir / "memory" / "core.json")
-        # 挑“学到的做事方法”时的战绩（evolve.usage_stats：放进提示几次、最近什么时候、有没有被指出没做好）。
-        # server 接上（进化缺口③“挑得准”）；接不上就只按相关程度挑，不影响对话
-        self.lesson_stats: Callable[[], dict] | None = None
         # 什么时候该想起它（memory_cues.py）：后台模型给每条记忆补的一句，找记忆时关键词也在这句里找
         # 索引跟着记忆服务走：同一份记忆的几个 Agent（聊天、后台）共用一个；练习用的临时记忆有自己的
         from . import memory_cues
@@ -917,11 +914,14 @@ class Agent:
     def memory_prompt(self, query: str) -> tuple[str, list[Memory]]:
         """系统提示里的长期记忆一节，以及放进去的记忆。
         这一次怎么样记在 last_memory_cap（运行账本 checkup.py：用了 / 跳过 / 读不出来），_chat_turn 记进任务。"""
+        self._active_memory_ids, self._inactive_memory_ids = set(), set()
         try:
             memories = self.memory.list_all()
         except Exception as e:  # noqa: BLE001 — 记忆文件坏了也不能影响对话，但要留下痕迹（以前悄悄当成没有记忆）
             self.last_memory_cap = {"outcome": "failed", "why": f"读不出记忆：{type(e).__name__}: {str(e)[:200]}"}
             return "", []
+        for m in memories:
+            (self._active_memory_ids if m.status == "active" else self._inactive_memory_ids).add(m.id)
         from .memory import NOT_ABOUT_HIM
         from .memory_cues import annotate
         annotate(memories, getattr(self, "cues", None))
@@ -938,11 +938,7 @@ class Agent:
             core_index.last_prompt = {m.id for m in chosen}
         # 工具经验（detours.py）写在工具说明里，每次都看得到，不占这里的字数
         from .detours import tool_of
-        try:
-            lstats = self.lesson_stats() if self.lesson_stats is not None else None
-        except Exception:  # noqa: BLE001 — 战绩读不出来：只按相关程度挑，不能影响这一句对话
-            lstats = None
-        lessons = select_lessons([m for m in memories if not tool_of(m)], query, meaning=self.meaning, stats=lstats)
+        lessons = select_lessons([m for m in memories if not tool_of(m)], query, meaning=self.meaning)
         episodes = select_episodes(memories, query, meaning=self.meaning, now=self.now())
         denied_lessons = [m for m in memories if m.kind == LESSON and is_denied(m)][-3:]
         total = sum(1 for m in facts if m.status == "active")
@@ -966,7 +962,8 @@ class Agent:
         picked = chosen + lessons + episodes + mine + known
         self.last_memory_cap = {"outcome": "used" if picked else "skipped",
                                 **({} if picked else {"why": "还没有记忆" if not memories else "没有和这句话有关的"}),
-                                "total": total, "chosen": len(chosen), "lessons": len(lessons), "episodes": len(episodes),
+                                "total": len(self._active_memory_ids), "chosen": len(chosen),
+                                "lessons": len(lessons), "episodes": len(episodes),
                                 "own": len(mine), "knowledge": len(known), "chars": len(text)}
         return text, picked
 
@@ -1104,7 +1101,8 @@ class Agent:
         else:
             rem.add(what[:200], in_minutes=1, said=detail, by=VENTURE)
 
-    def dynamic_context(self, query: str = "", lead: str = "", whole_world: bool = False) -> str:
+    def dynamic_context(self, query: str = "", lead: str = "", whole_world: bool = False,
+                        memory_block: str | None = None) -> str:
         """每句话都可能变的背景：她此刻在家里做什么、和这句话相关的记忆。没有就是空字符串。
         whole_world：连世界的不变说明一起（老的整段写法，给 life.py 这类只用 system_prompt() 的地方）。"""
         out = ""
@@ -1163,7 +1161,7 @@ class Agent:
             if block:
                 out += lead + block
                 lead = "\n\n"
-        block, _ = self.memory_prompt(query)
+        block = self.memory_prompt(query)[0] if memory_block is None else memory_block
         if block:
             out += lead + block
         return out
@@ -1204,21 +1202,22 @@ class Agent:
         # 长期记忆放在系统提示里（记忆不多时全部放进去，多了按和这句话的相关程度挑）
         self.last_memory_cap = {}
         with led.time(RECALL):
-            _, related = self.memory_prompt(user_input)
+            memory_block, related = self.memory_prompt(user_input)
         memory_cap = dict(self.last_memory_cap or {"outcome": "failed", "why": "没走到挑记忆那一步"})
         self._ledger_recall(memory_cap, len(related))
-        # 这一轮放进提示的“学到的做事方法”：记进对话日志，以后哪条常在出错的那几轮里，她自己能发现它学错了（evolve.py）
+        # 记录入选的方法，供练习时逐项核对；不据此推断模型实际采用了哪条。
         self.last_lessons = [m.id for m in related if m.kind == LESSON]
 
         # 会话上下文：最近的话原样带着（按字数），更早的话用她记的笔记（conversation.py）
         from .conversation import split
-        from .conversation import fresh_background, gap_note, seen_context, stamped, trim_contexts
+        from .conversation import fresh_background, gap_note, refresh_memory_contexts, seen_context, stamped, trim_contexts
         self._turn_started = self.now()
         self._drawn_before = self.painter.count if self.painter is not None else 0
         self._sung_before = self.singer.count if getattr(self, "singer", None) is not None else 0
         # 窗口开头尽量不动（上一句从哪开始，这句还从哪开始），长够了才一次跳一大步（conversation.split）
         from .conversation import msg_key
         earlier, recent = split(self._history, keep=getattr(self, "_window_key", None))
+        refresh_memory_contexts(recent, self._active_memory_ids, self._inactive_memory_ids)
         # 窗口往后跳了（更早的话多了几条）：这句本来就要整个窗口重读，顺便把附过的背景减少（以后几句重读的少）
         jumped = bool(earlier) and len(earlier) != getattr(self, "_window_start", None)
         self._window_start = len(earlier)
@@ -1230,7 +1229,7 @@ class Agent:
         gap = gap_note(self._history, self._turn_started)
         odd = self.rhythm.note_now(self._turn_started) if getattr(self, "rhythm", None) is not None else ""
         gap = "\n".join(x for x in (gap, odd) if x)      # 比他平时晚 / 早很多：和“上一句是多久以前”放在一起
-        background = self.dynamic_context(user_input, lead="\n\n" if notes else "")
+        background = self.dynamic_context(user_input, lead="\n\n" if notes else "", memory_block=memory_block)
         if gap:                                        # 放在“此刻几点”后面
             head, sep, rest = background.partition("\n")
             background = (head + "\n" + gap + sep + rest) if head.startswith("此刻") else (gap + "\n\n" + background if background else gap)
@@ -1748,6 +1747,17 @@ class Agent:
         elif self.planning and (same := self._watch.blocked(name, args)):
             tool_result = same                              # 一模一样地失败过、环境也没变：不再跑（12-06 同一段代码跑了 6 次）
             run.event("loop.blocked", name=name)
+        elif name in ("remember", "correct_memory"):
+            from .memory_tools import evidence_issue
+            from .checkup import mark
+            quotes = [str(run.meta.get("goal") or ""), *(text for text, _ in self._added_heard)]
+            quote = args.get("reason" if name == "correct_memory" else "evidence")
+            issue = evidence_issue(quotes, str(quote or ""))
+            if issue and (name == "correct_memory" or args.get("said_by_user", True) or issue != "缺少原话"):
+                mark(run, "memory_evidence", "skipped", issue)
+                tool_result = f"没有记：{issue}。请先向本人核实，不能改成猜测重试。"
+            else:
+                tool_result = self.tools.call(name, args)
         elif name == PLAN_TOOL or self.tools.is_bookkeeping(name):
             tool_result = self.tools.call(name, args)       # 只改远黛自己的记录，很快，不用另开线程
         else:
@@ -2508,7 +2518,7 @@ class Agent:
             if result.checks:
                 emit(StepRecord("checks", {"checks": result.checks}))
             result.stats = self._stats_brief(result)
-            self._history.append({"role": "assistant", "content": answer, "t": round(now, 3),
+            self._history.append({"role": "assistant", "content": answer, "t": round(now, 3), "task_id": run.task_id,
                                   "did": did_list(messages),      # 这一轮实际做了什么（plain_context 跟着这句话给她看）
                                   **({"stats": result.stats} if result.stats else {}),
                                   **({"worked": True} if self._used_real_tools(messages) else {}),
@@ -2575,6 +2585,8 @@ class Agent:
         acc = getattr(self, "_stats", None)
         t0 = getattr(self, "_stats_t0", None)
         out = stats_brief(acc, (time.time() - t0) if t0 else None, result.tool_calls)
+        if out and result.verify_calls:
+            out["verify_calls"] = result.verify_calls
         if out and getattr(self, "_swap", ""):
             out["swap"] = self._swap[:160]
         return out

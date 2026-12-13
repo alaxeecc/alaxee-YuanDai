@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """面向智能体的 Markdown 上下文审计。
 
-回答的问题：智能体每次进入这个仓库会把哪些 Markdown 默认带进上下文窗口，
-这个固定负担到底有多大；里面哪些是该压缩/可执行化的规则，哪些是真正值得读的规格。
+分别量测开发入口、远黛内置技能目录和按需资料；静态清单不能证明某次会话实际读了什么。
 
 用法：
   python scripts/context_audit.py            人读审计报告
   python scripts/context_audit.py --json     机器读
   python scripts/context_audit.py --check    超预算或坏引用时退出码 1（CI 用）
-  python scripts/context_audit.py --catalog  只看 Skills 目录（名字 + 描述 = 系统提示的一部分）
+  python scripts/context_audit.py --catalog  只看远黛内置技能目录
+  python scripts/context_audit.py --census --json  逐文件大小与用途（Git 跟踪的文档和规则）
 
 量测边界（重要）：字节数和字符数是确定性的；"token 估算" 只是启发式（CJK 每个字符约 1 个 token、
 其余约每 4 个字符 1 个 token），真实计数需要目标模型的 tokenizer，未接入沙箱。
@@ -18,8 +18,12 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from yuandai.skills import MAX_DESCRIPTION, _load_skill, skills_prompt
 
 ROOT = Path(__import__("os").environ.get("CONTEXT_AUDIT_ROOT") or Path(__file__).resolve().parents[1])
 
@@ -28,7 +32,8 @@ ROOT = Path(__import__("os").environ.get("CONTEXT_AUDIT_ROOT") or Path(__file__)
 DEFAULT_READ = [
     ("AGENTS.md（根）", "AGENTS.md", "always"),
 ]
-# 历史必读链：分支上的 memory/AGENTS.md §1 曾要求每次全量读取的 5 件套（已删除，历史快速参考，取自 HEAD）。
+# 首轮精简前的快照；浅克隆缺少历史时报告不可测。
+BASELINE = "03c203134eb769c363304be68de99782be840926"
 READ_CHAIN_BEFORE = [
     ("memory/AGENTS.md", "memory/AGENTS.md"),
     ("PERSONAL_INTELLIGENCE_MASTER_PLAN.md", "memory/docs/architecture/PERSONAL_INTELLIGENCE_MASTER_PLAN.md"),
@@ -41,9 +46,6 @@ READ_CHAIN_BEFORE = [
 BUDGETS = {
     "AGENTS.md": 3_000,
 }
-
-# 必须有、不能超的字段
-AGENT_SKILL_FILES: list[str] = []
 
 CJK = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\u3000-\u303f\uff00-\uffef]")
 
@@ -71,61 +73,48 @@ def broken_links(rel_dir: Path, text: str) -> list[str]:
     return out
 
 
-def read_frontmatter(path: Path):
-    text = path.read_text(encoding="utf-8")
-    if not text.startswith("---"):
-        return None, text, "缺少 YAML 头（---）"
-    end = text.find("\n---", 3)
-    if end == -1:
-        return None, text, "YAML 头未闭合"
-    head = text[3:end]
-    try:
-        name = re.search(r"^name:\s*([^\s]+)", head, re.M)
-        desc = re.search(r"^description:\s*(.+?)\s*$", head, re.M | re.S)
-        return {
-            "name": name.group(1).strip() if name else None,
-            "description": desc.group(1).strip() if desc else None,
-        }, text[end + 4:], None
-    except Exception as exc:  # noqa: BLE001
-        return None, text, f"YAML 解析失败: {exc}"
-
-
 def catalog():
-    """内置技能 + PI Skill：名字与描述 = 每次在系统提示里的固定负担。"""
+    """用产品的 YAML 解析和渲染逻辑，另对仓库内置技能执行严格校验。"""
     rows = []
-    skills_root = ROOT / "skills"
-    for d in sorted(skills_root.iterdir()):
-        if not (d / "SKILL.md").is_file():
+    loaded = []
+    for path in sorted((ROOT / 'skills').glob('*/SKILL.md')):
+        skill, err = _load_skill(path, 'builtin')
+        row = {"name": path.parent.name, "bytes": path.stat().st_size}
+        rows.append(row)
+        if not skill:
+            row['errors'] = [err]
             continue
-        meta, body, err = read_frontmatter(d / "SKILL.md")
-        size = (d / "SKILL.md").stat().st_size
-        if not meta:
-            rows.append({"name": d.name, "bytes": size, "tokens": tokens_estimate(body),
-                         "errors": [err]})
-            continue
-        rows.append({
-            "name": meta["name"],
-            "bytes": size,
-            "tokens": tokens_estimate(body),
-            "description": meta["description"],
-            "description_len": len(meta["description"] or ""),
-        })
-    return rows
+        loaded.append(skill)
+        errors = list(skill.warnings)
+        if not isinstance(skill.meta.get('name'), str) or not skill.meta['name'].strip():
+            errors.append('缺少技能名')
+        if len(' '.join(skill.meta['description'].split())) > MAX_DESCRIPTION:
+            errors.append(f'描述超出 {MAX_DESCRIPTION} 字符')
+        body = skill.body()
+        for ref in sorted(set(re.findall(r'references/[A-Za-z0-9_./-]+\.md', body))):
+            if not (path.parent / ref).is_file():
+                errors.append(f'引用不存在：{ref}')
+        row.update(name=skill.name, description=skill.description, description_len=len(skill.description),
+                   tokens=tokens_estimate(body), errors=errors)
+    return rows, skills_prompt(loaded)
 
 
 def _git_show(ref_path: str):
-    """从 HEAD 取历史内容（只读，不碰工作区）；失败返回 None。"""
-    import subprocess
     try:
-        r = subprocess.run(["git", "show", f"HEAD:{ref_path}"], capture_output=True,
-                            text=True, cwd=ROOT, timeout=20)
+        r = subprocess.run(["git", "show", f"{BASELINE}:{ref_path}"], capture_output=True,
+                            cwd=ROOT, timeout=20)
         return r.stdout if r.returncode == 0 else None
     except Exception:  # noqa: BLE001
         return None
 
 
 def audit():
-    report = {"ok": True, "checks": [], "budgets": {}, "default_chain": [], "before_chain": [], "catalog": catalog()}
+    rows, prompt = catalog()
+    report = {"ok": True, "checks": [], "budgets": {}, "default_chain": [], "before_chain": [], "catalog": rows,
+              "baseline": BASELINE, "builtin_prompt_bytes": len(prompt.encode('utf-8'))}
+    if not rows:
+        report['ok'] = False
+        report['checks'].append('缺少内置技能目录')
     # 预算检查
     for rel, budget in BUDGETS.items():
         p = ROOT / rel
@@ -140,38 +129,27 @@ def audit():
 
     # 默认阅读链（全量上限和原文强制全量读取的 5 件套）
     chain = 0
-    for label, rel, _kind in DEFAULT_READ:
+    for _, rel, _kind in DEFAULT_READ:
         p = ROOT / rel
         size = p.stat().st_size if p.exists() else 0
         report["default_chain"].append({"file": rel, "bytes": size, "tokens": tokens_estimate(p.read_text(encoding="utf-8")) if p.exists() else 0})
         chain += size
     report["default_chain_bytes"] = chain
 
-    # 重写前：原 memory/AGENTS.md 要求五件全量读取。历史值取自 git HEAD（未修改前），
-    # 按要求的路径在重写前就是这些文件，所以这里按 HEAD 的实际字节量。
     before = []
-    for label, rel in READ_CHAIN_BEFORE:
-        head_text = _git_show(rel)
-        head_bytes = len(head_text.encode("utf-8")) if head_text is not None else 0
-        head_tokens = tokens_estimate(head_text) if head_text is not None else 0
-        before.append({"file": rel, "bytes": head_bytes, "tokens": head_tokens})
+    for _, rel in READ_CHAIN_BEFORE:
+        data = _git_show(rel)
+        if data is None:
+            before = []
+            break
+        before.append({"file": rel, "bytes": len(data), "tokens": tokens_estimate(data.decode('utf-8'))})
     report["before_chain"] = before
-    report["before_chain_bytes_current_head"] = sum(b["bytes"] for b in before)
+    report["before_chain_bytes"] = sum(b["bytes"] for b in before) if before else None
 
-    # 目录：描述长度与 name 格式
     for row in report["catalog"]:
         if row.get("errors"):
             report["ok"] = False
             report["checks"].append(f"目录异常 {row['name']}：{'; '.join(row['errors'])}")
-            continue
-        name = row.get("name") or ""
-        if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name):
-            report["ok"] = False
-            report["checks"].append(f"技能名不符规范：{name!r}")
-        dlen = row.get("description_len") or 0
-        if not (1 <= dlen <= 1024):
-            report["ok"] = False
-            report["checks"].append(f"技能描述超出或为空：{name}（{dlen} 字符）")
 
     # 所有智能体入口 Markdown：相对引用必须可解析（缺失 = 写错了路径）
     for rel in ["AGENTS.md", "memory/README.md", "skills/README.md"]:
@@ -185,14 +163,10 @@ def audit():
             if not (p.parent / target).exists():
                 report["ok"] = False
                 report["checks"].append(f"坏引用在 {rel}：{target}")
-    for rel in [f"skills/{d}/SKILL.md" for d in [p.name for p in (ROOT / "skills").iterdir() if p.is_dir() and (p / "SKILL.md").is_file()]]:
-        p = ROOT / rel
-        if not p.exists():
-            continue
-        for target in markdown_links(p.read_text(encoding="utf-8")):
-            if not (p.parent / target).exists():
-                report["ok"] = False
-                report["checks"].append(f"坏引用在 {rel}：{target}")
+    for path in (ROOT / 'skills').glob('*/SKILL.md'):
+        for target in broken_links(path.parent, path.read_text(encoding='utf-8', errors='replace')):
+            report['ok'] = False
+            report['checks'].append(f'坏引用在 {path.relative_to(ROOT)}：{target}')
 
     # 关键文件：自修复审查引用
     for crit in ["docs/SELF_REPAIR_REVIEWS.md", "scripts/verify.py"]:
@@ -209,6 +183,8 @@ def classify(rel: str) -> str:
     history（项目状态/历史）、design（设计资产）、tooling（工具/模板）、human（人类入口）、other。"""
     if rel == "AGENTS.md":
         return "entry"
+    if Path(rel).name in ('AGENTS.md','CLAUDE.md','.cursorrules','copilot-instructions.md') or rel.endswith(('.mdc','.instructions.md')):
+        return 'rule'
     if rel.startswith("skills/") or rel.endswith("/SKILL.md"):
         return "skill"
     if rel.startswith("docs/decisions/") or rel.startswith("docs/postmortems/"):
@@ -217,6 +193,8 @@ def classify(rel: str) -> str:
         return "history"
     if rel == "PROJECT_STATE.md" or rel == "memory/PROJECT_STATE.md":
         return "history"
+    if rel.startswith('docs/research/'):
+        return 'research'
     if rel.startswith("memory/") or rel.startswith("docs/"):
         return "spec"
     if rel.startswith("design/"):
@@ -231,8 +209,7 @@ def classify(rel: str) -> str:
 
 
 def census():
-    import subprocess
-    files = subprocess.check_output(["git", "ls-files", "-z", "*.md"], cwd=ROOT).split(b"\x00")
+    files = subprocess.check_output(["git", "ls-files", "-z", "*.md", "*.mdc", ".cursorrules", "*/.cursorrules"], cwd=ROOT).split(b"\x00")
     by_class = {}
     for rel in [r.decode("utf-8", errors="replace") for r in files if r]:
         p = ROOT / rel
@@ -244,8 +221,9 @@ def census():
         b = p.stat().st_size
         by_class[cls]["count"] += 1
         by_class[cls]["bytes"] += b
-        by_class[cls]["tokens"] += tokens_estimate(text)
-        by_class[cls]["files"].append(rel)
+        estimate = tokens_estimate(text)
+        by_class[cls]["tokens"] += estimate
+        by_class[cls]["files"].append({"path": rel, "bytes": b, "tokens_estimate": estimate})
     return by_class
 
 
@@ -263,7 +241,7 @@ def census_report():
     print(f"  {'合计':<9} {sum(d['count'] for _, d in rows):>6} {total_b:>10}")
     print()
     print("按需/入口阅读建议（不强制，仅供选择）：")
-    print("  开工必读：仅 entry + 技能目录（名字+描述）。")
+    print("  开发入口：entry。远黛的内置技能目录另计。实际读取以会话记录为准。")
     print("  查规格/设计/PI/保存内容：spec 分类，按需。")
     print("  只查历史：history 分类 + PROJECT_STATE.md（单文件）。")
     print("  留档/记录：record 分类（决策/复盘，不读进开工链）。")
@@ -272,8 +250,11 @@ def census_report():
 
 def maybe_census(args):
     if args.census:
-        census_report()
-        return 0
+        if args.json:
+            print(json.dumps(census(), ensure_ascii=not sys.stdout.isatty(), indent=2))
+        else:
+            census_report()
+        return int(args.check and not audit()['ok'])
     return None
 
 
@@ -290,12 +271,12 @@ def main(argv=None):
         return rc
     report = audit()
     if args.catalog:
-        print(json.dumps(report["catalog"], ensure_ascii=False, indent=2))
-        return 0
+        print(json.dumps(report["catalog"], ensure_ascii=not sys.stdout.isatty(), indent=2))
+        return int(args.check and not report['ok'])
 
     if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
-        return 0
+        print(json.dumps(report, ensure_ascii=not sys.stdout.isatty(), indent=2, default=str))
+        return int(args.check and not report['ok'])
 
     # 人读
     print("=" * 72)
@@ -308,25 +289,24 @@ def main(argv=None):
         print(f"  {row['file']:55} {row['bytes']:>8} B  ≈{row['tokens']:>5} tok")
     print(f"  {'合计':55} {report['default_chain_bytes']:>8} B")
     print()
-    print("重写前 PI 指令曾要求全量读取的 5 件套（历史 HEAD 实际值）：")
+    print(f"重写前 PI 全量阅读链（{BASELINE[:7]}）：")
     for row in report["before_chain"]:
         print(f"  {row['file']:55} {row['bytes']:>8} B  ≈{row['tokens']:>5} tok")
-    print(f"  {'合计':55} {report['before_chain_bytes_current_head']:>8} B")
-    print("  历史值。重写前 PI 指令曾要求按顺序全量读取这 5 件（已删除）；现行 DEFAULT_READ 只有根 AGENTS.md。")
+    print(f"  合计 {report['before_chain_bytes']} B" if report['before_chain'] else '  历史快照不可用')
     print()
     print("预算：")
     for rel, d in report["budgets"].items():
         mark = "OK" if d["ok"] else "超预算"
         print(f"  {rel:55} {d['bytes']:>6} B  / {d['budget']:>5} B   {mark}")
     print()
-    print("Skills 目录（名字+描述 = 系统提示里的固定负担）：")
+    print("远黛运行时内置技能目录（假设全部启用，不计入开发入口）：")
     for row in report["catalog"]:
         err = "  ⚠ " + "; ".join(row["errors"]) if row.get("errors") else ""
         dlen = row.get("description_len") or 0
         print(f"  {row['name']:38} {str(dlen):>4} 字描述  {err}")
     print()
     total = sum(r.get("description_len", 0) or 0 for r in report["catalog"])
-    print(f"目录合计：{total} 个描述字符（系统提示）；{report['default_chain_bytes']} B 默认阅读链")
+    print(f"目录合计：{total} 个描述字符；完整目录提示 {report['builtin_prompt_bytes']} B")
     if report["checks"]:
         print()
         print("审计提醒：")

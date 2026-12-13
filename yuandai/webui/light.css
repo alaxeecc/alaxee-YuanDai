@@ -1,0 +1,30 @@
+/* 流光 · 光斑跟随指针，选中标记只跟随选择。 */
+.ax-light { position:relative; isolation:isolate; }
+.ax-light::before {
+  content:""; position:absolute; pointer-events:none; inset:0; z-index:-1;
+  background:radial-gradient(55px circle at var(--lx) var(--ly),color-mix(in srgb,var(--light,var(--ax-accent)) 19%,transparent),transparent);
+  opacity:0; transition:opacity .32s;
+}
+.ax-light.tracking::before { opacity:1; }
+.ax-light > button { transition:transform .26s var(--ax-spring),color .12s; }
+.ax-light > button:hover { transform:translate(var(--mx,0),var(--my,0)) scale(1.045); }
+.ax-light > button:active { transform:scale(.93); }
+.ax-bloom { position:relative; isolation:isolate; --light:var(--ax-accent); }
+.ax-bloom .seed {
+  position:absolute; inset:50% auto auto 50%; margin:-24px; width:48px; height:48px;
+  background:none; border:0; padding:0; color:var(--light); filter:drop-shadow(0 0 7px currentColor);
+}
+.ax-bloom .seed i,.ax-bloom .mote {
+  display:block; margin:auto; width:19px; height:19px; background:currentColor;
+  mask:var(--ax-star) center/contain no-repeat; animation:ax-pulse var(--ax-breath) var(--ax-breath-ease) infinite;
+}
+@keyframes ax-pulse { 0%,100% { opacity:.74; scale:.88 } 50% { opacity:1; scale:1.09 } }
+.ax-bloom .mote { position:absolute; left:50%; top:50%; width:7px; height:7px; margin:-3.5px; color:var(--light); animation:none; pointer-events:none; }
+.ax-bloom .lens,.ax-bloom .rim { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.ax-bloom .lens {
+  clip-path:circle(0); backdrop-filter:blur(22px) saturate(1.35);
+  background:radial-gradient(ellipse 35% 140% at var(--lx,50%) 115%,color-mix(in srgb,var(--light) 15%,transparent),transparent),
+    linear-gradient(165deg,#ffffff28,transparent 46%),var(--material,var(--ax-surface));
+}
+.ax-bloom .rim { overflow:visible; filter:drop-shadow(0 1px 4px var(--ax-glow)); }
+.ax-bloom form { position:relative; opacity:0; }

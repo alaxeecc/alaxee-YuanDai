@@ -135,7 +135,7 @@ class CoreIndex:
             items = self._load()["items"]
             core = [m for m in memories if (items.get(m.id) or {}).get("core") and m.id not in taken]
             # 他对她的要求排最前：常记着的多了放不下时，最不能丢的是“怎么跟他说话”；再是他提醒过她的（忘过一次的）
-            core.sort(key=lambda m: (bool((items.get(m.id) or {}).get("ask")),
+            core.sort(key=lambda m: (m.source == "user_stated" and bool((items.get(m.id) or {}).get("ask")),
                                      int((items.get(m.id) or {}).get("reminded") or 0),
                                      int((items.get(m.id) or {}).get("needed") or 0), m.created_at), reverse=True)
         out, used = list(profile), used_p          # 算在常记着的字数里
@@ -154,7 +154,7 @@ class CoreIndex:
             out = {}
             for m in memories:
                 it = items.get(m.id) or {}
-                if it.get("core") and it.get("ask") and int(it.get("limit") or 0) > 0:
+                if m.source == "user_stated" and it.get("core") and it.get("ask") and int(it.get("limit") or 0) > 0:
                     out[m.id] = int(it["limit"])
             return out
 
@@ -162,7 +162,8 @@ class CoreIndex:
         """这些记忆里，哪些是“他对远黛的要求”（后台的模型判断的）。放进提示时单独放在最后、每次照做。"""
         with self._lock:
             items = self._load()["items"]
-            return {m.id for m in memories if (items.get(m.id) or {}).get("core") and (items.get(m.id) or {}).get("ask")}
+            return {m.id for m in memories if m.source == "user_stated"
+                    and (items.get(m.id) or {}).get("core") and (items.get(m.id) or {}).get("ask")}
 
     # ---------- 她在实践里发现 ----------
     def note_found(self, ids: list[str]) -> list[str]:
@@ -232,6 +233,7 @@ class CoreIndex:
                 continue                             # 没按格式回答：这批留着下次再判断
             chosen = {str(x) for x in data["core"]}
             asks = {str(x) for x in data.get("asks") or []} if isinstance(data.get("asks"), list) else set()
+            asks.intersection_update(m.id for m in batch if m.source == "user_stated")
             limits = {}
             for k, v in (data.get("limits") or {}).items() if isinstance(data.get("limits"), dict) else []:
                 try:

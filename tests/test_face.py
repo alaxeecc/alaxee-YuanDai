@@ -316,7 +316,13 @@ def test_sender_streams_about_60_packets_a_second():
     assert not s.running and s.status()["sent"] >= len(got)
 
 
-def test_sender_reports_bad_address():
+def test_sender_reports_bad_address(monkeypatch):
+    import socket
+
+    def unresolved(*args):
+        raise socket.gaierror("no such host")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unresolved)
     s = fc.FaceSender(fc.FaceDriver(), "no-such-host.invalid", 11111)
     s.start()
     for _ in range(100):

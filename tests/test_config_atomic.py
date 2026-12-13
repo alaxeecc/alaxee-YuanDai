@@ -25,6 +25,27 @@ def test_local_settings_write_failure_keeps_previous_file(tmp_path, monkeypatch)
     assert not list(tmp_path.glob(".settings.yaml.*.tmp"))
 
 
+def test_local_settings_survive_windows_reader_conflict(tmp_path, monkeypatch):
+    path = tmp_path / "settings.yaml"
+    config.write_local_settings({"old": True}, path)
+    replace = os.replace
+    attempts = []
+
+    def busy_once(src, dst):
+        assert config.read_local_settings(dst) == {"old": True}
+        attempts.append(src)
+        if len(attempts) == 1:
+            error = PermissionError("busy")
+            error.winerror = 5
+            raise error
+        replace(src, dst)
+
+    monkeypatch.setattr(config.os, "replace", busy_once)
+    config.write_local_settings({"new": True}, path)
+    assert config.read_local_settings(path) == {"new": True}
+    assert not list(tmp_path.glob(".settings.yaml.*.tmp"))
+
+
 def test_local_settings_dump_failure_keeps_previous_file(tmp_path, monkeypatch):
     path = tmp_path / "settings.yaml"
     config.write_local_settings({"old": 1}, path)

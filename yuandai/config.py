@@ -5,6 +5,7 @@ import os
 import stat
 import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, TextIO
@@ -205,6 +206,18 @@ def read_local_settings(path: Path | None = None) -> dict[str, Any]:
     return _read_yaml(path or DEFAULT_LOCAL_PATH)
 
 
+def replace_settings(tmp_path: Path, path: Path) -> None:
+    """Windows 上读者或另一写者可能短暂占用目标。只重试提交，不重复序列化或截断旧文件。"""
+    for attempt in range(10):
+        try:
+            os.replace(tmp_path, path)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32) or attempt == 9:
+                raise
+            time.sleep(0.05)
+
+
 def _atomic_write(path: Path, write: Callable[[TextIO], Any]) -> None:
     path = Path(path)
     # 保留符号链接；临时文件与目标同目录才能原子替换。
@@ -220,7 +233,7 @@ def _atomic_write(path: Path, write: Callable[[TextIO], Any]) -> None:
             write(f)
         if mode is not None:
             os.chmod(tmp_path, mode)
-        os.replace(tmp_path, path)
+        replace_settings(tmp_path, path)
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)

@@ -19,15 +19,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-
-# 入口预算（守住“入口只进硬规则、不进规格”；真正的规格按需读）
-ENTRY_BUDGETS = {
-    "AGENTS.md": 3_000,
-}
-
-# 链接白名单：https / mail / anchor 以外的相对目标必须存在
-SKIP_LINK = re.compile(r"^[a-z][a-z0-9+.-]*:|^#|^mailto:", re.I)
+sys.path.insert(0, str(ROOT))
+from scripts import context_audit as audit
 
 
 def _rel(rel: str) -> Path:
@@ -36,57 +29,46 @@ def _rel(rel: str) -> Path:
     return p
 
 
-def _links(text: str):
-    for m in re.finditer(r"\[[^\]]+\]\(([^)]+)\)", text):
-        target = m.group(1).split("#", 1)[0].strip()
-        if not target or SKIP_LINK.match(target):
-            continue
-        yield target
-
-
-def _frontmatter(text: str) -> tuple[dict, str]:
-    """最简 YAML 头解析：与 yuandai/skills.py 的读法对齐（不引 yaml，只取 name/description）。"""
-    assert text.startswith("---"), "SKILL.md 缺少 YAML 头"
-    end = text.find("\n---", 3)
-    assert end != -1, "SKILL.md YAML 头未闭合"
-    head = text[3:end]
-    name = re.search(r"^name:\s*([^\s]+)", head, re.M)
-    desc = re.search(r"^description:\s*(.+?)\s*$", head, re.M | re.S)
-    assert name and desc, "SKILL.md 头缺少 name 或 description"
-    return {"name": name.group(1).strip(), "description": desc.group(1).strip()}, text[end + 4:]
-
-
 def test_entry_files_within_budget():
-    for rel, budget in ENTRY_BUDGETS.items():
+    for rel, budget in audit.BUDGETS.items():
         data = _rel(rel).read_bytes()
         assert len(data) <= budget, f"{rel} 超预算 {len(data)} > {budget}（入口只收硬规则）"
 
 
 def test_entry_links_resolve():
-    for rel in list(ENTRY_BUDGETS) + [
+    for rel in list(audit.BUDGETS) + [
         "memory/README.md", "skills/README.md", "docs/REPO_MAP.md",
         "docs/ARCHITECTURE_OVERVIEW.md", "docs/SELF_REPAIR_REVIEWS.md",
     ]:
         p = _rel(rel)
         text = p.read_text(encoding="utf-8")
-        for target in _links(text):
+        for target in audit.markdown_links(text):
             assert (p.parent / target).exists(), f"{rel} 坏引用 → {target}"
 
 
-def test_skills_have_required_frontmatter_and_valid_references():
-    root = ROOT / "skills"
-    dirs = sorted(p for p in root.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
-    assert len(dirs) >= 7, "AGENTS 要求七个内置技能都在 skills/"
-    for d in dirs:
-        meta, body = _frontmatter((d / "SKILL.md").read_text(encoding="utf-8"))
-        assert SKILL_NAME_RE.fullmatch(meta["name"]), f"{d.name}: 名字不符规范"
-        assert 1 <= len(meta["description"]) <= 1024, f"{d.name}: 描述长度 {len(meta['description'])}"
-        assert meta["name"] == d.name or not meta["name"].replace("-", "_") == d.name.replace("-", "_"), (
-            f"{d.name}: 名字应与目录同名（registry 不校验，但 skills_prompt 的名字空间按目录读）"
-        )
-        # 正文里指向 references/ 的文件必须真实存在
-        for ref in re.findall(r"references/[A-Za-z0-9_./-]+\.md", body):
-            assert (d / ref).is_file(), f"{d.name}: SKILL.md 引用了不存在的 {ref}"
+def test_skill_catalog_uses_runtime_yaml_and_checks_unlinked_references(tmp_path, monkeypatch):
+    monkeypatch.setattr(audit, 'ROOT', tmp_path)
+    md = tmp_path / 'skills' / 'sample' / 'SKILL.md'
+    md.parent.mkdir(parents=True)
+    md.write_text('---\nname: other\ndescription: >-\n  多行\n  说明\n---\n正文 references/lost.md', encoding='utf-8')
+    rows, prompt = audit.catalog()
+    assert '多行 说明' in prompt and '正文' not in prompt
+    assert any('不一致' in e for e in rows[0]['errors'])
+    assert any('lost.md' in e for e in rows[0]['errors'])
+
+
+def test_census_lists_each_rule_with_its_actual_bytes(tmp_path, monkeypatch):
+    monkeypatch.setattr(audit, 'ROOT', tmp_path)
+    subprocess.run(['git', 'init', '-q'], cwd=tmp_path, check=True)
+    for rel in ['.cursorrules', '.cursor/rules/ui.mdc', 'AGENTS.md', 'docs/a.md', 'nested/AGENTS.md']:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes('规则\r\n'.encode())
+    subprocess.run(['git', 'add', '--', '.cursorrules', '.cursor', 'AGENTS.md', 'docs', 'nested'], cwd=tmp_path, check=True)
+    data = audit.census()
+    assert data['entry']['count'] == 1 and data['spec']['count'] == 1
+    assert {f['path'] for f in data['rule']['files']} == {'.cursorrules', '.cursor/rules/ui.mdc', 'nested/AGENTS.md'}
+    assert all(f['bytes'] == 8 for group in data.values() for f in group['files'])
 
 
 def test_skills_py_constants_are_single_source():

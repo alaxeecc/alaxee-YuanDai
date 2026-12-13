@@ -244,7 +244,9 @@ def add_rise(svg: str) -> str:
 # 应用图标、任务栏、托盘、网页标签还是带框的那一套（系统里要有一个“形状”）。
 BARE_MASK = ('<filter id="bareF" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="9"/></filter>'
              '<mask id="bare" maskUnits="userSpaceOnUse" x="-10" y="-10" width="160" height="160">'
-             '<rect x="16" y="14" width="108" height="112" rx="34" fill="#fff" filter="url(#bareF)"/></mask>'
+             '<rect x="16" y="14" width="108" height="112" rx="34" fill="#fff" filter="url(#bareF)"/>'
+              # 月亮本体要清楚：裁剪框只管整体毛边，月亮区域再压一块实心（12-13 主人：月亮左半边虚化）
+              '<rect x="2" y="12" width="110" height="110" fill="#fff"/></mask>'
              '<linearGradient id="bareSeaG" gradientUnits="userSpaceOnUse" x1="0" y1="96" x2="0" y2="108">'
              '<stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>'
              '<mask id="bareSea" maskUnits="userSpaceOnUse" x="-20" y="-20" width="180" height="180">'
@@ -505,7 +507,7 @@ def night_scene(small: bool, sleep: bool = False) -> str:
     for x, y, ang, d, at in ((70, 6, 26, "6s", ".35"), (22, 30, 32, "8.4s", ".6")) if not small else ((60, 8, 28, "6s", ".4"),):
         out.append(f'<g transform="translate({x} {y}) rotate({ang})"><g opacity="0"><line x1="{-30 * (1.1 if small else 1):.0f}" y1="0" x2="0" y2="0" stroke="url(#n13Met)" stroke-width="{1.2 * k:.1f}" stroke-linecap="round"/><circle r="{.9 * k:.1f}" fill="#FFF"/>'
                    f'<animateTransform attributeName="transform" type="translate" values="0,0;0,0;70,0;70,0" keyTimes="0;{at};.6;1" dur="{d}" repeatCount="indefinite"/>'
-                   f'<animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;{at};.45;.6;1" dur="{d}" repeatCount="indefinite"/></g></g>')
+                   f'<animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0;{at};{float(at)+0.12:.2f};{min(float(at)+0.35,0.95):.2f};1" dur="{d}" repeatCount="indefinite"/></g></g>')
     # 月晕
     mx, my = (54, 70) if small else (46, 66)
     out.append(f'<circle cx="{mx}" cy="{my}" r="62" fill="url(#n13Glow)">{_a("r", "52;68;52", "5s")}{_a("opacity", ".7;1;.7" if sleep else ".3;.45;.3", "5s")}</circle>')
