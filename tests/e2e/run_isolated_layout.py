@@ -118,6 +118,9 @@ def serve() -> None:
 
 
 def main() -> int:
+    if not os.environ.get("CHROME_PATH") and os.name == "nt":
+        from run_ui_check import find_browser
+        os.environ["CHROME_PATH"] = find_browser() or ""
     if not os.environ.get("CHROME_PATH"):
         raise SystemExit("Set CHROME_PATH to a local Chrome/Chromium executable.")
     with socket.socket() as sock:
@@ -159,7 +162,12 @@ def main() -> int:
             for method in ("POST", "PUT", "PATCH", "DELETE"):
                 if local_request(method, "/__ui_audit_unmatched_write")[0] != 403:
                     raise RuntimeError(f"Fixture server unexpectedly accepted {method}")
-            return subprocess.run(["node", str(ROOT / "tests/e2e/ui_layout_regression.mjs")], cwd=ROOT, env=env, check=False).returncode
+            cmd = ["node", str(ROOT / "tests/e2e/ui_layout_regression.mjs")]
+            if sys.argv[1:] == ["--interaction-audit"]:
+                cmd.append("--interaction-audit")
+                env.setdefault("UI_WIDTHS", "1280,760,390,320")
+                env.setdefault("UI_HEIGHT", "720")
+            return subprocess.run(cmd, cwd=ROOT, env=env, check=False).returncode
         finally:
             server.terminate()
             try:

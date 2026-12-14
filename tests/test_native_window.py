@@ -109,8 +109,42 @@ def test_close_button_only_hides_quit_really_closes(tmp_path):
 def test_hidden_when_started_quietly(tmp_path):
     fake = FakeWebview()
     win = nw.NativeWindow("http://x", tmp_path, hidden=True, webview_module=fake)
-    _run(win, lambda w: win.quit())
+    def during(w):
+        w.events.shown.fire()
+        w.events.loaded.fire()
+        assert not w.calls and not win.placed
+        win.quit()
+    _run(win, during)
     assert fake.window.kw["hidden"] is True                 # 开机自启：只在托盘里
+
+
+def test_desktop_waits_for_room_and_late_signals_do_not_reopen(tmp_path, monkeypatch):
+    monkeypatch.setenv("YUANDAI_SPLASH", "1234")
+    for first in ("decoded", "timeout", "tray", "quit"):
+        fake = FakeWebview()
+        win = nw.NativeWindow("http://x", tmp_path, webview_module=fake)
+        def during(w):
+            callbacks = []
+            w.evaluate_js = lambda script, callback: callbacks.append(callback)
+            assert w.kw["hidden"]
+            w.events.shown.fire()
+            w.events.loaded.fire()
+            assert len(callbacks) == 1 and not w.calls
+            if first == "tray":
+                win.show()
+            elif first == "quit":
+                win.quit()
+            elif first == "timeout":
+                win._room_timer.function(*win._room_timer.args)
+            else:
+                callbacks[0](True)
+            assert w.calls == (["destroy"] if first == "quit" else ["show"])
+            w.hide()
+            callbacks[0](True)
+            win._reveal_room(False)
+            assert w.calls[-1] == "hide"
+            win.quit()
+        _run(win, during)
 
 
 def test_window_comes_back_where_he_left_it(tmp_path, monkeypatch):

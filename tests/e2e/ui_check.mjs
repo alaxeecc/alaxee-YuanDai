@@ -97,7 +97,7 @@ async function run(viewport, label, full) {
 
   await step("打开首页", async () => {
     await page.goto(BASE, { waitUntil: "networkidle0" });
-    await page.waitForSelector('#flow-intro[hidden]', {timeout:5000});
+    expect(await page.evaluate(() => window.yuandaiRoomReady), '首张房间图未能解码');
     await sleep(500);
     expect(!(await visible("#stale-banner")), "不应显示“版本过期”提示");
     expect(!(await visible("#update-banner")), "不应显示“有新版本”");

@@ -168,10 +168,12 @@ function fileCards(files) {
 // 记住上次看的是哪一页
 const SET_TAB_KEY = "yuandai-settings-tab";
 const TAB_LOADERS = { perm: () => loadWorkspace(), paint: () => loadPaint(), ext: () => loadCatalog(), skills: () => { loadExtensions(true); loadPlatforms(); }, health: () => { loadHealth(); loadRepairs(); }, evals: () => loadEvals(), brain: () => loadBrain(), network: () => loadNetwork(), groups: () => loadGroups(), 'model-usage': () => loadModelUsage() };
+const lastTabOf = {};
 function showSettingsTab(tab) {
   const tabs = [...document.querySelectorAll(".set-tab")];
   if (!tabs.some((b) => b.dataset.tab === tab)) tab = "model";
   const group = tabs.find((b) => b.dataset.tab === tab).dataset.group;
+  lastTabOf[group] = tab; // 点击、搜索、跨页跳转和恢复使用同一份记录。
   document.querySelectorAll(".set-group").forEach((b) => {
     b.classList.toggle("active", b.dataset.group === group); b.setAttribute("aria-selected", b.dataset.group === group);
   });
@@ -201,15 +203,16 @@ function showSettingsTab(tab) {
 }
 document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click", () => showSettingsTab(b.dataset.tab)));
 // 点大类：打开这一类上次看的那页（没看过就第一页）
-const lastTabOf = {};
 document.querySelectorAll(".set-group").forEach((g) => g.addEventListener("click", () => {
   const first = document.querySelector(`.set-tab[data-group="${g.dataset.group}"]`);
   showSettingsTab(lastTabOf[g.dataset.group] || first.dataset.tab);
 }));
-document.querySelectorAll(".set-tab").forEach((b) => b.addEventListener("click", () => { lastTabOf[b.dataset.group] = b.dataset.tab; }));
+$("#version-link").addEventListener("click", () => {
+  $("#update-card").scrollIntoView({block:"center"});
+  $("#update-check").focus({preventScroll:true});
+});
 $("#camera-to-hello").addEventListener("click", () => {
   showSettingsTab("perm");
-  lastTabOf.abilities = "perm";
   $("#hello-heading").focus({ preventScroll: true });
   $("#hello-card").scrollIntoView({ block: "center", behavior: "auto" });
 });
@@ -286,7 +289,7 @@ $("#stage").addEventListener("click", (e) => {
   closePanel();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || e.defaultPrevented || voice.on || e.isComposing || $("#flow-lab:popover-open") || !$("#flow-intro").hidden) return;
+  if (e.key !== "Escape" || e.defaultPrevented || voice.on || e.isComposing) return;
   if (document.body.dataset.view === "memory" && skyRoot.dataset.open === "1") return;
   if (!$("#switch-panel").hidden || document.querySelector("dialog[open]")) return;   // 先关掉弹出来的那个
   const t = e.target;
@@ -320,7 +323,7 @@ function fillModelSummary() {
   $("#edit-service span").textContent = providerName(s.provider) + " ﹀";
   $("#select-model span").textContent = (state.group?.name || s.model) + " ﹀";
   $("#brain-summary").textContent = brainNow?.model || "查看设置 ↗";
-  $("#speech-summary").textContent = voiceInfo?.settings?.tts === "local" ? "已选用 ↗" : "查看设置 ↗";
+  $("#speech-summary").textContent = voiceInfo?.tts_now || "查看设置 ↗";
 }
 function showModelSummary(edit = false) {
   const overview = !!state?.configured && !edit && !modelSettingsDirty() && !modelSettingsPending && !modelSettingsUncertain;
@@ -1175,10 +1178,6 @@ $("#model-switch-check").addEventListener("click", async () => {
 });
 
 $("#switch-btn").addEventListener("click", (e) => { e.stopPropagation(); $("#switch-panel").hidden ? openSwitcher() : closeSwitcher(); });
-$("#flow-period").addEventListener("click", () => {
-  const current = document.documentElement.dataset.p;
-  setPeriodPref(FIXED_PERIODS[(FIXED_PERIODS.indexOf(current) + 1) % FIXED_PERIODS.length]);
-});
 $("#switch-search").addEventListener("input", renderSwitchPanel);
 $("#switch-refresh").addEventListener("click", () => loadLibrary(true));
 $("#switch-manage").addEventListener("click", () => { closeSwitcher(); showView("settings", "model"); showModelSummary(true); placeSetTabPill(); });
@@ -3379,7 +3378,7 @@ document.addEventListener("keydown", (e) => {
     if (MemSky.step(e.key === "ArrowLeft" ? -1 : 1)) e.preventDefault();   // 同一片里按时间走到上一颗 / 下一颗
     return;
   }
-  if (e.key !== "Escape" || e.isComposing || $("#flow-lab:popover-open") || $("dialog[open]")) return;
+  if (e.key !== "Escape" || e.isComposing || $("dialog[open]")) return;
   if (!$("#sky-back").hidden || !$("#sky-card").hidden) $("#sky-back").click(); else leaveSea();
 });
 
@@ -5300,12 +5299,16 @@ function taskTime(t) {
   if (t >= start - 86400) return "昨天 " + hm;
   return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${hm}`;
 }
-function dayLabel(t) {
-  const d = new Date(t * 1000), now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
-  if (t >= start) return "今天";
-  if (t >= start - 86400) return "昨天";
-  if (t >= start - 6 * 86400) return "这周";
+function weekStart(now = new Date()) {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
+}
+function dayLabel(t, now = new Date()) {
+  const d = new Date(t * 1000);
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (d >= start) return "今天";
+  start.setDate(start.getDate() - 1);
+  if (d >= start) return "昨天";
+  if (d >= weekStart(now)) return "本周";
   return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`;
 }
 const UNFINISHED_PREVIEW = 3, TASK_HISTORY_PAGE = 5;
@@ -6344,12 +6347,12 @@ function updateNotice(text) { $("#update-action-status").textContent = text; if 
 function renderUpdates(r) {
   const st = $("#update-state");
   if (!r.ok) { st.textContent = r.why || ""; $("#update-pill").hidden = true; $("#update-now").hidden = true; return; }
-  const when = r.checked ? `（${new Date(r.checked * 1000).toLocaleString()} 查过）` : "（这次打开还没查过）";
+  const when = r.checked ? `上次检查：${new Date(r.checked * 1000).toLocaleString()}` : "尚未检查";
   // 装好的程序（mode=release）：新版是一个安装包，改进有几条看 news
   const count = r.mode === "release" ? (r.news || []).length : r.behind;
   const newer = r.mode === "release" ? `，有新版本 ${r.target}` + (count ? `：${count} 个改进` : "") : `，有新版本：${r.behind} 个改进`;
-  st.textContent = `现在是 ${r.version}` + (r.build ? `（构建 ${r.build}）` : "") + (r.behind ? newer : "，没有更新的版本") + when
-    + (r.hers ? `；她自己改过、你同意了的 ${r.hers} 处更新时会保留` : "") + (r.error ? `。${r.error}` : "");
+  st.textContent = `${r.version}` + (r.build ? `（构建 ${r.build}）` : "") + (r.behind ? newer : r.checked && !r.error ? "，已是最新版本" : "") + ` · ${when}`
+    + (r.hers ? `。更新将保留已确认的 ${r.hers} 处本机修改` : "") + (r.error ? `。${r.error}` : "");
   $("#update-now").hidden = !(r.behind > 0);
   // 顶上中间的圆按钮（12-03：以前是底下弹出一条“一键更新”，他说太违和）：有新版就一直在，不打扰、不用关
   const show = r.behind > 0;
@@ -6774,7 +6777,7 @@ async function startVoiceConnection(first, how, t0) {
   try { info = voiceInfo = await api("/api/voice", undefined, undefined, 15000); } catch (e) { toast(e.message, true); return; }
   callMark("info");
   if (!info.installed) {
-    hintToast("语音组件还没装好，请在“设置 → 语音对话”里点“安装语音组件”。");
+    hintToast("语音组件还没装好，请在“设置 → 声音”里安装。");
     showView("settings", "voice"); return;
   }
   if (info.problems.length) {
@@ -7293,7 +7296,7 @@ function renderVoiceForm() {
   if (!voiceInstalling && !voiceInstallUncertain) {
     $("#voice-install").hidden = info.installed;
     $("#voice-install-text").textContent = info.installed ? "" :
-      "语音组件还没装好（缺少：" + info.missing.join("、") + "）。点“安装语音组件”，在这里直接安装（约 80 MB），下面会显示进度。";
+      "缺少语音组件：" + info.missing.join("、") + "。安装需下载约 80 MB。";
   }
   if (!voiceDraftFields.has("v-stt")) fillSelect($("#v-stt"), info.stt_providers, s.stt);
   if (!voiceDraftFields.has("v-tts")) fillSelect($("#v-tts"), info.tts_providers, s.tts);
@@ -7329,7 +7332,7 @@ function renderVoiceForm() {
 
 function updateQualityHint() {
   const q = ((voiceInfo && voiceInfo.qualities) || []).find((x) => x.id === $("#v-quality").value);
-  $("#v-quality-hint").textContent = q && $("#v-tts").value === "local" ? "念得多细：" + q.hint : "";
+  $("#v-quality-hint").textContent = q && $("#v-tts").value === "local" ? q.hint : "";
 }
 
 function updateChatVoiceHint() {
@@ -7538,17 +7541,19 @@ function localTtsText(info) {
   const all = t.ready !== undefined ? !!t.ready : Object.values(models).every((m) => m.downloaded) && (t.voices || []).length >= 1;
   const rm = t.remote || {};
   if (rm.on && !job.running) {
-    if (!rm.ok) return { msg: "朗读放在服务器上，但现在" + (rm.error || "连不上") + "。先用 Edge 朗读顶着。" };
-    if (!all) return { msg: "✓ 已经连上朗读服务器。还要用服务器做出她的几个声音（每个一两分钟）。", btn: true };
+    if (!rm.ok) return { msg: "朗读服务器不可用，暂用 Edge 朗读。" + (rm.error || "") };
+    if (!all) return { msg: "已连接朗读服务器，还需生成参考声音。", btn: true };
     return { msg: "✓ 朗读在服务器 " + rm.host + " 上（本机不占显存）。" + (rm.call_ok ? "" : rm.call_why + "。") };
   }
   if (job.running) return { msg: (job.progress || "正在准备…") + "（准备好之前，打电话先用 Edge 朗读）", busy: true };
-  if (!t.engine_ok && !all) return { msg: (job.error ? job.error + " " : "") + (t.engine_why || "") + `。点“准备本机朗读”，会先下载新的 llama.cpp 引擎，再下载 VoxCPM2 朗读模型（约 ${t.size_gb || 4} GB，只下一次）。`, btn: true };
-  if (!all && t.models_ok) return { msg: (job.error ? job.error + " " : "") + "朗读模型已经下好了，还要用它做出她的声音（一两分钟）。", btn: true };
-  if (!all) return { msg: (job.error ? job.error + " " : "") + `第一次用要下载 VoxCPM2 朗读模型（约 ${t.size_gb || 4} GB，只下一次），再用它做出她的声音。`, btn: true };
-  if (t.running && info.settings.tts === "local" && info.tts_instead) return { msg: "她的声音正在加载（第一次要半分钟左右）…", busy: true };
-  if (info.settings.tts === "local" && info.tts_instead) return { msg: "现在先用 Edge 朗读：" + info.tts_instead + (t.error ? "（" + t.error + "）" : "") };
-  return { msg: "✓ 已经准备好：点 ▶ 听听（第一次试听要先加载模型，等半分钟左右）。" };
+  if (!all) {
+    const step = !t.engine_ok ? "需要下载朗读引擎" + (t.models_ok ? "。" : "和模型。")
+      : t.models_ok ? "模型已下载，还需生成参考声音。" : "首次使用需下载模型并生成参考声音。";
+    return {msg:[job.error, t.engine_why, step].filter(Boolean).join(" "), btn:true};
+  }
+  if (t.running && info.settings.tts === "local" && info.tts_instead) return { msg: "正在加载声音…", busy: true };
+  if (info.settings.tts === "local" && info.tts_instead) return { msg: "暂用 Edge 朗读：" + info.tts_instead + (t.error ? "（" + t.error + "）" : "") };
+  return { msg: t.running ? "本机朗读已就绪。" : "首次试听需要加载模型，约需半分钟。" };
 }
 function localTtsBox() {
   const box = el("div", "voice-local"), text = el("small", "hint"), btn = el("button", "small", "");
@@ -7570,7 +7575,7 @@ function updateLocalTts() {
   const t = voiceInfo.local_tts || {}, job = t.job || {}, r = localTtsText(voiceInfo);
   text.textContent = r.msg;
   btn.hidden = !r.btn;
-  btn.textContent = job.error ? "再试一次" : (t.remote || {}).on ? "用服务器做她的声音" : t.models_ok ? "做她的声音" : `准备本机朗读（约 ${t.size_gb || 4} GB）`;
+  btn.textContent = job.error ? "重试" : t.remote?.on ? "在服务器生成声音" : t.models_ok ? (t.engine_ok ? "生成参考声音" : "准备朗读引擎") : `准备本机朗读（约 ${t.size_gb || 4} GB）`;
   updateRemoteTts(t.remote || {});
   if (r.busy) localTtsTimer = setTimeout(async () => {
     const was = !!job.running;
@@ -7746,9 +7751,7 @@ function updateDesign() {
   if (!designWas) return;
   designWas = false;
   if (d.done) {
-    res.textContent = `做好了 ${d.made || 1} 个：在上面列表最前面（标着“你做的”），点 ▶ 一个个听，` +
-      "喜欢就点“用这个”；名字在“⋯”里改，不喜欢的也在那里删掉。都不满意就改改描述或念的话再做。" + (d.error ? `（${d.error}）` : "") +
-      (d.note ? `注意：${d.note}。` : "");
+    res.textContent = [`已生成 ${d.made || 1} 个声音，可在列表顶部试听。`, d.error, d.note].filter(Boolean).join(" ");
     res.className = "test-result ok";
   } else if (d.error) { res.textContent = d.error; res.className = "test-result neg"; }
 }
@@ -7913,15 +7916,14 @@ $("#v-note-test").addEventListener("click", async () => {
 });
 $("#v-chat-voice").addEventListener("change", () => {
   updateChatVoiceHint();
-  saveChatVoice("好了：打字聊天时她“" + $("#v-chat-voice").selectedOptions[0].textContent + "”用声音回你（从下一句起）。");
+  saveChatVoice("已保存，下次回复生效。");
 });
 $("#v-autoplay").addEventListener("change", () => saveChatVoice($("#v-autoplay").checked ? "已开启自动播放。" : "已关闭自动播放。", {}, "v-autoplay-result"));
 $("#v-start").addEventListener("change", async () => {
   const m = startMode();
   if (m !== "hotkey") await wakeUnlock();           // 这次点击就是用户手势：声音处理可以马上开始
   updateStartHints();
-  const saved = await saveChatVoice({ wake: "好了：叫她的名字就能叫醒她。", always: "好了：窗口开着时电话一直通着，想说就说。",
-    hotkey: "好了：不听麦克风了；按 Ctrl+Alt+空格 或点“语音”叫她。" }[m] || "好了。", {}, "v-start-result");
+  const saved = await saveChatVoice("启动方式已保存。", {}, "v-start-result");
   if (!saved) return;
   voice.userHung = false; alwaysFails = 0;
   syncWake();
@@ -7965,13 +7967,13 @@ $("#v-hangup").addEventListener("change", saveHangupWords);
 $("#v-hangup-save").addEventListener("click", saveHangupWords);
 $("#v-quality").addEventListener("change", () => {
   updateQualityHint();
-  saveChatVoice("好了：她念得“" + $("#v-quality").selectedOptions[0].textContent + "”（从下一句起）。", {}, "v-result");
+  saveChatVoice("朗读精度已保存，下次朗读生效。", {}, "v-result");
 });
 $("#v-turn-wait").addEventListener("change", async () => {
   updateTurnWaitHint();
   try {
     await queueVoiceSettings(settingsBody());
-    setVoiceResult("好了：下次打电话起，她按“" + $("#v-turn-wait").selectedOptions[0].textContent + "”等你说完。", "ok", "v-turn-wait-result");
+    setVoiceResult("已保存，下次通话生效。", "ok", "v-turn-wait-result");
   } catch (e) { setVoiceResult(e.message, "neg", "v-turn-wait-result"); }
 });
 
@@ -8018,8 +8020,8 @@ function updateVoiceForm() {
   // 朗读模型：本机 VoxCPM2 才有“念得多细”和“做新声音”；硅基流动才有“用录音做声音”；要 Key / 自己填接口的才要“保存”
   const local = tp.id === "local", needsForm = tp.id === "custom" || !!(tp.key_env && !local && tp.id !== "edge");
   let note = (info.notes || {})[tp.id] || "";
-  if (tp.key_env && tp.needs_key && !info.keys[tp.key_env]) note += " 还没填它的 Key：填在下面，点“保存”。";
-  if (tp.id !== s.tts && !needsForm) note += " 在下面挑一个声音点“用这个”，就换成这个模型。";
+  if (tp.key_env && tp.needs_key && !info.keys[tp.key_env]) note += " 请填写并保存 Key。";
+  if (tp.id !== s.tts && !needsForm) note += " 选择声音后切换模型。";
   $("#v-tts-note").textContent = note.trim();
   $("#v-quality-field").hidden = !local;
   updateQualityHint();
@@ -8771,8 +8773,6 @@ function applyTheme() {
   const p = iconPeriod(t);
   if (root.dataset.p !== p) root.dataset.p = p;
   $("#presence-period").textContent = PERIOD_NAMES[p] || "";
-  $("#flow-period span").textContent = PERIOD_NAMES[p];
-  $("#flow-period").setAttribute("aria-label", `切换天色，当前${PERIOD_NAMES[p]}`);
   applyIcon(t);
   document.querySelectorAll("img.xi").forEach((i) => { if (!i.src.endsWith(xiIcon())) i.src = xiIcon(); });
   root.classList.toggle("calm", lsGet(CALM_KEY, "0") === "1");
@@ -9106,7 +9106,7 @@ function renderPresence(info) {
     where = "在线";
   }
   $("#presence-where").textContent = where;
-  $("#presence").title = where + "（点一下看着她）";
+  $("#presence").title = "回到她的房间";
   $("#presence-orb").classList.toggle("busy", running);
   $("#presence").classList.toggle("busy", !!(running || (s && s.thinking)));   // 她在想：左上角那颗小星呼吸变快
   $("#stage").dataset.room = room;                   // 守夜时窗外的星只在这间房的窗户那块闪
@@ -9159,7 +9159,7 @@ async function loadSelfLearning() {
   try {
     const data = await api("/api/memories", undefined, undefined, 15000);
     if (rev !== learningRevision) return;
-    const start = new Date(); start.setHours(0,0,0,0); start.setDate(start.getDate() - (start.getDay()+6)%7);
+    const start = weekStart();
     const rows = data.memories.filter(m => ["knowledge","lesson"].includes(m.kind) && memState_(m) === "active" && m.created_at*1000 >= +start)
       .sort((a,b) => b.created_at - a.created_at);
     box.replaceChildren();
@@ -9594,8 +9594,24 @@ setInterval(() => { if (document.visibilityState === "visible") loadNeeds(); }, 
   };
   checkStale();
   checkUpdates();
+  // 隐藏的 WebView2 会暂停动画帧和 Image.decode()。用位图解码确认首张房间图可用。
+  window.yuandaiRoomReady = loadPresence().then(async () => {
+    const stage = $("#stage-img");
+    let src;
+    do {
+      src = stage.dataset.src;
+      const image = new Image();
+      await new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = reject;
+        image.src = src;
+      });
+      if (window.createImageBitmap) (await createImageBitmap(image)).close();
+    } while (src !== stage.dataset.src);
+    return true;
+  }).catch(() => false);
   const ok = await step("远黛的状态", loadState);
-  loadPresence(); loadTaskBadge(); loadPlatforms(); loadNeeds();
+  loadTaskBadge(); loadPlatforms(); loadNeeds();
   step("以前的对话列表", loadChats);
   await step("这次对话", loadHistory);
   pollFeed();
@@ -10353,8 +10369,8 @@ $("#brain-enabled").addEventListener("change", async (e) => {
     if (typeof loadState === "function") { await loadState(); if (typeof updateSwitcher === "function") updateSwitcher(); }
     brainEndOperation(); renderBrain(r);
     const sb = r.switched_back;
-    const msg = want ? "打开了：她在准备"
-      : sb ? `关掉了：已经帮你切回云端 ${sb.name} · ${sb.model}` : "关掉了（本来就不在用本机大脑）";
+    const msg = want ? "正在准备本地模型。"
+      : sb ? `本地模型已关闭，已切回云端 ${sb.name} · ${sb.model}` : "本地模型已关闭。";
     out.textContent = msg; out.className = "test-result ok"; toast(msg);
     setTimeout(loadBrain, 1500);
   } catch (er) {

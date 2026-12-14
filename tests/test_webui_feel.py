@@ -285,7 +285,8 @@ def test_set_group_uses_spring_pill():
 def test_main_page_buttons_centered_press_and_hover():
     """12-09 主人说“主页面的按钮效果别漏”：绝对定位居中的胶囊按下不能丢掉 translateX（否则横跳）；回到最新要有 hover。"""
     assert ".to-latest:active:not(:disabled) { transform: translateX(-50%) scale(.94); }" in CSS
-    assert ".topbar > .update-pill:active:not(:disabled) { transform: translateX(-50%) scale(.94); }" in CSS
+    # 更新按钮已随顶栏靠右排列，入场和按压都不再需要补偿绝对居中的半个按钮宽度。
+    assert ".topbar > .update-pill:active:not(:disabled) { transform: scale(.94); }" in CSS
     assert ".to-latest:hover" in CSS and ".stop-btn:hover:not(:disabled)" in CSS
     # 按压回弹全站只一条 scale(.94)；旧的 .97 清单不许回来
     assert "scale(.97)" not in CSS

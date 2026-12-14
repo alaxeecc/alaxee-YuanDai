@@ -96,8 +96,7 @@ TTS_VOICES: dict[str, list[tuple[str, str]]] = {
 
 # 挑声音时每家的一句话说明（设置页“挑一个好听的声音”）
 TTS_NOTES: dict[str, str] = {
-    "local": "VoxCPM2 可在本机运行，也可配置自备服务器。首次准备需要下载约 3.6 GB；本机运行的资源占用因硬件而异。"
-             "可用描述制作声音；远程运行时文字和参考声音会发送到服务器。",
+    "local": "默认在本机朗读。使用远程朗读时，文字和参考声音会发送到指定服务器。",
     "edge": "使用微软的在线朗读服务，需要联网，无需填写 Key。",
     "siliconflow": "使用硅基流动的 Key 朗读时会发送文本；用录音制作声音时会发送录音。额度与收费以服务商为准。",
     "openai": "要 OpenAI 的 Key，国内连不上要代理；中文带一点外国口音。",
@@ -122,17 +121,17 @@ _VOICE_MODULES = {"pipecat-ai": "pipecat", "aiortc": "aiortc", "edge-tts": "edge
 # pause：安静多久说话检测才认为他停了、才去判断说完没有（Pipecat 默认 0.2 秒，太急）；
 # more：说完判断（Smart Turn）觉得话还没说完时，再多等多久安静。
 TURN_WAITS: dict[str, dict] = {
-    "quick": {"name": "快", "pause": 0.5, "more": 1.5, "hint": "停半秒左右她就接话，适合一问一答"},
-    "normal": {"name": "适中", "pause": 1.0, "more": 1.5, "hint": "停一秒左右才接话；想一想再说也不会被抢"},
-    "patient": {"name": "耐心", "pause": 1.6, "more": 2.0, "hint": "停一秒半以上才接话，适合边想边说、慢慢讲"},
+    "quick": {"name": "快", "pause": 0.5, "more": 1.5, "hint": "停顿约 0.5 秒后接话。"},
+    "normal": {"name": "适中", "pause": 1.0, "more": 1.5, "hint": "停顿约 1 秒后接话。"},
+    "patient": {"name": "耐心", "pause": 1.6, "more": 2.0, "hint": "停顿约 1.6 秒后接话。"},
 }
 DEFAULT_TURN_WAIT = "normal"
 
 # 打字聊天时她用声音回的多少（#111：他说“我打字的时候她也可以用声音回复，不是非得打电话”）
 CHAT_VOICES: dict[str, dict] = {
-    "sometimes": {"name": "偶尔", "hint": "大多数时候打字；哄你、撒娇、道晚安这种时候她自己挑着发语音条"},
-    "often": {"name": "经常", "hint": "闲聊时多半用语音条回你；办正事、清单、代码、网址还是打字"},
-    "always": {"name": "每句都用声音", "hint": "每句回答都用她的声音发（点“转文字”能看）；太长的、有代码清单网址的才只打字"},
+    "sometimes": {"name": "偶尔", "hint": "以文字为主，问候、道晚安时偶尔用语音。"},
+    "often": {"name": "经常", "hint": "闲聊时优先用语音，任务、清单、代码和链接用文字。"},
+    "always": {"name": "优先语音", "hint": "尽量用语音回复。长文、代码、清单和链接仍用文字。"},
 }
 DEFAULT_CHAT_VOICE = "often"
 # 怎么叫她接电话（12-03 他说启动方式要能选、能换）。“语音”按钮和快捷键哪种都能用；这里选的是“不动手”的那种
@@ -156,9 +155,9 @@ def clean_hangup_words(raw) -> list[str]:
 
 
 START_MODES: dict[str, dict] = {
-    "wake": {"name": "喊她的名字", "hint": "叫“远黛”“阿黛”“停云”或“云宝”她就接；名字后面接着说事，她直接回答。只在这台电脑上听名字，声音不往外传"},
-    "always": {"name": "一直在线", "hint": "窗口开着时电话一直通着，想说就说，不用叫。适合一个人安静的时候——电视声、别人说话她也会当成在跟她说，每句都要花模型的钱"},
-    "hotkey": {"name": "按键或按钮", "hint": "待机时不监听麦克风。按 Ctrl+Alt+空格（窗口收起来也行）或点“语音”接通，再按一次挂断。"},
+    "wake": {"name": "语音唤醒", "hint": "说“远黛”“阿黛”“停云”或“云宝”即可接通。唤醒词只在本机识别。"},
+    "always": {"name": "一直在线", "hint": "窗口打开时自动接通。环境中的人声也可能触发回复，产生模型费用。"},
+    "hotkey": {"name": "按键或按钮", "hint": "待机时不监听麦克风。点击“语音”或按 Ctrl+Alt+空格接通，再按一次挂断。窗口收起来后仍可用快捷键。"},
 }
 DEFAULT_START = "wake"
 HOTKEY_TEXT = "Ctrl+Alt+空格"

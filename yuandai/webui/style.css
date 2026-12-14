@@ -1045,7 +1045,7 @@ body[data-view=settings] .catalog-filters .ghost[aria-pressed="true"] { border-c
 .cat-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cat-top b { font-weight: 600; font-size: 14px; }
 .cat-type { font-family: var(--font-latin); font-size: 11px; letter-spacing: .6px; text-transform: uppercase; padding: 1px 8px; border-radius: 10px; background: var(--chip); color: var(--muted); }
-.cat-type.mcp { background: rgba(80, 110, 200, .1); color: #5068B8; }
+.cat-type.mcp { background: var(--chip); color: var(--accent); }
 .cat-gives { margin: 0; font-size: 13px; line-height: 1.65; }
 .cat-try { margin: 0; font-size: 13px; color: var(--muted); }
 .cat-warn { margin: 0; font-size: 13px; color: var(--warn); }
@@ -1808,7 +1808,7 @@ body.mode-her[data-view=chat] .nav { color: var(--x-ink); text-shadow: var(--x-t
 .composer::after { content: ""; position: absolute; left: 18px; right: 18px; bottom: -1px; height: 1px; background: var(--x-horizon); opacity: 0; transition: opacity var(--ui); pointer-events: none; }
 .composer:focus-within::after { opacity: 1; }
 .composer:focus-within { animation: x-focus var(--breath) var(--ease-breath) infinite; }   /* 12-09 主人定：保留——“她在听你说话”的证据链延伸；reduced-motion / html.calm 下已死 */
-@keyframes x-focus { 0%, 100% { box-shadow: 0 0 0 3px var(--x-ring), 0 8px 24px -16px var(--x-glow); } 50% { box-shadow: 0 0 0 5px var(--x-ring), 0 12px 34px -10px var(--x-glow); } }
+@keyframes x-focus { 0%, 100% { box-shadow: inset 0 0 0 1px var(--x-line-strong); } 50% { box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--x-accent) 55%,transparent); } }
 body.mode-her .composer, body.mode-her[data-view=chat] .composer { background: var(--x-glass); border-color: var(--x-line); color: var(--x-ink); border-radius: 16px; }
 body.mode-her[data-view=chat] .composer:focus-within { border-color: var(--x-line-strong); }
 body.mode-her .composer textarea { color: var(--x-ink); }
@@ -1971,12 +1971,12 @@ body.ui-idle.mode-her[data-view=chat] :is(.topbar .switcher, .sidebar, .winctl, 
 body.ui-idle.mode-her[data-view=chat] .presence-icon { opacity: .7; transition-duration: 1.6s; }
 
 /* 有新版本：顶上中间的圆按钮，和右上角那排一样的磨砂玻璃 */
-.topbar > .update-pill { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 2; width: 40px; height: 40px; padding: 0; border-radius: 50%;
+.topbar > .update-pill { position: relative; margin-left: auto; flex: none; order: 1; z-index: 2; width: 40px; height: 40px; padding: 0; border-radius: 50%;
   display: grid; place-items: center; background: var(--x-glass, var(--glass-soft)); border: 1px solid var(--x-line, var(--glass-edge)); color: var(--x-ink, var(--ink));
   backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2); cursor: pointer; animation: up-in var(--ui) var(--ease-ui); }
 .topbar > .update-pill[hidden] { display: none; }
 .update-pill:hover { border-color: var(--x-line-strong, var(--line-strong)); }
-.topbar > .update-pill:active:not(:disabled) { transform: translateX(-50%) scale(.94); }
+.topbar > .update-pill:active:not(:disabled) { transform: scale(.94); }
 .update-pill .ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .up-spark { position: absolute; top: -1px; right: -1px; width: 11px; height: 11px; background: var(--x-accent, var(--accent));
   -webkit-mask: var(--x-star) center / contain no-repeat; mask: var(--x-star) center / contain no-repeat;
@@ -1993,8 +1993,8 @@ body.ui-idle.mode-her[data-view=chat] .presence-icon { opacity: .7; transition-d
 .up-tip small[hidden] { display: none; }
 .up-tip em { font-style: normal; font-size: 12px; line-height: 1.6; color: var(--x-faint, var(--faint)); }
 @keyframes up-spin { to { transform: rotate(360deg); } }
-@keyframes up-in { from { opacity: 0; transform: translateX(-50%) translateY(-6px); } }
-@media (max-width: 760px) { .topbar > .update-pill { top: 10px; } .up-tip { width: 240px; } }
+@keyframes up-in { from { opacity: 0; transform: translateY(-6px); } }
+@media (max-width: 760px) { .up-tip { width: 240px; } }
 @media (prefers-reduced-motion: reduce) { .up-spark, #stage-sub-who::before { animation: none; } }
 .imm-row { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 16px; }
 .imm-row > b { font-size: 13px; color: var(--muted); font-weight: 500; letter-spacing: .04em; }
@@ -2947,8 +2947,6 @@ button:not(:disabled):active { transform: scale(.94); }
 #voice-btn:hover:not(:disabled) .ico { animation: mic-bob .6s var(--spring) 1; }
 @keyframes clip-tilt { 0%, 100% { transform: none; } 45% { transform: rotate(-16deg) scale(1.12); } }
 #image-btn:hover:not(:disabled) .ico { animation: clip-tilt .55s var(--spring) 1; }
-.nav[data-view="settings"] .ico { transition: transform .5s var(--spring); }
-.nav[data-view="settings"]:hover .ico { transform: translateY(-1px) rotate(60deg); }
 
 /* 键盘焦点：果冻之外，也要看得见 */
 button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

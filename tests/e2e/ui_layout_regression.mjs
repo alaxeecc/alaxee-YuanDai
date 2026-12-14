@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import puppeteer from 'puppeteer-core';
 const base = process.env.BASE, guard = process.env.UI_AUDIT_TOKEN;
+const interactionAudit = process.argv.includes('--interaction-audit');
 const emptyAudit = process.env.UI_AUDIT_SCAN === '1' && process.env.UI_AUDIT_EMPTY === '1';
 if (!base || !process.env.CHROME_PATH || !guard || !/^[a-f0-9]{64}$/.test(guard)) throw new Error('请使用 run_isolated_layout.py 启动隔离测试');
 const target = new URL(base);
@@ -112,7 +113,14 @@ try {
         request.abort('blockedbyclient');
       } else request.continue();
     });
-    await page.goto(base, { waitUntil: 'networkidle2' });
+    if (interactionAudit) {
+      await page.evaluateOnNewDocument(() => {
+        localStorage.setItem('yuandai-chrome', 'hover');
+        localStorage.setItem('yuandai-intro', '1');
+        sessionStorage.removeItem('flow-arrived');
+      });
+    }
+    await page.goto(base, { waitUntil: interactionAudit ? 'domcontentloaded' : 'networkidle2' });
     const originsBeforeProbe = blockedOrigins;
     await page.evaluate(async () => {
       for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
@@ -122,6 +130,14 @@ try {
     });
     assert.deepEqual(blockedProbeMethods, ['POST','PUT','PATCH','DELETE'], '未匹配的写请求没有被浏览器拦截');
     assert.equal(blockedOrigins, originsBeforeProbe + 1, '跨源请求没有被浏览器拦截');
+    if (interactionAudit) {
+      const { auditInteractions } = await import('./ui_interactions.mjs');
+      const issues = await auditInteractions(page, width);
+      console.log(`${width}px：${issues.length} 项异常`, issues);
+      if (issues.length) process.exitCode = 1;
+      await page.close();
+      continue;
+    }
     await new Promise(r => setTimeout(r, 2000)); // 启动阶段可能重载一次
     if (process.env.UI_AUDIT_SCAN === '1') {
       // 扫描环境不一定安装中文系统字体；仅对盘点截图注入现有的本机字体包，不改变产品字体。
@@ -228,7 +244,7 @@ try {
       } finally { feed.remove(); }
     });
     assert.deepEqual(localThoughtState, {closed:true,continued:true,finished:true,nextClosed:true}, '本地模型过程的思考折叠、刷新或焦点异常');
-    await page.waitForSelector('#flow-intro[hidden]');
+    assert.ok(await page.evaluate(() => window.yuandaiRoomReady), '首张房间图未能解码');
     if (!await page.$('body[data-view=settings]')) await page.click('.nav[data-view="settings"]');
     await page.waitForFunction(() => !document.querySelector('.views').getAnimations().some(a => a.playState === 'running'), {timeout:5000});
     // 旧版用顶栏预留宽度推断可点性；直接检查 Windows 无边框、更新与长模型名同时出现的命中区。
@@ -241,10 +257,12 @@ try {
         label.textContent = '模型与服务名称'.repeat(20);
         showView('chat'); setMode('chat');
         await Promise.all(document.querySelector('.views').getAnimations().map(a => a.finished));
-        const buttons = [...document.querySelectorAll('#switch-btn, #update-pill, .flow-tools button, #winctl button, .nav-list button')];
-        return buttons.every(b => {
+        const buttons = [...document.querySelectorAll('#switch-btn, #update-pill, #winctl button, .nav-list button')];
+        return buttons.flatMap(b => {
           const r = b.getBoundingClientRect();
-          return r.width > 0 && r.left >= 0 && r.right <= innerWidth && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+          const hit = document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+          return r.width > 0 && r.left >= 0 && r.right <= innerWidth && b.contains(hit) ? [] :
+            [{button:b.id || b.dataset.view || b.dataset.win, hit:hit?.id || hit?.className, rect:r.toJSON()}];
         });
       } finally {
         document.body.classList.remove('frameless');
@@ -253,7 +271,7 @@ try {
         showView('settings','model');
       }
     });
-    assert.ok(headerFits, '窗口按钮、模型切换、更新或功能栏不可点击');
+    assert.deepEqual(headerFits, [], '窗口按钮、模型切换、更新或功能栏不可点击');
     const dockFits = () => page.evaluate(() => {
       const rect = selector => document.querySelector(selector).getBoundingClientRect();
       const rail = rect('.nav-list'), view = rect('.view.active'), sheet = rect('#flow-dock');
@@ -270,7 +288,8 @@ try {
       assert.ok(await dockFits(), '功能栏必须在玻璃内、正文外，所有按钮可点');
       const before = await page.$eval('body', b => b.classList.contains('letter-left'));
       await page.click('#dock-side');
-      await page.waitForFunction(left => document.body.classList.contains('letter-left') !== left && !document.querySelector('#flow-dock').getAnimations().some(a => a.playState === 'running'), {timeout:5000}, before);
+      // 窄屏面板占满宽度，换边时只有功能栏在移动。等全部换边动画完成再测终点命中。
+      await page.waitForFunction(left => document.body.classList.contains('letter-left') !== left && !document.getAnimations().some(a => a.id === 'cross' && a.playState === 'running'), {timeout:5000}, before);
     }
     assert.ok(await page.evaluate(() => {
       const panes = [...document.querySelectorAll('#view-settings .set-pane')];
@@ -514,7 +533,7 @@ try {
       }
     });
     assert.deepEqual(roomDisplay, {fits:true, saved:true, motions:['dew','dawn','gravity'],
-      groups:['输入框','对话框动效','回复字幕','通话字幕','顶上的按钮']}, '房间显示选项布局或保存异常');
+      groups:['输入框','对话框动效','回复字幕','通话字幕','顶栏和功能栏']}, '房间显示选项布局或保存异常');
     const voiceNavigation = await page.evaluate(async () => {
       showSettingsTab('voice-chat');
       const visible = el => !!el.getClientRects().length;
@@ -528,7 +547,7 @@ try {
         await saveChatVoice('已保存');
         const error = visible(document.querySelector('#v-chat-result')) && document.querySelector('#v-chat-result').textContent.includes('未确认');
         const nearby = [['v-chat-voice','v-chat-result'], ['v-autoplay','v-autoplay-result'], ['v-start','v-start-result'], ['v-ready','v-ready-result'], ['v-turn-wait','v-turn-wait-result']]
-          .every(([control, status]) => document.getElementById(control).closest('label').contains(document.getElementById(status)));
+          .every(([control, status]) => document.getElementById(control).closest('.field, .switch-line').contains(document.getElementById(status)));
         showSettingsTab('voice');
         const pick = visible(document.querySelector('#voice-pick-card')) && visible(feedback) && !visible(document.querySelector('#voice-card'));
         showSettingsTab('voice-stt');
@@ -568,10 +587,10 @@ try {
       });
       const grouped = ['v-chat-voice', 'v-autoplay'].every(id => document.getElementById(id).closest('[data-voice-group]')?.dataset.voiceGroup === 'text') &&
         ['v-start', 'v-turn-wait', 'v-hangup', 'v-ready', 'v-note-test'].every(id => document.getElementById(id).closest('.voice-chat-group')?.getAttribute('aria-labelledby') === 'voice-call-heading');
-      const wakeNearStart = document.querySelector('#v-start').closest('label').contains(document.querySelector('#v-wake-hint'));
+      const wakeNearStart = document.querySelector('#v-start').closest('.field').contains(document.querySelector('#v-wake-hint'));
       const described = [['v-chat-voice','v-chat-voice-help'],['v-start','v-start-help'],['v-start','v-start-hint'],['v-start','v-wake-hint'],['v-turn-wait','v-turn-wait-hint'],['v-hangup','v-hangup-help'],['v-ready','v-ready-help']].every(([control,help]) => {
         const input = document.getElementById(control), note = document.getElementById(help);
-        return input.getAttribute('aria-describedby').split(/\s+/).includes(help) && input.getAttribute('aria-label') && note && input.closest('.voice-chat-grid').contains(note);
+        return input.getAttribute('aria-describedby').split(/\s+/).includes(help) && input.labels.length && note && !note.closest('label') && input.closest('.field').contains(note);
       });
       const callGrid = document.querySelector('[data-voice-group="call"]');
       const align = getComputedStyle(callGrid).gridTemplateColumns.split(' ').length < 2 ||
@@ -597,7 +616,7 @@ try {
     const voiceCopy = await page.evaluate(() => {
       const help = document.querySelector('#v-start-help').textContent;
       const clone = document.querySelector('#vc-box > p').textContent;
-      return help.includes('陪伴模式') && document.querySelector('#v-start-hint').textContent.includes('窗口收起来') && clone.includes('上传至硅基流动') && clone.includes('授权') && clone.includes('25 秒');
+      return help.includes('房间') && help.includes('空格') && document.querySelector('#v-start-hint').textContent.includes('窗口收起来') && clone.includes('上传至硅基流动') && clone.includes('授权') && clone.includes('25 秒');
     });
     assert.ok(voiceCopy, '语音快捷键使用范围或录音上传说明不清楚');
     const voiceFeedback = await page.evaluate(async () => {
@@ -1953,9 +1972,9 @@ try {
       const grid = document.querySelector('.appearance-options'), rect = grid.getBoundingClientRect();
       const labels = [...grid.querySelectorAll('label')];
       return {width: rect.width, columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
-        visible: labels.length === 2 && labels.every(label => {
+        visible: ['flow-logo','ui-calm','ui-stats'].every(id => grid.querySelector(`#${id}`)) && labels.every(label => {
           const r = label.getBoundingClientRect(), text = label.querySelector('small');
-          return r.left >= rect.left - 1 && r.right <= rect.right + 1 && text.scrollHeight <= text.clientHeight + 1 && text.scrollWidth <= text.clientWidth + 1;
+          return r.width > 0 && r.left >= rect.left - 1 && r.right <= rect.right + 1 && (!text || (text.scrollHeight <= text.clientHeight + 1 && text.scrollWidth <= text.clientWidth + 1));
         })};
     });
     assert.ok(appearanceLayout.visible, '显示选项或说明被截断');
@@ -2259,6 +2278,7 @@ try {
     });
     assert.deepEqual(installSafety, {voiceBlocked:true,voiceNoRetry:true,voiceCheckFailed:true,voiceChecked:true,voiceReviewed:true,camBlocked:true,camNoRetry:true,camCheckFailed:true,camChecked:true,camReviewed:true}, '组件安装断线后的核对保护不正确');
     await page.evaluate(() => document.querySelector('.set-group[data-group="voice"]').click());
+    await page.locator('.set-tab[data-tab=voice]').click();
     await new Promise(r => setTimeout(r, 600));
     const more = await page.$('.voice-row .voice-actions button[aria-label$="更多操作"]');
     if (more) {

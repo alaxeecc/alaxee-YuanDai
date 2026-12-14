@@ -17,12 +17,23 @@
   placeSwitcher();
   const host = $('#xi');
   const input = $('#input');
+  const rail = $('.nav-list');
+  const side = $('#dock-side');
+  const panel = $('.views');
+  let dragX = null, dragged = false;
   const seed = host.querySelector('.seed');
   const bloom = AxLight.bloom(host);
   // 多行草稿也要给房间字幕留出完整高度。
   new ResizeObserver(() => {
     if (atHome() && host.offsetHeight) $('#stage').style.setProperty('--entry-height', `${host.offsetHeight}px`);
   }).observe(host);
+  // 切换房间、面板或调整窗口都会改变可输入宽度，即使没有新的 input 事件。
+  let inputWidth = 0;
+  new ResizeObserver(([entry]) => {
+    const width = entry.contentRect.width;
+    if (width && width !== inputWidth) autoGrow();
+    inputWidth = width;
+  }).observe(input);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const calm = () => reduced.matches || document.documentElement.classList.contains('calm');
   const motion = lsGet('yuandai-motion', 'dawn');
@@ -34,11 +45,12 @@
       lsSet('yuandai-motion', radio.value);
     });
   }
-  let home, demoTimer;
+  let home;
   function sync() {
     const changed = home !== atHome();
     home = atHome();
-    const open = demoTimer || !home || !body.classList.contains('composer-hover') || body.classList.contains('composer-peek')
+    if (changed) cancelDock();
+    const open = !home || !body.classList.contains('composer-hover') || body.classList.contains('composer-peek')
       || composerBusy() || running || host.matches(':focus-within:not(:has(.seed:focus))');
     bloom(!!open, !home || changed || calm());
     for (const b of document.querySelectorAll('.nav')) {
@@ -66,29 +78,30 @@
   }, true);
   sync();
 
-  const rail = $('.nav-list');
-  const side = $('#dock-side');
-  const panel = $('.views');
-  for (const group of [rail, $('#set-groups'), $('#set-tabs'), $('#mem-kinds'), $('#period-pick'), $('#flow-times'), $('#flow-motions')]) {
+  for (const group of [rail, $('#set-groups'), $('#set-tabs'), $('#mem-kinds'), $('#period-pick')]) {
     group.classList.add('ax-light');
     AxLight.track(group);
   }
+  function cancelDock() {
+    dragX = null;
+    dockRoot.style.translate = rail.style.translate = '';
+    for (const node of [dockRoot, rail, panel]) node.getAnimations().filter(a => a.id === 'cross').forEach(a => a.cancel());
+  }
   function dock(left) {
     const from = dockRoot.getBoundingClientRect().left, start = rail.getBoundingClientRect().left;
-    for (const node of [dockRoot, rail, panel]) node.getAnimations().filter(a => a.id === 'cross').forEach(a => a.cancel());
+    cancelDock();
     const next = left ? 'left' : 'right';
     lsSet(LETTER_SIDE_KEY, next);
     applyLetterSide(next);
-    dockRoot.style.translate = '';
     if (calm()) return;
-    const dx = from - dockRoot.getBoundingClientRect().left;
+    // 房间的 .views 固定在视口。给它的祖先加 translate（即使是 0）会把它锁进窄栏。
+    const dx = home ? 0 : from - dockRoot.getBoundingClientRect().left;
     const offset = start - rail.getBoundingClientRect().left - dx;
     const timing = {id:'cross', duration:510, easing:'cubic-bezier(.35,0,.16,1)'};
-    dockRoot.animate([{translate:`${dx}px`},{translate:'0px'}],timing);
+    if (dx) dockRoot.animate([{translate:`${dx}px`},{translate:'0px'}],timing);
     rail.animate([{translate:`${offset}px`},{translate:'0px'}],timing);
-    if (offset) panel.animate([{opacity:1},{opacity:.18},{opacity:1}],timing);
+    if (!home && offset) panel.animate([{opacity:1},{opacity:.18},{opacity:1}],timing);
   }
-  let dragX = null, dragged = false;
   side.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     dragX = e.clientX;
@@ -96,87 +109,26 @@
     side.setPointerCapture(e.pointerId);
   });
   side.addEventListener('pointermove', e => {
-    if (dragX === null || Math.abs(e.clientX-dragX) < 6) return;
+    if (dragX === null || (!dragged && Math.abs(e.clientX-dragX) < 6)) return;
     dragged = true;
     const bound = Math.max(0, innerWidth - dockRoot.offsetWidth - 2*parseFloat(getComputedStyle(body).getPropertyValue('--edge')));
     const shift = body.classList.contains('letter-left') ? Math.min(bound, Math.max(0,e.clientX-dragX)) : Math.max(-bound, Math.min(0,e.clientX-dragX));
-    dockRoot.style.translate = `${shift}px`;
+    (home ? rail : dockRoot).style.translate = `${shift}px`;
   });
   side.addEventListener('pointerup', e => {
+    if (dragX === null) return;
     dragX = null;
     if (dragged) dock(e.clientX < innerWidth/2);
   });
-  side.addEventListener('pointercancel', () => { dragX = null; dockRoot.style.translate = ''; });
+  side.addEventListener('pointercancel', cancelDock);
+  side.addEventListener('lostpointercapture', () => { if (dragX !== null) cancelDock(); });
   side.addEventListener('click', e => {
     if (!e.detail || !dragged) dock(!body.classList.contains('letter-left'));
   });
 
-  const lab = $('#flow-lab');
   const logo = $('#brand-icon');
-  const intro = $('#flow-intro');
-  const on = $('#flow-intro-on');
   const mark = $('#flow-logo');
-  on.checked = lsGet('yuandai-intro','1') !== '0';
   mark.checked = lsGet('yuandai-show-logo','1') !== '0';
   logo.hidden = !mark.checked;
-  on.onchange = () => lsSet('yuandai-intro', on.checked ? '1':'0');
   mark.onchange = () => { logo.hidden = !mark.checked; lsSet('yuandai-show-logo',mark.checked ? '1':'0'); };
-  function markChoices() {
-    for (const b of $('#flow-motions').children) b.setAttribute('aria-pressed', String(b.dataset.key === host.dataset.motion));
-    for (const b of $('#flow-times').children) b.setAttribute('aria-pressed', String(b.dataset.key === (fixedPeriod() || 'auto')));
-  }
-  function previewMotion() {
-    lab.hidePopover();
-    window.yuandaiOpen('her');
-    clearTimeout(demoTimer);
-    demoTimer = setTimeout(() => { demoTimer = 0; sync(); },2100);
-    sync();
-    if (!calm() && !composerBusy()) { bloom(false,true); bloom(true); }
-  }
-  lab.addEventListener('toggle', markChoices);
-  for (const radio of document.querySelectorAll('[name="ui-motion"]')) {
-    const b = el('button','',radio.nextElementSibling.textContent);
-    b.dataset.key = radio.value;
-    b.onclick = () => { radio.click(); previewMotion(); };
-    $('#flow-motions').append(b);
-  }
-  for (const [key,label] of Object.entries({auto:'自动',...PERIOD_NAMES})) {
-    const b = el('button','',label);
-    b.dataset.key = key;
-    b.onclick = () => { setPeriodPref(key); markChoices(); };
-    $('#flow-times').append(b);
-  }
-  $('#flow-replay').onclick = previewMotion;
-  $('#flow-settings').onclick = () => { lab.hidePopover(); showView('settings','room-display'); };
-  function playIntro() {
-    if (voice.on || !intro.hidden || calm()) return;
-    const img = new Image(176,176);
-    img.alt = ''; img.src = '/static/icons/icon-day-rise-bare.svg';
-    intro.querySelector('img').replaceWith(img);
-    intro.hidden = false;
-    logo.style.opacity = '0';
-    const finish = () => { intro.hidden = true; intro.classList.remove('out'); logo.style.opacity = ''; };
-    const settle = () => {
-      if (intro.classList.contains('out')) return;
-      clearTimeout(timer);
-      const a = img.getBoundingClientRect(), b = logo.getBoundingClientRect();
-      intro.classList.add('out');
-      img.animate([{transform:'none'}, b.width ? {transform:`translate(${b.left-a.left}px,${b.top-a.top}px) scale(${b.width/a.width})`} : {opacity:0}],
-        {duration:890,easing:'cubic-bezier(.2,.8,.2,1)',fill:'both'}).finished.then(finish, finish);
-    };
-    const timer = setTimeout(settle,2200);
-    intro.querySelector('button').onclick = settle;
-  }
-  $('#flow-play').onclick = () => { lab.hidePopover(); playIntro(); };
-  document.addEventListener('keydown', e => {
-    if (intro.hidden) return;
-    if (e.key === 'Escape') intro.querySelector('button').click();
-    e.stopImmediatePropagation();
-  },true);
-  try {
-    if (on.checked && !sessionStorage.getItem('flow-arrived')) {
-      sessionStorage.setItem('flow-arrived','1');
-      playIntro();
-    }
-  } catch (_) { /* 禁用存储时仍可手动重播 */ }
 })();

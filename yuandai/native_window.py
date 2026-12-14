@@ -214,6 +214,10 @@ class NativeWindow:
         self._styled = False
         self._mic_hooked = False
         self._loaded = False
+        # 只在启动器已显示透明开场时推迟首次显示。托盘静默启动仍由用户唤起。
+        self._await_room = bool(os.environ.get("YUANDAI_SPLASH")) and not hidden
+        self._room_timer: threading.Timer | None = None
+        self._reveal_lock = threading.Lock()
         self.hwnd: int | None = None           # 窗口句柄：卡顿记录（desktop.HangWatch）用来问窗口还响不响应
         self.placed = False                    # 放回上次的位置了没有（只在第一次显示时放）
         self.frame = None                      # window_frame.Frame：标题栏藏起来了（拖动、三个按钮在页面里）
@@ -267,7 +271,7 @@ class NativeWindow:
                               "--disable-features=ElasticOverscroll --autoplay-policy=no-user-gesture-required")
         from .window_frame import WindowApi
         self.window = webview.create_window(
-            TITLE, self.url, width=SIZE[0], height=SIZE[1], min_size=MIN_SIZE, hidden=self.hidden,
+            TITLE, self.url, width=SIZE[0], height=SIZE[1], min_size=MIN_SIZE, hidden=self.hidden or self._await_room,
             background_color=BACKGROUND, text_select=True, js_api=WindowApi(self))
         before = getattr(self.window.events, "before_show", None)
         if before is not None and os.environ.get("YUANDAI_WINDOW_CAPTION") != "1":
@@ -297,12 +301,19 @@ class NativeWindow:
         w = self.window
         if w is None:
             return
+        with self._reveal_lock:
+            self._await_room = False
+            self.hidden = False
+            if self._room_timer is not None:
+                self._room_timer.cancel()
         try:
             w.show()
         except Exception as e:  # noqa: BLE001
             print(f"窗口拿不出来：{type(e).__name__}: {e}", flush=True)
             return
         unminimize(w)
+        if self.hwnd is None:
+            self._on_shown()
         if mode:
             threading.Thread(target=self._switch, args=(mode,), daemon=True, name="window-mode").start()
 
@@ -336,6 +347,8 @@ class NativeWindow:
 
     def quit(self) -> None:
         self._quitting = True
+        if self._room_timer is not None:
+            self._room_timer.cancel()
         if self.hotkey is not None:
             self.hotkey.stop()
         self.save_placement()
@@ -435,6 +448,16 @@ class NativeWindow:
         return False
 
     def _on_shown(self) -> None:
+        # WinForms 创建 hidden 窗口也会触发 Shown。此时恢复窗口位置会把空白窗口提前显示。
+        if self.hidden:
+            return
+        with self._reveal_lock:
+            if self._await_room:
+                if self._room_timer is None:
+                    self._room_timer = threading.Timer(self.ROOM_WAIT, self._reveal_room, args=(False,))
+                    self._room_timer.daemon = True
+                    self._room_timer.start()
+                return
         if self.hwnd is None:
             try:
                 self.hwnd = int(self.window.native.Handle.ToInt64())
@@ -460,7 +483,18 @@ class NativeWindow:
         except Exception as e:  # noqa: BLE001
             print(f"标题栏换深色没成功：{e}", flush=True)
 
+    ROOM_WAIT = 6.0
     LOAD_WAIT = 45.0
+
+    def _reveal_room(self, ready: bool) -> None:
+        """首张房间图已解码或等待超时。刷新、迟到的回调不能再次弹出窗口。"""
+        with self._reveal_lock:
+            if not self._await_room or self._quitting:
+                return
+            self._await_room = False
+        if not ready:
+            print("房间首帧未就绪，先显示主窗口", flush=True)
+        self.show()
 
     def _watch_load(self) -> None:
         """窗口显示出来了，页面却迟迟没载入（窗口内核卡住）：记一行，排查时知道是这一步。"""
@@ -475,7 +509,12 @@ class NativeWindow:
     def _on_loaded(self) -> None:
         self._loaded = True
         print("远黛的窗口：页面载入了", flush=True)
-        if not self._styled:
+        if self._await_room:
+            try:
+                self.window.evaluate_js("Promise.resolve(window.yuandaiRoomReady || false)", self._reveal_room)
+            except Exception:  # WebView2 脚本桥尚不可用，仍要让用户看到窗口
+                self._reveal_room(False)
+        elif not self._styled:
             self._on_shown()
         if not self._mic_hooked:
             self._mic_hooked = allow_local_media(self.window, self.url)
