@@ -44,7 +44,7 @@ function connect() {
   };
   ws.onclose = () => {
     connected = false;
-    banner("和远黛的连接断开了，正在重连…（远黛关掉了的话，重新打开她就好）");
+    banner("连接已断开，正在重连…请确认远黛正在运行。");
     setTimeout(connect, Math.min(10000, 800 * 2 ** retry++));
   };
 }
@@ -599,15 +599,15 @@ function updateHud() {
   if (!S) return;
   const act = S.activity || {};
   const what = {
-    turned: S.thinking ? "转过头来，在想怎么回答你…" : S.speaking ? "转过头来和你说话" : "转过头来看着你这边",
-    approaching: "想凑近了说，走到屏幕前来",
-    at_screen: S.thinking ? "在想怎么回答你…" : S.speaking ? (S.pose === "lean_in" ? "凑到屏幕前和你说话" : "在屏幕前和你说话") : "在屏幕前看着你这边",
+    turned: S.thinking ? "正在回复…" : S.speaking ? "正在说话" : "已转身",
+    approaching: "正在靠近屏幕",
+    at_screen: S.thinking ? "正在回复…" : S.speaking ? "正在说话" : "在屏幕前",
     returning: "回去继续" + (act.doing || ""),
   }[S.phase] || act.text || "";
   $("#hud-what").textContent = what;
   const mind = S.mind || {};
-  $("#hud-note").textContent = !S.life_running ? "日常已暂停（设置里可以打开）"
-    : mind.recalling ? "在回想你不在的那段时间…" : mind.thinking && S.phase === "living" ? "在想接下来做什么…" : "";
+  $("#hud-note").textContent = !S.life_running ? "日常活动已暂停"
+    : mind.recalling ? "正在补充离线记录…" : mind.thinking && S.phase === "living" ? "正在安排下一项活动…" : "";
 }
 
 // ---------------------------------------------------------------- 交互
@@ -618,7 +618,7 @@ cv.addEventListener("mousemove", (e) => {
 cv.addEventListener("click", (e) => {
   const b = girlBox;
   if (b && e.clientX >= b.x && e.clientX <= b.x + b.w && e.clientY >= b.y && e.clientY <= b.y + b.h && ws && connected) {
-    if (settings && !settings.enabled) return toast("屏幕小世界关着（右上角“设置”里可以打开）", true);
+    if (settings && !settings.enabled) return toast("请先在设置中开启房间互动", true);
     ws.send(JSON.stringify({ type: "call" }));
   }
 });
@@ -646,7 +646,7 @@ $("#chat").addEventListener("submit", async (e) => {
         const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
         if (!chunk.startsWith("data: ")) continue;
         const ev = JSON.parse(chunk.slice(6));
-        if (ev.type === "done" && !ev.ok && ev.error) toast("没回答成功：" + ev.error, true);
+        if (ev.type === "done" && !ev.ok && ev.error) toast("回复失败：" + ev.error, true);
       }
     }
   } catch (err) {
@@ -670,8 +670,8 @@ async function loadToday() {
       const tm = new Date(ev.t * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
       li.textContent = `${tm} ${ev.text}`;
       if (ev.mode === "offline_inferred") { const s = document.createElement("span"); s.className = "tag"; s.textContent = "离线推演"; li.append(s); }
-      if (ev.tell) { const s = document.createElement("span"); s.className = "tag"; s.textContent = "想跟你说"; li.append(s); }
-      if (ev.kind === "interaction") { const s = document.createElement("span"); s.className = "tag"; s.textContent = "和你"; li.append(s); }
+      if (ev.tell) { const s = document.createElement("span"); s.className = "tag"; s.textContent = "待分享"; li.append(s); }
+      if (ev.kind === "interaction") { const s = document.createElement("span"); s.className = "tag"; s.textContent = "互动"; li.append(s); }
       ul.append(li);
     }
     if (stick) box.scrollTop = box.scrollHeight;
@@ -694,14 +694,14 @@ function hm(t) { return new Date(t * 1000).toLocaleTimeString("zh-CN", { hour: "
 function renderShare(sh, state) {
   const st = sh && sh.status, mind = (state && state.mind) || {};
   const parts = [];
-  if (mind.recalling) parts.push("她在回想远黛没运行那段时间做了什么…");
-  else if (mind.thinking) parts.push("她在想接下来做什么…");
-  else if (state && state.activity) parts.push(`她现在：${state.activity.text}，打算做到 ${hm(state.activity.ends)} 左右`);
-  if (mind.error) parts.push((mind.error_at ? hm(mind.error_at) + " " : "刚才") + "想下一件事时没接上模型（" + mind.error + "），她先接着做手上的事，过一会儿再想");
+  if (mind.recalling) parts.push("正在补充离线记录");
+  else if (mind.thinking) parts.push("正在安排下一项活动");
+  else if (state && state.activity) parts.push(`${state.activity.text}，预计 ${hm(state.activity.ends)} 结束`);
+  if (mind.error) parts.push((mind.error_at ? hm(mind.error_at) + " " : "") + "无法安排下一项活动：" + mind.error);
   if (st) {
-    if (st.urges.length) parts.push("她记着想跟你说：" + st.urges.map((u) => `${u.text}（${hm(u.t)}）`).join("；"));
-    parts.push((st.can ? "" : "现在不说：") + st.reason);
-    if (st.last) parts.push(`上次主动说是 ${hm(st.last)}：“${st.last_text.slice(0, 40)}”`);
+    if (st.urges.length) parts.push("待分享：" + st.urges.map((u) => `${u.text}（${hm(u.t)}）`).join("；"));
+    if (st.reason) parts.push((st.can ? "" : "暂不发送：") + st.reason);
+    if (st.last) parts.push(`上次主动消息 ${hm(st.last)}：“${st.last_text}”`);
   }
   $("#share-status").textContent = parts.join("。\n") + (parts.length ? "。" : "");
 }
@@ -727,7 +727,7 @@ function togglePanel(id) {
 $("#btn-today").addEventListener("click", () => togglePanel("#panel-today"));
 $("#btn-settings").addEventListener("click", () => togglePanel("#panel-settings"));
 $("#btn-full").addEventListener("click", () => {
-  if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => toast("这个浏览器不让全屏，可以按 F11", true));
+  if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => toast("无法进入全屏，可尝试按 F11", true));
 });
 $("#world-url").textContent = location.origin + "/world";
 

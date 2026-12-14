@@ -57,10 +57,11 @@ def test_voice_settings_defaults_and_shared_keys():
     assert vc.problems(r) == []
     r = vc.resolve(vc.VoiceSettings(stt="groq"), {})
     assert r["tts"]["voice"] == "zh-CN-XiaoxiaoNeural" and r["tts"]["instead_of"] == "local"   # 本机朗读没好：先用 Edge
-    assert any("还没有填它的 Key" in p and "设置 → 语音对话" in p for p in vc.problems(r))
+    assert any("API Key" in p and "设置 → 声音 → 语音识别" in p for p in vc.problems(r))
     r = vc.resolve(vc.VoiceSettings(stt="custom", tts="siliconflow"), {})
     probs = vc.problems(r)
-    assert any("接口地址" in p for p in probs) and any("语音合成" in p for p in probs)
+    assert any("接口地址" in p and "语音识别" in p for p in probs)
+    assert any("语音合成" in p and "声音与朗读" in p for p in probs)
     assert all("config.yaml" not in p for p in probs)
 
 
@@ -120,7 +121,7 @@ def test_voice_api_settings_and_problems(env):
     assert info["tts_now"].startswith("微软 Edge") and "下载朗读模型" in info["tts_instead"]   # 本机朗读没好：先用 Edge
     assert info["voice_now"] == "voxcpm2:su" and info["local_tts"]["models"]["voxcpm2"]["downloaded"] is False
     assert info["installed"] == HAS_VOICE and info["active"] is False
-    assert info["problems"] and "本机语音识别还没准备好" in info["problems"][0]
+    assert info["problems"] and "本机语音识别未就绪" in info["problems"][0]
     assert {v["id"] for v in info["voices"]["edge"]} >= {"zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"}
     if HAS_VOICE:
         r = c.post("/api/voice/offer", json={"sdp": "v=0", "type": "offer"})

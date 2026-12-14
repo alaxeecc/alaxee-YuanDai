@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -767,6 +768,34 @@ def test_daily_review_makes_her_own_cases_retests_and_tells_in_one_sentence(tmp_
     assert st["found_by_self"] == 0 and st["review"]["self_made"] == 1
     assert not ev.review_due(idle_for=3600, now=now + 3600)           # 一天一次
     assert ev.review_due(idle_for=3600, now=now + 86400)
+
+
+def test_review_survives_temporary_windows_reader_without_repeating_evaluation(tmp_path, monkeypatch):
+    ev = Evolver(tmp_path, llm_getter=lambda: None)
+    case = _put_case(ev, now=time.time())
+    ev._save_state({"reviews": []})
+    busy = {ev.state_path, ev.cases_path}
+    replace = os.replace
+
+    def busy_once(src, dst):
+        if dst in busy:
+            busy.remove(dst)
+            assert dst.read_bytes()
+            error = PermissionError("reader busy")
+            error.winerror = 5
+            raise error
+        replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", busy_once)
+    attempts = []
+
+    def retest(suite):
+        attempts.append(suite)
+        return {"results": [{"id": case["id"], "passed": True}]}
+
+    ev.daily_review(retest)
+    assert not busy and len(attempts) == 1
+    assert ev.status()["review"]["passed"] == 1 and ev.cases()[0]["runs"] == 1
 
 
 def test_daily_review_without_anything_to_do_is_quiet(tmp_path):

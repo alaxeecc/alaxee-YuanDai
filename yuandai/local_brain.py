@@ -4778,9 +4778,13 @@ class LocalBrain:
             pass
         return {k: v for k, v in out.items() if v}
 
+    def model_label(self) -> str:
+        """对话中区分同一模型的不同版本，只用文件名。"""
+        return Path((self.model or {}).get("name") or "").name
+
     def short_label(self) -> str:
-        """现在用的模型的短名（回答下面那行、顶栏模型按钮）。"""
-        return short_model_name((self.model or {}).get("name", ""))
+        """按模型系列汇总测速记录时使用。"""
+        return short_model_name(self.model_label())
 
     def now(self) -> dict:
         """顶栏模型按钮用的“现在”：实际开着的是哪个模型（短名、全名）、状态、这个模型按聊天 / 试速度记的写字速度。
@@ -4789,7 +4793,7 @@ class LocalBrain:
         if not self.model or self.status == OFF:
             return {"status": self.status}
         sp = self.speed_now() or {}
-        return {"model": self.short_label(), "name": self.model.get("name", ""), "status": self.status,
+        return {"model": self.short_label(), "name": self.model_label(), "status": self.status,
                 "write": round(float(sp["write"]), 1) if sp.get("write") else None}
 
     def ctx_now(self) -> int:

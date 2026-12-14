@@ -115,6 +115,10 @@ try {
     });
     if (interactionAudit) {
       await page.evaluateOnNewDocument(() => {
+        window.layoutErrors = [];
+        window.addEventListener('error', event => {
+          if (event.message?.includes('ResizeObserver')) window.layoutErrors.push(`${document.body?.dataset.view}: ${event.message}`);
+        });
         localStorage.setItem('yuandai-chrome', 'hover');
         localStorage.setItem('yuandai-intro', '1');
         sessionStorage.removeItem('flow-arrived');
@@ -258,12 +262,21 @@ try {
         showView('chat'); setMode('chat');
         await Promise.all(document.querySelector('.views').getAnimations().map(a => a.finished));
         const buttons = [...document.querySelectorAll('#switch-btn, #update-pill, #winctl button, .nav-list button')];
-        return buttons.flatMap(b => {
+        const misses = buttons.flatMap(b => {
           const r = b.getBoundingClientRect();
           const hit = document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
           return r.width > 0 && r.left >= 0 && r.right <= innerWidth && b.contains(hit) ? [] :
             [{button:b.id || b.dataset.view || b.dataset.win, hit:hit?.id || hit?.className, rect:r.toJSON()}];
         });
+        const banner = document.querySelector('#stale-banner');
+        const hiddenBefore = banner.hidden;
+        banner.hidden = false;
+        for (const b of document.querySelectorAll('#update-pill, #winctl button, #stale-close')) {
+          const r = b.getBoundingClientRect();
+          if (!b.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))) misses.push({covered:b.id || b.dataset.win});
+        }
+        banner.hidden = hiddenBefore;
+        return misses;
       } finally {
         document.body.classList.remove('frameless');
         controls.forEach((e,i) => { e.hidden = hidden[i]; });
@@ -673,7 +686,7 @@ try {
         edit(input('first'), ''); edit(input('second'), ''); const prompt = document.querySelector('#paint-prompt'); edit(prompt, '模拟画面');
         document.querySelector('#paint-test').click(); await tick(); edit(prompt, '新描述');
         pending.shift().resolve({ ok: true, file: 'fixture.png', service_name: '模拟一', size: '方图', seconds: 1 }); await tick();
-        const priorImage = !document.querySelector('#paint-out').hidden && document.querySelector('#paint-msg').textContent.includes('当前设置或描述已变化');
+        const priorImage = !document.querySelector('#paint-out').hidden && document.querySelector('#paint-msg').textContent.includes('修改前的设置和描述');
         document.querySelector('#paint-test').click(); await tick(); pending.shift().reject(new Error('模拟断线')); await tick();
         const uncertainTest = paintTestUncertain && document.querySelector('#paint-test').disabled && !document.querySelector('#paint-test-reviewed').hidden && uiPrefsReloadBlocked();
         document.querySelector('#paint-test-reviewed').click(); const reviewedTest = !paintTestUncertain && !document.querySelector('#paint-test').disabled;
@@ -1082,7 +1095,7 @@ try {
       return el.scrollWidth <= el.clientWidth + 1 && r.left >= parent.left - 1 && r.right <= parent.right + 1 && getComputedStyle(el).whiteSpace !== 'nowrap';
     }));
     assert.ok(groupLayout, '模型组成员名称被截断或溢出');
-    assert.match(await page.$eval('.mg-member .mg-m-tools button', el => el.getAttribute('aria-label')), /从组里拿掉 example/);
+    assert.match(await page.$eval('.mg-member .mg-m-tools button', el => el.getAttribute('aria-label')), /从组中移除 example/);
     assert.equal(await page.$eval('.mg-name', el => el.getAttribute('aria-label')), '组名');
     assert.ok(await page.$eval('.mg-mode', el => el.hasAttribute('aria-label')));
     assert.ok(await page.$eval('.mg-add', el => el.hasAttribute('aria-label')));
@@ -1972,7 +1985,7 @@ try {
       const grid = document.querySelector('.appearance-options'), rect = grid.getBoundingClientRect();
       const labels = [...grid.querySelectorAll('label')];
       return {width: rect.width, columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
-        visible: ['flow-logo','ui-calm','ui-stats'].every(id => grid.querySelector(`#${id}`)) && labels.every(label => {
+        visible: ['flow-logo','ui-calm','ui-model-name'].every(id => grid.querySelector(`#${id}`)) && labels.every(label => {
           const r = label.getBoundingClientRect(), text = label.querySelector('small');
           return r.width > 0 && r.left >= rect.left - 1 && r.right <= rect.right + 1 && (!text || (text.scrollHeight <= text.clientHeight + 1 && text.scrollWidth <= text.clientWidth + 1));
         })};
@@ -2495,7 +2508,7 @@ try {
         const checked = !voiceOperationUncertain && document.querySelector('#voice-settings-status').textContent.includes('保留草稿');
         document.querySelector('#voice-pick .voice-rename-action').click(); await tick();
         const next = structuredClone(voiceInfo); next.voices.local[0].name = '保留草稿'; pending.shift().resolve({voice:next}); await tick();
-        const renamed = !voiceRenameDrafts.size && document.querySelector('#v-result').textContent.includes('改好了');
+        const renamed = !voiceRenameDrafts.size && document.querySelector('#v-result').textContent.includes('已改为');
         document.querySelector('#voice-pick .voice-actions button[aria-label$="更多操作"]').click();
         input = document.querySelector('#voice-pick .voice-rename'); input.value = '删除前草稿'; input.dispatchEvent(new Event('input', {bubbles:true}));
         document.querySelector('#voice-pick .voice-delete-action').click(); await tick(); pending.shift().reject(Error('断线')); await tick();
@@ -3124,7 +3137,7 @@ try {
         await memoryWork('merge'); const noRetry = calls.length === 1;
         document.querySelector('#memory-work-reviewed').click();
         const merge = memoryWork('merge'); await tick(); pending.shift().resolve({ ok: true, merged: [] }); await merge;
-        const success = !memoryWorkUncertain && !document.querySelector('#memory-merge').disabled && document.querySelector('#memory-work-notice').textContent.includes('没有需要合并');
+        const success = !memoryWorkUncertain && !document.querySelector('#memory-merge').disabled && document.querySelector('#memory-work-notice').textContent.includes('未发现重复记忆');
         const partial = memoryWork('recent'); await tick(); pending.shift().resolve({ ok: false, error: '模拟中断' }); await partial;
         const partialNotice = memoryWorkUncertain && document.querySelector('#memory-work-notice').textContent.includes('部分结果');
         return { locked, uncertain, noRetry, success, partialNotice };
@@ -3289,7 +3302,7 @@ try {
     await page.evaluate(() => loadMemories());
     await page.evaluate(() => document.querySelector('.nav[data-view="room"]').click());
     await page.waitForSelector('#outing-list .outing summary', { visible: true });
-    assert.equal(await page.$eval('#outing-on', el => el.getAttribute('aria-label')), '允许她自己上网');
+    assert.equal(await page.$eval('#outing-on', el => el.getAttribute('aria-label')), '允许自主上网');
     const roomLayout = await page.evaluate(() => {
       const scene = document.querySelector('.room-scene'), outings = document.querySelector('.room-outings');
       const a = scene.getBoundingClientRect(), b = outings.getBoundingClientRect();
@@ -3984,7 +3997,7 @@ try {
         const blocked = calls.length === 1 && more.getAttribute('aria-disabled') === 'true' && calls[0].includes('offset=1');
         pending.shift().resolve(data([make('a'), make('b')], 3)); await request;
         const deduped = taskDone.length === 2 && taskDoneOffset === 3 && taskDone.filter(t => t.task_id === 'a').length === 1;
-        const focus = document.querySelector('#task-history-pages').hidden && document.activeElement.closest('.task')?.dataset.taskId === 'b' && document.querySelector('#tasks-load-status').textContent.includes('1 件');
+        const focus = document.querySelector('#task-history-pages').hidden && document.activeElement.closest('.task')?.dataset.taskId === 'b' && document.querySelector('#tasks-load-status').textContent.includes('1 项');
         taskData = data([make('a')], 3); taskDone = [make('a')]; taskDoneOffset = 1; taskDoneTotal = 3; renderTaskGroups();
         const oldPage = loadTasks(true); await tick(); const refresh = loadTasks(false); await tick();
         pending.shift().resolve(data([make('obsolete')], 3)); await oldPage;
@@ -4030,7 +4043,7 @@ try {
         pending.shift().reject(Error('旧请求失败')); await obsolete;
         const preservedLoading = note.textContent.includes('正在刷新');
         pending.shift().resolve({running:[],unfinished:[],done:[],done_total:0}); await latest;
-        const empty = note.hidden && document.querySelector('#task-now').textContent.includes('还没有任务');
+        const empty = note.hidden && document.querySelector('#task-now').textContent.includes('暂无任务');
         return {loading,failed,loaded,stale,preservedLoading,empty};
       } finally {
         api = old.api; toast = old.toast; taskData = old.data; taskDone = old.done; taskDoneTotal = old.total; taskDoneOffset = old.offset; taskHistoryPage = old.page;
@@ -4120,7 +4133,7 @@ try {
         document.querySelector('#task-dismiss-reviewed').click();
         document.querySelector('#task-now .task-group.attention header .task-dismiss').click(); await tick();
         pending.shift().resolve({ dismissed: 2, skipped: 1 }); await tick();
-        const result = !taskDismissUncertain && document.querySelector('#task-dismiss-status').textContent.includes('1 件已不在');
+        const result = !taskDismissUncertain && document.querySelector('#task-dismiss-status').textContent.includes('1 项已不在');
         document.querySelector('#task-now .task-group.attention header .task-dismiss').click(); await tick(); refreshed = false; pending.shift().resolve({ dismissed: 1, skipped: 0 }); await tick();
         const failedRefresh = taskDismissUncertain && document.querySelector('#task-dismiss-status').textContent.includes('已完成');
         return { snapshot, blocked, uncertain, result, failedRefresh };
@@ -4258,7 +4271,7 @@ try {
       } finally { api = originalApi; hintToast = originalHint; running = originalRunning; clearPendingImages(); }
     });
     assert.deepEqual(batchUpload.initial, { images: 1, files: 1, waiting: '等待上传…' }, '整批附件没有立即进入待发送列表');
-    assert.match(batchUpload.blocked, /还在传/, '排队附件未完成时允许发送');
+    assert.match(batchUpload.blocked, /上传完成后才能发送/, '排队附件未完成时允许发送');
     assert.deepEqual(batchUpload.completed, { images: 0, files: 1, path: 'fixture/document.txt' });
     assert.deepEqual(batchUpload.requests, ['/api/images', '/api/files', '/api/images'], '移除排队附件后仍上传');
     assert.equal(batchUpload.remaining, 0);
@@ -4300,7 +4313,7 @@ try {
         return { hints, draft: document.querySelector('#input').value, files: pendingFiles.length, notes: addedNotes.length - notesBefore };
       } finally { hintToast = originalHint; running = originalRunning; document.querySelector('#input').value = ''; clearPendingImages(); }
     });
-    assert.deepEqual(busyAttachment.hints, ['图片和文件等她答完再发', '图片和文件等她答完再发']);
+    assert.deepEqual(busyAttachment.hints, ['当前回复结束后才能发送附件', '当前回复结束后才能发送附件']);
     assert.equal(busyAttachment.draft, '尚未发送的文字');
     assert.equal(busyAttachment.files, 1);
     assert.equal(busyAttachment.notes, 0, '有附件时不应发送文字补充');
@@ -4584,6 +4597,7 @@ try {
           accurate:help.textContent.includes('发送给对应服务') && help.textContent.includes('费用')};
       });
       assert.deepEqual(routingHelp, {visible:true,described:true,accurate:true}, '模型自动切换的隐私或费用说明不可见');
+      await page.click('#switch-rules summary');
       const poolSafety = await page.evaluate(async () => {
         const old = { api, known: poolKnown, pending: poolPending, uncertain: poolUncertain, checked: document.querySelector('#pool-on').checked, pool: lib?.pool };
         const pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
@@ -4617,8 +4631,40 @@ try {
         }
       });
       assert.deepEqual(poolSafety, { locked: true, stale: true, uncertain: true, failedRead: true, recovered: true, saved: true, initialFailure: true, initialRecovered: true }, '免费模型备用开关的异步状态保护失败');
+      // 模型检测的旧列表晚于“查找免费模型”返回，不能把正在查找/已查完回退成尚未查找。
+      const poolRace = await page.evaluate(async () => {
+        const saved = { api, lib, libAt, cache: localStorage.getItem(LIB_CACHE_KEY) };
+        const button = document.querySelector('#pool-show');
+        const empty = { enabled:true, models:[], errors:[], refreshing:false, at:0 };
+        const pending = [];
+        let searches = 0;
+        api = (path, body, ...args) => {
+          if (path === '/api/models/all') return new Promise(resolve => pending.push(pool => resolve({...saved.lib, pool})));
+          if (path === '/api/free_pool' && body?.refresh) {
+            searches++;
+            return Promise.resolve({...empty, refreshing:true});
+          }
+          return saved.api(path, body, ...args);
+        };
+        try {
+          lib = {...saved.lib, pool:empty}; renderPoolBar();
+          const delayed = loadLibrary(false);
+          button.click(); button.click();
+          await Promise.resolve();
+          pending.shift()(empty); await delayed;
+          const busy = searches === 1 && button.disabled && button.textContent.includes('正在查找');
+          const done = loadLibrary(false);
+          pending.shift()({...empty, at:1765000000}); await done;
+          return {busy, finished: !button.disabled && button.textContent.includes('未找到')};
+        } finally {
+          clearTimeout(libPoll); api = saved.api; lib = saved.lib; libAt = saved.libAt;
+          if (saved.cache == null) localStorage.removeItem(LIB_CACHE_KEY); else localStorage.setItem(LIB_CACHE_KEY, saved.cache);
+          renderSwitchPanel();
+        }
+      });
+      assert.deepEqual(poolRace, {busy:true, finished:true}, '旧模型列表覆盖了备用查找进度');
       const strongerSafety = await page.evaluate(async () => {
-        const old = { api, known: strongerKnown, pending: strongerPending, uncertain: strongerUncertain, checked: document.querySelector('#stronger-on').checked, note: document.querySelector('#stronger-note').textContent };
+        const old = { api, known: strongerKnown, pending: strongerPending, uncertain: strongerUncertain, checked: document.querySelector('#stronger-on').checked };
         const pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
         api = (path, body, ...args) => path === '/api/model/auto-stronger' ? new Promise((resolve, reject) => { calls.push({ body }); pending.push({ resolve, reject }); }) : old.api(path, body, ...args);
         const input = document.querySelector('#stronger-on'), check = document.querySelector('#stronger-check'), status = document.querySelector('#stronger-status');
@@ -4636,13 +4682,16 @@ try {
           const recovered = !strongerUncertain && !input.checked && !input.disabled && status.textContent.includes('可能再次变化');
           input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true })); await tick(); pending.shift().resolve({ on: true }); await tick();
           const saved = input.checked && !input.disabled && status.textContent.includes('已保存');
-          strongerKnown = false; const initial = loadStronger(); await tick(); pending.shift().reject(new Error('模拟读取失败')); await initial;
-          const initialFailure = !strongerKnown && input.disabled && !check.hidden && !document.querySelector('#stronger-feedback').hidden;
+          // 上次读取成功不代表本次状态已确认。重读失败需要暴露恢复入口。
+          document.querySelector('#switch-rules').open = false;
+          const initial = loadStronger(); await tick(); pending.shift().reject(new Error('模拟读取失败')); await initial;
+          const initialFailure = !strongerKnown && input.disabled && !check.hidden && !document.querySelector('#stronger-feedback').hidden &&
+            document.querySelector('#switch-rules').open && document.querySelector('#switch-rule-state').innerText === '状态未确认';
           check.click(); await tick(); pending.shift().resolve({ on: true }); await tick();
           const initialRecovered = strongerKnown && input.checked && !input.disabled && status.textContent.includes('已读取');
           return { locked, stale, uncertain, failedRead, recovered, saved, initialFailure, initialRecovered };
         } finally {
-          api = old.api; strongerKnown = old.known; strongerPending = old.pending; strongerUncertain = old.uncertain; input.checked = old.checked; document.querySelector('#stronger-note').textContent = old.note;
+          api = old.api; strongerKnown = old.known; strongerPending = old.pending; strongerUncertain = old.uncertain; input.checked = old.checked;
           strongerControls(); document.querySelector('#stronger-feedback').hidden = true; status.textContent = '';
         }
       });

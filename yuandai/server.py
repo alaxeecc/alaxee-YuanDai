@@ -606,7 +606,9 @@ class AppState(TrialHooks):
             models_mod.local_trouble = self.brain.handle_trouble   # 本机大脑显存不够：让它多留显存重开，再问一次
             models_mod.timings_sink = self.brain.note_timings      # 每次答完新读了 / 写了多少：学他们聊天一句的真实工作量
             models_mod.slot_keeper = self.brain.keep_slot                    # 聊天那段存档
-            models_mod.local_label, models_mod.local_ctx = self.brain.short_label, self.brain.ctx_now   # 回答下面那行
+            # 回复保留模型文件名（含量化版本），不记录本机路径；每日汇总仍使用短名。
+            models_mod.local_label = self.brain.model_label
+            models_mod.local_ctx = self.brain.ctx_now
             context_mod.local_budget = self.brain.context_chars    # 本机大脑读得慢：发给它的内容少一点
         if self.world_hub is not None:
             self.world_hub.world.retry_soon()   # 换了模型/设置：上次没想成的，马上再想（不等 10 分钟）

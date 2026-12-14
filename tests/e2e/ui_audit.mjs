@@ -427,7 +427,7 @@ async function flowPreview() {
   await page.waitForSelector('#stop[hidden]');
   await page.waitForFunction(() => document.querySelector('#messages .msg.assistant:last-child .answer')?.textContent.includes('周报的标题'), {timeout:15000});
   await check('对话', '流光');
-  for (const [view, key, left, label] of [['settings','morning',false,'设置'],['tasks','day',true,'她的事'],['room','noon',false,'她自己']]) {
+  for (const [view, key, left, label] of [['settings','morning',false,'设置'],['tasks','day',true,'任务'],['room','noon',false,'日常']]) {
     await period(key);
     if (view !== 'settings') await page.click(`.nav[data-view="${view}"]`);
     await dock(left);
@@ -452,7 +452,7 @@ for (const [label, vp] of [["桌面", { width: 1280, height: 800 }], ["小窗口
   await check("房间", label);
   for (const v of ["chat", "tasks", "room", "memory"]) {
     await page.click(`.nav[data-view="${v}"]`);
-    await check({ chat: "对话", tasks: "她在做的事", room:"她自己", memory: "她记得的" }[v], label);
+    await check({ chat: "对话", tasks: "任务", room:"日常", memory: "记忆" }[v], label);
     if (v === 'memory') { await page.click('#sky-close'); await check('记忆列表', label); }
     if (v !== "chat") continue;
     // 往上滚到长回答那里看一眼；再开一个新对话（空白页）；再打开前一段（工具调用、分步任务）

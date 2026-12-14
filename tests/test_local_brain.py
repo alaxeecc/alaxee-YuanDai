@@ -2973,6 +2973,12 @@ def test_the_top_bar_follows_the_model_that_is_running_now(app_state, env):
     now = c.get("/api/brain/now").json()
     assert now == {"model": "Qwen3.8-27B", "name": "Qwen3.8-27B-IQ3_S-3.23bpw.gguf", "status": lb.READY, "write": 35.0}
     assert c.get("/api/state").json()["brain"]["model"] == "Qwen3.8-27B"
+    from yuandai import models
+    stats = models.new_stats()
+    models.with_stats(stats, lambda: models.note_call_stats("yuandai-brain", True, None, 1, 2, 3, None, None))
+    st.brain.model["name"] = "Qwen3.8-27B-Q4_K_M.gguf"
+    assert models.stats_brief(stats)["model"] == now["name"]
+    assert c.get("/api/brain/now").json()["name"] == "Qwen3.8-27B-Q4_K_M.gguf"
 
 
 def test_lookup_tables_are_read_on_demand_when_the_engine_supports_it():

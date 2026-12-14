@@ -50,26 +50,26 @@
 </div>
 
 <div class="tools" id="tools">
-  <button id="btn-today" title="她今天在房间里做了什么">今天</button>
+  <button id="btn-today" title="今日活动">今天</button>
   <button id="btn-settings" title="房间设置">设置</button>
   <button id="btn-full" title="全屏（再按一次或按 Esc 退出）">全屏</button>
 </div>
 
 <div class="panel" id="panel-today" hidden>
-  <h3>她今天在房间里做了什么</h3>
-  <div class="hint">这是屏幕里的虚构世界。标着“离线推演”的，是远黛没在运行的时段、重新打开时她回想的。</div>
+  <h3>今日活动</h3>
+  <div class="hint">房间活动为虚构内容。“离线推演”指重新打开后补生成的离线时段记录。</div>
   <ul id="today-list"></ul>
 </div>
 
 <div class="panel" id="panel-settings" hidden>
   <h3>房间设置</h3>
-  <label><input type="checkbox" id="set-enabled"> <span>屏幕小世界<br><span class="hint">关掉后聊天照常，她不会走过来，也不会在回答里提房间里的事。</span></span></label>
-  <label><input type="checkbox" id="set-closeup"> <span>凑近屏幕的动作<br><span class="hint">想撒娇、开玩笑、说悄悄话时，她会自己走到屏幕前身体前倾凑近你说（什么时候由她自己决定）。关掉后她只原地转过头来说。</span></span></label>
-  <label><input type="checkbox" id="set-life"> <span>她在房间里的日常<br><span class="hint">关掉后她停在手上的事情上，时间不推进；打开后接着做。</span></span></label>
-  <div class="group">她心里的事</div>
-  <div class="hint">她每天做什么、做多久都是她自己想的（要连得上模型）；做着做着遇到想跟你说的事，会等你在的时候（这个页面或对话页开着、在前台）自己转过头来说，对话页里标着“她主动说的”。没有时间间隔、没有次数限制，说不说、怎么说由她自己决定；她主动说了两次你都没回，就等你先开口。</div>
+  <label><input type="checkbox" id="set-enabled"> <span>房间互动<br><span class="hint">关闭后仍可对话，回复不再引用房间活动。</span></span></label>
+  <label><input type="checkbox" id="set-closeup"> <span>靠近屏幕<br><span class="hint">关闭后，远黛只在原地转身。</span></span></label>
+  <label><input type="checkbox" id="set-life"> <span>日常活动<br><span class="hint">关闭时暂停，开启后从上次进度继续。</span></span></label>
+  <div class="group">活动与主动消息</div>
+  <div class="hint">日常安排由模型生成。房间或对话页在前台时，远黛可能主动发消息。连续两次未收到回复后，主动消息暂停，直到你再次开口。</div>
   <div class="status" id="share-status"></div>
-  <div class="hint">当动态壁纸用：在动态壁纸软件（例如 Lively Wallpaper）里添加网址 <code id="world-url"></code>。远黛要开着才有画面。</div>
+  <div class="hint">动态壁纸地址：<code id="world-url"></code>。添加到壁纸软件后，请保持远黛运行。</div>
 </div>
 
 <div class="subtitle" id="subtitle" hidden></div>
@@ -77,7 +77,7 @@
 <div class="toast" id="toast" hidden></div>
 
 <form class="chat" id="chat">
-  <input id="chat-input" placeholder="和她说点什么…（回车发送）" autocomplete="off" maxlength="2000">
+  <input id="chat-input" aria-label="消息内容" placeholder="输入消息" autocomplete="off" maxlength="2000">
   <button type="submit" id="chat-send">发送</button>
 </form>
 

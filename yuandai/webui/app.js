@@ -54,7 +54,7 @@ window.addEventListener("unhandledrejection", (e) => {
 });
 
 // 她回答时改的设置：已经存好，这一轮说完就换上（服务端 apply_settings 返回 applied=false）
-const AFTER_TURN = "她正在回答，说完这句就换上";
+const AFTER_TURN = "当前回复结束后生效";
 const laterNote = (r) => (r && r.applied === false ? `（${AFTER_TURN}）` : "");
 
 let toastTimer;
@@ -149,7 +149,7 @@ function fileCards(files) {
   for (const f of files) {
     const card = el("div", "file-card");
     const open = el("a", "file-open");
-    open.href = "#"; open.dataset.path = f.path; open.title = "点一下打开：" + f.path;
+    open.href = "#"; open.dataset.path = f.path; open.title = "打开：" + f.path;
     open.append(el("span", "file-kind", FILE_KIND[f.ext] || (f.ext || "文件").toUpperCase()), el("span", "file-name", f.name));
     const meta = el("div", "file-meta", (f.size !== undefined ? fileSize(f.size) + " · " : "") + f.folder);
     meta.title = f.folder;
@@ -237,7 +237,7 @@ function showView(name, tab) {
     showSettingsTab(tab || (state && !state.configured ? "model" : saved) || "model");
     loadVoice(); loadPI(); loadAvatar(); loadEyes();
   }
-  if (name === "chat") { if (!atHome()) $("#input").focus(); scrollDown(true); scheduleTableScrollHints(); }
+  if (name === "chat" && !atHome()) resumeReading();
   if (name !== "chat") showHistory(false);
 }
 // 再点已选页收起玻璃；星图退出时回到来处。
@@ -303,15 +303,15 @@ $("#model-status").addEventListener("click", () => showView("settings", "model")
 // ================================================================ 状态 & 设置
 let state = null;
 let modelSwitchPending = false, modelSwitchUncertain = false, modelSwitchRevision = 0;
-let brainShort = "";       // 远黛自己运行的本地模型现在实际开着哪个（短名）：以后端 /api/state、/api/brain/now 为准
 let brainNow = null;       // 后端说的“现在”：{model, name, status, write}
+function brainLabel() { return brainNow?.name || brainNow?.model || ""; }
 let selectedProvider = null;
 
 function providerById(id) { return state.providers.find((p) => p.id === id); }
 
 function updateSidebar() {
   const s = state.settings;
-  $("#model-name").textContent = state.configured ? s.model : "未设置，点这里设置";
+  $("#model-name").textContent = state.configured ? (s.model === "yuandai-brain" ? brainLabel() || "本地模型" : s.model) : "选择模型";
   refreshCostLine();
   $("#model-dot").classList.toggle("ok", state.configured);
   updateSwitcher();
@@ -321,8 +321,8 @@ function updateSidebar() {
 function fillModelSummary() {
   const s = state.settings;
   $("#edit-service span").textContent = providerName(s.provider) + " ﹀";
-  $("#select-model span").textContent = (state.group?.name || s.model) + " ﹀";
-  $("#brain-summary").textContent = brainNow?.model || "查看设置 ↗";
+  $("#select-model span").textContent = (state.group?.name || (s.model === "yuandai-brain" ? brainLabel() || "本地模型" : s.model)) + " ﹀";
+  $("#brain-summary").textContent = brainLabel() || "查看设置 ↗";
   $("#speech-summary").textContent = voiceInfo?.tts_now || "查看设置 ↗";
 }
 function showModelSummary(edit = false) {
@@ -398,7 +398,7 @@ function renderProviders() {
   }
   const locals = state.providers.filter((p) => p.group === "local");
   const running = locals.filter((p) => p.id in runningLocal).length;
-  $("#local-count").textContent = running ? `${running} 个正在运行` : `${locals.length} 个，用得上时再打开`;
+  $("#local-count").textContent = running ? `${running} 个正在运行` : `支持 ${locals.length} 个程序`;
   const sel = providerById(selectedProvider);
   if ((sel && sel.group === "local") || running) $("#local-fold").open = true;
 }
@@ -411,7 +411,7 @@ $("#scan-local").addEventListener("click", async () => {
     const r = await api("/api/local/scan", {});
     runningLocal = Object.fromEntries(r.found.map((f) => [f.id, f.models]));
     out.textContent = r.found.length
-      ? `找到：${r.found.map((f) => f.name.replace("（本机）", "")).join("、")}。点它就能用。`
+      ? `检测到 ${r.found.map((f) => f.name.replace("（本机）", "")).join("、")}。`
       : "没有找到正在运行的本机模型程序。请先打开程序并加载模型，或用“添加自定义接口”填入地址。";
     renderProviders();
   } catch (e) {
@@ -494,7 +494,7 @@ function selectProvider(id, userClicked) {
     keyHint.textContent = p.id in runningLocal ? "Key 和额度由 magpie 管理，这里只选模型。"
       : "请先打开 magpie（它管着你加的那些 API）。各家的 Key 都在 magpie 里填，这里不用。";
   } else {
-    $("#f-api-key").placeholder = p.group === "local" ? "本机模型一般不需要，留空即可" : "如果服务需要 Key 就填，不需要就留空";
+    $("#f-api-key").placeholder = "服务不要求 Key 时留空";
     keyHint.textContent = p.group === "local" ? `请先在电脑上打开 ${p.name.replace("（本机）", "")} 并加载一个模型。` : "";
   }
   modelProviderBaseline = JSON.stringify(modelProviderForm());
@@ -599,7 +599,7 @@ function modelItem(m, current, onPick, sub, onStar) {
   const b = el("div", "model-item" + (m.id === current ? " current" : "") + (m.status === "bad" ? " dim" : ""));
   if (onStar) {
     const star = el("button", "mi-star" + (m.fav ? " on" : ""), m.fav ? "★" : "☆");
-    star.type = "button"; star.title = m.fav ? "取消收藏" : "收藏：以后在“常用”里一眼看到";
+    star.type = "button"; star.title = m.fav ? "取消收藏" : "收藏到常用";
     star.setAttribute("aria-label", `收藏 ${m.id}`);
     star.setAttribute("aria-pressed", String(!!m.fav));
     star.dataset.provider = m.provider || ""; star.dataset.model = m.id;
@@ -657,8 +657,8 @@ function renderModelList(container, models, { current, filter, onPick, emptyText
   const chat = models.filter((m) => m.kind === "chat" && match(m) && keep(m)).sort(byRank);
   const other = models.filter((m) => m.kind !== "chat" && match(m) && chip === "all");
   if (!chat.length && !other.length) {
-    container.append(el("div", "list-note", q ? `没有名字里包含“${filter.trim()}”的模型` : chip === "ok" ? "还没有检测过。点“检测可用性”。"
-      : chip === "free" ? "这家没有标成免费的模型。" : (emptyText || "没有模型")));
+    container.append(el("div", "list-note", q ? `未找到与“${filter.trim()}”匹配的模型` : chip === "ok" ? "暂无通过检测的模型。"
+      : chip === "free" ? "暂无标为免费的模型。" : (emptyText || "暂无模型")));
     return;
   }
   chat.forEach((m) => container.append(modelItem(m, current, onPick, "", onStar)));
@@ -710,20 +710,32 @@ const SWITCH_CHIPS = [["fav", "常用"], ["free", "免费"], ["ok", "能用"], [
 
 // 免费模型池（free_pool.py）：她自己从各家列表里挑出来、试过的免费模型，你选的用不了时按这个顺序接上
 let poolKnown = false, poolPending = false, poolUncertain = false, poolRevision = 0;
+// 备用列表刷新与可用性检测可能同时完成；旧的模型列表响应不能覆盖较新的查找结果。
+let poolListRevision = 0, poolSearching = false;
+function acceptPoolList(pool) {
+  if (!lib || !Array.isArray(pool.models) || (pool.at || 0) < (lib.pool?.at || 0)) return;
+  poolListRevision++;
+  lib.pool = pool;
+  renderPoolBar();
+  if (pool.refreshing) scheduleLibraryUpdate();
+}
 function poolControls() {
   $("#pool-on").disabled = !poolKnown || poolPending || poolUncertain;
   $("#pool-check").hidden = poolKnown && !poolUncertain;
   $("#pool-check").disabled = poolPending;
+  renderSwitchRules();
 }
 async function loadPoolSwitch(recover = false) {
   if (poolPending || (poolUncertain && !recover)) return;
   const revision = ++poolRevision;
+  const listRevision = poolListRevision;
   if (recover) { poolPending = true; poolControls(); $("#pool-status").textContent = "正在读取…"; }
   try {
     const r = await api("/api/free_pool");
     if (revision !== poolRevision || (!recover && (poolPending || poolUncertain))) return;
     if (typeof r.enabled !== "boolean") throw new Error("没有返回状态");
     poolKnown = true; poolUncertain = false; $("#pool-on").checked = r.enabled;
+    if (listRevision === poolListRevision) acceptPoolList(r);
     if (recover) $("#pool-status").textContent = "已读取此刻的状态；之前的请求若仍在处理中，状态可能再次变化。";
     else $("#pool-feedback").hidden = true;
   } catch (_) {
@@ -740,14 +752,14 @@ function renderPoolBar() {
   const pool = (lib && lib.pool) || null;
   const bar = $("#switch-pool");
   bar.hidden = !pool;
-  if (!pool) return;
+  if (!pool) { renderSwitchRules(); return; }
   poolControls();
   const n = (pool.models || []).length;
   const btn = $("#pool-show");
   const errs = (pool.errors || []).map((e) => `${e.provider}：${e.error}`).join("\n");
-  btn.textContent = pool.refreshing ? "正在找免费模型…" : n ? `已备好 ${n} 个 ›` : pool.at ? "没找到，再找一次" : "找一找";
-  btn.title = (pool.at ? `上次找：${agoText(pool.at)}（每 6 小时自己找一次）` : "还没找过")
-    + (errs ? "\n连不上的：\n" + errs : "") + (n ? "" : "\n填过 Key 的云端服务、Kilo 等不用 Key 的服务里，标着免费的模型会放进来。");
+  btn.disabled = poolSearching || !!pool.refreshing;
+  btn.textContent = btn.disabled ? "正在查找…" : n ? `备用 ${n} 个 ›` : pool.at ? "未找到，重新查找" : "查找免费模型";
+  btn.title = (pool.at ? `上次查找：${agoText(pool.at)}` : "尚未查找") + (errs ? "\n连接失败：\n" + errs : "");
 }
 $("#pool-on").addEventListener("change", async (e) => {
   if (!poolKnown || poolPending || poolUncertain) return;
@@ -757,7 +769,7 @@ $("#pool-on").addEventListener("change", async (e) => {
     const r = await api("/api/free_pool", { enabled });
     if (typeof r.enabled !== "boolean") throw new Error("没有返回状态");
     $("#pool-on").checked = r.enabled; $("#pool-status").textContent = "开关状态已保存。";
-    if (lib) { lib.pool = r; renderPoolBar(); }
+    acceptPoolList(r);
   } catch (_) {
     poolUncertain = true;
     $("#pool-status").textContent = "保存结果未确认，当前显示不一定是实际状态。请重新读取。";
@@ -766,13 +778,22 @@ $("#pool-on").addEventListener("change", async (e) => {
 $("#pool-check").addEventListener("click", () => loadPoolSwitch(true));
 // 复杂的事要不要换更强的模型（12-06 他：“要不要换应该可以自己选择”）
 let strongerKnown = false, strongerPending = false, strongerUncertain = false, strongerRevision = 0;
-function strongerNote(on) {
-  $("#stronger-note").textContent = on ? "换了会在那句下面写明" : "不按复杂度主动切换";
+function renderSwitchRules() {
+  const pool = !$("#switch-pool").hidden;
+  const uncertain = strongerUncertain || poolUncertain || (!strongerKnown && !$("#stronger-feedback").hidden)
+    || (!poolKnown && !$("#pool-feedback").hidden);
+  const active = [];
+  if (pool && $("#pool-on").checked) active.push("免费备用");
+  if ($("#stronger-on").checked) active.push("复杂任务");
+  $("#switch-rule-state").textContent = strongerPending || poolPending ? "处理中…" : uncertain ? "状态未确认"
+    : !strongerKnown || (pool && !poolKnown) ? "读取中…" : active.join("、") || "已关闭";
+  if (uncertain) $("#switch-rules").open = true;
 }
 function strongerControls() {
   $("#stronger-on").disabled = !strongerKnown || strongerPending || strongerUncertain;
   $("#stronger-check").hidden = strongerKnown && !strongerUncertain;
   $("#stronger-check").disabled = strongerPending;
+  renderSwitchRules();
 }
 async function loadStronger() {
   const revision = ++strongerRevision;
@@ -780,10 +801,11 @@ async function loadStronger() {
     const r = await api("/api/model/auto-stronger");
     if (revision !== strongerRevision || strongerPending || strongerUncertain) return;
     if (typeof r.on !== "boolean") throw new Error("没有返回状态");
-    strongerKnown = true; $("#stronger-on").checked = r.on; strongerNote(r.on); strongerControls();
+    strongerKnown = true; $("#stronger-on").checked = r.on; strongerControls();
     $("#stronger-feedback").hidden = true;
   } catch (_) {
-    if (revision !== strongerRevision || strongerPending || strongerUncertain || strongerKnown) return;
+    if (revision !== strongerRevision || strongerPending || strongerUncertain) return;
+    strongerKnown = false;
     $("#stronger-feedback").hidden = false; $("#stronger-status").textContent = "读取失败，开关状态未确认，请重新读取。"; strongerControls();
   }
 }
@@ -795,7 +817,7 @@ $("#stronger-on").addEventListener("change", async (e) => {
   try {
     const r = await api("/api/model/auto-stronger", { on });
     if (typeof r.on !== "boolean") throw new Error("没有返回状态");
-    $("#stronger-on").checked = r.on; strongerNote(r.on); $("#stronger-status").textContent = "开关状态已保存。";
+    $("#stronger-on").checked = r.on; $("#stronger-status").textContent = "开关状态已保存。";
   } catch (_) {
     strongerUncertain = true;
     $("#stronger-status").textContent = "保存结果未确认，当前显示不一定是实际状态。请重新读取。";
@@ -808,21 +830,23 @@ $("#stronger-check").addEventListener("click", async () => {
   try {
     const r = await api("/api/model/auto-stronger");
     if (typeof r.on !== "boolean") throw new Error("没有返回状态");
-    strongerKnown = true; strongerUncertain = false; $("#stronger-on").checked = r.on; strongerNote(r.on);
+    strongerKnown = true; strongerUncertain = false; $("#stronger-on").checked = r.on;
     $("#stronger-status").textContent = wasUncertain ? "已读取此刻的状态；之前的请求若仍在处理中，状态可能再次变化。" : "开关状态已读取。";
   } catch (_) { $("#stronger-status").textContent = "读取失败，状态仍未确认，请稍后重试。"; }
   finally { strongerPending = false; strongerControls(); }
 });
 $("#pool-show").addEventListener("click", async () => {
   const pool = (lib && lib.pool) || {};
-  if ((pool.models || []).length && !pool.refreshing) {
+  if (poolSearching || pool.refreshing) return;
+  if ((pool.models || []).length) {
     switchChip = "pool"; $("#switch-search").value = ""; renderSwitchPanel(); return;
   }
+  poolSearching = true; poolListRevision++; renderPoolBar();
   try {
-    const r = await api("/api/free_pool", { refresh: true });
-    if (lib) { lib.pool = r; renderPoolBar(); }
-    clearTimeout(libPoll); libPoll = setTimeout(() => loadLibrary(false), 4000);
+    const r = await api("/api/free_pool", { refresh: true }, undefined, 15000);
+    acceptPoolList(r);
   } catch (err) { toast(err.message, true); }
+  finally { poolSearching = false; renderPoolBar(); }
 });
 
 function providerName(id) {
@@ -832,20 +856,32 @@ function providerName(id) {
   return q ? q.name : (id || "自定义");
 }
 
+// 对话里识别系列、版本、规模；服务商、量化与构建号在切换菜单核对。
+function chatModelName(id) {
+  const name = String(id || "").split("/").pop() || "模型";
+  const stem = name.replace(/(?:-\d{5}-of-\d{5})?\.gguf$/i, "")
+    .replace(/[-_.](?:UD-)?(?:I?Q\d(?:_\w+)?|MXFP4|BF16|F16|F32)(?:[-_.].*)?$/i, "")
+    .replace(/[-_]\d{4}[-_]\d{2}[-_]\d{2}$/, "");
+  // 仅缩减常见的发布后缀，保留 Mini、Pro、Coder、Thinking 等区别版本的名称。
+  return stem.replace(/(\dB)(?:-A\d+(?:\.\d+)?B)?(?:-Instruct|-IT|-Chat)?$/i, "$1") || name;
+}
+
 function updateSwitcher() {
   const s = state.settings;
   // 远黛自己运行的本地模型：显示实际在用的那个（以前写的是 yuandai-brain，看不出是哪个）
   // 12-09：她关了本地模型，顶栏还写上一句的模型名——以 /api/brain/now 的 status 为准
-  const own = s.model === "yuandai-brain";
+  const own = !state.group && s.model === "yuandai-brain";
   const ownOn = own && (!brainNow || ((brainNow.status || "") !== "off" && (brainNow.status || "") !== "failed"));   // 还没问到先不自称“没开”
   const g = state.configured && state.group;     // 日常对话用的是模型组：写组名（悄悄换了哪个，在 设置 → 模型组 里看）
-  $("#switch-label").textContent = !state.configured ? "还没选模型" : g ? `${g.name} 组`
-    : own ? (ownOn ? (brainShort || "本地模型") : "本地模型（没开）") : `${s.model} · ${providerName(s.provider)}`;
-  $("#switch-btn").title = g ? `模型组“${g.name}”（${g.mode_text}，${g.size} 个能用），点这里切换`
-    : own && ownOn ? `本地模型 ${brainShort || ""}，点这里切换模型`
-    : own ? "本地模型没开：点这里切到云端模型，或去“设置 → 大脑”开启" : "切换模型";
-  $("#switch-dot").classList.toggle("ok", state.configured && !(own && !ownOn));
-  if (own && !ownOn) $("#switch-speed").hidden = true;
+  const label = $("#switch-label");
+  const current = g ? g.name : own ? brainLabel() || "本地模型" : s.model;
+  const limited = !state.configured || (own && !ownOn);
+  label.textContent = !state.configured ? "选择模型" : limited ? "本地未运行"
+    : !showModelName() ? "模型" : g ? g.name : chatModelName(current);
+  const full = g ? `模型组 · ${g.name}` : own ? current : `${current} · ${providerName(s.provider)}`;
+  $("#switch-btn").title = limited ? "选择模型" : `切换模型：${full}`;
+  $("#switch-btn").setAttribute("aria-label", limited ? label.textContent : `切换模型：${full}`);
+  $("#switch-dot").classList.toggle("ok", !limited);
 }
 
 // “常用”：收藏的 + 最近用过的（最近用过的标在模型库里找到的那条上，免费 / 能不能用跟着显示）
@@ -943,12 +979,17 @@ function renderSwitchPanel() {
   const s = state.settings;
   body.innerHTML = "";
   if (!lib) {
-    body.append(el("div", "list-note", libError || "正在获取各家的模型列表…（各家回得慢，可能要十几秒；有缓存会先显示上次的）"));
+    body.append(el("div", "list-note", libError || "正在获取模型列表…"));
     $("#switch-chips").innerHTML = "";
     if (focusModel || focusChip) $("#switch-search").focus({ preventScroll: true });
     return;
   }
-  if (lib.cached) body.append(el("div", "list-note", libError ? `${libError}（下面是 ${agoText(lib.at || 0)} 的列表）` : `显示的是 ${agoText(lib.at || 0)} 的列表，正在更新…`));
+  if (lib.cached) {
+    // 模型列表的本地缓存用 Date.now()（毫秒），服务端的检测时间用秒。
+    const updated = agoText(lib.at / 1000);
+    body.append(el("div", "list-note", libError ? `${libError}（列表更新于 ${updated}）` : `正在刷新 · 上次更新 ${updated}`));
+  }
+  const notices = body.childElementCount;
   const q = $("#switch-search").value.trim();
   const favs = lib.models.filter((m) => m.fav);
   if (!switchChip) switchChip = favs.length ? "fav" : "all";
@@ -966,7 +1007,7 @@ function renderSwitchPanel() {
     });
     $("#switch-chips").append(c);
   }
-  const isCur = (m) => m.provider === s.provider && m.id === s.model;
+  const isCur = (m) => !state.group && m.provider === s.provider && m.id === s.model;
   const pick = (m) => switchTo({ model: m.id, provider: m.provider, base_url: (lib.providers.find((p) => p.id === m.provider) || {}).base_url || m.base_url });
   const row = (m, sub) => modelItem(m, isCur(m) ? m.id : "", pick, sub, toggleStar);
   const flat = (title, items) => {
@@ -983,7 +1024,7 @@ function renderSwitchPanel() {
   } else if (!q && switchChip === "fav") {
     flat("收藏", favs.sort(byRank));
     flat("最近使用", recentModels().filter((r) => !r.fav));
-    if (!body.children.length) body.append(el("div", "list-note", "点模型前的 ☆ 收藏。"));
+    if (body.childElementCount === notices) body.append(el("div", "list-note", "点击 ☆ 收藏模型。"));
   } else {
     if (!q && switchChip === "all") flat("最近使用", recentModels().slice(0, 4));
     // 按服务分组；一组最多先列 60 个
@@ -992,7 +1033,7 @@ function renderSwitchPanel() {
       const items = lib.models.filter((m) => m.provider === p.id && keep(m)).sort(byRank);
       if (!items.length && !p.error) continue;
       const head = el("div", "group-title", `${p.name}（${items.length}）`);
-      if (p.error) { head.append(el("span", "mi-state bad", "列表拿不到")); head.title = p.error; }
+      if (p.error) { head.append(el("span", "mi-state bad", "列表读取失败")); head.title = p.error; }
       body.append(head);
       const LIMIT = 60;
       items.slice(0, LIMIT).forEach((m) => body.append(row(m)));
@@ -1003,8 +1044,8 @@ function renderSwitchPanel() {
         body.append(more);
       }
     }
-    if (!body.children.length) body.append(el("div", "list-note", q ? `没有名字里包含“${q}”的模型`
-      : switchChip === "ok" ? "还没有检测过。点“检测可用性”。" : switchChip === "free" ? "填过 Key 的服务里没有标成免费的模型。" : "没有模型。"));
+    if (body.childElementCount === notices) body.append(el("div", "list-note", q ? `未找到与“${q}”匹配的模型`
+      : switchChip === "ok" ? "暂无通过检测的模型。" : switchChip === "free" ? "暂无标为免费的模型。" : "暂无模型。"));
   }
   renderCheckBar();
   renderPoolBar();
@@ -1039,13 +1080,19 @@ function renderCheckBar() {
   const vis = switchVisible().filter((m) => m.kind !== "other");
   const n = Math.min(40, vis.length);
   btn.disabled = !n;
-  btn.textContent = n ? `检测这 ${n} 个` : "检测可用性";
+  btn.textContent = n ? `检测 ${n} 个模型` : "检测可用性";
   btn.title = "每个模型发一条短消息，确认能否对话和调用工具。每个消耗一次额度。";
-  note.textContent = ck.at ? `上次检测 ${agoText(ck.at)}` : "";
+  note.textContent = n ? "每个模型请求一次" : "";
+  if (ck.at) note.textContent += `${n ? " · " : ""}上次检测 ${agoText(ck.at)}`;
 }
 
+function scheduleLibraryUpdate() {
+  clearTimeout(libPoll);
+  libPoll = setTimeout(() => loadLibrary(false), 2000);
+}
 async function loadLibrary(refresh) {
   const request = ++libRequest, checkRevision = libCheckRevision;
+  const listRevision = poolListRevision;
   if (refresh && !libCheckPending && !libCheckUncertain && !libCheckChecking) { lib = null; if (!$("#switch-panel").hidden) renderSwitchPanel(); }
   libError = "";
   let fresh = false;
@@ -1053,16 +1100,21 @@ async function loadLibrary(refresh) {
     const next = await api("/api/models/all" + (refresh ? "?refresh=1" : ""), undefined, undefined, 15000);
     if (request !== libRequest) return;
     if (checkRevision !== libCheckRevision && lib) next.check = lib.check;
+    if (lib?.pool && (listRevision !== poolListRevision || (next.pool?.at || 0) < (lib.pool.at || 0))) next.pool = lib.pool;
     lib = next; libAt = Date.now(); fresh = true; writeLibCache(lib);
   } catch (e) {
     if (request !== libRequest) return;
     libError = "获取模型列表失败：" + e.message;
     const c = readLibCache();
-    if (c) { if (checkRevision !== libCheckRevision && lib) c.check = lib.check; lib = { ...c, cached: true }; }
+    if (c) {
+      if (checkRevision !== libCheckRevision && lib) c.check = lib.check;
+      if (lib?.pool) c.pool = lib.pool;
+      lib = { ...c, cached: true };
+    }
   }
   if (!$("#switch-panel").hidden) renderSwitchPanel();
   clearTimeout(libPoll);
-  if (fresh && lib && ((lib.check && lib.check.running) || (lib.pool && lib.pool.refreshing))) libPoll = setTimeout(() => loadLibrary(false), 2000);
+  if (fresh && (lib.check?.running || lib.pool?.refreshing)) scheduleLibraryUpdate();
 }
 
 $("#switch-check").addEventListener("click", async () => {
@@ -1115,6 +1167,10 @@ window.addEventListener("resize", fitSwitcher);
 function openSwitcher() {
   if (!state.configured) { showView("settings"); return; }
   $("#switch-panel").hidden = false;
+  $("#switch-rules").open = false;
+  renderSwitchRules();
+  $("#switch-panel").scrollTop = 0;
+  $("#switch-body").scrollTop = 0;
   $("#switch-btn").setAttribute("aria-expanded", "true");
   $("#select-model").setAttribute("aria-expanded", "true");
   fitSwitcher();
@@ -1122,8 +1178,9 @@ function openSwitcher() {
   $("#switch-search").value = "";
   if (!lib) { const c = readLibCache(); if (c) { lib = { ...c, cached: true }; libAt = c.at || 0; } }
   renderSwitchPanel();
-  if (!lib || libError || Date.now() - libAt > 60000) loadLibrary(false);
-  $("#switch-search").focus();
+  if (!lib || lib.cached || libError || Date.now() - libAt > 60000) loadLibrary(false);
+  // 触屏先浏览，主动点搜索框时才弹出软键盘。
+  $(matchMedia("(pointer:coarse)").matches ? "#switch-close" : "#switch-search").focus({preventScroll:true});
 }
 function closeSwitcher() {
   $("#switch-panel").hidden = true;
@@ -1140,6 +1197,7 @@ function modelSwitchControls() {
 function modelSwitchAccept(next) {
   if (!next || !next.settings || typeof next.settings.model !== "string" || typeof next.settings.provider !== "string") throw new Error("模型状态不完整");
   state = next;
+  applyBrainNow(next.brain);
   if (lib) lib.current = { provider: state.settings.provider, model: state.settings.model };
   updateSidebar(); updateSwitcher(); fillSettings();
 }
@@ -1157,8 +1215,9 @@ async function switchTo(target) {
   try {
     const r = await api("/api/switch", { model: target.model, provider: changingService ? target.provider : "", base_url: changingService ? (target.base_url || "") : "" }, undefined, 15000);
     modelSwitchAccept(r.state);
-    $("#model-switch-status").textContent = r.applied === false ? `已保存，${AFTER_TURN}` : "模型已切换。";
-    toast(r.applied === false ? `换成 ${target.model}：${AFTER_TURN}` : `已切换到 ${target.model}`);
+    $("#model-switch-feedback").hidden = true;
+    const selected = target.model === "yuandai-brain" ? "本地模型" : chatModelName(target.model);
+    toast(r.applied === false ? `已保存，${AFTER_TURN}` : `已切换到 ${selected}`);
   } catch (_) {
     modelSwitchUncertain = true;
     $("#model-switch-status").textContent = "切换结果未确认，请重新读取模型状态；之前的请求可能稍后生效。";
@@ -1183,11 +1242,13 @@ $("#switch-refresh").addEventListener("click", () => loadLibrary(true));
 $("#switch-manage").addEventListener("click", () => { closeSwitcher(); showView("settings", "model"); showModelSummary(true); placeSetTabPill(); });
 // 用 composedPath：点了筛选按钮后面板会重画，被点的那个按钮已经不在页面上了，closest 找不到 .switcher
 document.addEventListener("click", (e) => { if (!$("#switch-panel").hidden && !e.composedPath().includes($("#switch-panel")) && !e.composedPath().includes($(".switcher"))) closeSwitcher(); });
+function dismissSwitcher() {
+  closeSwitcher();
+  (document.body.dataset.view === "settings" ? $("#select-model") : $("#switch-btn")).focus({preventScroll:true});
+}
+$("#switch-close").addEventListener("click", dismissSwitcher);
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("#switch-panel").hidden) {
-    closeSwitcher();
-    (document.body.dataset.view === "settings" ? $("#select-model") : $("#switch-btn")).focus();
-  }
+  if (e.key === "Escape" && !e.isComposing && !$("#switch-panel").hidden) dismissSwitcher();
 });
 
 function setTest(text, cls) { const t = $("#test-result"); t.textContent = text; t.className = "test-result " + cls; }
@@ -1410,10 +1471,10 @@ function wsShow(w, acceptPath = false, acceptTidy = false) {
   $("#ws-save").hidden = !wsPathDirty;
   $("#ws-reset").hidden = !!w.is_default;
   if (!wsTidyDirty || acceptTidy) { $("#ws-tidy").checked = !!w.tidy; wsTidyDirty = false; }
-  const where = w.is_default ? "现在用的是默认位置。点“选择文件夹…”可以换到别处（比如 D 盘），马上生效。"
+  const where = w.is_default ? "当前使用默认位置。"
                              : `默认位置是 ${w.default}。`;
   $("#ws-note").textContent = w.project
-    ? "这个文件夹是一个项目（git 仓库）：她按项目自己的结构放文件。" + (w.is_default ? "" : ` 默认位置是 ${w.default}。`)
+    ? "这是 Git 仓库，文件按项目结构存放。" + (w.is_default ? "" : ` 默认位置：${w.default}。`)
     : where + (w.folders ? `里面有 ${w.folders} 个文件夹。` : "");
   const box = $("#ws-loose");
   box.hidden = !(w.loose > 0);
@@ -1450,7 +1511,7 @@ function wsSave(body, done) {
       const tidyAccepted = "tidy" in body && tidyRevision === wsTidyRevision;
       wsShow(r, pathAccepted, tidyAccepted);
       if (state && state.settings) state.settings.working_dir = r.path;
-      msg.textContent = (done ? "✓ " + done + (r.applied === false ? "（她说完这句就换上）" : "") : "") +
+      msg.textContent = (done ? done + (r.applied === false ? `（${AFTER_TURN}）` : "") : "") +
         (wsPathDirty ? " 输入的新路径还未使用。" : "");
       msg.className = "test-result ok";
     } catch (_) {
@@ -1487,7 +1548,7 @@ async function wsPick() {
     if (wsPathDirty && !confirm("使用所选文件夹会替换尚未使用的路径，确定吗？")) return;
     $("#ws-path").value = path; wsPathRevision++; wsPathDirty = !wsNow || path.trim() !== wsNow.path;
     $("#ws-save").hidden = !wsPathDirty;
-    await wsSave({ path }, "换好了，她以后在这里干活");
+    await wsSave({ path }, "工作文件夹已保存");
   } catch (e) {
     toast(e.message, true);
   } finally {
@@ -1519,7 +1580,7 @@ $("#ws-path").addEventListener("input", () => {
   $("#ws-save").hidden = !wsPathDirty;
 });
 $("#ws-path").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("#ws-save").hidden) $("#ws-save").click(); });
-$("#ws-save").addEventListener("click", () => wsSave({ path: $("#ws-path").value.trim() }, "换好了，她以后在这里干活"));
+$("#ws-save").addEventListener("click", () => wsSave({ path: $("#ws-path").value.trim() }, "工作文件夹已保存"));
 $("#ws-reset").addEventListener("click", () => {
   if (!wsNow || !confirm(`换回默认位置 ${wsNow.default}？现在这个文件夹里的文件不会动。`)) return;
   wsSave({ reset: true }, "换回默认位置了");
@@ -1547,7 +1608,7 @@ $("#ws-tidy-now").addEventListener("click", async () => {
     wsShow(r.state);
     if (r.why) { $("#ws-msg").textContent = r.why; hintToast(r.why); }
     else {
-      const text = `收好了 ${r.moved} 个文件` + (r.skipped ? `；${r.skipped} 个正在用、没动（${(r.skipped_names || []).join("、")}）` : "");
+      const text = `已整理 ${r.moved} 个文件` + (r.skipped ? `；跳过 ${r.skipped} 个使用中的文件（${(r.skipped_names || []).join("、")}）` : "");
       $("#ws-msg").textContent = text; toast(text);
     }
   } catch (e) {
@@ -1643,7 +1704,7 @@ $("#paint-test").addEventListener("click", async () => {
     const r = await api("/api/paint/test", body);
     if (!r.ok) { say(r.error, "err"); return; }
     paintPromptBaseline = body.prompt;
-    const earlier = revision !== paintEditRevision ? "之前的描述已画好；当前设置或描述已变化。" : "画好了";
+    const earlier = revision !== paintEditRevision ? "图片已生成，使用的是修改前的设置和描述。" : "图片已生成";
     say(`${earlier}（${r.service_name}，${r.size}，${r.seconds} 秒${r.switched ? "；硅基流动不能用，换了魔搭" : ""}）`, "ok");
     $("#paint-out").href = $("#paint-img").src = "/api/media/" + r.file; $("#paint-out").hidden = false;
   } catch (e) { paintTestUncertain = true; say("试画结果未确认，可能已经生成或产生费用。请检查后再决定是否重试。", "err"); }
@@ -1671,7 +1732,7 @@ const TOOL_LABELS = {
 };
 // 验收（planning.py）：她定的验收条件和验的结果
 const CHECK_MARK = { pending: "○", pass: "✓", fail: "✗", cant: "？", unverified: "○" };
-const CHECK_TEXT = { pending: "还没验", pass: "过了", fail: "没过", cant: "验不了", unverified: "改过之后没再验" };
+const CHECK_TEXT = { pending: "待验证", pass: "通过", fail: "未通过", cant: "无法验证", unverified: "修改后未复验" };
 const PLAN_MARK = { pending: "○", in_progress: "▶", done: "✓", dropped: "✗" };
 const PLAN_TEXT = { pending: "待做", in_progress: "进行中", done: "完成", dropped: "放弃" };
 
@@ -1682,11 +1743,11 @@ function planBox(p, live) {
   const box = el("div", "plan x-plan" + (live ? " live" : ""));
   const kept = (p.steps || []).filter((s) => s.status !== "dropped");
   const done = kept.filter((s) => s.status === "done").length;
-  const head = el("div", "p-title", "她的计划");
+  const head = el("div", "p-title", "任务计划");
   if ((p.version || 1) > 1) head.append(el("small", "p-ver", `第 ${p.version} 版`));
   if (kept.length) head.append(el("span", "p-count", `${done} / ${kept.length}`));
   box.append(head);
-  if (p.reason) box.append(el("div", "p-reason", "为什么这样改：" + p.reason));
+  if (p.reason) box.append(el("div", "p-reason", "调整原因：" + p.reason));
   if ((p.requirements || []).length) {
     box.append(el("div", "p-label", "要求"));
     const ul = el("ul");
@@ -1710,7 +1771,7 @@ function planBox(p, live) {
     p.checks.forEach((c) => {
       const st = c.status === "pass" && c.stale ? "unverified" : c.status;
       const li = el("li", "check " + st, `${CHECK_MARK[st] || "○"} ${c.text}`);
-      li.title = (CHECK_TEXT[st] || "") + (c.how ? " · 怎么看：" + c.how : "") + (c.evidence ? " · 看到的：" + c.evidence : "");
+      li.title = (CHECK_TEXT[st] || "") + (c.how ? " · 验证方式：" + c.how : "") + (c.evidence ? " · 依据：" + c.evidence : "");
       ul.append(li);
     });
     box.append(ul);
@@ -1735,17 +1796,15 @@ function taskBar(st, live) {
 function checksCard(checks) {
   const d = el("details", "checks-card");
   const n = checks.length, ok = checks.filter((c) => c.status === "pass").length;
-  const bad = checks.filter((c) => c.status === "fail").length;
-  d.append(el("summary", "", `验收 ${ok}/${n} 过了` + (bad ? ` · ${bad} 条没过` : "") + (ok < n && !bad ? " · 有的没验成" : "")));
+  d.append(el("summary", "", `验收通过 ${ok}/${n} 项`));
   if (ok < n) d.open = true;                       // 有没过 / 没验成的：直接摊开给他看
   const ul = el("ul");
   for (const c of checks) {
     const li = el("li", "check " + c.status);
     li.append(el("span", "c-mark", CHECK_MARK[c.status] || "○"));
-    if (c.auto) li.append(el("span", "c-auto", "真跑一遍"));   // 程序按项目加的：跑测试 / 浏览器点一遍（tryout.py）
+    if (c.auto) li.append(el("span", "c-auto", "自动检查"));
     li.append(el("span", "c-text", c.text), el("span", "c-state", CHECK_TEXT[c.status] || ""));
-    if (c.ran) li.append(el("div", "c-ran", `跑了 ${c.ran.command}` + (c.ran.exit === null || c.ran.exit === undefined
-      ? "（在后台跑着）" : ` → 退出码 ${c.ran.exit}`)));
+    if (c.ran) li.append(el("div", "c-ran", `${c.ran.command} · ` + (c.ran.exit == null ? "未返回退出码" : `退出码 ${c.ran.exit}`)));
     if (c.evidence) li.append(el("div", "c-evidence", c.evidence));
     if (c.image) {
       const a = el("a", "tool-shot"); a.href = "/api/media/" + c.image; a.target = "_blank"; a.rel = "noopener";
@@ -1761,8 +1820,13 @@ let running = false;
 
 function hideEmpty() { $("#empty").hidden = true; }
 // 跟着最新的走（12-04 他说：往上翻着看的时候，新的输出 / 步骤一来就被拽回底部）。
-// 只有他本来就在底部附近才跟着往下；往上翻了就不动，底下出一颗“回到最新”。force：他自己发了话、切回聊天这类，直接到底
+// 同一段对话切页沿用阅读位置；发消息、换对话和点“回到最新”才主动跟到底。
 let followLatest = true;
+function resumeReading() {
+  $("#input").focus({preventScroll:true});
+  if (followLatest) scrollDown();
+  scheduleTableScrollHints();
+}
 function nearBottom(m) { return m.scrollHeight - m.scrollTop - m.clientHeight < 80; }
 function scrollDown(force) {
   const m = $("#messages");
@@ -1776,6 +1840,7 @@ function showToLatest(on) {
   if (b) b.hidden = !on;
 }
 $("#messages").addEventListener("scroll", () => {
+  if (!$("#messages").clientHeight) return;
   followLatest = nearBottom($("#messages"));
   if (followLatest) showToLatest(false);
 }, { passive: true });
@@ -1813,7 +1878,7 @@ function addUser(text, isVoice, images, files) {
       const name = typeof im === "string" ? im : im.name;
       const a = el("a", "msg-image"); a.href = "/api/media/" + name; a.target = "_blank"; a.rel = "noopener";
       const img = el("img"); img.src = a.href; img.alt = "发给远黛的图片"; img.loading = "lazy";
-      if (im && im.seen) a.title = "她看到的：" + im.seen;
+      if (im && im.seen) a.title = "识别结果：" + im.seen;
       a.append(img); box.append(a);
     }
     row.append(box);
@@ -1868,8 +1933,8 @@ function renderError(box, text) {
   let raw = "";
   const k = head.indexOf("原始信息：");
   if (k >= 0) { raw = head.slice(k + 5).trim(); head = head.slice(0, k).trim(); }
-  const title = el("div", "err-title", /停止|停下/.test(head) ? "停下了" : "这次没做成");
-  box.append(title, el("div", "err-why", head || "出了点问题"));
+  const title = el("div", "err-title", /停止|停下/.test(head) ? "已停止" : "未完成");
+  box.append(title, el("div", "err-why", head || "未提供错误原因"));
   if (rest) {
     const r = el("div", "err-rest");
     r.innerHTML = renderMarkdown(rest);
@@ -1894,7 +1959,7 @@ function errActs(box) {
   return row;
 }
 function addResumeButton(turn, status, taskId, goal) {
-  const b = el("button", "primary small resume-btn", status === "partial" ? "把没做好的补上" : "继续这个任务");
+  const b = el("button", "primary small resume-btn", status === "partial" ? "继续未完成的步骤" : "继续任务");
   b.type = "button"; b.disabled = taskResumePending || taskResumeUncertain;
   b.addEventListener("click", () => resumeTask(taskId, goal));
   const card = [...turn.row.querySelectorAll(":scope > .answer.err")].pop();
@@ -1917,7 +1982,7 @@ function setAnswer(turn, text, isErr, media) {
   }
   if (media.voice_failed) {
     const why = el("details", "voice-failure");
-    why.append(el("summary", "", "这条语音没录成，已改发文字"), el("div", "", media.voice_failed));
+    why.append(el("summary", "", "语音生成失败，已改用文字"), el("div", "", media.voice_failed));
     turn.row.append(why);
   }
   if (media.song && media.song.file) {
@@ -2109,8 +2174,7 @@ function keepCutDraft(turn) {
   turn.draft = null;
 }
 
-// 本机模型读提示（还没开始写）：显示读到哪了、还要多久，不然看起来像卡住了
-// ---------- 运行数据（12-06 他：每秒写多少 token 这类数据要直接看得到，按大家最关心的排）
+// ---------- 运行数据：性能页做速度分档，对话固定显示用量、用时、速度
 // 写速度四档：<10 慢（红）· 10–25 能用（橙）· 25–50 流畅（绿）· ≥50 快（蓝）。中文看字大约每秒 6~8 个 token，
 // 低于 10 字蹦得比看得还慢；50 以上和常见云端模型差不多。（“等第一个字多久”12-06 他说看不懂、也不在乎，不再单独显示）
 function speedTier(tps) {
@@ -2118,104 +2182,39 @@ function speedTier(tps) {
   return tps < 10 ? ["slow", "慢"] : tps < 25 ? ["mid", "能用"] : tps < 50 ? ["ok", "流畅"] : ["fast", "快"];
 }
 function fmtTps(n) { return n >= 100 ? String(Math.round(n)) : n.toFixed(1); }
-function fmtWait(n) { return n < 10 ? `${n.toFixed(1)} 秒` : fmtSecs(n); }
-function fmtTok(n) { return n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : n.toLocaleString(); }
+function fmtWait(n) { return n < 0.1 ? "不足 0.1 秒" : n < 10 ? `${n.toFixed(1)} 秒` : fmtSecs(n); }
+function fmtTok(n) { return n >= 10000 ? `${(n / 10000).toFixed(n >= 1000000 ? 0 : 1)}万` : n.toLocaleString(); }
 function fmtK(n) { return n >= 1024 ? `${Math.round(n / 1024)}K` : String(n); }   // 上下文按 1024 算（引擎写的 48K 就是 49152）
 const FINISH_CUT = new Set(["length", "max_tokens"]);
-// 一句一共用了多少 token：读的（新读的 + 接着用上一句的）+ 写的。云端也是这么算钱的
-function totalTok(st) { return (st.in || 0) + (st.reused || 0) + (st.out || 0); }
-function tokSplit(st) {
-  const parts = [];
-  if (st.in || st.reused) parts.push(`读 ${fmtTok((st.in || 0) + (st.reused || 0))}`);
-  if (st.out) parts.push(`写 ${fmtTok(st.out)}`);
-  return parts.join(" · ");
-}
-// 回答下面那一行（12-06 他：常用的是 总 token、时间、tok/s，按这个顺序）：共多少 token · 用时 · 写多快 · 谁答的 ⓘ。
-// ⓘ 里只放上面没有的：读、写各多少（各用了多久）、上下文、用了几次工具。出事才有的提示跟在下面
+// 用量来自各次调用报告，不代表账单。
+// 旧记录：兼容接口（approx）报告的输入已含缓存，原生引擎分开报告。
+function inputTok(st) { return st.input_total ?? ((st.in || 0) + (st.approx ? 0 : st.reused || 0)); }
+function totalTok(st) { return st.total_tokens ?? (inputTok(st) + (st.out || 0)); }
 function runStats(st, seconds) {
   const box = el("div", "run-stats");
   const line = el("div", "rs-line");
   const tok = totalTok(st);
-  if (tok) {
-    const t = el("span", "rs-tok", `共 ${fmtTok(tok)} token`);
-    t.title = tokSplit(st) + "（token：模型读写的最小单位，约 1~1.5 个汉字）";
-    line.append(t);
-  }
-  const total = st.total != null ? st.total : seconds;
-  if (total != null) {
-    const t = el("span", "rs-total", `用时 ${fmtWait(total)}`);
-    t.title = "从发出去到答完";
-    line.append(t);
-  }
-  const tier = speedTier(st.tps);
-  if (tier) {
-    const v = el("b", "rs-tps spd-" + tier[0], `${st.approx ? "约 " : ""}${fmtTps(st.tps)} tok/s`);
-    v.title = `每秒写多少 token：${tier[1]}（慢 <10 · 能用 10–25 · 流畅 25–50 · 快 ≥50）`;
-    line.append(v);
-  }
-  if (st.model) {
-    const m = el("span", "rs-model", (st.local ? "" : "云端 · ") + st.model);
-    m.title = st.local ? "本地模型" : "云端模型";
-    line.append(m);
-  }
-  box.append(line);
-  const det = el("div", "rs-detail");
-  det.hidden = true;
-  const row = (k, v) => { if (v) det.append(el("span", "k", k), el("span", "v", v)); };
-  if (st.in || st.reused) {
-    let v = `${fmtTok((st.in || 0) + (st.reused || 0))} token`;
-    if (st.reused) v += `（${fmtTok(st.reused)} 是上一句读过的，直接接着用）`;
-    if (st.in_s) v += ` · ${fmtWait(st.in_s)}`;
-    row("读", v);
-  }
-  if (st.out) row("写", `${fmtTok(st.out)} token` + (st.out_s ? ` · ${fmtWait(st.out_s)}` : "") + (st.approx ? "（速度是按第一个字到最后估的）" : ""));
-  if (st.think) row("其中想", `${fmtTok(st.think)} token`);
-  if (st.used) row("上下文", st.ctx ? `${fmtK(st.used)} / ${fmtK(st.ctx)}` : `用了 ${fmtK(st.used)}`);
-  if (st.tools) row("工具", `${st.tools} 次`);
-  if (st.verify_calls) row("检查", `${st.verify_calls} 次`);
-  if (st.calls > 1) row("问模型", `${st.calls} 次`);
-  // 这件事内核六段各做了什么（core/stages.py 的分段账）：跳过的灰、出错的标红，没走到的不写
-  const stages = (st.stages || []).filter(s => s && s.outcome !== "none");
-  if (stages.length) {
-    det.append(el("span", "rs-sec", "这件事怎么做的"));
-    for (const s of stages) det.append(el("span", "k", s.name), el("span", `v rs-stage rs-${s.outcome}`, s.text));
-  }
-  if (det.childElementCount) {
-    const more = el("button", "rs-more", "i");
-    more.type = "button";
-    more.setAttribute("aria-label", "回复详情");
-    more.setAttribute("aria-expanded", "false");
-    more.title = stages.length ? "读写多少、这件事每一段怎么做的" : "读了多少、写了多少";
-    line.append(more);
-    more.addEventListener("click", () => {
-      det.hidden = !det.hidden;
-      more.classList.toggle("on", !det.hidden);
-      more.setAttribute("aria-expanded", String(!det.hidden));
-    });
-    box.append(det);
-  }
+  const total = st.total ?? seconds;
+  const time = !Number.isFinite(total) || total < 0 ? "" : total < 0.1 ? "<0.1 秒"
+    : total >= 60 ? fmtSecs(total).replaceAll(" ", "") : `${+total.toFixed(1)} 秒`;
+  const speed = Number.isFinite(st.tps) && st.tps > 0 ? `${st.approx ? "约" : ""}${fmtTps(st.tps)} tok/s` : "";
+  if (Number.isFinite(tok) && tok > 0) line.append(el("span", "rs-tok", `${fmtTok(tok)} token`));
+  if (time) line.append(el("span", "rs-total", time));
+  if (speed) line.append(el("span", "rs-tps", speed));
+  if (line.childElementCount) box.append(line);
   const warns = [];
-  if (FINISH_CUT.has(st.finish)) warns.push("写到长度上限，后面没写完");
-  if (st.used && st.ctx && st.used / st.ctx >= 0.85) warns.push(`上下文快满了（${fmtK(st.used)} / ${fmtK(st.ctx)}）`);
+  if (FINISH_CUT.has(st.finish)) warns.push("已达输出上限，回复可能不完整");
+  if (st.used && st.ctx && st.used / st.ctx >= 0.85) warns.push(`上下文峰值已达 ${Math.round(st.used / st.ctx * 100)}%`);
   if (st.swap) warns.push(st.swap);   // 本地太慢、开不起来，或者选的模型用不了：这句是换的模型答的（agent._swap）
   for (const w of warns) box.append(el("div", "rs-warn", w));
   return box;
 }
-// 顶栏模型按钮上的速度：她在写时实时跳，不写时是上一句的
-let lastSpeed = null, lastStats = null;
-// 那一句是不是别的本地模型答的（她后来换了模型）：那一句的速度不能当成现在这个的
-function staleStats(st) { return !!(st && st.local && st.model && brainShort && st.model !== brainShort); }
-// 12-06 他：顶栏写着几个小时前那句回答的 Qwen4-35B-A3B（186 tok/s），后台早换成 Qwen3.8-27B 了。
-// 以前顶栏的名字是从回答下面那行（连同打开页面时的旧对话）带来的；现在以后端说的为准，回答下面那行只说那一句是谁答的
+// 顶部模型名以后台当前状态为准，不从历史回复推断。
 function applyBrainNow(b) {
   if (!b) return;
+  const changed = b.name !== brainNow?.name || b.model !== brainNow?.model || b.status !== brainNow?.status;
   brainNow = b;
-  const name = b.model || "";
-  if (name !== brainShort) {
-    brainShort = name;
-    if (state) updateSwitcher();
-  }
-  if (!running && (staleStats(lastStats) || !lastSpeed)) showSpeed(b.write || null, false, true);
+  if (state && changed) updateSwitcher();
 }
 let brainNowTimer = 0;
 async function brainNowTick() {
@@ -2226,24 +2225,6 @@ async function brainNowTick() {
   brainNowTimer = setTimeout(brainNowTick, 30000);
 }
 brainNowTimer = setTimeout(brainNowTick, 30000);
-function noteModel(st, old) {
-  if (st) lastStats = st;
-  // 刚答完的这一句：答的那个就是现在开着的；打开页面时的旧对话不算（那时可能是别的模型）
-  if (!old && st && st.local && st.model && st.model !== brainShort) { brainShort = st.model; if (state) updateSwitcher(); }
-  const sp = $("#switch-speed");   // 上下文用到 85% 以上：速度旁边一个橙点
-  if (sp && st) sp.classList.toggle("ctx-warn", !!(st.used && st.ctx && st.used / st.ctx >= 0.85));
-}
-function showSpeed(tps, live, measured) {
-  const sp = $("#switch-speed");
-  if (!sp) return;
-  const tier = speedTier(tps);
-  if (!tier) { sp.hidden = true; return; }
-  if (!live && !measured) lastSpeed = tps;
-  sp.hidden = false;
-  sp.className = "switch-speed spd-" + tier[0] + (live ? " live" : "") + (sp.classList.contains("ctx-warn") ? " ctx-warn" : "");
-  sp.textContent = `${fmtTps(tps)} tok/s`;
-  sp.title = (live ? "正在写，每秒写的 token" : measured ? `${brainShort} 平时每秒写的 token（聊天 / 试速度时记的）` : "上一句每秒写的 token") + `：${tier[1]}`;
-}
 
 // 显卡、内存两条（12-06 他：分开写，一共多少、用了多少）：模型 · 别的程序 · 空。顶栏小面板（compact：不列程序，放在鼠标提示里）和本地模型页共用
 function gpuShort(n) { return String(n || "").replace(/^(AMD |NVIDIA |Intel\(R\) )/i, "").replace(/^(Radeon|GeForce) /i, "").trim(); }
@@ -2277,71 +2258,46 @@ function hwBars(box, m, compact) {
   part("ram", "内存", m.ram);
   return box.childElementCount > 0;
 }
-// 点顶栏模型按钮：最上面一块运行情况——写多快、上一句用了多少 token 和多久、上下文；本地模型再加显卡、内存（只在开着时每 5 秒查一次）
+// 选择器只描述当前配置，不能把旧对话的模型或速度标给当前模型。
 let runCardTimer = 0, runMachine = null;
-function runCardNum(k, v, cls, sub) {
-  const n = el("div", "rc-num");
-  n.append(el("div", "k", k));
-  const vv = el("div", "v" + (cls ? " spd-" + cls : ""));
-  vv.innerHTML = v;
-  n.append(vv);
-  if (sub) n.append(typeof sub === "string" ? el("div", "s" + (cls ? " spd-" + cls : ""), sub) : sub);
-  return n;
-}
 function renderRunCard() {
-  const card = $("#run-card"), st = lastStats, own = state && state.settings.model === "yuandai-brain", m = runMachine;
+  const card = $("#run-card"), own = !state.group && state.settings.model === "yuandai-brain", m = runMachine;
   // 12-09：关了本机大脑，面板还冒充“在运行”+ 上一句的 token——以 brainNow.status 为准
   const ownOff = own && brainNow && ((brainNow.status || "") === "off" || (brainNow.status || "") === "failed");
   if (!card) return;
-  if (!st && !own) { card.hidden = true; return; }
   card.hidden = false;
   card.innerHTML = "";
   const head = el("div", "rc-head");
   const name = el("div", "rc-name");
-  const okish = !ownOff && (!own || !m || m.status === "ready");
-  name.append(el("b", "", own ? "本地模型" : "云端模型"));
-  if (ownOff) name.append(el("span", "rc-state", brainNow.status === "failed" ? "没开起来" : "没开"));
+  const okish = !ownOff && m?.status === "ready";
+  name.append(el("b", "", own ? "本地模型" : state.group ? "模型组" : providerName(state.settings.provider)));
+  if (ownOff) name.append(el("span", "rc-state", brainNow.status === "failed" ? "启动失败" : "未运行"));
   else if (own) name.append(el("span", "rc-state" + (okish ? " on" : ""), m ? m.status_text : "…"));
-  if (!ownOff && own && (m && m.model || brainShort)) name.append(el("span", "rc-model", (m && m.model) || brainShort));
-  else if (!ownOff && st && st.model) name.append(el("span", "rc-model", st.model));
+  const current = brainLabel() || m?.local || m?.model;
+  if (!ownOff && own && current) name.append(el("span", "rc-model", current));
+  else if (!own) name.append(el("span", "rc-model", state.group?.name || state.settings.model));
   head.append(name);
   if (own) {
-    const more = el("button", "link rc-more", "详细 ›");
+    const more = el("button", "link rc-more", "设置 ›");
     more.type = "button";
-    more.title = "本地模型页：试过的设置、最近发生的事";
+    more.title = "本地模型设置与运行记录";
     more.addEventListener("click", () => { closeSwitcher(); showView("settings", "brain"); });
     head.append(more);
   }
   card.append(head);
   if (ownOff) {
-    card.append(el("div", "rc-note", "远黛没开着本地模型。去“设置 → 大脑”打开它，或者点顶栏切到你在用的云端模型。"));
+    card.append(el("div", "rc-note", "可在设置中启动本地模型，或从下方选择其他模型。"));
     return;
   }
-  if (own && staleStats(st)) card.append(el("div", "rc-note", `上一句是 ${st.model} 答的；她后来换成了 ${brainShort}，下面是那一句的数`));
-  const nums = el("div", "rc-nums");
-  const tier = st ? speedTier(st.tps) : null;
-  // 和回答下面那行同一个顺序：token、用时 → 速度 → 上下文
-  const tok = st ? totalTok(st) : 0;
-  const total = st && st.total != null ? st.total : null;
-  nums.append(runCardNum("上一句", tok ? `${fmtTok(tok)}<small>token</small>` : "—", "", total != null ? `用时 ${fmtWait(total)}` : "还没答过"));
-  nums.append(runCardNum("速度", tier ? `${st.approx ? "约 " : ""}${fmtTps(st.tps)}<small>tok/s</small>` : "—", tier && tier[0], tier ? tier[1] : ""));
-  const ctx = (st && st.ctx) || (m && m.ctx);
-  const used = st && st.used;
-  const full = used && ctx ? used / ctx : 0;
-  const cbar = el("div", "rc-ctxbar" + (full >= 0.85 ? " warn" : ""));
-  if (full) { const i = el("i"); i.style.width = `${Math.min(100, full * 100)}%`; cbar.append(i); }
-  nums.append(runCardNum("上下文", used ? `${fmtK(used)}<small>${ctx ? " / " + fmtK(ctx) : ""}</small>` : ctx ? `<small>一共</small> ${fmtK(ctx)}` : "—",
-    full >= 0.85 ? "mid" : "", full ? cbar : ""));
-  card.append(nums);
   if (own && m) { const hw = el("div", "rc-hw"); if (hwBars(hw, m, true)) card.append(hw); }
 }
 async function runCardTick() {
   clearTimeout(runCardTimer);
   if ($("#switch-panel").hidden) return;
-  if (state && state.settings.model === "yuandai-brain" && !(brainNow && ((brainNow.status || "") === "off" || (brainNow.status || "") === "failed"))) {
+  if (state && !state.group && state.settings.model === "yuandai-brain" && !(brainNow && ((brainNow.status || "") === "off" || (brainNow.status || "") === "failed"))) {
     try {
       runMachine = await api("/api/brain/machine");
-      if (runMachine && runMachine.model !== undefined && runMachine.model !== brainShort) brainNowTick();   // 她换了模型：顶栏跟着换
+      if (runMachine && (runMachine.local || runMachine.model) !== brainLabel()) brainNowTick();
     } catch (_) { /* 下次再查 */ }
     if ($("#switch-panel").hidden) return;
     runCardTimer = setTimeout(runCardTick, 5000);
@@ -2362,9 +2318,9 @@ function showReading(turn, ev) {
   }
   const pct = Math.min(100, Math.round((ev.done / Math.max(ev.total, 1)) * 100));
   // 12-06 他：最想知道的是还要等多久——直接写在右边（以前藏在鼠标提示里）。单位是 token；前面上次读过的直接接着用，只算这次要新读的
-  const reused = ev.reused > 0 ? `前面 ${ev.reused} 个 token 上次读过，` : "";
+  const reused = ev.reused > 0 ? `复用缓存 ${ev.reused} token，` : "";
   const finished = ev.done >= ev.total;
-  turn.readingText.textContent = finished ? "读完了，开始写" : `正在读你的话和背景 ${pct}%`;
+  turn.readingText.textContent = finished ? "读取完成" : `正在读取上下文 ${pct}%`;
   turn.readingLeft.textContent = finished ? fmtWait(ev.seconds || 0) : ev.left != null ? `还要约 ${fmtSecs(ev.left)}` : "";
   turn.readingBar.style.width = pct + "%";
   turn.readingEl.title = finished
@@ -2399,7 +2355,7 @@ function showPulse(turn, ev) {
     t.liveText = el("span", "t-live-text");
     const stop = el("button", "t-stop", "停止这一步");
     stop.type = "button";
-    stop.title = "只停这一步，她会换个办法接着做";
+    stop.title = "仅停止当前步骤，任务继续";
     stop.addEventListener("click", async (e) => {
       e.preventDefault(); e.stopPropagation();
       stop.disabled = true; stop.textContent = "正在停…";
@@ -2441,21 +2397,18 @@ function showModelPulse(turn, ev) {
   const say = turn.thinking && turn.thinking.querySelector("span");
   if (!say) return;
   const base = say.dataset.base || (say.dataset.base = say.textContent.replace(/….*$/, "…"));
-  if (ev.writing && ev.writing.tps > 0) {
-    // 已经开始写了：写多快直接显示，顶栏模型按钮跟着跳
-    say.textContent = `正在写 · ${fmtTps(ev.writing.tps)} tok/s`;
-    say.className = "spd-" + speedTier(ev.writing.tps)[0];
-    turn.thinking.classList.remove("quiet");
-    showSpeed(ev.writing.tps, true);
+  if (ev.quiet >= 30) {
+    say.textContent = `已 ${fmtSecs(ev.quiet)} 无响应，超时限制 ${fmtSecs(ev.limit)}`;
+    turn.thinking.classList.add("quiet");
     return;
   }
-  if (ev.secs < 5) { say.textContent = base; turn.thinking.classList.remove("quiet"); return; }
-  if (ev.quiet >= 30) {
-    say.textContent = `模型 ${fmtSecs(ev.quiet)}没有回应，${fmtSecs(ev.limit)}没动静会停下`;
-    turn.thinking.classList.add("quiet");
+  turn.thinking.classList.remove("quiet");
+  if (ev.writing?.tps > 0) {
+    // 实时速度留在生成中的消息旁，不改变工具栏宽度。
+    say.textContent = "正在生成…";
+    say.append(el("span", "live-rate", ` ${fmtTps(ev.writing.tps)} tok/s`));
   } else {
-    say.textContent = `${base} ${fmtSecs(ev.secs)}`;
-    turn.thinking.classList.remove("quiet");
+    say.textContent = ev.secs < 5 ? base : `${base} ${fmtSecs(ev.secs)}`;
   }
 }
 // 贴顶的计划：能收起成一行（标题、进度、正在做的那步），收起 / 展开这一轮记着
@@ -2512,7 +2465,7 @@ function clearDock() {
 
 function handleEvent(turn, ev) {
   if (ev.type === "reading") { showReading(turn, ev); return; }
-  if (ev.type === "added") { markAdded(ev.text, "她看到了"); return; }
+  if (ev.type === "added") { markAdded(ev.text); return; }
   if (ev.type === "pulse") { showPulse(turn, ev); return; }   // 读着的时候也会来：别把“还要多久”那条拿掉
   if (turn.readingEl) { turn.readingEl.remove(); turn.readingEl = null; }
   if (ev.type === "reasoning") {
@@ -2589,10 +2542,9 @@ function handleEvent(turn, ev) {
     turn.steps.append(el("div", "thought model-note", "⇄ " + ev.text));
   } else if (ev.type === "recording") {
     const say = turn.thinking && turn.thinking.querySelector("span");
-    if (say) say.textContent = "远黛在录语音…";
+    if (say) say.textContent = "正在生成语音…";
   } else if (ev.type === "checking") {
-    turn.steps.append(el("div", "thought", ev.n > 1 ? `未通过验收，正在修改（第 ${ev.n} 次）`
-      : "交差前先验收：一条一条真去看…"));
+    turn.steps.append(el("div", "thought", ev.n > 1 ? `正在复验（第 ${ev.n} 次）` : "正在核对验收条件…"));
   } else if (ev.type === "checks") {
     turn.checks = ev.checks || [];
   } else if (ev.type === "verifying") {
@@ -2602,7 +2554,7 @@ function handleEvent(turn, ev) {
     if (turn.verifying) { turn.verifying.remove(); turn.verifying = null; }
     const line = verifyLine(ev);
     if (ev.repairing) {
-      line.textContent += "，正在让远黛修正";
+      line.textContent += "，正在修正";
       turn.steps.append(line);
     } else if (ev.verdict === "pass") {
       turn.verdict = line;  // 放在最终回答下面
@@ -2621,16 +2573,10 @@ function handleEvent(turn, ev) {
     if (ev.ok && ev.files && ev.files.length) turn.row.append(fileCards(ev.files));
     if (ev.ok && turn.checks && turn.checks.length) turn.row.append(checksCard(turn.checks));
     if (turn.verdict) turn.row.append(turn.verdict);
-    if (ev.ok && ev.stats && ev.stats.model) {
-      turn.row.append(runStats(ev.stats, ev.seconds));
-      noteModel(ev.stats);
-      if (ev.stats.tps) showSpeed(ev.stats.tps, false); else showSpeed(lastSpeed, false);
-    } else if (ev.ok && ev.model_calls !== undefined) {
-      const extra = ev.verify_calls ? ` · 检查 ${ev.verify_calls} 次` : "";
-      turn.row.append(el("div", "meta", `${ev.seconds} 秒 · 模型调用 ${ev.model_calls} 次 · 工具 ${ev.tool_calls} 次${extra}`));
+    if (ev.ok && (ev.stats || ev.seconds != null)) {
+      turn.row.append(runStats(ev.stats || {}, ev.seconds));
+      if (ev.stats?.local && ev.stats.model !== brainLabel()) brainNowTick();
     }
-    if (ev.ok) addRecall(turn.row, ev.task_id);
-    if (!ev.ok) showSpeed(lastSpeed, false);
     if (ev.resumable && ev.task_id) {
       addResumeButton(turn, ev.status, ev.task_id, turn.goal);
     }
@@ -2663,8 +2609,8 @@ function setRunning(on) {
   if (on) closeSwitcher();
   showStop();
   // 她回答的时候也能接着打字：发出去的是“补充”，不打断她（她在做好几步的事，下一步就看到；只是回一句话的，答完接着回）
-  $("#send").title = on ? "补充（不会打断她）" : "发送（Enter）";
-  $("#input").placeholder = on ? "可以继续补充，不会打断她" : "和她说点什么";
+  $("#send").title = on ? "发送补充（Enter）" : "发送（Enter）";
+  $("#input").placeholder = on ? "补充消息，不中断当前回复" : "输入消息";
 }
 
 // 她回答时他补充的话：[{text, note}]；done 里的 unread（她没来得及看的）和发晚了的（她刚好答完）答完一起接着发
@@ -2677,11 +2623,11 @@ window.addEventListener("beforeunload", (e) => {
   if (!draft && !addedRequests.size && !document.querySelector("#messages .added-note[data-state=uncertain]")) return;
   e.preventDefault(); e.returnValue = "";
 });
-function markAdded(text, how) {
+function markAdded(text) {
   const a = addedNotes.find((x) => x.text === text && !x.done);
   if (!a) return;
-  a.note.textContent = how;
-  if (how === "她看到了") { a.done = true; delete a.note.dataset.state; a.note.parentElement.querySelector(".added-copy")?.remove(); }
+  a.note.textContent = "已收到补充";
+  a.done = true; delete a.note.dataset.state; a.note.parentElement.querySelector(".added-copy")?.remove();
 }
 function markAddedUncertain(added, message) {
   const { note, text } = added;
@@ -2698,10 +2644,10 @@ function markAddedUncertain(added, message) {
   note.parentElement.append(copy);
 }
 async function sendAdded(text) {
-  if (pendingImages.length || pendingFiles.length) return hintToast("图片和文件等她答完再发");
+  if (pendingImages.length || pendingFiles.length) return hintToast("当前回复结束后才能发送附件");
   addUser(text, false);
   const rows = document.querySelectorAll("#messages .msg.user");
-  const note = el("div", "added-note", "补充 · 不打断她，她会接着看到");
+  const note = el("div", "added-note", "正在发送补充…");
   note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
   rows[rows.length - 1].classList.add("has-added");
   rows[rows.length - 1].append(note);
@@ -2711,7 +2657,7 @@ async function sendAdded(text) {
     if (added.done) return;                // 已收到明确的“看到了”，不用再发
     if (e.status === 409) {
       addedLater.push(text);               // 服务端明确没收：答完接着发
-      note.textContent = "补充 · 她答完这句就接着回你";
+      note.textContent = "补充将在当前回复结束后发送";
     } else {
       // 断网或超时无法判断服务端是否收到；自动重发可能重复执行。
       markAddedUncertain(added, "补充 · 发送状态不明，请确认后重新发送");
@@ -2776,7 +2722,7 @@ async function streamTurn(url, body, turn) {
     if (!gotDone) {
       for (const a of addedNotes) if (!a.done) markAddedUncertain(a, "补充 · 上一轮状态不明，请先检查后再决定是否重发");
       more = [];
-    } else for (const a of addedNotes) if (!a.done && more.includes(a.text)) a.note.textContent = "补充 · 她接着回这句";
+    } else for (const a of addedNotes) if (!a.done && more.includes(a.text)) a.note.textContent = "正在处理补充…";
     addedNotes = [];
     if (more.length) {
       const text = (turn.endedOk || !turn.goal ? "" : turn.goal + "\n") + more.join("\n");
@@ -2792,15 +2738,15 @@ async function send(text) {
   if (chatTransitionPending || chatTransitionUncertain) { hintToast("对话状态尚未确认，请先重新读取当前对话。"); return; }
   text = text.trim();
   if (running) {
-    if (pendingImages.length || pendingFiles.length) return hintToast("图片和文件等她答完再发");
+    if (pendingImages.length || pendingFiles.length) return hintToast("当前回复结束后才能发送附件");
     if (text) sendAdded(text);
     return;
   }
-  if (pendingImages.some((p) => !p.name) || pendingFiles.some((p) => !p.path)) return hintToast("还在传，稍等一下");
+  if (pendingImages.some((p) => !p.name) || pendingFiles.some((p) => !p.path)) return hintToast("附件上传完成后才能发送");
   const images = pendingImages.map((p) => p.name);
   const files = pendingFiles.map((p) => p.path);
   if (!text && !images.length && !files.length) return;
-  if (!state.configured) { hintToast("先选一个模型吧"); showView("settings"); return; }
+  if (!state.configured) { hintToast("请先选择模型"); showView("settings", "model"); return; }
   const shown = text || (images.length ? (images.length > 1 ? `（发来 ${images.length} 张图片）` : "（发来一张图片）")
     : `（发来文件：${pendingFiles.map((p) => p.name).join("、")}）`);
   chatViewRevision++;
@@ -2937,7 +2883,7 @@ async function stopFirst() {
   try { await api("/api/stop", {}); } catch (_) { /* 停不了就等她自己答完 */ }
   const end = Date.now() + 15000;
   while (running && Date.now() < end) await new Promise((r) => setTimeout(r, 150));
-  if (running) { hintToast("她还没停下来，稍等再点一次"); return false; }
+  if (running) { hintToast("任务尚未停止，请稍后重试"); return false; }
   return true;
 }
 
@@ -3055,7 +3001,7 @@ async function loadHistory(snapshot = null) {
   chatViewRevision++; chatListRevision++;
   currentChat = r.chat_id || "";
   r.messages.forEach((m, i) => {
-    if (m.role === "user") { const row = addUser(m.content, false, m.images, m.files); if (m.heard) markHeard(row, m.heard); }
+    if (m.role === "user") { const row = addUser(m.content, !!m.voice, m.images, m.files); if (m.heard) markHeard(row, m.heard); }
     else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id, !!m.proactive.reminder);
     else if (m.role === "assistant" && m.error) {
       // 没做成的那一轮：照样显示你说的话和原因；是这段对话的最后一条时，还能接着做
@@ -3067,17 +3013,9 @@ async function loadHistory(snapshot = null) {
       const turn = addAssistant(m.content, false, m.media);
       if (m.files && m.files.length) turn.row.append(fileCards(m.files.map(cardOf)));
       if (m.checks && m.checks.length) turn.row.append(checksCard(m.checks));
-      if (m.stats && m.stats.model) {
-        turn.row.append(runStats(m.stats));
-        noteModel(m.stats, true);
-        if (m.stats.tps && !staleStats(m.stats)) lastSpeed = m.stats.tps;
-      }
-      addRecall(turn.row, m.task_id);
+      if (m.stats) turn.row.append(runStats(m.stats));
     }
   });
-  // 最后一句是别的本地模型答的（她后来换了）：顶栏写现在这个模型平时的速度
-  if (staleStats(lastStats) || !lastSpeed) showSpeed(lastSpeed || (brainNow && brainNow.write) || null, false, !lastSpeed);
-  else showSpeed(lastSpeed, false);
   feedAfter = Math.max(feedAfter, r.share_last || 0);
 }
 
@@ -3090,8 +3028,7 @@ function addProactive(text, id, reminder) {
   const turn = addAssistant(text);
   if (id) turn.row.dataset.share = id;
   turn.row.classList.add("proactive");
-  turn.row.insertBefore(el("div", "meta note", reminder ? "她答应你到点说的"
-    : "她主动说的"), turn.row.firstChild);
+  turn.row.insertBefore(el("div", "meta note", reminder ? "定时提醒" : "主动消息"), turn.row.firstChild);
 }
 async function pollFeed() {
   if (feedBusy || chatTransitionPending || chatTransitionUncertain) return;
@@ -3257,10 +3194,10 @@ const KIND_ORDER = ["fact", "preference", "plan", "event", "episode", "self", "l
 // “关于你”是她对他的认识，最该他看一眼、不对就改；“聊过的事”是她自己回想用的流水账，放最后。
 const MEM_TABS = [   // [id, 名字, 包含的类别, 一句话说明]
   ["about", "关于你", ["fact", "preference", "plan", "event", "other"], "关于你的事实、喜好和计划"],
-  ["lesson", "她学到的", ["lesson"], "从你的纠正中总结的做事方法"],
-  ["self", "她自己", ["self"], "她的喜好、看法和对你的承诺"],
-  ["knowledge", "网上学会的", ["knowledge"], "上网学到的知识，每条经两个以上来源核对"],
-  ["episode", "聊过的事", ["episode"], "每次对话的要点和结论"],
+  ["lesson", "经验", ["lesson"], "从纠正、练习和工具使用中总结的方法"],
+  ["self", "关于远黛", ["self"], "远黛的喜好、看法和承诺"],
+  ["knowledge", "网络资料", ["knowledge"], "自主上网时整理的资料和来源"],
+  ["episode", "对话摘要", ["episode"], "对话中的要点和结论"],
 ];
 const MEM_PAGE = 10;
 function kindOf(m) { return KIND_ORDER.includes(m.kind) ? m.kind : "other"; }
@@ -3435,7 +3372,7 @@ function renderMemoryPage() {
     : pool.filter((m) => successors.has(m.id) || memMatches(m, q)));
   if (!active.length && !old.length) {
     const e = el("div", "card empty-list mem-empty");
-    e.append(el("b", "", "她还不记得你的事"),
+    e.append(el("b", "", "暂无记忆"),
       el("span", "", "聊天时说“记住……”，或在上方直接添加。"));
     list.append(e);
   } else if (!active.length) {
@@ -3506,9 +3443,9 @@ $("#mem-search").addEventListener("input", (e) => {
   memSearchTimer = setTimeout(() => { memState.query = e.target.value; memState.shown = 0; renderMemoryPage(); }, 120);
 });
 
-const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "学到的", episode: "聊过的事", self: "她自己", knowledge: "网上学会的" };
+const MEMORY_KINDS = { preference: "喜好习惯", fact: "关于你", event: "经历", plan: "计划", other: "其他", lesson: "经验", episode: "对话摘要", self: "关于远黛", knowledge: "网络资料" };
 const SELF_RETIRED = ["做到了或不用了：", "她后来说："];        // 她自己收起来的“她自己”（selfhood.py）
-const MEMORY_VIA = { agent: "聊天时记下", auto: "自动整理", manual: "手动添加", evolve: "自己练习学到", outing: "自己上网学到" };
+const MEMORY_VIA = { agent: "对话记录", auto: "自动整理", manual: "手动添加", evolve: "练习", outing: "自主上网" };
 
 function renderKeeper(k, updateAuto = false) {
   if (!k) return;
@@ -3518,11 +3455,11 @@ function renderKeeper(k, updateAuto = false) {
   const s = $("#memory-auto-status");
   s.classList.toggle("neg", !!k.last_error);
   if (k.running) s.textContent = "正在整理…";
-  else if (k.last_error) s.textContent = `上次整理没成功：${k.last_error}（会自动再试）`;
-  else if (k.pending) s.textContent = k.enabled ? `还有 ${k.pending} 段聊天等远黛空闲时整理` : `有 ${k.pending} 段聊天没整理`;
-  else if (k.last_run) s.textContent = "聊天都整理过了（" + fmtTime(k.last_run) + "）";
+  else if (k.last_error) s.textContent = `上次整理失败：${k.last_error}`;
+  else if (k.pending) s.textContent = `${k.pending} 段对话待整理` + (k.enabled ? "，空闲时自动处理" : "");
+  else if (k.last_run) s.textContent = "上次整理：" + fmtTime(k.last_run);
   else s.textContent = "";
-  if (k.merge_error && !k.running) s.textContent += `${s.textContent ? " · " : ""}上次合并没成功：${k.merge_error}`;
+  if (k.merge_error && !k.running) s.textContent += `${s.textContent ? " · " : ""}上次合并失败：${k.merge_error}`;
 }
 
 let memoryWorkPending = false, memoryWorkUncertain = false;
@@ -3546,12 +3483,12 @@ async function memoryWork(mode) {
       memoryWorkUncertain = true;
       notice.textContent = "操作未完成，可能已有部分结果。请检查记忆和整理状态后再决定是否重试：" + (r.error || "原因不明");
     } else if (mode === "merge") {
-      notice.textContent = r.merged.length ? `合并了 ${r.merged.length} 组（旧的都留着，可以拆开）` : "看过了，没有需要合并的。";
+      notice.textContent = r.merged.length ? `已合并 ${r.merged.length} 组，可拆开恢复原记录。` : "未发现重复记忆。";
     } else {
       const learned = r.added.filter((a) => a.kind === "lesson").length;
       notice.textContent = r.added.length || r.corrected.length
-        ? `记下 ${r.added.length - learned} 条，更正 ${r.corrected.length} 条` + (learned ? `，从你的纠正里学到 ${learned} 条做事方法` : "")
-        : (r.turns ? "看过了，没有新的需要记住。" : "没有需要整理的聊天。");
+        ? `新增 ${r.added.length - learned} 条，更正 ${r.corrected.length} 条` + (learned ? `，新增经验 ${learned} 条` : "")
+        : (r.turns ? "没有新增或更正的记忆。" : "没有待整理的对话。");
     }
   } catch (err) {
     memoryWorkUncertain = true;
@@ -3570,9 +3507,9 @@ function meaningButtons() { $("#mn-save").disabled = $("#mn-test").disabled = me
 function meaningEdited() { meaningDirty = true; meaningRevision++; setMeaningResult("有未保存的编辑。", "warn"); }
 
 function meaningStatusText(m) {
-  if (!m.enabled) return [m.problem ? `现在只按关键词找：${m.problem}` : "现在只按关键词找", "warn"];
-  if (m.error) return [`上次没成功，暂时只按关键词找：${m.error}`, "neg"];
-  return [`已开启${m.cached ? `（已算好 ${m.cached} 条记忆）` : ""}`, "ok"];
+  if (!m.enabled) return [m.problem ? `只按关键词检索：${m.problem}` : "只按关键词检索", "warn"];
+  if (m.error) return [`语义检索失败，暂时只按关键词检索：${m.error}`, "neg"];
+  return [`已开启${m.cached ? `（已缓存 ${m.cached} 条记忆）` : ""}`, "ok"];
 }
 function renderMeaning(keepSelection) {
   const m = meaningInfo;
@@ -3623,7 +3560,7 @@ async function meaningAction(test) {
     if (meaningRevision !== revision) { meaningDirty = true; setMeaningResult("之前的设置已保存，当前编辑尚未保存。", "warn"); return; }
     meaningDirty = false; renderMeaning(false);
     const m = r.meaning;
-    if (!test) { setMeaningResult(m.enabled ? "已保存。可以点“测试”看看效果。" : "已保存。" + (m.provider === "off" ? "现在只按关键词找。" : "还差一步：" + m.problem), m.enabled ? "ok" : "warn"); return; }
+    if (!test) { setMeaningResult(m.enabled ? "已保存" : "已保存。" + (m.provider === "off" ? "只按关键词检索。" : "语义检索未开启：" + m.problem), m.enabled ? "ok" : "warn"); return; }
     if (!m.enabled) { setMeaningResult("还不能测试：" + m.problem, "warn"); return; }
     const result = await api("/api/memory/meaning/test", {});
     if (meaningRevision !== revision) { setMeaningResult("设置已变化，之前的测试结果不适用于当前编辑。", "warn"); return; }
@@ -3669,11 +3606,11 @@ $("#memory-auto-check").addEventListener("click", async () => {
 });
 
 function memWho(m) {
-  if (m.kind === "lesson" && (m.tags || []).some((t) => t.startsWith("tool:"))) return "她做事时自己摸索的";
-  if (m.kind === "lesson" && m.via === "evolve") return "她练习时总结的";
-  if (m.kind === "self" && m.source === "agent_inferred") return "她自己说的";
-  if (m.kind === "knowledge") return "她自己上网学的";
-  return m.kind === "lesson" ? "她从你的纠正里学的" : m.kind === "episode" ? "聊天后整理" : m.source === "agent_inferred" ? "远黛猜的" : m.source === "system" ? "系统" : "你说的";
+  if (m.kind === "lesson" && (m.tags || []).some((t) => t.startsWith("tool:"))) return "工具使用经验";
+  if (m.kind === "lesson" && m.via === "evolve") return "练习总结";
+  if (m.kind === "self" && m.source === "agent_inferred") return "远黛自述";
+  if (m.kind === "knowledge") return "网络资料";
+  return m.kind === "lesson" ? "来自你的纠正" : m.kind === "episode" ? "对话摘要" : m.source === "agent_inferred" ? "推测" : m.source === "system" ? "系统" : "你说的";
 }
 // 记忆的日子：最近的说“今天 / 昨天 / 3 天前”，更早的说几月几日（不是今年再带上年份）
 function memDate(t) {
@@ -3685,55 +3622,6 @@ function memDate(t) {
   const days = Math.ceil((start - t) / 86400);
   if (days <= 6) return `${days} 天前`;
   return (d.getFullYear() === now.getFullYear() ? "" : `${d.getFullYear()} 年 `) + `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
-}
-
-// 任务事件只记录召回编号。展开时读取当前版本，避免在聊天里再存一份记忆正文。
-function addRecall(row, taskId) {
-  if (!taskId) return;
-  const detail = el("details", "recall");
-  const items = el("div", "recall-items");
-  const summary = el("summary", "", "本轮召回");
-  detail.append(summary, items);
-  row.append(detail);
-  let revision = 0;
-  detail.addEventListener("toggle", async () => {
-    const request = ++revision;
-    items.replaceChildren();
-    if (!detail.open) return;
-    items.textContent = "正在读取…";
-    try {
-      const task = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
-      const ids = task.events.find(event => event.type === "task.started")?.data?.memories;
-      if (request !== revision) return;
-      if (!Array.isArray(ids)) throw new Error();
-      if (!ids.length) { items.textContent = "开始时未选入记忆"; return; }
-      const data = await api("/api/memories");
-      if (request !== revision || !detail.isConnected) return;
-      const records = new Map(data.memories.map(m => [m.id, m]));
-      summary.textContent = `本轮召回 · ${ids.length} 条`;
-      items.textContent = "开始时选入的记忆，按当前状态显示。";
-      for (const id of ids) {
-        const m = records.get(id);
-        if (!m) { items.append(el("div", "hint", "记录已不可用")); continue; }
-        const label = memState_(m) === "active" ? memWho(m) : "已失效";
-        const open = el("button", "", `${label} · ${m.content}`);
-        open.type = "button";
-        open.addEventListener("click", () => {
-          cancelClosing();
-          clearTimeout(memSearchTimer);
-          skyOpen(false);
-          $("#mem-listview").open = true;
-          $("#mem-history").open = memState_(m) !== "active";
-          $("#mem-search").value = id;
-          Object.assign(memState, {query:id, targetId:null, guesses:false, shown:0});
-          showView("memory");
-        });
-        items.append(open);
-      }
-    } catch (_) {
-      if (request === revision) items.textContent = "召回记录暂不可用，重新展开可重试。";
-    }
-  });
 }
 
 function draftMemoryCorrection(m) {
@@ -3761,7 +3649,7 @@ function renderMemory(m, byId = {}, showKind = false) {
   const meta = el("div", "m-meta");
   // 一行里只摆要紧的：是不是她猜的（不对就该否定）、什么时候记的、合并 / 更正过；“你说的 · 自动整理”这类来历点开再看
   const guess = isMemoryGuess(m);
-  if (guess) meta.append(el("span", "who guess", "她猜的"));
+  if (guess) meta.append(el("span", "who guess", "推测"));
   else if (m.via === "manual" && memWho(m) === "你说的") meta.append(el("span", "who", "你写的"));
   if (m.created_at) meta.append(el("span", "", memDate(m.created_at)));
   if ((showKind || state !== "active") && MEMORY_KINDS[m.kind]) meta.append(el("span", "tag", MEMORY_KINDS[m.kind]));
@@ -3790,8 +3678,8 @@ function renderMemory(m, byId = {}, showKind = false) {
   });
   const more = body;
   const inner = el("div", "m-more-body m-more");
-  if (m.evidence) inner.append(el("div", "m-evidence", toolNote || m.via === "evolve" ? `依据：${m.evidence}` : m.kind === "lesson" ? `你纠正她时说的：“${m.evidence}”`
-    : m.kind === "episode" ? `那天你先说的是：“${m.evidence}”` : m.kind === "self" && m.source === "agent_inferred" ? `她说的：“${m.evidence}”`
+  if (m.evidence) inner.append(el("div", "m-evidence", toolNote || m.via === "evolve" ? `依据：${m.evidence}` : m.kind === "lesson" ? `纠正原文：“${m.evidence}”`
+    : m.kind === "episode" ? `对话开头：“${m.evidence}”` : m.kind === "self" && m.source === "agent_inferred" ? `远黛原话：“${m.evidence}”`
     : `依据：“${m.evidence}”`));
   if ((info.parts || []).length) {
     inner.append(el("div", "m-sub", "由这几条合成："));
@@ -3956,7 +3844,7 @@ async function loadExtensions(withConfig, recover = false) {
   } catch (e) {
     if (revision === skillRevision) {
       if (!skillKnown || recover) { skillUncertain = true; $("#skill-status").textContent = "读取失败，状态未确认；请重新读取。"; }
-      else { skillReadStale = true; $("#skill-read-feedback").hidden = false; $("#skill-read-status").textContent = "刷新失败，以下为上次读取的工具和做事说明；请重新读取后再操作。"; }
+      else { skillReadStale = true; $("#skill-read-feedback").hidden = false; $("#skill-read-status").textContent = "刷新失败，以下为上次读取的工具和技能；请重新读取后再操作。"; }
     }
   } finally { if (recover) skillChecking = false; skillControls(); }
 }
@@ -4027,7 +3915,7 @@ function renderExtensions(info) {
   const focusedRemoved = document.activeElement?.closest('.skill-removed-pages button')?.dataset.page;
   sl.innerHTML = "";
   $("#skill-count").textContent = info.skills.length ? `${info.skills.length} 个` : "";
-  if (!info.skills.length) sl.append(extensionEmpty("做事说明"));
+  if (!info.skills.length) sl.append(extensionEmpty("技能"));
   for (const s of info.skills) {
     const wrap = el("div", "skill-wrap" + (skillOpen.has(s.name) ? " open" : ""));
     wrap.dataset.installedSearch = [s.name, s.description, s.source_text, ...(s.warnings || [])].filter(Boolean).join(' ').toLocaleLowerCase();
@@ -4097,16 +3985,16 @@ function renderExtensions(info) {
   if (removed.length) {
     skillRemovedPage = Math.min(skillRemovedPage, Math.max(0, Math.ceil(removed.length / SKILL_REMOVED_PAGE_SIZE) - 1));
     const history = el('details', 'skill-removed-history'); history.open = skillRemovedOpen;
-    history.append(el('summary', '', `已删除的做事说明（${removed.length}）`));
+    history.append(el('summary', '', `已删除的技能（${removed.length}）`));
     history.addEventListener('toggle', () => { if (history.isConnected) skillRemovedOpen = history.open; });
-    const nav = el('nav', 'mem-pages skill-removed-pages'); nav.setAttribute('aria-label', '已删除的做事说明翻页');
+    const nav = el('nav', 'mem-pages skill-removed-pages'); nav.setAttribute('aria-label', '已删除的技能翻页');
     const previous = el('button', 'ghost small', '上一页'), position = el('span', 'hint'), next = el('button', 'ghost small', '下一页');
     previous.type = next.type = 'button'; previous.dataset.page = 'previous'; next.dataset.page = 'next';
     position.setAttribute('role', 'status'); position.setAttribute('aria-live', 'polite'); nav.append(previous, position, next);
     nav.hidden = removed.length <= SKILL_REMOVED_PAGE_SIZE; history.append(nav);
     const rows = removed.map(r => {
       const row = el('div', 'skill-fact skill-removed');
-      row.append(el('span', 'hint', `${r.name}（${r.at}${r.version ? '，版本 ' + r.version : ''}）` + (r.note ? `——远黛替你拿掉的：${r.note}` : '')));
+      row.append(el('span', 'hint', `${r.name}（${r.at}${r.version ? '，版本 ' + r.version : ''}）` + (r.note ? ` · 删除说明：${r.note}` : '')));
       const b = el('button', 'ghost small skill-action', '恢复'); b.type = 'button';
       b.setAttribute('aria-label', `恢复 ${r.name}`);
       b.addEventListener('click', () => skillAction(`/api/skills/${encodeURIComponent(r.name)}/restore`, {id:r.id}, b, '已恢复'));
@@ -4187,9 +4075,9 @@ function renderExtensions(info) {
 $("#refresh-ext").addEventListener("click", () => loadExtensions(false));
 
 // ---------- 给她加本事（精选的 Skills / MCP）----------
-const CAT_STATE = { connected: ["已连上", "ok"], connecting: ["连接中…", "warn"], error: ["没连上", "neg"], disabled: ["已停用", ""],
-  login: ["要登录", "warn"],
-  on: ["已加上", "ok"], off: ["已停用", ""] };
+const CAT_STATE = { connected: ["已连接", "ok"], connecting: ["连接中…", "warn"], error: ["连接失败", "neg"], disabled: ["已停用", ""],
+  login: ["需登录", "warn"],
+  on: ["已添加", "ok"], off: ["已停用", ""] };
 const catalogDrafts = new Map();
 let catalogPending = false, catalogUncertain = false, catalogChecking = false, catalogChecked = false, catalogRevision = 0, catalogLoaded = false, catalogReadStale = false;
 function catalogControls() {
@@ -4213,7 +4101,7 @@ function renderCatalog(c) {
   rt.hidden = !missing.length;
   rt.innerHTML = "";
   if (missing.length) {
-    rt.append(el("span", "", `有几项需要先准备运行环境（${missing.map((m) => m[1]).join("、")}）。点一下会装进远黛自己的环境里，不改系统设置，大约要下载 30–60 MB。`));
+    rt.append(el("span", "", `部分扩展需要 ${missing.map((m) => m[1]).join("、")}。下载约 30–60 MB，安装在远黛目录内，不修改系统设置。`));
     for (const [k, name] of missing) {
       const b = el("button", "ghost small go", "准备 " + name);
       b.type = "button"; b.classList.add("catalog-action");
@@ -4234,11 +4122,11 @@ function renderCatalog(c) {
     const st = it.added ? CAT_STATE[it.state] : null;
     if (st) top.append(el("span", "badge " + st[1], st[0] + (it.state === "connected" && it.tools ? ` · ${it.tools} 个功能` : "")));
     const blockedNow = it.blocked && (!it.added || it.type === "skill");
-    if (blockedNow) { const b = el("span", "badge warn", "还差一步"); b.title = it.blocked; top.append(b); }
+    if (blockedNow) { const b = el("span", "badge warn", "待配置"); b.title = it.blocked; top.append(b); }
     top.append(el("span", "cat-gives", it.gives));
-    top.title = "点开看细节";
+    top.title = "扩展详情";
     const more = el("div", "cat-more");
-    more.append(el("p", "cat-try", `试试对她说：“${it.try}”`));
+    if (it.try) more.append(el("p", "cat-try", `示例：“${it.try}”`));
     if (it.warn) more.append(el("p", "cat-warn", it.warn));
     if (it.added && it.error) more.append(el("p", "hint err", it.error));
     // 平台账号：粘贴 Token（只存在这台电脑的 .env 里）
@@ -4252,8 +4140,8 @@ function renderCatalog(c) {
       secretInput.type = "password"; secretInput.autocomplete = "off"; secretInput.spellcheck = false;
       secretInput.dataset.catalogSecret = it.id; secretInput.value = catalogDrafts.get(it.id) || "";
       secretInput.addEventListener("input", () => { if (secretInput.value) catalogDrafts.set(it.id, secretInput.value); else catalogDrafts.delete(it.id); });
-      secretInput.placeholder = it.secret.saved ? `已保存${it.secret.label}；要换就粘贴新的` : `粘贴${it.secret.label}`;
-      const link = el("a", "ghost small", `去拿 ${it.secret.label} ↗`);
+      secretInput.placeholder = it.secret.saved ? `已保存 ${it.secret.label}，留空不变` : `粘贴 ${it.secret.label}`;
+      const link = el("a", "ghost small", `获取 ${it.secret.label} ↗`);
       link.href = it.secret.url; link.target = "_blank"; link.rel = "noopener";
       row.append(secretInput, link);
       // 已经加上的：不管 Token 在不在都要有“保存”（12-03 他：Token 丢了时框在、没有保存按钮，贴了新的没用，一直重连）
@@ -4279,7 +4167,7 @@ function renderCatalog(c) {
       }
       more.append(box);
     }
-    if (it.conflict) more.append(el("p", "hint err", "mcp.json 里已经有一个同名的服务（不是这里加的：你或她自己写的），这一项没有覆盖它"));
+    if (it.conflict) more.append(el("p", "hint err", "mcp.json 中已有同名服务，原配置未被覆盖。"));
     if (blockedNow) {
       const note = el("p", "cat-blocked", it.blocked);
       if (it.type === "skill") {
@@ -4295,20 +4183,20 @@ function renderCatalog(c) {
     setOpen(catOpen.has(it.id) || !!(it.added && it.error) || !!it.conflict);
     top.addEventListener("click", () => setOpen(!card.classList.contains("open")));
     const foot = el("div", "cat-foot");
-    const btn = el("button", it.added ? "ghost small" : "primary small", it.added ? "拿掉" : "加上");
+    const btn = el("button", it.added ? "ghost small" : "primary small", it.added ? "移除" : "添加");
     btn.type = "button"; btn.classList.add("catalog-action");
     if (!it.added) btnRef.el = btn;
     if (!it.added && it.type === "mcp" && !!it.blocked) btn.dataset.blocked = "1";
     btn.addEventListener("click", () => {
-      if (!it.added && it.advanced && !confirm(`${it.name}：${it.warn}\n\n确定加上吗？`)) return;
+      if (!it.added && it.advanced && !confirm(`${it.name}：${it.warn}\n\n确定添加吗？`)) return;
       if (!it.added && it.secret && !it.secret.saved && !secretInput.value.trim()) {
         setOpen(true);
         secretInput.focus();
-        hintToast(`先粘贴${it.secret.label}（展开的地方有怎么拿的步骤）`);
+        hintToast(`请先粘贴 ${it.secret.label}`);
         return;
       }
       if (it.added && it.secret && !confirm(`移除 ${it.name} 及其 ${it.secret.label}？`)) return;
-      const busy = it.added ? "正在拿掉…" : it.secret ? "正在核对、连接…" : it.type === "mcp" ? "正在连接…（第一次要下载）" : "正在下载…";
+      const busy = it.added ? "正在移除…" : it.secret ? "正在核对并连接…" : it.type === "mcp" ? "正在连接，首次使用可能需要下载…" : "正在下载…";
       catalogCall(`/api/ext/catalog/${it.id}/${it.added ? "remove" : "add"}`, btn, busy,
         !it.added && secretInput ? { secret: secretInput.value } : {});
     });
@@ -4411,19 +4299,19 @@ function renderPlatforms(p) {
     const card = el("div", "platform-ask");
     card.dataset.id = a.id;
     const top = el("div", "pa-top");
-    top.append(el("b", "", `她想${a.update ? "重新" : ""}接入 ${a.title}`));
+    top.append(el("b", "", `申请${a.update ? "重新" : ""}接入 ${a.title}`));
     if (a.source) {
-      const src = el("a", "pa-src", "她参考的说明 ↗");
+      const src = el("a", "pa-src", "来源说明 ↗");
       externalLink(src, a.source); src.target = "_blank"; src.rel = "noopener noreferrer";
       top.append(src);
     }
     card.append(top);
     if (a.gives) card.append(el("p", "pa-gives", a.gives));
     card.append(el("p", "pa-what", a.url ? `会连到：${hostOf(a.url)}` : `会在你电脑上运行：${a.command}`));
-    if (a.reasons && a.reasons.length) card.append(el("p", "pa-why", `要你确认，因为：${a.reasons.join("；")}`));
-    if (a.trust && a.trust.length) card.append(el("p", "pa-trust", `她查到的：${a.trust.join(" · ")}`));
-    if (a.changes) card.append(el("p", "pa-trust", `这个版本改了什么（她看过的）：${a.changes}`));
-    if (a.oauth) card.append(el("p", "pa-gives", `不用贴 Token：同意后点“去登录”，在 ${a.title} 的网页上登录并点“允许”就行。`));
+    if (a.reasons && a.reasons.length) card.append(el("p", "pa-why", `需确认：${a.reasons.join("；")}`));
+    if (a.trust && a.trust.length) card.append(el("p", "pa-trust", `来源信息：${a.trust.join(" · ")}`));
+    if (a.changes) card.append(el("p", "pa-trust", `版本变更：${a.changes}`));
+    if (a.oauth) card.append(el("p", "pa-gives", `请在 ${a.title} 网页上登录并授权，无需粘贴 Token。`));
     const inputs = {};
     for (const s of a.secrets) {
       const row = el("div", "pa-secret");
@@ -4441,7 +4329,7 @@ function renderPlatforms(p) {
       const key = platformKey(a.id, s.env); inp.dataset.platformKey = key; inp.value = platformDrafts.get(key) || "";
       inp.setAttribute("aria-label", `${a.title} 的 ${s.label}`);
       inp.addEventListener("input", () => { if (inp.value) platformDrafts.set(key, inp.value); else platformDrafts.delete(key); });
-      inp.placeholder = s.saved ? `已保存；要换就粘贴新的` : `把 ${s.label} 粘贴到这里（只存在这台电脑上，她看不到）`;
+      inp.placeholder = s.saved ? "已保存，留空不变" : `粘贴 ${s.label}（仅保存到本机，不向模型展示）`;
       inputs[s.env] = inp;
       row.append(inp);
       card.append(row);
@@ -4466,15 +4354,15 @@ function renderPlatforms(p) {
   for (const n of p.notices || []) {
     const card = el("div", "platform-ask done");
     card.dataset.id = n.id;
-    card.append(el("b", "", `她自己装了 ${n.title}`));
+    card.append(el("b", "", `已自动接入 ${n.title}`));
     if (n.gives) card.append(el("p", "pa-gives", `为什么：${n.gives}`));
-    card.append(el("p", "pa-what", n.url ? `远程服务：${hostOf(n.url)}（没在你电脑上装东西；她发给它的内容它能看到）`
-      : `${n.package} ${n.version} 版，装在她自己的文件夹里，不会自己升级`));
-    if (n.trust && n.trust.length) card.append(el("p", "pa-trust", `她查过来源：${n.trust.join(" · ")}`));
+    card.append(el("p", "pa-what", n.url ? `远程服务：${hostOf(n.url)}。无需本机安装，服务方可查看发给它的内容。`
+      : `${n.package} ${n.version}，安装在远黛目录内，不自动更新。`));
+    if (n.trust && n.trust.length) card.append(el("p", "pa-trust", `来源信息：${n.trust.join(" · ")}`));
     const foot = el("div", "pa-foot");
-    const rm = el("button", "ghost small", "拿掉");
+    const rm = el("button", "ghost small", "移除");
     rm.type = "button"; rm.classList.add("platform-action");
-    rm.addEventListener("click", () => platformCall(`/api/platforms/owned/${encodeURIComponent(n.name)}/remove`, {}, rm, "正在拿掉…"));
+    rm.addEventListener("click", () => platformCall(`/api/platforms/owned/${encodeURIComponent(n.name)}/remove`, {}, rm, "正在移除…"));
     const ok = el("button", "primary small", "知道了");
     ok.type = "button"; ok.classList.add("platform-action");
     ok.addEventListener("click", () => platformCall(`/api/platforms/${encodeURIComponent(n.id)}/seen`, {}, ok, "…"));
@@ -4522,7 +4410,7 @@ function renderPlatformOwned(owned) {
     const meta = el("div", "m-meta");
     meta.append(el("span", "badge " + cls, label));
     if (o.status === "connected") meta.append(el("span", "", `${o.tools} 个工具`));
-    meta.append(el("span", "", o.auto ? "她自己装的" : "你同意接的"));
+    meta.append(el("span", "", o.auto ? "自动接入" : "经你同意接入"));
     if (o.package) meta.append(el("span", "", `${o.package} ${o.version}`));
     meta.append(el("span", "", o.used ? `用过 ${o.used} 次` : "还没用过"));
     body.append(meta);
@@ -4531,11 +4419,11 @@ function renderPlatformOwned(owned) {
     if (o.error) body.append(el("div", "hint err", o.error));
     if (o.login_url) body.append(loginLink(o.login_url, o.title));
     row.append(body);
-    const rm = el("button", "ghost small", "拿掉");
+    const rm = el("button", "ghost small", "移除");
     rm.type = "button"; rm.classList.add("platform-action");
     rm.addEventListener("click", () => {
       if (!confirm(`移除 ${o.title} 及其 Token？`)) return;
-      platformCall(`/api/platforms/owned/${encodeURIComponent(o.name)}/remove`, {}, rm, "正在拿掉…");
+      platformCall(`/api/platforms/owned/${encodeURIComponent(o.name)}/remove`, {}, rm, "正在移除…");
     });
     row.append(rm);
     list.append(row);
@@ -4560,7 +4448,7 @@ function platformDone(title, r) {
   const x = el("button", "ghost small", "知道了");
   x.type = "button";
   x.addEventListener("click", close);
-  const go = el("button", "primary small", "让她接着做");
+  const go = el("button", "primary small", "继续任务");
   go.type = "button";
   go.addEventListener("click", () => { close(); if (!running) send(`${title} 接好了，你接着做吧`); });
   foot.append(x);
@@ -4575,7 +4463,7 @@ function platformDone(title, r) {
       if (o.login_url && o.login_url !== link.href) externalLink(link, o.login_url);      // 过期重给的新链接
       if (o.status === "connected") {
         clearInterval(done.poll);
-        msg.textContent = `${title} 登录好了，连上了（${o.tools} 个功能）`;
+        msg.textContent = `${title} 已登录并连接（${o.tools} 个功能）`;
         link.replaceWith(go);
         toast(msg.textContent);
         loadExtensions(false);
@@ -4637,7 +4525,7 @@ async function platformCall(url, body, btn, busyText, title) {
     renderPlatforms(r);
     const out = $("#platform-result");
     if (out) { out.textContent = r.message || ""; out.className = "hint " + (r.ok ? "ok" : "err"); }
-    toast(r.message || "好了", r.ok === false);
+    toast(r.message || (r.ok === false ? "操作失败" : "操作完成"), r.ok === false);
     if (title) platformDone(title, r);
     loadExtensions(false);
   } catch (_) {
@@ -4686,7 +4574,7 @@ async function catalogCall(url, btn, busyText, body = {}) {
     if (r.ok && cardId && body.secret && catalogDrafts.get(cardId) === body.secret) catalogDrafts.delete(cardId);
     renderCatalog(r);
     out.textContent = r.message || ""; out.className = "hint " + (r.ok ? "ok" : "err");
-    toast(r.message || "好了", !r.ok);
+    toast(r.message || (r.ok ? "操作完成" : "操作失败"), !r.ok);
     loadExtensions(false); loadMcpConfig(false).catch(() => {});
   } catch (e) {
     if (e.catalogRejected) {
@@ -4725,7 +4613,7 @@ async function skillAction(path, body, button, doneText) {
 
 $("#skill-install").addEventListener("click", async () => {
   const url = $("#skill-url").value.trim();
-  if (!url) return hintToast("先粘贴 GitHub 上 Skill 的网页地址");
+  if (!url) return hintToast("请粘贴技能的 GitHub 地址");
   const b = $("#skill-install");
   b.textContent = "下载中…";
   await skillAction("/api/skills-install", { url }, b);
@@ -4750,7 +4638,7 @@ async function loadSkillDetail(name, panel) {
     panel.append(row);
   }
   if (d.criteria.length) {
-    panel.append(el("div", "skill-sub", "验收标准（用了这个 Skill 的任务，检查员会逐条核对）"));
+    panel.append(el("div", "skill-sub", "验收标准"));
     const ul = el("ul", "");
     d.criteria.forEach((c) => ul.append(el("li", "", c)));
     panel.append(ul);
@@ -4780,13 +4668,13 @@ async function loadSkillDetail(name, panel) {
   }
 
   // 评估
-  panel.append(el("div", "skill-sub", "评估这个 Skill"));
+  panel.append(el("div", "skill-sub", "技能评估"));
   if (!d.has_evals) {
-    panel.append(el("div", "hint", "这个 Skill 没有评估用例（evals/evals.json）。有用例的 Skill 可以一键比较“用它”和“不用它”的结果。"));
+    panel.append(el("div", "hint", "缺少评估用例（evals/evals.json）。"));
     return;
   }
   if (d.evals.error) { panel.append(el("div", "hint err", "评估用例有问题：" + d.evals.error)); return; }
-  panel.append(el("div", "hint", `${d.evals.count} 个用例。每个用例“装了这个 Skill（用不用由她自己判断，和平时一样）”和“没装”各做一遍（共 ${d.evals.count * 2} 次，都在临时文件夹里做，不碰你的文件），再由评分员逐条核对。会花模型额度；评估的是这个 Skill，不影响远黛的记忆和做法。`));
+  panel.append(el("div", "hint", `${d.evals.count} 个用例，分别在安装与未安装技能时运行，共 ${d.evals.count * 2} 次。安装后由模型决定是否调用。评估使用临时目录，不写入记忆，会消耗模型额度。`));
   const view = el("div", "skill-eval-view"); view.dataset.skill = name;
   const row = el("div", "ext-actions");
   const run = el("button", "primary small skill-eval-run", "一键评估");
@@ -4869,7 +4757,7 @@ async function showSkillReport(name, id, out) {
     ["平均用时", s.with_skill.seconds + " 秒", s.without_skill.seconds + " 秒"],
     ["平均 token", tok(s.with_skill.tokens), tok(s.without_skill.tokens)],
     ["平均模型调用", s.with_skill.model_calls + " 次", s.without_skill.model_calls + " 次"],
-    ["她自己用上了这个 Skill", `${s.with_skill.used_skill ?? "-"}/${s.with_skill.runs ?? "-"} 次`, "—"]];
+    ["实际使用技能", `${s.with_skill.used_skill ?? "-"}/${s.with_skill.runs ?? "-"} 次`, "—"]];
   rows.forEach((cells, i) => {
     const tr = el("tr", "");
     cells.forEach((c) => tr.append(el(i ? "td" : "th", "", String(c))));
@@ -4879,9 +4767,9 @@ async function showSkillReport(name, id, out) {
   for (const c of r.cases) {
     const det = el("details", "skill-case");
     const w = c.with_skill.grading, wo = c.without_skill.grading;
-    det.append(el("summary", "", `用例 ${c.id}：装了 ${w.passed}/${w.total}${c.with_skill.skills_used.length ? "" : "（她没用它）"}，没装 ${wo.passed}/${wo.total}　${c.prompt.slice(0, 60)}`));
+    det.append(el("summary", "", `用例 ${c.id}：已安装 ${w.passed}/${w.total}${c.with_skill.skills_used.length ? "" : "（未调用）"}，未安装 ${wo.passed}/${wo.total}　${c.prompt.slice(0, 60)}`));
     for (const [side, run] of [["装了这个 Skill", c.with_skill], ["没装", c.without_skill]]) {
-      const usedNote = run.with_skill ? (run.skills_used.length ? "，她用了它" : "，她没想到用它") : "";
+      const usedNote = run.with_skill ? (run.skills_used.length ? "，已调用" : "，未调用") : "";
       det.append(el("div", "skill-sub", `${side}（${run.seconds} 秒${usedNote}${run.error ? "，出错：" + run.error : ""}）`));
       for (const a of run.grading.assertions) det.append(el("div", "skill-fact", `${a.passed ? "✓" : "✗"} ${a.text} —— ${a.evidence}`));
       det.append(el("div", "tool-names", `${run.model_calls} 次模型调用（含完成检查）；用过的工具：${run.tools.length ? run.tools.join("、") : "没有"}${run.tokens != null ? "；" + run.tokens + " token" : ""}`));
@@ -4923,7 +4811,7 @@ async function mcpAutoSave() {
   if (mcpBase === null) { mcpNeedsReview("还没有可靠的磁盘基准，请先核对磁盘版本；当前编辑仍保留。"); return; }
   if (text.trim() === mcpBase.trim()) { mcpDirty = false; note.textContent = "没有未保存的修改。"; return; }
   if (text.trim()) {
-    try { JSON.parse(text); } catch (e) { note.textContent = "格式还不对，先没保存：" + e.message; return; }
+    try { JSON.parse(text); } catch (e) { note.textContent = "JSON 格式错误，未保存：" + e.message; return; }
   }
   const base = mcpBase;
   mcpSaving = true; mcpLoadRevision++;
@@ -4992,18 +4880,18 @@ const TASK_STATUS = {
   timed_out: "warn", partial: "warn",
 };
 const EVENT_LABELS = {
-  "task.started": "开始", "task.resumed": "继续", "task.interrupted": "被中断", "task.completed": "完成", "task.dismissed": "你说不做了",
+  "task.started": "开始", "task.resumed": "继续", "task.interrupted": "已中断", "task.completed": "完成", "task.dismissed": "已归档",
   "task.failed": "出错", "task.stopped": "停止", "task.paused": "暂停", "task.repair_requested": "要求修正",
   "model.responded": "模型回复", "model.failed": "模型出错", "tool.called": "调用工具", "tool.finished": "工具结果",
   "tool.unknown_outcome": "结果不明", "verification.finished": "完成检查",
-  "plan.updated": "更新计划", "plan.unfinished": "提醒：计划没做完", "loop.hint": "自我提醒",
-  "model.escalated": "换成复杂任务的模型", "model.fallback": "换了模型",
-  "task.timed_out": "超时", "task.partial": "部分完成", "task.time_limit": "到了时间上限", "task.spinning": "原地打转，先停下", "task.resume_note": "继续前的进度说明",
-  "tool.abandoned": "不再等这个工具", "model.abandoned": "不再等模型", "skill.loaded": "使用 Skill",
-  "stepback.done": "退一步看", "stepback.failed": "退一步看没成", "task.stepback_stop": "该停下汇报了，先停下",
-  "workbench.copy": "拿了副本", "workbench.check": "跑检查", "workbench.merged": "合并回项目",
-  "workbench.merge_failed": "合并没成", "workbench.discarded": "扔掉副本", "workbench.unmerged": "提醒：副本没合并",
-  "workbench.undone": "你撤回了改动",
+  "plan.updated": "更新计划", "plan.unfinished": "计划未完成", "loop.hint": "执行提示",
+  "model.escalated": "切换至复杂任务模型", "model.fallback": "切换至备用模型",
+  "task.timed_out": "超时", "task.partial": "部分完成", "task.time_limit": "达到时间上限", "task.spinning": "重复执行，已停止", "task.resume_note": "继续前的进度",
+  "tool.abandoned": "停止等待工具", "model.abandoned": "停止等待模型", "skill.loaded": "使用技能",
+  "stepback.done": "复核完成", "stepback.failed": "复核失败", "task.stepback_stop": "复核后停止",
+  "workbench.copy": "创建副本", "workbench.check": "运行检查", "workbench.merged": "合并回项目",
+  "workbench.merge_failed": "合并失败", "workbench.discarded": "丢弃副本", "workbench.unmerged": "副本未合并",
+  "workbench.undone": "已撤回改动",
 };
 // 时间说人话：今天 11:23、昨天 09:10、11 月 2 日 10:00（不是今年再带上年份），不写到秒
 function fmtTime(t) {
@@ -5020,7 +4908,7 @@ function eventText(e) {
   const d = e.data || {};
   if (e.type === "tool.called") return `${TOOL_LABELS[d.name] || d.name} ${briefArgs(d.arguments || {})}`;
   if (e.type === "tool.finished") return `${d.ok ? "✓" : d.unknown ? "?" : "✗"} ${(d.result_preview || "").slice(0, 160)}`;
-  if (e.type === "tool.abandoned" || e.type === "model.abandoned") return `${d.name || ""} ${d.why === "stopped" ? "你点了停止" : "太久没有结果"}（${d.after_s} 秒）`;
+  if (e.type === "tool.abandoned" || e.type === "model.abandoned") return `${d.name || ""} ${d.why === "stopped" ? "手动停止" : "等待超时"}（${d.after_s} 秒）`;
   if (e.type === "model.responded") return d.tool_calls && d.tool_calls.length ? "要调用：" + d.tool_calls.join("、") : (d.content || "").slice(0, 160);
   if (e.type === "verification.finished") return `${(VERDICT[d.verdict] || VERDICT.unsure)[0]} ${d.reason || ""}`;
   if (e.type === "task.started") return d.goal || "";
@@ -5037,7 +4925,7 @@ function eventText(e) {
   if (e.type === "workbench.check") return `${d.ok ? "✓" : "✗"} ${d.command || ""}`;
   if (e.type === "workbench.merged") return `${d.repo}：${d.files} 个文件` + (d.checked ? "（检查过了）" : "（没有自动检查）");
   if (e.type === "workbench.undone") return (d.done || []).concat(d.problems || []).join("；");
-  if (e.type === "skill.loaded") return `${d.name}${d.version ? " 版本 " + d.version : ""}（指纹 ${d.fingerprint}，她自己选的）`;
+  if (e.type === "skill.loaded") return `${d.name}${d.version ? " 版本 " + d.version : ""}（指纹 ${d.fingerprint}）`;
   return d.error || d.reason || (d.answer || "").slice(0, 160) || "";
 }
 
@@ -5062,13 +4950,13 @@ function renderTask(t) {
     body.append(el("div", "task-step", `第 ${at} 步 / 共 ${steps.total} 步` + (steps.now ? ` · ${steps.now}` : "")));
   }
   const meta = el("div", "m-meta");
-  if (t.status !== "completed") meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status_text));
+  if (t.status !== "completed") meta.append(el("span", "badge " + (TASK_STATUS[t.status] || ""), t.status === "dismissed" ? "已归档" : t.status_text));
   // 检查员的结论不挂在任务卡上（12-03）：过程记录里有“完成检查”那一条
   meta.append(el("span", "", taskTime(t.created)));
-  const counts = [t.tool_calls ? `动手 ${t.tool_calls} 步` : "", t.runs > 1 ? `做了 ${t.runs} 次` : ""].filter(Boolean);
+  const counts = [t.tool_calls ? `工具调用 ${t.tool_calls} 次` : "", t.runs > 1 ? `运行 ${t.runs} 次` : ""].filter(Boolean);
   if (counts.length) meta.append(el("span", "", counts.join(" · ")));
   const detail = el("details", "task-events");
-  const sum = el("summary", "", "过程");
+  const sum = el("summary", "", "执行记录");
   detail.append(sum);
   meta.append(detail);
   body.append(meta);
@@ -5160,13 +5048,13 @@ function renderTask(t) {
     const b = el("button", "ghost small go task-resume", "继续");
     b.disabled = taskResumePending || taskResumeUncertain;
     b.addEventListener("click", () => resumeTask(t.task_id, t.goal));
-    const drop = el("button", "ghost small task-dismiss", "不做了");
+    const drop = el("button", "ghost small task-dismiss", "归档");
     drop.disabled = taskDismissPending || taskDismissUncertain;
-    drop.title = "不做了（记录保留在“已完成”）";
+    drop.title = "从未完成列表移除，保留任务记录";
     drop.addEventListener("click", () => dismissTask(`/api/tasks/${encodeURIComponent(t.task_id)}/dismiss`, drop));
     acts.append(b, drop);
   } else if (t.status === "running") {
-    const b = el("button", "ghost small task-stop", "停下");
+    const b = el("button", "ghost small task-stop", "停止");
     b.disabled = taskStopPending || taskStopUncertain;
     b.addEventListener("click", () => stopTask(t.task_id));
     acts.append(b);
@@ -5181,10 +5069,10 @@ function benchLine(t) {
   const parts = [];
   for (const c of w.copies || []) {
     const n = (c.files || []).length;
-    if (c.status === "merged") parts.push(`${c.repo}：合并了 ${n} 个文件` + (c.check ? (c.check_ok ? `（${c.check} 过了）` : "") : "（没有能自动跑的检查）"));
-    else if (c.status === "open") parts.push(`${c.repo}：在副本里改着，还没合并` + (c.check_ok === false ? `（${c.check} 没过）` : "") + (c.merge_error ? "（合并没成）" : ""));
+    if (c.status === "merged") parts.push(`${c.repo}：已合并 ${n} 个文件` + (c.check ? (c.check_ok ? `（${c.check} 通过）` : "") : "（未执行自动检查）"));
+    else if (c.status === "open") parts.push(`${c.repo}：副本未合并` + (c.check_ok === false ? `（${c.check} 未通过）` : "") + (c.merge_error ? "（合并失败）" : ""));
     else if (c.status === "undone") parts.push(`${c.repo}：已撤回`);
-    else if (c.status === "discarded") parts.push(`${c.repo}：副本扔掉了，项目没动`);
+    else if (c.status === "discarded") parts.push(`${c.repo}：已丢弃副本，未合并到项目`);
   }
   const saved = (w.saved || []).filter(x => !x.restored);
   if (saved.length) parts.push(`改了 ${saved.length} 个文件（改之前留了底）：` + saved.slice(0, 4).map(x => x.name + (x.new ? "（新建）" : "")).join("、") + (saved.length > 4 ? "…" : ""));
@@ -5274,17 +5162,17 @@ async function dismissTask(url, btn, ids = null) {
   if (taskDismissPending || taskDismissUncertain) return;
   taskDismissPending = true; taskReq++; taskDismissControls();
   const feedback = $("#task-dismiss-feedback"), status = $("#task-dismiss-status");
-  feedback.hidden = false; status.textContent = "正在放下任务…";
+  feedback.hidden = false; status.textContent = "正在归档…";
   let completed = false;
   try {
     const r = await api(url, ids === null ? {} : { task_ids: ids });
     completed = true;
     if (!await loadTasks()) throw new Error("刷新失败");
-    status.textContent = r.dismissed !== undefined ? `放下了 ${r.dismissed} 件（记录在“已完成”里）` + (r.skipped ? `；${r.skipped} 件已不在待处理列表中。` : "。") : "已放下，记录在“已完成”里。";
+    status.textContent = r.dismissed !== undefined ? `已归档 ${r.dismissed} 项` + (r.skipped ? `；${r.skipped} 项已不在待处理列表中。` : "。") : "已归档，可在任务记录中查看。";
     loadTaskBadge();
   } catch (_) {
     taskDismissUncertain = true;
-    status.textContent = completed ? "操作已完成，但任务列表未能更新，请先检查任务记录。" : "操作结果未确认，可能已有任务被放下。请先检查任务记录，再决定是否重试。";
+    status.textContent = completed ? "操作已完成，但任务列表未能更新，请先检查任务记录。" : "归档结果未确认，可能已有部分任务归档。请核对任务记录后再重试。";
   } finally { taskDismissPending = false; taskDismissControls(); }
 }
 
@@ -5319,7 +5207,7 @@ let taskData = null;
 function renderTaskGroups() {
   const r = taskData;
   $("#v8-task-count").textContent = Number.isInteger(r.week_completed) ? String(r.week_completed) : "—";
-  $("#v8-task-sub").textContent = `${r.unfinished.length} 件待定　·　${r.running.length} 件进行中`;
+  $("#v8-task-sub").textContent = [r.unfinished.length && `${r.unfinished.length} 项未完成`, r.running.length && `${r.running.length} 项进行中`].filter(Boolean).join(" · ");
   const now = $("#task-now");
   const focusedPage = document.activeElement?.closest("#task-now [data-task-page]")?.dataset.taskPage;
   const focusedRunningPage = document.activeElement?.closest("#task-now [data-running-page]")?.dataset.runningPage;
@@ -5329,7 +5217,7 @@ function renderTaskGroups() {
   if (r.running.length) {
     const sec = el("section", "card task-group running");
     const head = el("header", "mem-group-head");
-    head.append(el("h3", "", "正在做"), el("span", "count", String(r.running.length)));
+    head.append(el("h3", "", "进行中"), el("span", "count", String(r.running.length)));
     sec.append(head);
     const items = oldest(r.running);
     runningOffset = Math.min(runningOffset, Math.floor((items.length - 1) / UNFINISHED_PREVIEW) * UNFINISHED_PREVIEW);
@@ -5362,14 +5250,14 @@ function renderTaskGroups() {
   if (r.unfinished.length) {
     const sec = el("section", "card task-group attention");
     const head = el("header", "mem-group-head");
-    head.append(el("h3", "", "等你决定"), el("span", "count", String(r.unfinished.length)), el("span", "hint", "未完成"));
+    head.append(el("h3", "", "未完成"), el("span", "count", String(r.unfinished.length)));
     if (r.unfinished.length > 1) {
-      const all = el("button", "ghost small task-dismiss", "全部不做了");
+      const all = el("button", "ghost small task-dismiss", "全部归档");
       all.type = "button"; all.disabled = taskDismissPending || taskDismissUncertain;
       all.addEventListener("click", () => {
         if (taskDismissPending || taskDismissUncertain) return;
         const ids = r.unfinished.map((t) => t.task_id);
-        if (confirm(`放下这 ${ids.length} 件未完成的任务？记录会保留。`)) dismissTask("/api/tasks/dismiss-unfinished", all, ids);
+        if (confirm(`归档这 ${ids.length} 项未完成的任务？归档后将从未完成列表移除，保留任务记录。`)) dismissTask("/api/tasks/dismiss-unfinished", all, ids);
       });
       head.append(all);
     }
@@ -5404,7 +5292,7 @@ function renderTaskGroups() {
   }
   if (!r.running.length && !r.unfinished.length) {
     const idle = el("div", "card empty-list task-idle");
-    idle.append(el("p", "", taskDoneTotal ? "当前没有进行中的任务。" : "还没有任务。可以在对话中交代要做的事。"));
+    idle.append(el("p", "", taskDoneTotal ? "暂无进行中的任务。" : "暂无任务。可在对话中发起任务。"));
     const go = el("button", "ghost small", "去对话");
     go.type = "button";
     go.addEventListener("click", () => document.querySelector('.nav[data-view="chat"]').click());
@@ -5414,7 +5302,7 @@ function renderTaskGroups() {
   const list = $("#task-list");
   list.innerHTML = "";
   $("#task-history").hidden = !taskDoneTotal;
-  $("#task-history-count").textContent = taskDoneTotal ? `${taskDoneTotal} 件` : "";
+  $("#task-history-count").textContent = taskDoneTotal ? `${taskDoneTotal} 项` : "";
   const sortedDone = oldest(taskDone);
   taskHistoryPage = Math.min(taskHistoryPage, Math.max(0, Math.ceil(sortedDone.length / TASK_HISTORY_PAGE) - 1));
   const end = sortedDone.length - taskHistoryPage * TASK_HISTORY_PAGE, start = Math.max(0, end - TASK_HISTORY_PAGE);
@@ -5432,7 +5320,7 @@ function taskHistoryControls(start = Math.max(0, taskDone.length - (taskHistoryP
   $("#task-history-pages").hidden = taskDone.length <= TASK_HISTORY_PAGE && !hasOlder;
   $("#tasks-more").setAttribute("aria-disabled", String(taskMorePending || !hasOlder));
   $("#tasks-newer").setAttribute("aria-disabled", String(taskMorePending || taskHistoryPage === 0));
-  $("#task-history-position").textContent = taskDone.length ? `已读 ${taskDone.length} 件 · 本页 ${start + 1}–${end}` : "";
+  $("#task-history-position").textContent = taskDone.length ? `已加载 ${taskDone.length} 项 · 本页 ${start + 1}–${end}` : "";
 }
 async function loadTasks(append = false) {
   if (append && taskMorePending) return false;
@@ -5456,7 +5344,7 @@ async function loadTasks(append = false) {
     renderTaskGroups();
     overview.hidden = true; overview.textContent = "";
     if (append) {
-      status.textContent = fresh.length ? `已读取 ${fresh.length} 件更早的任务。` : "没有更多新记录。任务列表可能已变化，请刷新。";
+      status.textContent = fresh.length ? `已读取 ${fresh.length} 项更早的任务。` : "没有更多新记录。任务列表可能已变化，请刷新。";
       if (focusedMore && $("#task-history-pages").hidden) {
         const first = [...document.querySelectorAll("#task-list .task")].find((c) => fresh.some((t) => t.task_id === c.dataset.taskId));
         const goal = first?.querySelector(".task-goal");
@@ -5759,8 +5647,8 @@ async function loadRepairs(recover = false) {
   $("#repair-count").hidden = !waiting.length;
   $("#repair-count").textContent = waiting.length ? `最近记录中 ${waiting.length} 个待确认` : "";
   $("#repair-hint").hidden = !waiting.length;
-  $("#repair-state").textContent = r.unavailable ? "现在修不了：" + r.unavailable
-    : r.running ? "正在修：" + (r.progress || "…")
+  $("#repair-state").textContent = r.unavailable ? "自动修复不可用：" + r.unavailable
+    : r.running ? "正在修复：" + (r.progress || "…")
     : queued.length ? `最近记录中 ${queued.length} 个问题在排队或处理中` : (!waiting.length ? "最近记录中没有待确认的改动。" : "");
   const row = (x) => {
     const gone = ["discarded", "undone", "failed"].includes(x.status);
@@ -5771,9 +5659,9 @@ async function loadRepairs(recover = false) {
     if (x.answer) body.append(el("div", "hint", x.answer));
     if (x.error && x.status !== "proposed") body.append(el("div", "hint", (x.status === "queued" ? "上次没修完：" : "") + x.error));
     const meta = el("div", "m-meta");
-    meta.append(el("span", "", memDate(x.t)), el("span", "", x.source === "him" ? "你说的" : "她自己发现的"));
+    meta.append(el("span", "", memDate(x.t)), el("span", "", x.source === "him" ? "用户反馈" : "自动检测"));
     if (x.status !== "proposed") meta.append(el("span", "badge " + (["applied", "merged"].includes(x.status) ? "ok" : gone ? "neg" : ""), x.status_text));
-    if (x.files && x.files.length) meta.append(el("span", "", `改了 ${x.files.length} 个文件`));
+    if (x.files && x.files.length) meta.append(el("span", "", `涉及 ${x.files.length} 个文件`));
     body.append(meta);
     if (x.tests) {
       const tests = el("details", "repair-tests"); tests.open = openTests.has(card.dataset.repairKey);
@@ -5980,7 +5868,7 @@ async function loadEvals(recover = false) {
 async function evalAction(stop, body = {}) {
   const st = evalActionState;
   if (evalReadStale || !st || evalActionPending || evalActionUncertain || evalActionChecking || (stop ? !st.running || !st.run_id : st.running)) return;
-  if (!stop && !state.configured) { hintToast("先选一个模型吧"); showView("settings"); return; }
+  if (!stop && !state.configured) { hintToast("请先选择模型"); showView("settings", "model"); return; }
   evalActionPending = stop ? "stop" : "start"; evalActionRevision++; clearTimeout(evalTimer); evalActionControls();
   $("#eval-action-status").textContent = stop ? "正在请求停止…" : "正在请求开始评估…";
   try {
@@ -6057,16 +5945,16 @@ function renderEvolve(ev) {
     const c = w.counts;
     const big = el("div", "evolve-big");
     big.append(el("b", "", w.rate == null ? "—" : `${Math.round(w.rate * 100)}%`),
-      el("span", "", w.valid ? `最近 7 天计入 ${w.valid} 件，通过 ${c.ok} 件` : "最近 7 天暂无可计分记录"));
+      el("span", "", w.valid ? `计入 ${w.valid} 项，通过 ${c.ok} 项` : "暂无可计分记录"));
     score.append(big);
     const m = ev.month;
-    const bits = [c.corrected ? `你指出没做好 ${c.corrected} 件` : "", c.unfinished ? `没做完 ${c.unfinished} 件` : "",
-      w.doubt ? `检查存疑 ${w.doubt} 件` : "", c.unverified ? `未核实 ${c.unverified} 件，不计分` : "",
-      c.failed ? `出错 ${c.failed} 件` : "", c.stopped ? `被你停下 ${c.stopped} 件` : "",
-      w.ai_tells ? `${w.ai_tells} 次说得像客服，她会自己改` : "",
-      m && m.valid > w.valid ? `30 天：做好 ${Math.round((m.rate || 0) * 100)}%` : ""].filter(Boolean);
+    const bits = [c.corrected ? `用户纠正 ${c.corrected} 项` : "", c.unfinished ? `未完成 ${c.unfinished} 项` : "",
+      w.doubt ? `检查存疑 ${w.doubt} 项` : "", c.unverified ? `未核实 ${c.unverified} 项，不计分` : "",
+      c.failed ? `失败 ${c.failed} 项` : "", c.stopped ? `手动停止 ${c.stopped} 项` : "",
+      w.ai_tells ? `疑似套话 ${w.ai_tells} 次` : "",
+      m && m.valid > w.valid && m.rate != null ? `近 30 天通过率 ${Math.round(m.rate * 100)}%` : ""].filter(Boolean);
     if (bits.length) score.append(el("div", "hint", bits.join(" · ")));
-    if (c.model_error) { const t = el("div", "hint", `另外模型连不上 ${c.model_error} 次，不算她的`); score.append(t); }
+    if (c.model_error) score.append(el("div", "hint", `模型调用失败 ${c.model_error} 次，未计入通过率`));
   }
   // 按模型看成绩 + 有依据的推荐（进化④：只提醒，换不换他定）
   const bm = ev.by_model;
@@ -6122,7 +6010,7 @@ function renderEvolve(ev) {
     score.append(row);
   }
   if ((ev.trial_pending || []).length) {
-    score.append(el("div", "hint", `⏳ 待试的新模型：${ev.trial_pending.join("、")}（趁她空闲考她的旧题）`));
+    score.append(el("div", "hint", `等待空闲时测试：${ev.trial_pending.join("、")}`));
   }
   const stt = ev.status || {};
   evalOwnAvailable = !!ev.count; evalActionControls();
@@ -6130,7 +6018,7 @@ function renderEvolve(ev) {
   $("#evolve-cases-box").hidden = !ev.count && !stt.pending;
   const passed = (ev.cases || []).filter((c) => c.runs && c.last_passed).length;
   $("#evolve-count").textContent = (ev.count ? `${ev.count} 道 · 最近一次过了 ${passed} 道` : "")
-    + (stt.running ? " · 她正在练" : stt.to_study ? ` · ${stt.to_study} 道她空闲时练` : "");
+    + (stt.running ? " · 练习中" : stt.to_study ? ` · ${stt.to_study} 道待练习` : "");
   const rv = stt.review;
   if (rv && (rv.self_made || (rv.regressed && rv.regressed.length))) {
     const bits = [rv.self_made ? `自己发现 ${rv.self_made} 处说得不好` : "",
@@ -6245,12 +6133,12 @@ function renderLearned(changes) {
       + `，上次${activity}：${memDate(c.last_used)}`));
     else if (c.kind !== "retire") meta.append(el("span", "", `暂无${activity}记录`));
     if (c.undone) meta.append(el("span", "badge neg", "你撤回了"));
-    else if (c.retired) meta.append(el("span", "badge neg", c.kind === "skill" ? "已停用" : "后来她自己改掉了"));
+    else if (c.retired) meta.append(el("span", "badge neg", c.kind === "skill" ? "已停用" : "已失效"));
     body.append(meta);
     row.append(body);
     if (!gone) {
       const undo = el("button", "ghost small learn-undo-action", "撤回"); undo.type = "button";
-      undo.title = "她会自行纠正，撤回可以立即生效";
+      undo.title = "撤回这条学习记录";
       undo.addEventListener("click", () => learnUndo(c.id));
       row.append(undo);
     }
@@ -6314,10 +6202,10 @@ async function checkStale() {
     if (!stale) return;
     $("#stale-files").textContent = r.version
       ? (r.changed && r.changed.length ? "有变化的文件：" + r.changed.join("、") : "")
-      : "后台没有版本信息（是更新前的旧程序）";
+      : "无法确认后台版本";
     $("#stale-restart").hidden = !r.can_restart;
     $("#stale-how").textContent = r.can_restart
-      ? "点下面的按钮重启，几秒即可，对话记录不会丢失。"
+      ? "请先保存未提交的内容，再重启远黛。"
       : "请关闭远黛后重新打开。";
   } catch (_) { /* 后台关了：不提示 */ }
 }
@@ -6433,7 +6321,7 @@ $("#update-action-reviewed").addEventListener("click", () => {
   if (!updateUncertain || !updateChecked || updatePending || updateChecking || updateWaiting) return;
   updateUncertain = false; updateChecked = false; updateControls();
   $("#update-action-status").textContent = "请核对版本和安装状态后再操作；之前的请求仍可能稍后生效。";
-  $("#update-tip-how").textContent = "点击更新，几秒后重新打开。不点也会在空闲时自动更新。";
+  $("#update-tip-how").textContent = "更新后将重启。也可等待空闲时自动更新。";
 });
 async function applyUpdate(btn) {
   if (updatePending || updateUncertain || updateChecking || updateWaiting) return;
@@ -6608,34 +6496,20 @@ function onVoiceEvent(ev) {
     const rows = document.querySelectorAll("#messages .msg.assistant");
     const row = rows[rows.length - 1];
     if (row) row.append(el("div", "meta voice-note", ev.type === "voice_cut"
-      ? (ev.heard ? `↳ 说到“${ev.heard.slice(-12)}”时被你打断了` : "↳ 还没说出来就被你打断了")
-      : "↳ 你没说什么，她接着说完"));
+      ? (ev.heard ? `语音在“${ev.heard.slice(-12)}”处中断` : "语音已中断")
+      : "已恢复播放"));
     scrollDown();
     return;
   }
   // 接下来的 done（interjected）和新一句会显示；more = 你是接着刚才那段话说下去（她还没回答），接在同一个气泡里
   if (ev.type === "voice_interject") { voice.more = !!ev.more; return; }
-  if (ev.type === "voice_timing") {
-    // 这一轮慢在哪：你说完 → 听懂（含识别接口）→ 想好第一句（模型）→ 开口（朗读接口）
-    const parts = [];
-    if (ev.hear != null) parts.push(`听懂 ${ev.hear} 秒（识别 ${ev.stt} 秒）`);
-    if (ev.filler != null) parts.push(`${ev.filler} 秒时先“嗯”了一声`);
-    parts.push(`想 ${ev.think} 秒`);
-    if (ev.voice != null) parts.push(`朗读 ${ev.voice} 秒`);
-    const note = el("div", "meta voice-note", "⏱ 你说完到她开口：" + parts.join(" · "));
-    if (voice.turn) voice.turn.steps.append(note);
-    else {
-      const rows = document.querySelectorAll("#messages .msg.assistant");
-      if (rows.length) rows[rows.length - 1].append(note);
-    }
-    return;
-  }
+  if (ev.type === "voice_timing") return;  // 通话诊断不插入对话正文
   if (ev.type === "done" && ev.interjected) {
     if (voice.more && voice.turn) return;       // 你接着说：还是这一轮，她接着听
     if (voice.turn) {
       setThinking(voice.turn, false);
       unpinPlan(voice.turn);
-      voice.turn.steps.append(el("div", "thought model-note", "↳ 你插话了，她先停下来听你说"));
+      voice.turn.steps.append(el("div", "thought model-note", "已暂停回复，正在收音…"));
     }
     voice.turn = null;
     return;
@@ -6684,6 +6558,7 @@ function onVoiceEvent(ev) {
     return;
   }
   if (!voice.turn) voice.turn = addAssistant();
+  if (ev.type === "task") voice.turn.taskId = ev.task_id;
   setThinking(voice.turn, ev.type !== "done");
   handleEvent(voice.turn, ev);
   if (ev.type === "done") {
@@ -6744,18 +6619,10 @@ function voiceSupportProblem() {
     `麦克风功能 ${hasMic ? "有" : "没有"}；网页通话功能（WebRTC） ${PC ? "有" : "没有"}；` +
     `浏览器 ${m ? (m[0].startsWith("Edg") ? "Edge " : "Chrome ") + m[1] : navigator.userAgent}）`;
   if (!window.isSecureContext) {
-    return "**语音用不了：现在这个地址浏览器认为不安全，所以关掉了麦克风。**\n\n" +
-      `请在浏览器地址栏输入 \`${local}\` 按回车，用这个地址打开远黛，再点“语音”。\n\n` + detail;
+    return `**当前地址不支持麦克风访问。** 请在运行远黛的电脑上打开 \`${local}\` 后重试。\n\n` + detail;
   }
   const what = !hasMic && !PC ? "麦克风功能和网页通话功能（WebRTC）" : !hasMic ? "麦克风功能" : "网页通话功能（WebRTC）";
-  return `**语音用不了：浏览器里的${what}被关掉了。** 这不是浏览器版本的问题，` +
-    "通常是装了某个隐私、防追踪、广告拦截或“防止 WebRTC 泄露 IP”之类的扩展把它关掉了，少数情况是公司或学校电脑的管理策略。\n\n" +
-    "**先确认是不是扩展导致的：**\n" +
-    "1. 在 Edge 里按 `Ctrl + Shift + N`，打开一个 InPrivate 窗口（扩展默认不在 InPrivate 里运行）。\n" +
-    `2. 在这个窗口的地址栏输入 \`${local}\` 按回车，再点“语音”。\n\n` +
-    "**如果 InPrivate 里能用**，就是某个扩展的问题：在地址栏输入 `edge://extensions` 按回车，把扩展的开关一个个关掉，" +
-    "每关一个就回到远黛按 `F5` 刷新再试，能用了就找到了。可以只对远黛关掉它，或者以后语音时用 InPrivate 窗口。\n\n" +
-    "**如果 InPrivate 里也不能用**，在地址栏输入 `edge://policy` 按回车，把页面上列出的内容截图发给开发者。\n\n" + detail;
+  return `**浏览器未提供${what}。** 请检查浏览器权限、扩展或设备管理策略。也可在隐私窗口中重新打开页面测试。\n\n` + detail;
 }
 
 async function startVoice(first = "", how = "button", t0 = performance.now()) {
@@ -6772,21 +6639,21 @@ async function startVoice(first = "", how = "button", t0 = performance.now()) {
 async function startVoiceConnection(first, how, t0) {
   voice.timing = { how, first: !!first, t0, ms: {}, sent: false };
   stopWake();                                       // 通话时麦克风给通话用
-  if (!state || !state.configured) { hintToast("先选一个模型吧"); showView("settings"); return; }
+  if (!state || !state.configured) { hintToast("请先选择模型"); showView("settings", "model"); return; }
   let info;
   try { info = voiceInfo = await api("/api/voice", undefined, undefined, 15000); } catch (e) { toast(e.message, true); return; }
   callMark("info");
   if (!info.installed) {
-    hintToast("语音组件还没装好，请在“设置 → 声音”里安装。");
+    hintToast("语音组件未就绪，请在“设置 → 声音”中检查安装状态。");
     showView("settings", "voice"); return;
   }
   if (info.problems.length) {
-    toast(info.problems[0], true);
-    showView("settings", "voice"); return;
+    hintToast(info.problems[0]);
+    showView("settings", info.problems[0].includes("语音识别") ? "voice-stt" : "voice"); return;
   }
   const unsupported = voiceSupportProblem();
   if (unsupported) {
-    hintToast("语音用不了：浏览器的麦克风或通话功能被关掉了，原因和解决办法见对话框里的说明。");
+    hintToast("语音通话不可用，详情见对话。");
     addAssistant(unsupported, true);
     return;
   }
@@ -6797,7 +6664,7 @@ async function startVoiceConnection(first, how, t0) {
     });
   } catch (e) {
     stopVoice(false);
-    hintToast("没有拿到麦克风：请点浏览器地址栏左边的图标，把“麦克风”改成“允许”，然后再点一次“语音”。（" + e.name + "）");
+    hintToast("无法访问麦克风，请检查设备和麦克风权限（" + e.name + "）。");
     return;
   }
   callMark("mic");
@@ -6826,7 +6693,7 @@ async function startVoiceConnection(first, how, t0) {
         reportIce(pc).finally(() => {
           if (voice.pc !== pc) return;
           stopVoice();
-          toast("语音连接断了：浏览器和远黛之间的声音通道没连上。请再点一次“语音”；如果一直这样，请把这句话告诉开发者。", true);
+          toast("语音连接失败，请重新发起通话。", true);
         });
       }
     };
@@ -6867,8 +6734,14 @@ async function awayWatch(turn) {
   setBusyAway(true);
   setThinking(turn, true);
   const lab = turn.thinking && turn.thinking.querySelector("span");
-  if (lab) lab.textContent = "电话已挂断，她还在继续，结果会显示在这里。";
-  try { away.base = (await api("/api/history")).messages.length; } catch (_) { /* 拿不到就只看最后一条 */ }
+  if (lab) lab.textContent = "通话已结束，任务仍在进行。";
+  if (!turn.taskId) {
+    try {
+      const r = await api("/api/history");
+      if (away.turn !== turn) return;
+      away.base = r.messages.length;
+    } catch (_) { /* 尚未收到任务编号 */ }
+  }
   away.timer = setTimeout(awayPoll, 3000);
 }
 async function awayPoll() {
@@ -6876,38 +6749,48 @@ async function awayPoll() {
   if (!turn) return;
   if (voice.on) {                                    // 又接通了：她在电话里接着说
     setThinking(turn, false);
-    turn.steps.append(el("div", "thought model-note", "↳ 又接通了，接着在电话里说"));
+    turn.steps.append(el("div", "thought model-note", "通话已恢复"));
     away.turn = null; setBusyAway(false); return;
   }
   try {
     const s = await api("/api/state");
+    if (away.turn !== turn) return;
     if (s.busy) { away.timer = setTimeout(awayPoll, 4000); return; }
     const r = await api("/api/history");
-    const m = r.messages[r.messages.length - 1];
+    if (away.turn !== turn) return;
+    // 挂断后主动消息可能排在任务后面，按任务编号找回原回复和同一组统计。
+    const m = r.messages.findLast((x, i) => {
+      if (x.role !== "assistant" || x.proactive) return false;
+      if (turn.taskId) return x.task_id === turn.taskId;
+      // 刚说完就挂断，任务编号可能还没传过来。不能把上轮结果补到这里。
+      const user = r.messages[i - 1];
+      return user?.role === "user" && (user.content === turn.goal || user.heard === turn.goal) &&
+        (away.base < 0 || i >= away.base);
+    });
     away.turn = null;
     setBusyAway(false);
-    if (m && m.role === "assistant" && (away.base < 0 || r.messages.length > away.base || m.content !== turn.goal)) {
+    if (m) {
       handleEvent(turn, { type: "done", ok: !m.error, answer: m.error ? "" : m.content, error: m.error ? m.content : "",
-        media: m.media, resumable: !!m.resumable, task_id: m.task_id, status: m.status });
+        media: m.media, stats: m.stats, resumable: !!m.resumable, task_id: m.task_id, status: m.status });
     } else setThinking(turn, false);
-  } catch (_) { away.timer = setTimeout(awayPoll, 6000); }
+  } catch (_) { if (away.turn === turn) away.timer = setTimeout(awayPoll, 6000); }
 }
 
 // 挂断时最后一句还在存成语音条（存好时电话已经断了，网页收不到 voice_note）：过一会儿从聊天记录里找到换上
 async function lateVoiceNotes() {
-  const left = Object.values(voice.rows);
+  const left = Object.entries(voice.rows);
   if (!left.length || voice.on) return;
   try {
     const r = await api("/api/history");
-    for (const t of left) {
-      const m = [...r.messages].reverse().find((x) => x.role === "assistant" && x.content === t.text);
-      if (!m || !m.media || !m.media.voice || !m.media.voice.file) continue;
+    for (const [taskId, t] of left) {
+      const m = r.messages.findLast(x => x.role === "assistant" && x.task_id === taskId);
+      if (voice.rows[taskId] !== t || !m?.media?.voice?.file) continue;
       const a = [...t.row.querySelectorAll(":scope > .answer:not(.err)")].pop();
       const note = voiceNote(m.media.voice, t.text);
       if (a) a.replaceWith(note); else t.row.append(note);
     }
   } catch (_) { /* 下次打开聊天时也会是语音条 */ }
-  voice.rows = {};
+  for (const [taskId, t] of left) if (voice.rows[taskId] === t) delete voice.rows[taskId];
 }
 
 $("#voice-btn").addEventListener("click", () => (voice.on ? hangUpByUser("button") : (voice.userHung = false, startVoice())));
@@ -7095,7 +6978,7 @@ function updateWakeHint() {
   if (!h || !voiceInfo) return;
   const why = voiceInfo.wake_why;
   h.textContent = startMode() !== "wake" ? "" : why ? "现在还听不了：" + why + "。" :
-    wake.on ? (wake.ctx && wake.ctx.state === "running" ? "正在听，叫她的名字试试。" : "点击页面任意处开始收音") : "";
+    wake.on ? (wake.ctx && wake.ctx.state === "running" ? "正在等待唤醒词" : "点击页面开始收音") : "";
   // 听名字的小模型在下载：隔一会儿再看，下好了就开始听
   clearTimeout(wakePrepTimer);
   if (startMode() === "wake" && why && voiceInfo.wake_preparing) wakePrepTimer = setTimeout(async () => {
@@ -7319,13 +7202,13 @@ function renderVoiceForm() {
   updateStartHints();
   updateWakeHint();
   const nr = $("#v-note-result");
-  if (!nr.dataset.busy) { nr.textContent = info.note_why ? "现在发不了语音条：" + info.note_why : ""; nr.className = "test-result " + (info.note_why ? "neg" : ""); }
+  if (!nr.dataset.busy) { nr.textContent = info.note_why ? "语音回复不可用：" + info.note_why : ""; nr.className = "test-result " + (info.note_why ? "neg" : ""); }
   if (info.design_example) $("#vd-desc").placeholder = "例如：" + info.design_example;
   if (info.design_line_example) $("#vd-line").placeholder = "例如：" + info.design_line_example;
   if (info.design_count) $("#vd-count").textContent = info.design_count;
   if (!voiceDraftFields.has("v-quality")) fillSelect($("#v-quality"), info.qualities || [], s.tts_quality);
   updateQualityHint();
-  $("#v-stt-now").textContent = info.stt_now ? "现在用：" + info.stt_now : "";
+  $("#v-stt-now").textContent = info.stt_now && info.stt_now !== $("#v-stt").selectedOptions[0]?.textContent ? "当前：" + info.stt_now : "";
   updateVoiceForm();
   updateDesign();
 }
@@ -7415,19 +7298,19 @@ function renderVoicePick() {
     const mine = !!(v.custom || v.designed);
     const row = el("div", "voice-row" + (using ? " using" : ""));
     const nameEl = el("span", "voice-name", v.name);
-    if (mine) nameEl.append(el("span", "voice-tag", "你做的"));
-    if (v.designed && v.line) nameEl.append(el("small", "hint voice-sample-line", `念的话：${v.line}`));
+    if (mine) nameEl.append(el("span", "voice-tag", "自定义"));
+    if (v.designed && v.line) nameEl.append(el("small", "hint voice-sample-line", `参考文本：${v.line}`));
     row.append(nameEl);
     const play = el("button", "ghost small", "▶"); play.type = "button";
-    play.title = v.designed && v.line ? "用这个声音念你写的那句话" : "听她用这个声音说一句";
+    play.title = v.designed && v.line ? "试听自定义文本" : "试听音色";
     play.setAttribute("aria-label", `试听 ${v.name}`);
     play.addEventListener("click", () => playVoice(pid, v.id, play, $("#v-result")));
     const actions = el("div", "voice-actions");
     actions.append(play);
     row.append(actions);
-    if (using) actions.append(el("span", "voice-using", "正在用"));
+    if (using) actions.append(el("span", "voice-using", "当前使用"));
     else {
-      const use = el("button", "primary small", "用这个"); use.type = "button";
+      const use = el("button", "primary small", "使用"); use.type = "button";
       use.addEventListener("click", async () => {
         const snapshot = voiceDraftSnapshot(["v-tts"]);
         try {
@@ -7438,7 +7321,7 @@ function renderVoicePick() {
           });
           clearSavedVoiceDraft(snapshot);
           renderVoiceForm();
-          setVoiceResult(`已切换为 ${v.name}。` + (r.voice.problems.length ? "还差一步：" + r.voice.problems[0] : ""),
+          setVoiceResult(`已切换为 ${v.name}。` + (r.voice.problems[0] || ""),
             r.voice.problems.length ? "warn" : "ok");
         } catch (e) { setVoiceResult(e.message, "neg"); }
       });
@@ -7470,7 +7353,7 @@ function renderVoicePick() {
             voiceInfo = result.voice; return result;
           });
           if (voiceRenameDrafts.get(draftKey)?.revision === revision) voiceRenameDrafts.delete(draftKey);
-          renderVoiceForm(); setVoiceResult(voiceRenameDrafts.has(draftKey) ? `已改为“${name}”；新的名称草稿还未保存。` : `改好了：“${name}”。`, "ok");
+          renderVoiceForm(); setVoiceResult(voiceRenameDrafts.has(draftKey) ? `已改为“${name}”；新的名称草稿还未保存。` : `已改为“${name}”。`, "ok");
         } catch (e) { setVoiceResult(e.message, "neg"); }
       };
       ren.addEventListener("click", doRename);
@@ -7662,8 +7545,8 @@ function remoteTtsBox() {
   mk.addEventListener("click", () => run(mk, () => getScript(false)));
   renew.addEventListener("click", () => run(renew, () => getScript(true)));
   cp.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(script.value); status.textContent = "复制好了。"; }
-    catch (_e) { script.select(); document.execCommand("copy"); status.textContent = "复制好了。"; }
+    try { await navigator.clipboard.writeText(script.value); status.textContent = "已复制"; }
+    catch (_e) { script.select(); status.textContent = document.execCommand("copy") ? "已复制" : "请手动复制选中的内容"; }
   });
   go.addEventListener("click", () => run(go, async () => {
     const value = host.value, revision = remoteHostRevision;
@@ -7806,7 +7689,7 @@ $("#vd-make").addEventListener("click", async () => {
   if (voiceDesignPending || voiceDesignUncertain || voiceDesignChecking) return;
   if (voiceSavesPending || voiceOperationUncertain || voiceSettingsChecking) { $("#vd-result").textContent = "请先确认语音设置操作后再制作声音。"; return; }
   const res = $("#vd-result"), desc = $("#vd-desc").value.trim();
-  if (!desc) { res.textContent = "先写一下想要什么样的声音。"; res.className = "test-result warn"; return; }
+  if (!desc) { res.textContent = "请输入音色描述"; res.className = "test-result warn"; return; }
   const submitted = voiceDesignForm();
   $("#vd-make").disabled = true; voiceDesignPending = true;
   try {
@@ -7905,11 +7788,11 @@ async function saveChatVoice(msg, over = {}, resultId = "v-chat-result") {
 }
 $("#v-note-test").addEventListener("click", async () => {
   const btn = $("#v-note-test"), res = $("#v-note-result");
-  btn.disabled = true; res.dataset.busy = "1"; res.textContent = "正在用她现在的声音录…"; res.className = "test-result";
+  btn.disabled = true; res.dataset.busy = "1"; res.textContent = "正在生成试听语音…"; res.className = "test-result";
   try {
     const r = await api("/api/voice/note-test", {});
     if (!r.ok) { res.textContent = "没录成：" + r.error; res.className = "test-result neg"; return; }
-    res.textContent = `录好了（${r.seconds} 秒），正在放——聊天里的语音条就是这样录的`; res.className = "test-result ok";
+    res.textContent = `已生成试听语音（${r.seconds} 秒）`; res.className = "test-result ok";
     new Audio("/api/media/" + r.file).play().catch(() => {});
   } catch (e) { res.textContent = "没录成：" + e.message; res.className = "test-result neg"; }
   finally { btn.disabled = false; delete res.dataset.busy; }
@@ -7983,7 +7866,7 @@ $("#vc-make").addEventListener("click", async () => {
   const file = $("#vc-file").files[0], res = $("#vc-result"), btn = $("#vc-make");
   if (!file) { res.textContent = "先选一个声音文件。"; res.className = "test-result warn"; return; }
   const revision = { ...voiceCloneRevisions }, name = $("#vc-name").value.trim(), text = $("#vc-text").value.trim();
-  btn.disabled = true; voiceClonePending = true; res.textContent = "正在做（要上传、听写，大概十几秒）…"; res.className = "test-result";
+  btn.disabled = true; voiceClonePending = true; res.textContent = "正在上传录音并创建音色…"; res.className = "test-result";
   let sent = false;
   try {
     const audio = await new Promise((ok, bad) => {
@@ -7993,8 +7876,7 @@ $("#vc-make").addEventListener("click", async () => {
     const r = await api("/api/voice/clone", { name, text, audio }, undefined, 120000);
     if (!r || !r.voice || typeof r.name !== "string" || typeof r.text !== "string") throw new Error("结果不完整");
     voiceInfo = r.voice; renderVoiceForm();
-    res.textContent = `做好了：“${r.name}”（用了 ${r.secs} 秒${r.cut ? "，太长只用了前面" : ""}；听写的是“${r.text.slice(0, 40)}”）。` +
-      "在上面列表里点 ▶ 听听，喜欢就点“用这个”。";
+    res.textContent = `已创建音色“${r.name}”。${r.cut ? "录音已截取，" : ""}使用 ${r.secs} 秒。录音原文：${r.text}`;
     res.className = "test-result ok";
     for (const id of Object.keys(revision)) if (voiceCloneRevisions[id] === revision[id]) $("#" + id).value = "";
     if ($("#vc-file").files.length || $("#vc-name").value || $("#vc-text").value) res.textContent += " 新修改还保留在表单里。";
@@ -8248,7 +8130,7 @@ function renderCamera(info) {
   if (missing && !camInstalling && !camInstallUncertain) $("#cam-install-text").textContent = "要用摄像头，先装摄像头组件（约 50 MB，只装一次）：";
   let text;
   if (!c.enabled) text = "没有打开。";
-  else if (s.error) text = `摄像头没开起来：${s.error}`;
+  else if (s.error) text = `摄像头启动失败：${s.error}`;
   else if (!s.running) text = "正在打开摄像头……";
   else if (!s.frames) text = "正在打开摄像头……";
   else {
@@ -8551,14 +8433,14 @@ $("#v-stt-save").addEventListener("click", async () => {
     clearSavedVoiceDraft(snapshot);
     voiceInfo = r.voice; renderVoiceForm();
     const p = r.voice.problems.find((x) => x.includes("识别"));
-    res.textContent = hasVoiceDraft(VOICE_STT_FIELDS) ? "已保存提交的设置；新的修改尚未保存。" : p ? "已保存。还差一步：" + p : "已保存。"; res.className = "test-result " + (p ? "warn" : "ok");
+    res.textContent = hasVoiceDraft(VOICE_STT_FIELDS) ? "已保存提交的设置；新的修改尚未保存。" : "已保存。" + (p || ""); res.className = "test-result " + (p ? "warn" : "ok");
   } catch (e) { res.textContent = e.message; res.className = "test-result neg"; }
 });
 $("#v-save").addEventListener("click", async () => {
   try {
     const info = await saveVoice();
     if (hasVoiceDraft(VOICE_TTS_FIELDS)) setVoiceResult("已保存提交的设置；新的修改尚未保存。", "warn");
-    else if (info.problems.length) setVoiceResult("已保存。还差一步：" + info.problems[0], "warn");
+    else if (info.problems.length) setVoiceResult("已保存。" + info.problems[0], "warn");
     else setVoiceResult("已保存", "ok");
   } catch (e) { setVoiceResult(e.message, "neg"); }
 });
@@ -8649,7 +8531,8 @@ $("#voice-install-btn").addEventListener("click", async () => {
 // ================================================================ 外观：晨粉 / 暮粉、图标、动效
 // 跟着时间：6–18 点晨粉（A），其余暮粉（B）；设置 → 形象与房间 → 界面外观 可以固定一种。只存在这台电脑的浏览器里。
 let presenceInfo = null, presenceBusy = false;   // 她此刻（下面“她此刻”一节用）
-const STATS_KEY = "yuandai-stats";   // 显示写字速度，默认开
+const MODEL_NAME_KEY = "yuandai-show-model";
+function showModelName() { return lsGet(MODEL_NAME_KEY, "1") !== "0"; }
 const THEME_KEY = "yuandai-theme", CALM_KEY = "yuandai-calm", HOME_KEY = "yuandai-home", MODE_KEY = "yuandai-mode";
 function lsGet(k, d) { try { return localStorage.getItem(k) ?? d; } catch (_) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) { /* 存不了就算了 */ } saveUiPrefsSoon(); }
@@ -8776,7 +8659,6 @@ function applyTheme() {
   applyIcon(t);
   document.querySelectorAll("img.xi").forEach((i) => { if (!i.src.endsWith(xiIcon())) i.src = xiIcon(); });
   root.classList.toggle("calm", lsGet(CALM_KEY, "0") === "1");
-  root.classList.toggle("no-stats", lsGet(STATS_KEY, "1") === "0");
   if (presenceInfo) renderPresence(presenceInfo);    // 房间图也跟着白天 / 晚上换
 }
 setInterval(applyTheme, 60000);
@@ -8787,7 +8669,7 @@ function fillAppearance() {
   pick("ui-theme", lsGet(THEME_KEY, "auto"));
   pick("ui-home", lsGet(HOME_KEY, "last"));
   $("#ui-calm").checked = lsGet(CALM_KEY, "0") === "1";
-  $("#ui-stats").checked = lsGet(STATS_KEY, "1") !== "0";
+  $("#ui-model-name").checked = showModelName();
   pick("ui-composer", immPref("composer"));
   pick("ui-reply", immPref("reply"));
   pick("ui-callsub", immPref("callsub"));
@@ -8802,7 +8684,10 @@ function setPeriodPref(v) {
 }
 document.querySelectorAll('input[name="ui-home"]').forEach((i) => i.addEventListener("change", () => lsSet(HOME_KEY, i.value)));
 $("#ui-calm").addEventListener("change", (e) => { lsSet(CALM_KEY, e.target.checked ? "1" : "0"); applyTheme(); });
-$("#ui-stats").addEventListener("change", (e) => { lsSet(STATS_KEY, e.target.checked ? "1" : "0"); applyTheme(); });
+$("#ui-model-name").addEventListener("change", e => {
+  lsSet(MODEL_NAME_KEY, e.target.checked ? "1" : "0");
+  if (state) updateSwitcher();
+});
 ["composer", "reply", "callsub", "chrome"].forEach((k) => document.querySelectorAll(`input[name="ui-${k}"]`).forEach((i) =>
   i.addEventListener("change", () => { lsSet(IMM[k][0], i.value); applyImm(); })));
 
@@ -8839,7 +8724,7 @@ function setMode(m) {
   });
   lsSet(MODE_KEY, mode);
   placeSegPill();
-  if (mode === "chat") { $("#composer").inert = false; $("#input").focus(); scrollDown(true); scheduleTableScrollHints(); }
+  if (mode === "chat") { $("#composer").inert = false; resumeReading(); }
   if (presenceInfo) renderPresence(presenceInfo);
   else if (!$("#stage-img").dataset.src) {
     $("#stage-img").dataset.src = roomImage("bedroom");
@@ -9192,7 +9077,7 @@ async function refreshCostLine() {
     if (sm.today) {
       const mini = $("#today-mini");
       mini.innerHTML = "";
-      const p1 = el("p"); p1.append(el("span", "", "和你聊、帮你做事"), el("b", "", `${sm.today.calls || 0} 次`));
+      const p1 = el("p"); p1.append(el("span", "", "模型调用"), el("b", "", `${sm.today.calls || 0} 次`));
       mini.append(p1);
     }
   } catch (_) { /* 没有记录也没关系 */ } finally { costBusy = false; }
@@ -9442,7 +9327,7 @@ async function loadNeeds() {
       </div>
       <small class="need-status hint" role="status" aria-live="polite"></small>
     </div>`).join("");
-  list.insertAdjacentHTML("afterbegin", `<nav class="mem-pages needs-pages" aria-label="要你做的事翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>`);
+  list.insertAdjacentHTML("afterbegin", `<nav class="mem-pages needs-pages" aria-label="待你处理翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>`);
   showNeedsPage();
   list.querySelectorAll(".need[data-v][data-n]").forEach((box) => {
     const input = box.querySelector("input");
@@ -9547,7 +9432,7 @@ $("#needs-list").addEventListener("click", async (e) => {
   if (needsPending.has(key) || needsUncertain.has(key)) return;
   const body = { venture: box.dataset.v, need: box.dataset.n, text: input.value.trim() };
   const opening = btn.classList.contains("need-go");
-  if (!opening && !box.querySelector(".need-go") && !body.text) { hintToast("先写一句回复"); return; }
+  if (!opening && !box.querySelector(".need-go") && !body.text) { hintToast("请输入回复内容"); return; }
   const snapshot = input.value;
   needsPending.add(key); needsReq++; needsRefreshNotice(); input.disabled = true;
   box.querySelectorAll(".need-go, .need-done").forEach((b) => { b.disabled = true; });
@@ -9622,7 +9507,7 @@ setInterval(() => { if (document.visibilityState === "visible") loadNeeds(); }, 
   pollFeed();
   if (!ok) return;
   if (state.interrupted && state.interrupted.length) {
-    toast(`${state.interrupted.length} 个任务上次未完成，可在“她的事”里继续`);
+    toast(`有 ${state.interrupted.length} 项未完成，可在“任务”中继续`);
   }
   if (!state.configured) showView("settings");
   else { $("#input").focus(); scrollDown(true); }
@@ -9654,16 +9539,16 @@ function renderPI(d) {
   } else if (d.active) {
     text = `未登录。${d.pending} 条记忆暂存本机，登录后自动同步。`; cls = "warn";
   } else if (!d.key_saved) {
-    text = "还没有开启。现在记忆只存在这台电脑上。按下面的步骤开启（大约 3 分钟）。"; cls = "";
+    text = "云端同步未开启，记忆仅保存在本机。"; cls = "";
   } else {
-    text = "Key 已保存。下一步：注册或登录。登录后，这台电脑上原有的记忆会搬到云端（原文件留一份只读备份）。"; cls = "";
+    text = "Key 已保存。登录后，本机记忆会迁移到云端，原文件保留只读备份。"; cls = "";
   }
-  if (d.migration && d.migration.at && d.signed_in) text += ` 第一次登录时搬上去 ${d.migration.memories} 条原有记忆${d.migration.backup ? `，备份在 data/pi/backup/${d.migration.backup}` : ""}。`;
+  if (d.migration && d.migration.at && d.signed_in) text += ` 首次登录已迁移 ${d.migration.memories} 条记忆${d.migration.backup ? `，备份在 data/pi/backup/${d.migration.backup}` : ""}。`;
   status.textContent = text; status.className = "pi-status " + cls;
   $("#pi-setup").hidden = d.signed_in;
   if (!piSetupInitialized) { $("#pi-key-how").open = !d.key_saved; piSetupInitialized = true; }
   // 12-04 起 Key 写在程序里（默认项目）：Key 这一步收起来，只给要换别的项目的人
-  $("#pi-key-summary").textContent = d.key_builtin ? "用别的 Supabase 项目（一般不用管）" : "第一步：填 Publishable key（只要填一次）";
+  $("#pi-key-summary").textContent = d.key_builtin ? "使用其他 Supabase 项目" : "配置 Publishable key";
   $("#pi-default-how").hidden = !!d.key_builtin;
   $("#pi-custom-how").hidden = !d.key_builtin;
   $("#pi-key-hint").hidden = !!d.key_builtin;
@@ -9672,7 +9557,7 @@ function renderPI(d) {
     const done = ss.items.filter((x) => x.synced).map((x) => x.label);
     let t = done.length ? `也同步了：${done.join("、")}。` : "设置还在等第一次同步。";
     if (ss.restored && ss.restored.length && ss.restored_at) t += ` ${piAgo(ss.restored_at)}从云端恢复了：${ss.restored.join("、")}。`;
-    if (ss.asks && ss.asks.length) t += ` ${ss.asks.map((a) => a.label).join("、")}在两台电脑上都改过，还没生效，到右上角“要你做的事”里选用哪份。`;
+    if (ss.asks && ss.asks.length) t += ` ${ss.asks.map((a) => a.label).join("、")}存在同步冲突，请在“任务 → 待你处理”中选择保留的版本。`;
     if (ss.problems && ss.problems.length) t += " " + ss.problems.map((p) => `${p.label === "_sync" ? "设置同步" : p.label}：${p.text}`).join("；");
     line.textContent = t; line.hidden = false;
     if (ss.restored_at && ss.restored_at > uiPrefsSeen && ss.restored.includes("界面偏好")) { uiPrefsSeen = ss.restored_at; loadUiPrefs(); }
@@ -9719,7 +9604,7 @@ $("#pi-signin").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-logi
 $("#pi-signup").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-login-result", async () => {
   const d = await api("/api/pi/signup", piCreds());
   ++piReq; renderPI(d);
-  if (d.confirm) piResult("#pi-login-result", "确认邮件已发出：打开邮箱（也看看垃圾邮件），点邮件里的链接，然后回到这里点“登录”。", "ok");
+  if (d.confirm) piResult("#pi-login-result", "确认邮件已发送。请打开邮件中的链接，确认后返回登录。", "ok");
   else { piResult("#pi-login-result", "", ""); toast("已注册并登录"); }
 }));
 $("#pi-sync").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-sync-result", async () => {
@@ -9845,11 +9730,11 @@ function renderBrain(b) {
   // 1. 要注意的：出了问题、她在处理的
   const st = b.selftest;
   if (b.broken) add("warn", "自检未通过", `更换配置后自检仍未通过（${b.broken}）。原因尚未确定，请检查引擎、模型与驱动；可尝试其他已配置模型。`);
-  else if (st && !st.ok) add("warn", "自检", "没过：" + (st.wrong || []).join("；") + "，已经自己换了设置");
-  if (b.glitches) add("warn", "重复回答", `今天有 ${b.glitches} 次把上一句又说了一遍，她已经重新问过、换了更稳的设置`);
+  else if (st && !st.ok) add("warn", "自检未通过", (st.wrong || []).join("；") || "未记录原因");
+  if (b.glitches) add("warn", "重复回答", `今天检测到 ${b.glitches} 次`);
   add("warn", "显存", b.memory);
   const sl = b.slow || {};
-  if (b.too_slow && sl.next) add("warn", "要换模型", (b.prefer === "speed" ? `现在一句约 ${Math.round(sl.turn || 0)} 秒` : `现在每秒只写 ${fmtTps(sl.write || 0)} tok，不到 10`) + `，她会换 ${sl.next} 试试`);
+  if (b.too_slow && sl.next) add("warn", "生成较慢", (b.prefer === "speed" ? `每次回复约 ${Math.round(sl.turn || 0)} 秒` : `${fmtTps(sl.write || 0)} tok/s`) + `，备选模型：${sl.next}`);
   const lag = b.lag;
   if (b.under && lag && lag.ideal) add("warn", "速度对比", `根据模型放置位置粗略估算 ${Math.round(lag.ideal * 0.6)}–${Math.round(lag.ideal)} tok/s，` +
     `记录的速度为 ${fmtTps(lag.real)} tok/s；估算不代表设备一定能达到，差异原因需要进一步检查。`);
@@ -9858,41 +9743,40 @@ function renderBrain(b) {
   const dupHw = /^(别的程序占着显存|开模型时别的程序占了|内存只空着|模型实际在显卡里)|这是她自己的/;
   const found = (cu.found || []).filter((x) => !dupHw.test(x));
   if (found.length) add("warn", "体检发现", found.join("；"));
-  if ((cu.todo || []).length) add("warn", "你可以做的", cu.todo.join("；"));
+  if ((cu.todo || []).length) add("warn", "处理建议", cu.todo.join("；"));
   // 2. 为什么这样跑
   const best = (b.models || []).find(r => r.using);
-  add("why", "为什么用它", best && best.why);
+  add("why", "模型选择", best && best.why);
   add("why", "MTP", b.mtp_reason);
-  add("why", "思考", "除了打招呼、应一声这类闲聊，都先想完整再答；想多久不设上限，想的过程边想边显示，嫌久可以随时停");
   const pf = b.profile || {}, pl = b.placement || {};
   if (b.profile && (pf.safe || pf.parallel === 1)) add("why", pf.safe ? "稳妥模式" : "只开一路", pf.safe
     ? "自检发现问题后改为一路、缓存不压缩；可能更慢，仍需检查实际回答。"
-    : "同一时间只算一件事：后台的事排在聊天后面，不和你抢");
-  if (pl.ctx) add("why", "上下文", `开了 ${Math.round(pl.ctx / 1024)}K` + (pf.ctx ? "：模型放不下显卡，按她实际会发的长度开，省下的显存放模型" : ""));
+    : "一次处理一个请求，对话优先于后台任务。");
+  if (pl.ctx) add("why", "上下文容量", `${Math.round(pl.ctx / 1024)}K`);
   if (pl.splits > 20) add("why", "计算分段", `拆成 ${pl.splits} 段，偏多：有的计算显卡做不了，落到了 CPU 上`);
   // 3. 读过的能不能接着用（每句要不要从头读）
   const ct = b.chat_turns || {};
   if (ct.reread) add("read", "接着读", ct.reread.say + (ct.reread.big ? `（每次约新读 ${ct.reread.big_read} 个 token）` : ""));
-  if (ct.cold) add("read", "刚开的第一句", `${fmtWait(ct.cold.secs)}：引擎刚开，要把说明和对话整段读一遍（${fmtTok(ct.cold.read_n)} token），后面就接着用`);
+  if (ct.cold) add("read", "启动后首次读取", `${fmtTok(ct.cold.read_n)} token · ${fmtWait(ct.cold.secs)}`);
   const slot = b.slot || {};
-  if (slot.off) add("read", "聊天存档", "这个引擎存不了，被挤掉时只能从头读");
-  else if (slot.saves || slot.restores) add("read", "聊天存档", `聊天被检查、后台的事挤掉前存到硬盘：存了 ${slot.saves || 0} 次，读回来 ${slot.restores || 0} 次`);
+  if (slot.off) add("read", "上下文缓存", "无法保存，切换任务后需重新读取。");
+  else if (slot.saves || slot.restores) add("read", "磁盘缓存", `保存 ${slot.saves || 0} 次，恢复 ${slot.restores || 0} 次`);
   // 4. 她自己做的
   if (b.tuning && b.note) add("did", "正在试", b.note);
   else if (b.idle_why) add("did", (b.away || []).length ? "现在没在试" : "还没试", b.idle_why);
   const plan = b.plan || {};
-  if ((plan.steps || []).length) add("did", "还要试的", plan.steps.map((x) => `${x.what}（约 ${x.min} 分钟）`).join("；") + `，一共约 ${plan.min} 分钟（你离开 5 分钟后她才试，回来就停，试过的都记着）`);
+  if ((plan.steps || []).length) add("did", "待测项目", plan.steps.map((x) => `${x.what}（约 ${x.min} 分钟）`).join("；") + `，共约 ${plan.min} 分钟。离开 5 分钟后开始，返回时暂停。`);
   add("did", "换了模型", b.switched);
   add("did", "上次留下的", b.leftover);
   const ad = b.advice;
   if (ad && (ad.diagnosis || (ad.results || []).length)) {
     const when = ad.at ? new Date(ad.at * 1000).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "";
-    add("did", "她想的办法", `${when} ${ad.problem || ""}：${ad.diagnosis || "没想出来"}`
+    add("did", "诊断结果", `${when} ${ad.problem || ""}：${ad.diagnosis || "原因未确定"}`
       + ((ad.results || []).length ? `。做了：${ad.results.join("；")}` : "") + (ad.tell_him ? `。${ad.tell_him}` : ""));
   }
   const ver = [b.engine_label ? (/^b\d/.test(b.engine_label) ? `llama.cpp ${b.engine_label}` : b.engine_label) : b.engine_build ? `llama.cpp b${b.engine_build}` : "", st && st.ok ? (st.error ? `自检没做完（${st.error}）` : "自检通过") : ""].filter(Boolean);
   add("did", "引擎", ver.join(" · "));
-  [["warn", "要注意的"], ["why", "为什么这样跑"], ["read", "读过的能不能接着用"], ["did", "她自己做的"]].forEach(([g, title]) => {
+  [["warn", "运行提示"], ["why", "配置依据"], ["read", "缓存与读取"], ["did", "自动优化"]].forEach(([g, title]) => {
     if (!groups[g].length) return;
     const box = el("div", "bf-group" + (g === "warn" ? " warn" : ""));
     box.append(el("h4", "", title), ...groups[g]);
@@ -10027,7 +9911,7 @@ function renderBrainDash(b) {
   // 她试过的设置：按回一句要多久排（她就按这个挑），读、写各多快都写出来；回一句最快的、正在用的标出来
   const tries = $("#bd-tries");
   tries.innerHTML = "";
-  tries.append(el("h4", "", "她试过的设置" + (realRes.length ? "（按聊天的长度实测）" : all.length ? "（短测，只用来比设置，实际聊天会慢）" : "")));
+  tries.append(el("h4", "", "测速记录" + (realRes.length ? "（按对话长度实测）" : all.length ? "（短测，仅供比较）" : "")));
   const wk = b.work_now || [];
   if (res.length) {
     const best = tw(res[0]);
@@ -10051,7 +9935,7 @@ function renderBrainDash(b) {
     } else if (wk[0]) {
       tries.append(el("div", "bd-try-why hint", `“一句”按你们聊天的实际量算：先读约 ${fmtTok(Math.round(wk[0]))} token、再写约 ${Math.round(wk[1] || 0)} token`));
     }
-  } else tries.append(el("div", "hint", b.tuning ? "正在试…" : "还没试：你离开 5 分钟以上时她会自己试"));
+  } else tries.append(el("div", "hint", b.tuning ? "正在测速…" : "暂无测速记录"));
   // 最近发生的：最多 5 条，超过一天的变灰
   const recent = $("#bd-recent");
   recent.innerHTML = "";
@@ -10088,7 +9972,7 @@ function doingTop(box, d, b) {
   box.classList.toggle("on", !!d);
   if (d) {
     const head = el("div", "bd-doing-h");
-    head.append(el("i", "bd-pulse"), el("b", "", "她正在做：" + d.what));
+    head.append(el("i", "bd-pulse"), el("b", "", d.what));
     if (d.n) head.append(el("span", "bd-doing-n", `第 ${Math.min(d.i || 0, d.n)} / ${d.n} 步`));
     head.append(el("span", "hint", `已经 ${fmtSecs(d.secs || 0)}` + (d.eta_s != null ? ` · 估计还要约 ${fmtMin(d.eta_s)}` : "")));
     top.append(head);
@@ -10192,7 +10076,7 @@ function brainDays(box, days) {
   const head = el("div", "bd-days-h");
   head.append(el("h4", "", "最近 7 天"));
   box.append(head);
-  if (!has.length) { box.append(el("div", "hint", "和她用本地模型聊几句，这里就画出每天写得多快")); return; }
+  if (!has.length) { box.append(el("div", "hint", "暂无本地模型的每日速度记录")); return; }
   const n = has.reduce((a, d) => a + d.n, 0), w = has.reduce((a, d) => a + (d.w || 0), 0), ws = has.reduce((a, d) => a + (d.ws || 0), 0);
   const secs = has.reduce((a, d) => a + (d.secs || 0), 0), tps = ws > 0 ? w / ws : 0, tier = speedTier(tps);
   const sum = el("span", "hint");
@@ -10299,22 +10183,22 @@ function renderBrainModels(b) {
     // 20 以下留一位小数：实测 9.6 以前写成“每秒写 10 tok — 备选：不到 10”
     const real = m.speed ? `${m.measured ? "实测" : "估计"}每秒写 ${m.speed >= 20 ? Math.round(m.speed) : String(+m.speed.toFixed(1))} tok` : "";
     const quant = m.quant ? `${m.quant} 量化${m.bpw ? `（每个参数约 ${m.bpw} 位，完整的是 16 位）` : ""}` : "";
-    const tag = m.using ? "在用 · " : (m.verdict === "best" ? "她会用这个 · " : "");
+    const tag = m.using ? "当前使用 · " : (m.verdict === "best" ? "推荐 · " : "");
     // 能力：考过题的写成绩，没考过的写明是估的（12-06 他：判断强弱可能不靠谱）
     const smart = m.exam ? `考题对了 ${m.exam.right}/${m.exam.n}` : (m.skill_src === "sibling" ? "能力按同一个模型考过的折算" : (m.ability && !["no", "bad", "excluded"].includes(m.verdict) ? "能力是估的（还没考）" : ""));
     row.append(el("b", "", m.name));
     const acts = el("div", "brain-model-acts");
     const pinned = c.gguf && c.gguf.toLowerCase() === m.path.toLowerCase();
     if (!["no", "bad", "excluded"].includes(m.verdict) && !pinned) {
-      const use = el("button", "ghost small", "就用这个");
+      const use = el("button", "ghost small", "固定使用");
       use.type = "button"; use.dataset.brainAction = "use";
       use.setAttribute("aria-label", `固定使用 ${m.name}`);
-      use.title = "不让她挑了，固定用这个（在“自己指定”里清空就恢复她自己挑）";
+      use.title = "清空“模型文件”路径并保存可恢复自动选择";
       use.addEventListener("click", () => {
         if (brainOperationPending) return;
         if (brainDraftFields.has("brain-gguf") && $("#brain-gguf").value !== m.path && !confirm("这会替换尚未保存的模型文件路径，确定吗？")) return;
         $("#brain-gguf").value = m.path; markBrainDraft("brain-gguf");
-        brainAction("/api/brain", { gguf: m.path }, "好，固定用这个", ["brain-gguf"]);
+        brainAction("/api/brain", { gguf: m.path }, "已固定使用此模型", ["brain-gguf"]);
       });
       acts.append(use);
     }
@@ -10325,7 +10209,7 @@ function renderBrainModels(b) {
       if (brainOperationPending) { cb.checked = !cb.checked; return; }
       const next = ex.filter((x) => x.toLowerCase() !== m.path.toLowerCase());
       if (cb.checked) next.push(m.path);
-      brainAction("/api/brain", { exclude: next }, cb.checked ? "她不会再用这个" : "她又可以用这个了");
+      brainAction("/api/brain", { exclude: next }, cb.checked ? "已排除此模型" : "已取消排除");
     });
     lab.append(cb, el("span", "", "不用"));
     acts.append(lab);
@@ -10389,9 +10273,9 @@ $("#brain-save").addEventListener("click", () => brainAction("/api/brain", {
   vision: $("#brain-vision").checked, yield_to_heavy: $("#brain-yield").checked, extra: $("#brain-extra").value,
 }, "已保存", BRAIN_FORM_FIELDS));
 $("#brain-restart").addEventListener("click", () => brainAction("/api/brain/restart", {}, "正在重新启动"));
-$("#brain-retune").addEventListener("click", () => brainAction("/api/brain/retune", {}, "你离开 5 分钟以上时她会重新试"));
+$("#brain-retune").addEventListener("click", () => brainAction("/api/brain/retune", {}, "离开 5 分钟后重新测速"));
 $("#brain-download").addEventListener("click", () => brainAction("/api/brain/engine", {}, "开始更新"));
-$("#brain-get-model").addEventListener("click", () => brainAction("/api/brain/model", {}, "开始下载（可以关掉这页，下好她自己开）"));
+$("#brain-get-model").addEventListener("click", () => brainAction("/api/brain/model", {}, "已开始后台下载，完成后尝试启动模型"));
 $("#brain-scan").addEventListener("click", async () => {
   const out = $("#brain-scan-result"), list = $("#brain-gguf-list");
   out.textContent = "正在找（最多十来秒）…";
@@ -10424,7 +10308,7 @@ function renderNetwork(n, fillForm = true) {
     $("#net-state").textContent = "代理地址：" + n.proxy.replace(/^http:\/\//, "");
     $("#net-source").textContent = `（${n.source}）地址已配置，可用性请测试；实际路径可能因连接失败而切换。`; dot.dataset.state = "ready";
   } else {
-    $("#net-state").textContent = n.mode === "manual" ? "还没填代理" : "没找到代理";
+    $("#net-state").textContent = n.mode === "manual" ? "未配置代理" : "未检测到代理";
     $("#net-source").textContent = n.mode === "manual" ? "当前直连，请检查手动代理地址。" : "当前直连。可以检查代理软件或手动填写地址。";
     dot.dataset.state = "yielded";
   }
@@ -10500,11 +10384,11 @@ function mgMember(g, m, i, groupIndex) {
     tools.append(w);
   }
   if (g.mode === "order" && i > 0) {
-    const up = el("button", "ghost small", "↑"); up.type = "button"; up.title = "往前挪"; up.setAttribute("aria-label", `把 ${m.model} 往前挪`);
+    const up = el("button", "ghost small", "↑"); up.type = "button"; up.title = "上移"; up.setAttribute("aria-label", `上移 ${m.model}`);
     up.addEventListener("click", () => { const [x] = g.members.splice(i, 1); g.members.splice(i - 1, 0, x); mgSave(g); });
     tools.append(up);
   }
-  const rm = el("button", "ghost small", "×"); rm.type = "button"; rm.title = "从组里拿掉"; rm.setAttribute("aria-label", `从组里拿掉 ${m.model}`);
+  const rm = el("button", "ghost small", "×"); rm.type = "button"; rm.title = "从组中移除"; rm.setAttribute("aria-label", `从组中移除 ${m.model}`);
   rm.addEventListener("click", () => { g.members.splice(i, 1); mgSave(g); });
   tools.append(rm);
   row.append(tools);
@@ -10612,7 +10496,7 @@ function renderGroups() {
         mgSave(g);
       });
       box.append(add);
-    } else if (!g.members.length) box.append(el("div", "hint", "组里还没有模型：先在顶栏收藏几个，或用一阵，这里就能加了。"));
+    } else if (!g.members.length) box.append(el("div", "hint", "暂无可添加的模型。请先在对话的模型菜单中收藏或使用模型。"));
     list.append(box);
   }
   showGroupPage();
@@ -10636,16 +10520,17 @@ function renderModelStats(models = mg?.models || []) {
   table.hidden = !models.length;
   if (models.length) {
     const head = el("tr");
-    ["模型", "首字", "输出", "成功率", "次数", "档次", "路由"].forEach((t) => head.append(el("th", "", t)));
+    const columns = ["模型", "首字", "速度", "成功率", "次数", "档次", "路由"];
+    columns.forEach((t) => head.append(el("th", "", t)));
     table.append(head);
     for (const m of models.slice(start, end)) {
       const tr = el("tr");
       const n = el("td"); n.append(el("b", "", m.model), el("span", "hint", ` ${m.provider || ""}${m.free ? " · 免费" : ""}`));
-      tr.append(n, el("td", "", m.ttft != null ? `${m.ttft} 秒` : "—"), el("td", "", m.tps ? `${Math.round(m.tps)} tok` : "—"),
+      tr.append(n, el("td", "", m.ttft != null ? fmtWait(m.ttft) : "—"), el("td", "", m.tps ? `${fmtTps(m.tps)} tok/s` : "—"),
         el("td", "", m.ok_rate != null ? `${Math.round(m.ok_rate * 100)}%` : "—"), el("td", "", String(m.calls)),
         el("td", "", m.tier || "—"), el("td", m.skip ? "mg-skip" : "", m.skip || "可尝试"));
       tr.lastElementChild.title = m.skip || "当前没有跳过原因，不代表已验证可用";
-      ["模型", "首字", "输出", "成功率", "次数", "档次", "路由"].forEach((label, i) => {
+      columns.forEach((label, i) => {
         tr.children[i].setAttribute("data-label", label);
       });
       table.append(tr);
@@ -10763,7 +10648,7 @@ function renderRouteLog() {
   usage.replaceChildren();
   for (const row of routeRows.slice(0,3)) {
     const item = el("div", "flow-row", KIND_WORD[row.kind] || row.kind || "模型调用");
-    item.append(el("span", "", [agoText(row.t), row.error ? "没答上" : row.s != null ? `${row.s} 秒` : row.used].filter(Boolean).join(" · ")));
+    item.append(el("span", "", [row.served || row.used, agoText(row.t), row.error ? "调用失败" : row.s != null ? fmtWait(row.s) : ""].filter(Boolean).join(" · ")));
     usage.append(item);
   }
   if (!routeRows.length) usage.append(el("p", "hint", "还没有调用记录。"));
@@ -10781,12 +10666,12 @@ function renderRouteLog() {
     const top = el("div", "mg-row-top");
     top.append(el("span", "hint", agoText(row.t)), el("span", "mi-state none", KIND_WORD[row.kind] || row.kind));
     if (row.group) top.append(el("span", "mi-state none", `组 ${row.group}`));
-    top.append(el("b", "", row.error ? "没答上" : row.used || ""));
+    top.append(el("b", "", row.error ? "调用失败" : row.used || ""));
     const bits = [];
-    if (row.served) bits.push(`实际是 ${row.served}`);
-    if (row.ttft != null) bits.push(`首字 ${row.ttft} 秒`);
-    if (row.s != null) bits.push(`共 ${row.s} 秒`);
-    if (row.continued) bits.push("中途断了，换一个接着写完");
+    if (row.served) bits.push(`实际模型：${row.served}`);
+    if (row.ttft != null) bits.push(`首字 ${fmtWait(row.ttft)}`);
+    if (row.s != null) bits.push(`用时 ${fmtWait(row.s)}`);
+    if (row.continued) bits.push("中断后已续写");
     if (bits.length) top.append(el("span", "hint", bits.join(" · ")));
     line.append(top);
     if (row.why) line.append(el("div", "hint mg-why", row.why));
@@ -10816,7 +10701,7 @@ async function loadSwitchGroups() {
     const b = el("button", "mchip" + (r.main_group === g.id ? " active" : ""), g.name);
     b.type = "button"; b.disabled = modelSwitchPending || modelSwitchUncertain || modelSettingsPending || modelSettingsUncertain;
     const n = g.members.filter((m) => m.enabled).length;
-    b.title = `${(r.modes.find((m) => m.id === g.mode) || {}).name || ""}：${g.members.map((m) => m.model).join("、") || "还没有模型"}（${n} 个能用）`;
+    b.title = `${g.name} · ${(r.modes.find((m) => m.id === g.mode) || {}).name || ""}：${g.members.map((m) => m.model).join("、") || "暂无模型"}（已启用 ${n} 个）`;
     b.addEventListener("click", (e) => { e.stopPropagation(); if (r.main_group === g.id || modelSwitchPending || modelSwitchUncertain) return; closeSwitcher(); mgUse(g.id); });
     box.append(b);
   }
@@ -10910,7 +10795,8 @@ $("#net-check").addEventListener("click", async () => {
     renderNetwork(r, false); // 检测的是已保存的配置，不覆盖正在编辑的表单
     table.innerHTML = "";
     const head = el("tr");
-    ["网站", "直连", "走代理", "她会怎么走"].forEach((t) => head.append(el("th", "", t)));
+    const columns = ["网站", "直连", "代理", "连接方式"];
+    columns.forEach((t) => head.append(el("th", "", t)));
     table.append(head);
     let bad = 0;
     r.sites.forEach((s) => {
@@ -10920,7 +10806,7 @@ $("#net-check").addEventListener("click", async () => {
       tr.append(el("td", "", s.name), el("td", s.direct == null ? "err" : "ok", msText(s.direct)),
         el("td", !r.proxy ? "" : s.proxy == null ? "err" : "ok", r.proxy ? msText(s.proxy) : "—"),
         el("td", "", s.route === "proxy" ? "走代理" : "直连"));
-      ["网站", "直连", "走代理", "她会怎么走"].forEach((label, i) => tr.children[i].setAttribute("data-label", label));
+      columns.forEach((label, i) => tr.children[i].setAttribute("data-label", label));
       table.append(tr);
     });
     table.hidden = false;
@@ -11080,10 +10966,10 @@ function renderOuting(r) {
   const sum = el("summary");
   const when = el("small", "", memDate(r.t) + " " + new Date(r.t * 1000).toTimeString().slice(0, 5));
   const learned = (r.learned || []).length;
-  const head = r.status === "done" ? (r.did || r.wish || "上网逛了逛") : (r.status === "stopped" ? "你来了，她就没接着看"
-    : "没去成：" + outingWhy(r.error) + (r.tries > 1 ? `（试了 ${r.tries} 次）` : ""));
+  const head = r.status === "done" ? (r.did || r.wish || "浏览完成") : (r.status === "stopped" ? "浏览已停止"
+    : "浏览失败：" + outingWhy(r.error) + (r.tries > 1 ? `（尝试 ${r.tries} 次）` : ""));
   sum.append(el("span", "outing-did", head), when);
-  if (learned) sum.append(el("b", "outing-badge", `学会 ${learned} 条`));
+  if (learned) sum.append(el("b", "outing-badge", `记录 ${learned} 条`));
   card.append(sum);
   const sec = (title, items, fill) => {
     if (!items || !items.length) return;
@@ -11093,19 +10979,19 @@ function renderOuting(r) {
     for (const it of items) { const li = el("li"); fill(li, it); ul.append(li); }
     box.append(ul); card.append(box);
   };
-  sec("看了", r.seen, (li, it) => {
+  sec("浏览记录", r.seen, (li, it) => {
     if (OUTING_KIND[it.kind]) li.append(el("i", "outing-kind", OUTING_KIND[it.kind]));
     li.append(it.url ? outingLink(it.url, it.title || it.url) : el("span", "", it.title || ""));
     if (it.what) li.append(el("span", "outing-what", " — " + it.what));
   });
-  sec("学会的（至少两个不同网站、原文对得上、又核对过一遍）", r.learned, (li, it) => {
+  sec("已记录（经至少两个网站交叉核对）", r.learned, (li, it) => {
     li.append(el("span", "", it.claim));
     const src = el("span", "outing-srcs");
     (it.sources || []).forEach((u) => src.append(outingLink(u)));
     li.append(src);
   });
-  sec("没学的", r.dropped, (li, it) => { li.append(el("span", "", it.claim), el("span", "outing-why", "　" + it.why)); });
-  sec("拿不准的", r.doubtful, (li, it) => { li.append(el("span", "", it.claim), el("span", "outing-why", "　" + it.why)); });
+  sec("未采纳", r.dropped, (li, it) => { li.append(el("span", "", it.claim), el("span", "outing-why", "　" + it.why)); });
+  sec("待核实", r.doubtful, (li, it) => { li.append(el("span", "", it.claim), el("span", "outing-why", "　" + it.why)); });
   sec("跳过的", r.skipped, (li, it) => { li.append(el("span", "", it.what), el("span", "outing-why", "　" + it.why)); });
   return card;
 }
@@ -11155,8 +11041,9 @@ function updateOutingPreview() {
 }
 $("#outing-more").addEventListener("click", () => { outingShowAll = !outingShowAll; updateOutingPreview(); });
 function showOutings(r) {
-  const note = r.running ? "她正在上网……" : (r.wish ? `她想上网：${r.wish}` : "") + (r.waiting && !r.running ? `${r.wish ? "（" : ""}${r.waiting === "她没想上网" ? "现在没想上网" : r.waiting}${r.wish ? "）" : ""}` : "");
-  $("#outing-note").textContent = `今天上了 ${r.today}/${r.per_day} 次` + (note ? " · " + note : "") + "。学会的东西在“记忆”里，不对可以否定。" + (r.records.length >= 8 ? "这里只显示最近 8 条记录，较早记录可能未显示。" : "");
+  const note = r.running ? "正在浏览…" : [r.wish, r.waiting !== "她没想上网" && r.waiting].filter(Boolean).join(" · ");
+  $("#outing-note").textContent = [Number.isInteger(r.today) && Number.isInteger(r.per_day) && `今日 ${r.today}/${r.per_day} 次`, note,
+    r.records.length >= 8 && "仅显示最近 8 条记录", r.records.some(x => x.learned?.length) && "可在记忆列表的“网络资料”中核对"].filter(Boolean).join(" · ");
   const list = $("#outing-list");
   // 房间页每次她走动都会重画（renderRoomSheet）：内容没变就不动；变了也把点开的那几张留着开着（12-06 他：卡片打开过一会儿自己缩起来）
   const sig = JSON.stringify(r.records.slice(0, 8));
@@ -11244,11 +11131,11 @@ const pal = { items: [], shown: [], i: 0, chats: null, mems: null, generation: 0
 function palBase() {
   const go = (v, tab) => () => showView(v, tab);
   const items = [
-    ["开个新对话", "常用", () => { showView("chat"); setMode("chat"); $("#new-chat").click(); }],
-    ["打电话给她", "常用", () => { showView("chat"); setMode("her"); if (!voice.on) { voice.userHung = false; startVoice("", "palette"); } }],
+    ["新对话", "常用", () => { showView("chat"); setMode("chat"); $("#new-chat").click(); }],
+    ["语音通话", "常用", () => { showView("chat"); setMode("her"); if (!voice.on) { voice.userHung = false; startVoice("", "palette"); } }, "打电话"],
     ["回到她的房间", "常用", () => { showView("chat"); setMode("her"); }],
     ["对话", "打开", () => { showView("chat"); setMode("chat"); }],
-    ["记忆", "打开", go("memory")], ["她的事", "打开", go("tasks"), "她的事 任务"], ["她自己", "打开", go("room"), "她自己 房间"], ["设置", "打开", go("settings")],
+    ["记忆", "打开", go("memory")], ["任务", "打开", go("tasks"), "她的事"], ["日常", "打开", go("room"), "她自己 房间"], ["设置", "打开", go("settings")],
     ["天色跟着时间", "天色", () => setPeriodPref("auto")],
     ...Object.entries(PERIOD_INFO).map(([k, [n]]) => [`天色一直${n}`, "天色", () => setPeriodPref(k)]),
   ];
@@ -11263,7 +11150,7 @@ function palFilter(q, keepSelection = false) {
   q = q.trim().toLowerCase();
   const words = q.split(/\s+/).filter(Boolean);
   const all = pal.items.concat(pal.chats || [], pal.mems || []);
-  const hit = (it) => words.every((w) => ((it[3] || it[0]) + " " + it[1]).toLowerCase().includes(w));
+  const hit = (it) => words.every((w) => [it[0], it[1], it[3]].join(" ").toLowerCase().includes(w));
   pal.shown = (q ? all.filter(hit) : pal.items.concat((pal.chats || []).slice(0, 5))).slice(0, 40);
   const selectedIndex = selected ? pal.shown.indexOf(selected) : -1;
   pal.i = selectedIndex >= 0 ? selectedIndex : Math.min(pal.i, Math.max(0, pal.shown.length - 1));

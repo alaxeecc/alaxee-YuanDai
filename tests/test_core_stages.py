@@ -54,9 +54,9 @@ def test_ledger_records_used_skipped_failed_and_untouched():
     assert st[REPORT]["outcome"] == "failed" and st[PLAN]["outcome"] == "none"
     assert len(st[CHECK]["asks"]) == 12                          # 列表最多记 12 个
     brief = {b["k"]: b for b in led.brief()}
-    assert brief[UNDERSTAND]["name"] == "理解" and brief[UNDERSTAND]["text"] == "算复杂的事"
-    assert brief[PLAN]["text"] == "没走到" and brief[RECALL]["text"] == "还没有记忆"
-    assert brief[REPORT]["text"].startswith("出错：") and brief[CHECK]["text"] == "提醒自己：验收没验完"
+    assert brief[UNDERSTAND]["name"] == "理解" and brief[UNDERSTAND]["text"] == "任务分类：复杂"
+    assert brief[PLAN]["text"] == "未执行" and brief[RECALL]["text"] == "还没有记忆"
+    assert brief[REPORT]["text"].startswith("出错：") and brief[CHECK]["text"] == "检查提示：验收未完成"
     assert Ledger(resumed=True).summary()["resumed"] is True
 
 

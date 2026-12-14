@@ -41,6 +41,7 @@ from typing import Any, Callable
 
 from .memory import ACTIVE, EPISODE, LESSON, NOT_ABOUT_HIM, normalize
 from . import detours
+from .config import _atomic_write
 from .humanlike import tells
 from .memory_tools import looks_secret
 from .usage import as_purpose
@@ -324,10 +325,9 @@ class Evolver:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
     def _write_jsonl(self, path: Path, recs: list[dict]) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
-        tmp.replace(path)
+        # 评估页轮询时，Windows 读者可能短暂占用文件。只重试替换，不重做评估。
+        text = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs)
+        _atomic_write(path, lambda f: f.write(text))
 
     def _state(self) -> dict:
         try:
@@ -337,10 +337,7 @@ class Evolver:
             return {}
 
     def _save_state(self, st: dict) -> None:
-        self.root.mkdir(parents=True, exist_ok=True)
-        tmp = self.state_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(self.state_path)
+        _atomic_write(self.state_path, lambda f: json.dump(st, f, ensure_ascii=False, indent=1))
 
     # ---------- 1. 真实成绩 ----------
     def observe(self, turns: list[dict], feedback: list[dict]) -> list[dict]:

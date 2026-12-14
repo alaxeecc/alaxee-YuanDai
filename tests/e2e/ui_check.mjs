@@ -193,6 +193,9 @@ async function run(viewport, label, full) {
     });
 
     await step("对话：出错的那一轮刷新后还在，可以接着做", async () => {
+      const stats = () => page.$$eval('#messages .assistant .rs-line', lines => lines.map(line => line.innerText));
+      const before = await stats();
+      expect(before.length >= 2 && before[0].includes('50 token'), '普通回复没有显示接口返回的用量');
       await page.type("#input", "模拟出错一次看看");
       await page.click("#send");
       await waitFor(() => visible(".msg.assistant:last-child .answer.err"), 10000, "出错时没有显示原因");
@@ -203,6 +206,7 @@ async function run(viewport, label, full) {
       expect(users.includes("模拟出错一次看看"), "刷新后你说的那句话不见了");
       expect((await text(".msg.assistant:last-child .answer.err")).includes("Key"), "刷新后出错原因不见了");
       expect(await visible(".msg.assistant:last-child .resume-btn"), "刷新后没有“继续这个任务”");
+      expect(JSON.stringify(await stats()) === JSON.stringify(before), '刷新后回复统计发生变化或错误回复继承了旧数据');
     });
 
     await step("对话页：切换模型", async () => {
@@ -233,10 +237,14 @@ async function run(viewport, label, full) {
     await step("对话页：免费模型备用（用完了自动换）", async () => {
       // 只连假模型（本机的不算免费备用）。挑选和接上另见 tests/test_free_pool.py。
       await page.click("#switch-btn");
+      await page.click('#switch-rules summary');
       await waitFor(() => visible("#switch-pool"), 8000, "换模型的面板里没有“用完了自动换免费模型”");
       expect(await page.$eval("#pool-on", (e) => e.checked), "免费备用默认应该开着");
-      await page.click("#pool-show");
-      await waitFor(async () => (await text("#pool-show")).includes("没找到"), 30000, "隔离环境未显示找不到备用模型");
+      const refreshed = page.waitForResponse(r => new URL(r.url()).pathname === '/api/free_pool' &&
+        r.request().method() === 'POST' && JSON.parse(r.request().postData()).refresh === true, {timeout:5000});
+      const [response] = await Promise.all([refreshed, page.locator('#pool-show').setTimeout(5000).click()]);
+      expect(response.ok(), `查找备用模型失败：${response.status()}`);
+      await waitFor(async () => (await text("#pool-show")).includes("未找到"), 30000, "隔离环境未显示找不到备用模型");
       await waitFor(() => page.$eval("#pool-on", e => !e.disabled), 5000, "免费备用开关还没读取完");
       await page.locator("#pool-on").setTimeout(5000).click();
       await waitFor(async () => (await page.evaluate(() => fetch("/api/free_pool").then((r) => r.json()))).enabled === false, 5000, "关掉没生效");
@@ -281,7 +289,7 @@ async function run(viewport, label, full) {
       await nav("memory");
       await waitFor(async () => (await text("#memory-list")).includes("用户对花生过敏"), 5000, "记忆页没有这条");
       const card = await memCard("花生");
-      expect(card.includes("聊天时记下") && card.includes("依据"), "记忆没有显示来源/依据：" + card);
+      expect(card.includes("对话记录") && card.includes("依据") && card.includes("我对花生过敏"), "记忆没有显示来源/依据：" + card);
       expect((await text('#memory-list .mem-group[data-kind="about"]')).includes("花生"), "没有放进“关于你”这一类");
     });
 
@@ -301,9 +309,9 @@ async function run(viewport, label, full) {
       // 她自己说过的（selfhood.py）：单独一类“她自己”，标“她自己说的”，不算“远黛猜的”
       await waitFor(async () => (await memTab("self")) && (await text('#memory-list .mem-group[data-kind="self"]')).includes("远黛说她也很喜欢狗"), 5000, "没有放进“她自己”这一类");
       const mine = await memCard("也很喜欢狗");
-      expect(mine.includes("她自己说的") && !mine.includes("远黛猜的"), "她自己说过的标注不对：" + mine);
+      expect(mine.includes("远黛自述") && !mine.includes("推测"), "自述标注不对：" + mine);
       const status = await text("#memory-auto-status");
-      expect(!status.includes("没成功"), "整理状态显示出错：" + status);
+      expect(!status.includes("失败"), "整理状态显示出错：" + status);
     });
 
     await step("记忆：从你的纠正里学到做事方法（自动生效、可否定）", async () => {
@@ -315,9 +323,9 @@ async function run(viewport, label, full) {
       await page.click("#memory-organize");
       await waitFor(async () => (await memTab("lesson")) && (await text("#memory-list")).includes("晚上九点以后"), 15000, "整理后没有学到");
       const card = await memCard("九点以后");
-      expect(card.includes("她从你的纠正里学的") && card.includes("你纠正她时说的"), "学到的做事方法标注不对：" + card);
+      expect(card.includes("来自你的纠正") && card.includes("纠正原文"), "学到的做事方法标注不对：" + card);
       expect((await text('#memory-list .mem-group[data-kind="lesson"]')).includes("九点以后"), "没有放进“学到的”这一类");
-      expect(!card.includes("远黛猜的"), "学到的不该标“远黛猜的”：" + card);
+      expect(!card.includes("推测"), "纠正记录不该标推测：" + card);
     });
 
     await step("记忆：同一件事的几条合成一条，可以拆开", async () => {
@@ -368,7 +376,7 @@ async function run(viewport, label, full) {
       await nav("settings", "ext");
       await waitFor(async () => (await page.$$("#catalog-list .cat-item")).length >= 6, 5000, "“给她加本事”没有列出推荐");
       const cat = await text("#catalog-list");
-      expect(cat.includes("Word 文档") && cat.includes("自己用浏览器") && cat.includes("试试对她说"), "推荐列表内容不对：" + cat.slice(0, 200));
+      expect(cat.includes("Word 文档") && cat.includes("自己用浏览器") && cat.includes("示例："), "推荐列表内容不对：" + cat.slice(0, 200));
       expect(cat.includes("允许执行系统命令"), "没打开执行命令时应该提示 Skill 用不了");
     });
 
@@ -385,7 +393,7 @@ async function run(viewport, label, full) {
       await page.type(`${gh} .cat-secret input`, "abc");
       await page.click(`${gh} .cat-foot button`);
       await waitFor(async () => (await text("#catalog-result.err")).includes("不像"), 5000, "没有说明 Token 格式错误");
-      expect(await text(`${gh} .cat-foot button:enabled`) === "加上", "格式错误后不能直接修改重试");
+      expect(await text(`${gh} .cat-foot button:enabled`) === "添加", "格式错误后不能直接修改重试");
     });
 
     await step("扩展：技能列表、停用和启用", async () => {
@@ -422,7 +430,7 @@ async function run(viewport, label, full) {
     await step("扩展：错误的 MCP 配置给出中文提示且不保存", async () => {
       await page.$eval("#mcp-config", (e) => { e.value = '{"mcpServers": {"a": {"command": "x"},}}';
         e.dispatchEvent(new Event("input")); e.dispatchEvent(new Event("change")); });      // 点到框外面 = 自动保存
-      await waitFor(async () => (await text("#mcp-path")).includes("格式还不对"), 5000, "没有错误提示");
+      await waitFor(async () => (await text("#mcp-path")).includes("JSON 格式错误，未保存"), 5000, "没有错误提示");
     });
 
     await step("扩展：粘贴 MCP 配置 → 已连接并列出工具", async () => {
@@ -450,14 +458,14 @@ async function run(viewport, label, full) {
       await page.click("#send");
       await waitFor(async () => visible("#platform-asks .platform-ask"), 15000, "她提了接入申请，但对话框下面没有卡片");
       const card = await text("#platform-asks");
-      expect(card.includes("她想接入 示例平台") && card.includes(new URL(process.env.OAUTH_MCP_URL).hostname) && card.includes("生成 Token"),
+      expect(card.includes("申请接入 示例平台") && card.includes(new URL(process.env.OAUTH_MCP_URL).hostname) && card.includes("生成 Token"),
         "卡片内容不对：" + card.slice(0, 200));
       expect(await page.$eval("#platform-asks input", (i) => i.type) === "password", "Token 框应该是密码框");
       await page.click("#platform-asks .pa-foot .primary");
       await waitFor(async () => (await text("#toast")).includes("先粘贴"), 3000, "没贴 Token 时没有提示");
       await page.type("#platform-asks input", "tok_example_e2e_123");
       await page.click("#platform-asks .pa-foot .primary");
-      await waitFor(async () => (await text("#platform-asks")).includes("让她接着做"), 40000,
+      await waitFor(async () => (await text("#platform-asks")).includes("继续任务"), 40000,
         "同意后没有结果：" + (await text("#platform-asks")).slice(0, 200));
       await page.click("#platform-asks .platform-ask.done .ghost");
       await waitFor(async () => !(await visible("#platform-asks")), 3000, "点“知道了”卡片没收起");
@@ -477,8 +485,8 @@ async function run(viewport, label, full) {
       expect(hit === 'send', `发送按钮被 ${hit} 遮挡`);
       await page.click("#send");
       await waitFor(() => page.$eval('#input', e => !e.value), 2000, '点击后消息仍在草稿中');
-      await waitFor(async () => (await text("#platform-asks")).includes("她想接入 登录示例"), 15000, "没有弹出接入卡片");
-      expect((await text("#platform-asks")).includes("不用贴 Token"), "网页登录的卡片应该说不用贴 Token");
+      await waitFor(async () => (await text("#platform-asks")).includes("申请接入 登录示例"), 15000, "没有弹出接入卡片");
+      expect((await text("#platform-asks")).includes("无需粘贴 Token"), "网页登录的卡片应该说不用贴 Token");
       await page.click("#platform-asks .pa-foot .primary");
       await waitFor(async () => !!(await page.$("#platform-asks .login-link")), 30000,
         "同意后没有“去登录”：" + (await text("#platform-asks")).slice(0, 200));
@@ -487,9 +495,9 @@ async function run(viewport, label, full) {
       await login.goto(href, { waitUntil: "domcontentloaded" });
       expect((await login.evaluate(() => document.body.innerText)).includes("登录好了"), "跳回远黛后没有显示“登录好了”");
       await login.close();
-      await waitFor(async () => (await text("#platform-asks")).includes("登录好了，连上了"), 20000,
+      await waitFor(async () => (await text("#platform-asks")).includes("已登录并连接"), 20000,
         "登录后卡片没变成连上：" + (await text("#platform-asks")).slice(0, 200));
-      expect((await text("#platform-asks")).includes("让她接着做"), "连上后应该有“让她接着做”");
+      expect((await text("#platform-asks")).includes("继续任务"), "连上后应该能继续任务");
       await page.click("#platform-asks .platform-ask.done .ghost");
       await nav("settings", "skills");
       await waitFor(async () => (await text("#mcp-list")).includes("loginapp") && (await text("#mcp-list")).includes("退出登录"), 8000,
@@ -581,13 +589,13 @@ async function run(viewport, label, full) {
       await page.type("#input", "要修正的读文件任务");
       await page.click("#send");
       await waitFor(async () => (await page.$$eval(".msg.assistant .answer", (xs) => xs.map((e) => e.textContent))).some((t) => t.includes("修正后的完整回答")), 15000, "没有出现修正后的回答");
-      await waitFor(() => visible(".msg.assistant:last-child .rs-more"), 5000, "没有本轮统计");
+      await waitFor(() => visible(".msg.assistant:last-child .rs-line"), 5000, "没有本轮统计");
       const last = await page.$$eval(".msg.assistant", (xs) => xs[xs.length - 1].innerText);
-      expect(last.includes("检查发现问题：初稿不完整") && last.includes("正在让远黛修正"), "没有显示检查发现的问题：" + last.slice(0, 200));
+      expect(last.includes("检查发现问题：初稿不完整") && last.includes("正在修正"), "没有显示检查发现的问题：" + last.slice(0, 200));
       expect(last.includes("✓ 已检查：通过"), "修正后没有显示检查通过");
-      await page.click(".msg.assistant:last-child .rs-more");
-      expect(await page.$eval(".msg.assistant:last-child .rs-detail", e => [...e.querySelectorAll('.k')].some(k =>
-        k.innerText === "检查" && k.nextElementSibling.innerText === "2 次")), "统计里没有正确的检查次数");
+      expect(await page.$eval(".msg.assistant:last-child .run-stats", e => !e.querySelector('button,details') &&
+        /token.*秒.*tok\/s/s.test(e.innerText) && !/检查|执行记录|召回|相关记忆/.test(e.innerText)), "回复统计缺项或混入了任务、记忆记录");
+      expect(await page.evaluate(async () => (await (await fetch('/api/history')).json()).messages.at(-1).stats.verify_calls === 2), "检查次数未正确记录");
     });
 
     await step("对话：模型还在想时点停止 → 马上停、说明做到哪一步，再点“继续这个任务”", async () => {
@@ -626,7 +634,7 @@ async function run(viewport, label, full) {
       // “做过的事”收起来，只列她真动手做过的（用过工具 / 做过不止一次）；纯聊天的一句话在对话里看
       expect(!(await page.$eval("#task-history", (e) => e.open)), "“做过的事”默认应该收起来");
       await page.$eval("#task-history", (e) => { e.open = true; });
-      expect((await text("#task-history-count")).includes("件"), "“做过的事”没有件数：" + (await text("#task-history-count")));
+      expect(/^\d+ 项$/.test(await text("#task-history-count")), "任务记录数量不对：" + (await text("#task-history-count")));
       expect((await text("#task-list")).includes("今天"), "做完的任务没有按日子分组");
       expect(!(await text("#task-list")).includes("我家的狗叫旺财"), "纯聊天的一句话不该算“做过的事”");
       const cardText = (goal) => page.$$eval("#task-list .memory", (xs, g) => (xs.find((e) => e.innerText.includes(g)) || {}).innerText || "", goal);
@@ -636,16 +644,16 @@ async function run(viewport, label, full) {
       const first = await cardText("修不好");
       expect(!first.includes("已完成") && !first.includes("部分完成"), "“修不好”任务的状态不对（做完的不用再标“已完成”）：" + first.slice(0, 200));
       const second = await cardText("慢任务");
-      expect(second.includes("做了 2 次"), "慢任务的状态不对：" + second.slice(0, 200));
+      expect(second.includes("运行 2 次"), "慢任务的状态不对：" + second.slice(0, 200));
       await openEvents("修不好");
       await waitFor(async () => (await eventsOf("修不好")).includes("完成检查"), 5000, "过程记录里没有“完成检查”");
       const ev = await eventsOf("修不好");
       expect(ev.includes("调用工具") && ev.includes("完成检查") && ev.includes("检查发现问题"),     // 检查结论在过程记录里
         "过程记录不完整：" + ev.slice(0, 300));
       await openEvents("慢任务");
-      await waitFor(async () => (await eventsOf("慢任务")).includes("不再等模型"), 5000, "慢任务的过程记录里没有“不再等模型”");
+      await waitFor(async () => (await eventsOf("慢任务")).includes("停止等待模型"), 5000, "慢任务的过程记录里没有停止等待模型事件");
       const ev2 = await eventsOf("慢任务");
-      expect(ev2.includes("停止") && ev2.includes("你点了停止"), "慢任务过程记录不完整：" + ev2.slice(0, 300));
+      expect(ev2.includes("停止等待模型") && ev2.includes("手动停止"), "慢任务过程记录不完整：" + ev2.slice(0, 300));
     });
 
     async function startEval(model) {
@@ -692,11 +700,11 @@ async function run(viewport, label, full) {
       await waitFor(() => visible("#repair-card"), 5000, "没有“她自己修程序”");
       await waitFor(async () => (await text("#repair-list")).includes("界面自检：加法写成了减法"), 5000, "没显示她修好的那一处");
       const card = await text("#repair-card");
-      expect(card.includes("1 个待确认") && card.includes("原因：加法写成了减法") && card.includes("改了 2 个文件"),
+      expect(card.includes("1 个待确认") && card.includes("原因：加法写成了减法") && card.includes("涉及 2 个文件"),
         "改动建议显示不全：" + card.slice(0, 300));
-      expect(card.includes("现在修不了") && card.includes("不是 git 仓库"), "复制出来的程序不是 git 仓库，应该说修不了");
+      expect(card.includes("自动修复不可用") && card.includes("不是 git 仓库"), "复制出来的程序不是 git 仓库，应该说修不了");
       // 程序版本（updates.py）：复制出来的程序不是 git 仓库，照实说没法自动更新；顶上不出“有新版本”
-      await waitFor(async () => (await text("#update-state")).includes("没法自动更新"), 5000, "程序版本没说清楚：" + (await text("#update-card")).slice(0, 200));
+      await waitFor(async () => (await text("#update-state")).includes("无法自动更新"), 5000, "程序版本没说清楚：" + (await text("#update-card")).slice(0, 200));
       expect(!(await visible("#update-banner")), "不是 git 仓库却提示有新版本");
       const buttons = () => page.$$eval("#repair-list button", (bs) => bs.map((b) => b.textContent));
       const press = (label) => page.evaluate((l) => [...document.querySelectorAll("#repair-list button")].find((b) => b.textContent === l).click(), label);
@@ -723,7 +731,7 @@ async function run(viewport, label, full) {
 
     await step("设置 → 账号 → 网络：显示找没找到代理、自己填代理、改回自动", async () => {
       await nav("settings", "network");
-      await waitFor(async () => (await text("#net-state")) !== "正在看…", 10000, "网络状态没显示");
+      await waitFor(async () => (await text("#net-state")) !== "正在检测…", 10000, "网络状态没显示");
       expect(await visible("#net-mode") && !(await visible("#net-proxy-field")), "自动模式下不该显示代理地址框");
       await page.select("#net-mode", "manual");
       expect(await visible("#net-proxy-field"), "选“我自己填”后没显示代理地址框");
@@ -752,7 +760,10 @@ async function run(viewport, label, full) {
       await page.$eval("#f-base-url", (e, v) => { e.value = v; }, MODEL_BASE);
       await page.$eval("#f-model", (e) => { e.value = "deepseek-chat"; });
       await page.click("#save-btn");
-      await waitFor(async () => (await text("#switch-label")).includes("备用接口"), 8000, "保存后标签没显示新接口名：" + (await text("#switch-label")));
+      await waitFor(() => page.$eval('#switch-btn', b => b.title.includes('备用接口')), 8000, "切换入口没有标识新服务商");
+      await page.click('#switch-btn');
+      expect((await text('#run-card')).includes('备用接口') && (await text('#run-card')).includes('deepseek-chat'), '同名模型无法核对接口');
+      await page.keyboard.press('Escape');
       await nav("settings", "model");
       await page.click('#edit-service');
       const after = await page.$$eval("#providers-custom .provider:not(.add)", (xs) => xs.map((e) => e.textContent));
@@ -764,7 +775,7 @@ async function run(viewport, label, full) {
       await page.evaluate(() => [...document.querySelectorAll("#providers-custom .provider:not(.add)")].find((b) => !b.textContent.includes("备用接口")).click());
       expect(await visible("#delete-provider"), "已添加的接口应该能删除");
       await page.click("#save-btn");
-      await waitFor(async () => !(await text("#switch-label")).includes("备用接口"), 8000, "没有切回原来的接口");
+      await waitFor(() => page.$eval('#switch-btn', b => !b.title.includes('备用接口')), 8000, "没有切回原来的接口");
       await nav("settings", "model");
       await page.click('#edit-service');
       await page.evaluate(() => [...document.querySelectorAll("#providers-custom .provider:not(.add)")].find((b) => b.textContent.includes("备用接口")).click());
@@ -890,7 +901,7 @@ async function run(viewport, label, full) {
       await waitFor(() => visible("#room-cards button.here"), 5000, "没标出她所在的房间");
       await page.click("#room-cards button.here");
       await waitFor(() => visible("body.mode-her #stage-img"), 5000, "没有回到房间");
-      expect(!await visible("#switch-label") && !await visible("#switch-speed"), "首页常驻了模型或速度");
+      expect(!await visible("#switch-label") && !await visible(".live-rate"), "首页常驻了模型或速度");
       await nav("chat");
     });
 
@@ -963,7 +974,7 @@ async function run(viewport, label, full) {
         await page.click("#set-closeup");
         await page.click("#btn-today");
         await waitFor(async () => (await page.$$("#today-list li")).length > 2, 3000, "“今天”列表是空的");
-        expect((await text("#today-list")).includes("和你"), "“今天”里没有标出和你的交流");
+        expect(await page.$$eval('#today-list li .tag', tags => tags.some(tag => tag.innerText === '互动')), "今日活动未标注互动");
         // 她自己过日子、主动找你说话：没有开关和频率设置，只显示她心里的事；
         // 她刚凑近说过话，回去以后（假模型）记下一个想跟你说的念头，等你在就自己转过头来说（带挥手），对话页也出现，标着“她主动说的”
         await page.click("#btn-settings");
@@ -981,7 +992,7 @@ async function run(viewport, label, full) {
         await waitFor(async () => (await main.evaluate(() => [...document.querySelectorAll("#messages .msg.proactive")].map((e) => e.textContent).join("|"))).includes("跟你说一声"),
           20000, "对话页没有出现她主动说的话");
         const ptext = await main.evaluate(() => document.querySelector("#messages .msg.proactive").textContent);
-        expect(ptext.includes("她主动说的") && !ptext.includes("动作"), "对话页里她主动说的话没有标出来，或露出了动作标记");
+        expect(ptext.includes("主动消息") && !ptext.includes("动作"), "对话页里她主动说的话没有标出来，或露出了动作标记");
         await page.bringToFront();
       } finally {
         await page.close();
@@ -1009,11 +1020,11 @@ async function run(viewport, label, full) {
       expect(!last.includes("换成"), "多步骤任务又换了模型：" + last.slice(0, 200));
     });
 
-    await step("记忆：换模型、新对话、查召回、更正并核对下轮收到的版本", async () => {
+    await step("记忆：自动选入、从记忆页更正并核对重载与恢复", async () => {
       await nav("chat");
       const readReply = async () => {
         const row = ".msg.assistant:last-child";
-        await waitFor(async () => await visible(`${row} .recall summary`) && !(await visible("#stop")), 15000, "没有收到完整回复");
+        await waitFor(async () => (await visible(`${row} .answer`) || await visible(`${row} .vn-text-btn`)) && !(await visible("#stop")), 15000, "没有收到完整回复");
         if (await visible(`${row} .answer`)) return text(`${row} .answer`);
         await page.click(`${row} .vn-text-btn`);
         expect(await visible(`${row} .vn-text`), "语音回复无法转文字");
@@ -1032,15 +1043,13 @@ async function run(viewport, label, full) {
       await page.evaluate(() => [...document.querySelectorAll("#switch-body .model-item")].find(b => b.textContent.includes("gpt-4o-mini")).click());
       await waitFor(async () => (await text("#switch-label")).includes("gpt-4o-mini"), 5000, "没有切到另一个测试模型");
       await ask("花生");
-      expect((await text(".msg.assistant:last-child .rs-model")).includes("gpt-4o-mini"), "回复未使用新模型");
-      await page.click(".recall summary");
-      const recall = ".recall-items button";
-      await waitFor(async () => (await text(".recall-items")).includes("花生过敏"), 5000, "召回记录缺少原文");
-      const buttons = await page.$$(recall);
-      for (const b of buttons) if (await b.evaluate(e => e.textContent.includes("花生过敏"))) { await b.click(); break; }
+      expect(await page.evaluate(async () => (await (await fetch('/api/history')).json()).messages.at(-1).stats.model === 'gpt-4o-mini'), '回复未使用新模型');
+      expect(!await page.$('#messages .recall, #messages .mem-correct') && !/召回|相关记忆|gpt-4o-mini/.test(await text('.run-stats')), '回复统计混入记忆或型号');
+      await nav('memory');
+      await page.locator('#mem-search').fill('花生过敏');
       await waitFor(async () => await visible("#memory-list .m-content") && (await text("#memory-list .m-content")).includes("花生过敏"), 5000, "没有定位到原记忆");
       const id = await page.$eval("#memory-list .memory", e => e.dataset.id);
-      expect(id && id === await page.$eval("#mem-search", e => e.value), "没有按原编号定位");
+      expect(id, "没有找到记录编号");
       await page.click("#memory-list .m-content");
       await page.click("#memory-list .mem-correct");
       const draft = `请更正记忆 [${id}]，以这条新说法为准：我对腰果过敏`;
@@ -1052,6 +1061,7 @@ async function run(viewport, label, full) {
       expect(reply.includes(`已否定 [${id}]`) && reply.includes("已记住"), "更正工具未确认旧版本和新版本：" + reply);
       await page.reload({waitUntil:"networkidle0"});
       await nav("chat");
+      expect(!await page.$('#messages .recall, #messages .mem-correct'), '历史对话出现记忆操作');
       await ask("腰果");
       await nav("memory");
       await page.type("#mem-search", "花生");
@@ -1070,6 +1080,24 @@ async function run(viewport, label, full) {
       await waitFor(async () => (await text("#memory-action-status")).includes("“否定”已完成"), 5000, "原版没有撤回");
       await nav("chat");
       await ask("");
+    });
+    await step('对话：新建后从历史重新打开，回复统计保持一致', async () => {
+      const snapshot = () => page.$eval('#messages .assistant:last-child', row => ({
+        answer: row.querySelector('.answer, .vn-text')?.textContent,
+        stats: [...row.querySelectorAll('.rs-line span')].map(s => s.innerText),
+      }));
+      const original = await snapshot();
+      expect(original.answer && original.stats.length === 3, '缺少原回复或统计');
+      const id = await page.evaluate(() => currentChat);
+      await page.click('#letter-new');
+      await page.waitForFunction(old => currentChat !== old && !chatTransitionPending && !document.querySelector('#messages .msg'), {}, id);
+      await page.click('#history-toggle');
+      await page.waitForSelector('#history-list .history-item:not(.current) .h-open', {visible:true});
+      await page.locator('#history-list .history-item:not(.current) .h-open').click();
+      await page.waitForFunction(old => currentChat === old && !chatTransitionPending &&
+        getComputedStyle(document.querySelector('#chat-side')).visibility === 'hidden' &&
+        !document.querySelector('#messages .assistant:last-child').getAnimations().length, {timeout:8000}, id);
+      expect(JSON.stringify(await snapshot()) === JSON.stringify(original), '切回历史对话后回复或统计改变');
     });
   } else {
     // 其他窗口大小：已配置好，逐页查看
@@ -1112,9 +1140,17 @@ async function run(viewport, label, full) {
     });
     await step("对话页：切换面板", async () => {
       await nav("chat");
+      if (viewport.hasTouch) {
+        expect(await page.$eval('.msg.assistant:last-child .rs-line', e => e.offsetHeight > 0 && e.offsetHeight <= 20 &&
+          e.scrollWidth <= e.clientWidth+1 && !e.querySelector('button') && /token.*秒.*tok\/s/s.test(e.innerText)), '触屏未直接显示单行统计');
+      }
       await page.click("#switch-btn");
       await waitFor(async () => (await page.$$("#switch-body .model-item")).length > 0, 8000, "切换面板里没有模型");
-      await page.keyboard.press("Escape");
+      if (viewport.hasTouch) {
+        expect(await page.evaluate(() => document.activeElement.id !== 'switch-search'), '触屏打开菜单时强制弹出搜索键盘');
+        await page.tap('#switch-close');
+        expect(!await visible('#switch-panel') && await visible('#messages'), '关闭模型菜单时未返回对话');
+      } else await page.keyboard.press("Escape");
     });
   }
   await page.close();

@@ -21,18 +21,18 @@ def test_hint_toast_shows_red_but_never_reports():
 
 
 def test_guidance_toasts_go_through_hint_not_report():
-    for msg in ("先选一个模型吧", "请先填写接口地址", "请先选择或填写模型名",
-                "图片和文件等她答完再发", "还在传，稍等一下",
-                "她还没停下来，稍等再点一次", "先粘贴 GitHub 上 Skill 的网页地址",
-                "先写一句回复", "语音组件还没装好", "语音用不了", "没有拿到麦克风"):
+    for msg in ("请先选择模型", "请先填写接口地址", "请先选择或填写模型名",
+                "当前回复结束后才能发送附件", "附件上传完成后才能发送",
+                "任务尚未停止，请稍后重试", "请粘贴技能的 GitHub 地址",
+                "请输入回复内容", "语音组件未就绪", "语音通话不可用", "无法访问麦克风"):
         assert f'hintToast("{msg}' in JS, f"说明类提示没走 hintToast：{msg}"
     # 评估入口共用一个守卫，不能再按文案出现次数推断覆盖的按钮数。
     start = JS.index("async function evalAction(")
     eval_guard = JS[start:JS.index("\n}", start)]
-    assert 'if (!stop && !state.configured) { hintToast("先选一个模型吧")' in eval_guard
+    assert 'if (!stop && !state.configured) { hintToast("请先选择模型")' in eval_guard
     assert '$("#eval-run").addEventListener("click", () => evalAction(false' in JS
     assert '$("#" + id).addEventListener("click", () => evalAction(false, {suite}))' in JS
-    assert 'toast("先选一个模型吧", true)' not in JS
+    assert 'toast("请先选择模型", true)' not in JS
     # 服务器明确拒绝上网时，说明放在状态栏，不作为程序异常上报。
     start = JS.index('$("#outing-go").addEventListener("click"')
     outing = JS[start:JS.index("\n});", start)]
@@ -44,7 +44,7 @@ def test_guidance_toasts_go_through_hint_not_report():
 def test_real_failures_still_report():
     assert 'reportProblem("提示框", text, new Error().stack)' in JS   # 通道还在
     # “请把这句话告诉开发者”的那句照旧上报；异常消息也照旧
-    assert 'toast("语音连接断了' in JS
+    assert 'toast("语音连接失败' in JS
     # 检查真实调用链，而非脆弱地统计文本次数：错误 toast、未捕获异常仍走上报。
     assert "function toast(text, isErr = false) { toastShow(text, isErr, isErr); }" in JS
     assert 'window.addEventListener("error"' in JS and 'window.addEventListener("unhandledrejection"' in JS

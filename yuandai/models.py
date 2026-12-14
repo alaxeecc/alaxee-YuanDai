@@ -108,7 +108,7 @@ MEMORY_ERROR = re.compile(r"outofdevicememory|out of memory|failed to allocate|u
 local_trouble: "Callable[[str, str], bool] | None" = None
 # 远黛自己的本机大脑每答完一次，把 llama.cpp 报的 timings（这次新读了多少词、写了多少词、各用了多久）交给它（local_brain.note_timings）
 timings_sink: "Callable[[dict], None] | None" = None
-# 本机大脑现在用的是哪个模型（短名，回答下面那行显示；local_brain 给）、上下文开了多长
+# 本机模型的完整文件名（不含路径）、上下文容量
 local_label: "Callable[[], str] | None" = None
 local_ctx: "Callable[[], int] | None" = None
 # 每次发给远黛自己的本机大脑之前：slot_keeper(payload, 是不是聊天那段)。聊天那段要被挤掉前存到硬盘、下一句读回来（brain_slot.py）
@@ -561,12 +561,12 @@ def _partial(content: list[str], calls: dict) -> dict:
 
 
 # ---------- 这一句的运行数据（12-06 他：每秒写多少 token 这类数据要直接看得到）
-# 回答下面那行：写多快（tok/s）、等了多久才开始写、谁答的；点开看读了 / 写了多少。
+# 回复下方固定显示总 token、用时和生成速度。
 # 一句里可能问好几次模型（用工具）：写的 token 和写的时间都加起来算速度，等多久按第一次算。
 def new_stats() -> dict:
     return {"calls": 0, "write_n": 0, "write_s": 0.0, "read_n": 0, "read_s": 0.0, "cache_n": 0, "think_n": 0,
             "ttft": None, "model": "", "local": False, "finish": "", "used": 0, "ctx": 0, "approx": False,
-            "live_n": 0, "live_t0": 0.0, "live_tps": None}
+            "live_tps": None}
 
 
 def with_stats(acc: dict | None, call: Callable[[], Any]) -> Any:
@@ -584,23 +584,12 @@ def current_stats() -> dict | None:
 
 
 def _live_tick(timings: Any = None) -> None:
-    """边写边传时每来一段：这次写到第几段、按引擎报的（有的话）或按段数算现在每秒写多少。"""
+    """流式片段不等于 token；只使用引擎报告的实时速度。"""
     acc = current_stats()
-    if acc is None:
-        return
-    now = time.time()
-    if not acc["live_t0"]:
-        acc["live_t0"] = now
-    acc["live_n"] += 1
-    if isinstance(timings, dict) and timings.get("predicted_per_second"):
-        try:
-            acc["live_tps"] = round(float(timings["predicted_per_second"]), 1)
-            return
-        except (TypeError, ValueError):
-            pass
-    secs = now - acc["live_t0"]
-    if acc["live_n"] >= 3 and secs >= 0.5:
-        acc["live_tps"] = round((acc["live_n"] - 1) / secs, 1)
+    if acc is not None and isinstance(timings, dict):
+        speed = _num(timings, "predicted_per_second")
+        if speed > 0:
+            acc["live_tps"] = round(speed, 1)
 
 
 def _num(d: Any, k: str) -> float:
@@ -612,8 +601,7 @@ def _num(d: Any, k: str) -> float:
 
 def note_call_stats(asked: str, local: bool, route: dict | None, t0: float, first: float, end: float,
                     usage: Any, timings: Any, finish: str = "") -> None:
-    """问完一次模型：记进这一句的运行数据（不在一句回答里的请求——后台的事——不记）。
-    本机引擎报的 timings 最准（读、写各多少、各用多久）；云端只有 token 数，写的时间按第一个字到最后算，标“约”。"""
+    """优先使用引擎计时；兼容接口按首字到结束估算，整包返回则用请求总耗时。"""
     acc = current_stats()
     if acc is None:
         return
@@ -631,22 +619,33 @@ def note_call_stats(asked: str, local: bool, route: dict | None, t0: float, firs
     if isinstance(timings, dict) and (timings.get("predicted_n") is not None or timings.get("prompt_n") is not None):
         wn, rn, cn = int(_num(timings, "predicted_n")), int(_num(timings, "prompt_n")), int(_num(timings, "cache_n"))
         acc["write_n"] += wn
-        acc["write_s"] += _num(timings, "predicted_ms") / 1000
+        write_s = _num(timings, "predicted_ms") / 1000
+        if wn > 0 and write_s <= 0:
+            acc["missing_write_time"] = True
+        elif wn > 0:
+            acc["write_s"] += write_s
         acc["read_n"] += rn
         acc["read_s"] += _num(timings, "prompt_ms") / 1000
-        acc["cache_n"] = cn
+        # 引擎的 prompt_n 不含缓存；兼容接口的 prompt_tokens 已包含。多次调用逐次汇总。
+        acc["cache_n"] += cn
+        acc["extra_input"] = acc.get("extra_input", 0) + cn
         acc["used"] = max(acc["used"], rn + cn + wn)
     elif isinstance(usage, dict):
         wn, rn = int(_num(usage, "completion_tokens")), int(_num(usage, "prompt_tokens"))
+        # 有的接口只报总量。保留未拆分的部分，不把它当作输出计算速度。
+        if usage.get("prompt_tokens") is None or usage.get("completion_tokens") is None:
+            extra = max(0, int(_num(usage, "total_tokens")) - rn - wn)
+            acc["unsplit"] = acc.get("unsplit", 0) + extra
         acc["write_n"] += wn
-        acc["write_s"] += max(end - first, 0.05) if first and end > first else max(end - t0, 0.05)
+        if wn > 0:
+            acc["write_s"] += max(end - first, 0.05) if first and end > first else max(end - t0, 0.05)
         acc["read_n"] += rn
         acc["used"] = max(acc["used"], rn + wn)
         acc["approx"] = True
         details = usage.get("completion_tokens_details") or {}
         acc["think_n"] += int(_num(details, "reasoning_tokens"))
         cached = usage.get("prompt_tokens_details") or {}
-        acc["cache_n"] = int(_num(cached, "cached_tokens")) or acc["cache_n"]
+        acc["cache_n"] += int(_num(cached, "cached_tokens"))
     if finish:
         acc["finish"] = str(finish)
     if local and asked == "yuandai-brain" and local_ctx is not None:
@@ -657,15 +656,21 @@ def note_call_stats(asked: str, local: bool, route: dict | None, t0: float, firs
 
 
 def stats_brief(acc: dict | None, total: float | None = None, tools: int = 0) -> dict:
-    """给界面和对话记录的那一份（回答下面那行 + 点开的细节）。一次模型都没问到 = 空。"""
+    """汇总本轮调用，供回复统计和对话记录使用。没有调用时返回空字典。"""
     if not acc or not acc.get("calls"):
         return {}
     out: dict[str, Any] = {"model": acc.get("model") or "", "local": bool(acc.get("local"))}
     wn, ws = int(acc.get("write_n") or 0), float(acc.get("write_s") or 0)
-    if wn > 0 and ws > 0:
+    if wn > 0:
+        out["out"] = wn
+    if wn > 0 and ws > 0 and not acc.get("missing_write_time"):
         out["tps"] = round(wn / ws, 1)
-        out["out"], out["out_s"] = wn, round(ws, 1)
+        out["out_s"] = round(ws, 1)
     rn, rs = int(acc.get("read_n") or 0), float(acc.get("read_s") or 0)
+    if acc.get("cache_n"):
+        out["input_total"] = rn + acc.get("extra_input", 0)
+    if acc.get("unsplit"):
+        out["total_tokens"] = rn + acc.get("extra_input", 0) + wn + acc["unsplit"]
     if rn > 0:
         out["in"] = rn
         if rs > 0:
@@ -689,8 +694,8 @@ def stats_brief(acc: dict | None, total: float | None = None, tools: int = 0) ->
 
 
 def stats_live(acc: dict | None) -> dict | None:
-    """她正在写：写到第几段、现在每秒多少（pulse 带给界面，顶栏模型按钮跟着跳）。还没开始写 = None。"""
-    if not acc or not acc.get("live_n") or acc.get("live_tps") is None:
+    """生成中的速度，由 pulse 带给界面。还没开始写时返回 None。"""
+    if not acc or not acc.get("live_tps"):
         return None
     return {"tps": acc["live_tps"], "model": acc.get("model") or ""}
 
@@ -1283,7 +1288,7 @@ class OpenAICompatibleClient:
                 pass
         acc = current_stats()
         if acc is not None:
-            acc.update(live_n=0, live_t0=0.0, live_tps=None)
+            acc["live_tps"] = None
         for attempt in range(len(self.retry_waits) + 1):
             last = attempt == len(self.retry_waits)
             pause = self.pacer.reserve()
@@ -1415,8 +1420,9 @@ class OpenAICompatibleClient:
             if not choices:
                 raise RuntimeError(f"模型接口没有返回 choices：{r.text[:500]}")
             _first_out()
+            # 整包返回没有首字时间，和非流式请求一样按完整耗时估算。
             return dict(_deliver(choices[0].get("message") or {}, hooks, sent), _usage=whole.get("usage"),
-                        _timings=whole.get("timings"), _model=whole.get("model"), _first=time.time(),
+                        _timings=whole.get("timings"), _model=whole.get("model"),
                         _finish=str(choices[0].get("finish_reason") or ""))
         content: list[str] = []
         thoughts: list[str] = []

@@ -19,10 +19,10 @@
   const TAU = Math.PI * 2;
   const GALAXIES = [   // id, 名字, 包含的类别, 形状, 颜色, 景深
     { id: "about", name: "关于你", kinds: ["fact", "preference", "plan", "event", "other"], form: "spiral", color: [242, 141, 184], z: 0 },
-    { id: "self", name: "她自己", kinds: ["self"], form: "ring", color: [201, 167, 245], z: -0.18 },
-    { id: "lesson", name: "她学到的", kinds: ["lesson"], form: "crystal", color: [150, 228, 212], z: 0.14 },
-    { id: "knowledge", name: "她在网上学会的", kinds: ["knowledge"], form: "crystal", color: [170, 206, 255], z: 0.24 },
-    { id: "episode", name: "聊过的事", kinds: ["episode"], form: "stream", color: [255, 206, 168], z: 0 },
+    { id: "self", name: "关于远黛", kinds: ["self"], form: "ring", color: [201, 167, 245], z: -0.18 },
+    { id: "lesson", name: "经验", kinds: ["lesson"], form: "crystal", color: [150, 228, 212], z: 0.14 },
+    { id: "knowledge", name: "网络资料", kinds: ["knowledge"], form: "crystal", color: [170, 206, 255], z: 0.24 },
+    { id: "episode", name: "对话摘要", kinds: ["episode"], form: "stream", color: [255, 206, 168], z: 0 },
   ];
   const ARMS = { fact: "你的事", preference: "喜好", plan: "计划", event: "经历", other: "其他" };
   // 每片星系的中心（世界坐标，和画布大小无关：缩放窗口只动镜头，不重排星）

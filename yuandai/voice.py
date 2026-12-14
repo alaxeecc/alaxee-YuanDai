@@ -380,17 +380,17 @@ def problems(r: dict) -> list[str]:
     stt, tts = r["stt"], r["tts"]
     if stt["id"] == "local":
         if not stt.get("ready"):
-            out.append(f"本机语音识别还没准备好：{stt.get('why') or '要先下载识别模型'}。"
-                       "请在“设置 → 语音对话”里点“准备本机识别”，或者先填硅基流动的 Key 用云端识别。")
+            out.append(f"本机语音识别未就绪：{stt.get('why') or '请先下载识别模型'}。"
+                       "请在“设置 → 声音 → 语音识别”中选择“准备本机识别”。使用云端识别会上传音频，可能产生费用。")
     elif not stt["base_url"] or not stt["model"]:
-        out.append("语音识别还没设置好：请在“设置 → 语音对话”里填写接口地址和模型名。")
+        out.append("请在“设置 → 声音 → 语音识别”中填写接口地址和模型名。")
     elif stt["needs_key"] and not stt["api_key"]:
-        out.append(f"语音识别用的是「{stt['name']}」，还没有填它的 Key：请在“设置 → 语音对话”里填写。")
+        out.append(f"请在“设置 → 声音 → 语音识别”中填写 {stt['name']} 的 API Key。")
     if tts["id"] not in ("edge", "local"):
         if not tts["base_url"] or not tts["model"]:
-            out.append("语音合成还没设置好：请在“设置 → 语音对话”里填写接口地址和模型名。")
+            out.append("语音合成未配置。请在“设置 → 声音 → 声音与朗读”中填写接口地址和模型名。")
         elif tts["needs_key"] and not tts["api_key"]:
-            out.append(f"语音合成用的是「{tts['name']}」，还没有填它的 Key：请在“设置 → 语音对话”里填写。")
+            out.append(f"语音合成缺少 {tts['name']} 的 API Key。请在“设置 → 声音 → 声音与朗读”中填写。")
     return out
 
 

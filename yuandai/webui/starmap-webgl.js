@@ -59,10 +59,10 @@
   //   · 记得越多，星云越大（按体积长），不会挤成一团白光。
   var GALAXIES = [
     { id: "about", name: "关于你", color: [242, 141, 184] },
-    { id: "self", name: "她自己", color: [201, 167, 245] },
-    { id: "lesson", name: "她学到的", color: [150, 228, 212] },
-    { id: "knowledge", name: "她在网上学会的", color: [170, 206, 255] },
-    { id: "episode", name: "聊过的事", color: [255, 206, 168] },
+    { id: "self", name: "关于远黛", color: [201, 167, 245] },
+    { id: "lesson", name: "经验", color: [150, 228, 212] },
+    { id: "knowledge", name: "网络资料", color: [170, 206, 255] },
+    { id: "episode", name: "对话摘要", color: [255, 206, 168] },
   ];
   // 四片围着“关于你”：方位（从上往下看的角度）和高低。高低错开，转起来前后交替
   var RING = { self: [0.15, 0.32], lesson: [1.75, -0.28], knowledge: [3.3, 0.4], episode: [4.75, -0.36] };
