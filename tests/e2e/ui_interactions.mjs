@@ -11,7 +11,19 @@ export async function auditInteractions(page, width) {
   });
   if (intro.startsWith('rgb(')) issues.push(`网页开场整屏不透明：${intro}`);
   await page.waitForFunction(() => state && document.querySelector('#messages .msg'));
-  if (!await page.evaluate(() => window.yuandaiRoomReady)) issues.push('首张房间图没有解码成功');
+  if (!await page.evaluate(async () => {
+    if (!await window.yuandaiRoomReady) return false;
+    const readyAt = performance.now();
+    const stage = document.querySelector('#stage-img');
+    const entries = await new Promise(resolve => {
+      const observer = new PerformanceObserver(list => {
+        observer.disconnect(); clearTimeout(timer); resolve(list.getEntries());
+      });
+      observer.observe({type:'element', buffered:true});
+      const timer = setTimeout(() => { observer.disconnect(); resolve([]); }, 1500);
+    });
+    return entries.some(e => e.element === stage && e.url.endsWith(stage.dataset.src) && e.renderTime > 0 && e.renderTime <= readyAt);
+  })) issues.push('首屏就绪时没有当前房间底图的绘制记录');
   await page.evaluate(() => {
     state.configured = true;
     document.querySelector('#welcome').hidden = true;

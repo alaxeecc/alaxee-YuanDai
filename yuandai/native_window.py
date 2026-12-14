@@ -216,6 +216,7 @@ class NativeWindow:
         self._loaded = False
         # 只在启动器已显示透明开场时推迟首次显示。托盘静默启动仍由用户唤起。
         self._await_room = bool(os.environ.get("YUANDAI_SPLASH")) and not hidden
+        self._starting = self._await_room
         self._room_timer: threading.Timer | None = None
         self._reveal_lock = threading.Lock()
         self.hwnd: int | None = None           # 窗口句柄：卡顿记录（desktop.HangWatch）用来问窗口还响不响应
@@ -270,8 +271,10 @@ class NativeWindow:
         os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                               "--disable-features=ElasticOverscroll --autoplay-policy=no-user-gesture-required")
         from .window_frame import WindowApi
+        # WinForms 创建隐藏窗口也会短暂 Show/Hide。启动器轮询同名可见窗口，等交接时再恢复正式标题。
+        title = TITLE + " · 正在启动" if self._starting else TITLE
         self.window = webview.create_window(
-            TITLE, self.url, width=SIZE[0], height=SIZE[1], min_size=MIN_SIZE, hidden=self.hidden or self._await_room,
+            title, self.url, width=SIZE[0], height=SIZE[1], min_size=MIN_SIZE, hidden=self.hidden or self._await_room,
             background_color=BACKGROUND, text_select=True, js_api=WindowApi(self))
         before = getattr(self.window.events, "before_show", None)
         if before is not None and os.environ.get("YUANDAI_WINDOW_CAPTION") != "1":
@@ -302,10 +305,14 @@ class NativeWindow:
         if w is None:
             return
         with self._reveal_lock:
+            if self._quitting:
+                return
             self._await_room = False
             self.hidden = False
             if self._room_timer is not None:
                 self._room_timer.cancel()
+        if self._starting:
+            self.on_ui(self._finish_paint)
         try:
             w.show()
         except Exception as e:  # noqa: BLE001
@@ -352,6 +359,8 @@ class NativeWindow:
         if self.hotkey is not None:
             self.hotkey.stop()
         self.save_placement()
+        # 关闭原生窗口后服务可能还在收尾，卡顿检查不能继续向失效句柄发消息。
+        self.hwnd = None
         if self.window is not None:
             try:
                 self.window.destroy()
@@ -437,6 +446,14 @@ class NativeWindow:
 
     def hide_to_tray(self) -> None:
         """点 × 只是收起来：远黛照常在家里过日子，托盘里再打开（和以前一样）。"""
+        with self._reveal_lock:
+            if self._await_room:
+                self._await_room = False
+                self.hidden = True
+                if self._room_timer is not None:
+                    self._room_timer.cancel()
+                from . import paths
+                paths.close_splash()
         self.save_placement()
         threading.Thread(target=self.window.hide, daemon=True).start()
 
@@ -447,9 +464,31 @@ class NativeWindow:
         self.hide_to_tray()
         return False
 
+    def _place(self, hwnd: int) -> None:
+        mw = monitor_work(hwnd)
+        place = refit(self.load_placement(), default_rect(*mw) if mw else None)
+        if place and not set_placement(hwnd, place):
+            print("窗口没能放回上次的位置", flush=True)
+
+    def _prepare_paint(self) -> None:
+        """运行在 WinForms 线程。隐藏窗口不合成画面，先在完全透明的窗口里按最终尺寸绘制。"""
+        if not self._await_room or self._quitting or self.placed:
+            return
+        form = self.window.native
+        form.Opacity = 0
+        form.Show()
+        self._place(int(form.Handle.ToInt64()))
+        self.placed = True
+
+    def _finish_paint(self) -> None:
+        form = self.window.native
+        form.Opacity = 1
+        form.Text = TITLE
+        self._starting = False
+
     def _on_shown(self) -> None:
         # WinForms 创建 hidden 窗口也会触发 Shown。此时恢复窗口位置会把空白窗口提前显示。
-        if self.hidden:
+        if self.hidden or self._quitting:
             return
         with self._reveal_lock:
             if self._await_room:
@@ -462,10 +501,8 @@ class NativeWindow:
             try:
                 self.hwnd = int(self.window.native.Handle.ToInt64())
                 print("远黛的窗口显示出来了", flush=True)
-                mw = monitor_work(self.hwnd)
-                place = refit(self.load_placement(), default_rect(*mw) if mw else None)   # 老版本记的 / 第一次开：新默认（16:10、按屏幕、正中）
-                if place and not set_placement(self.hwnd, place):
-                    print("窗口没能放回上次的位置", flush=True)
+                if not self.placed:
+                    self._place(self.hwnd)
                 self.placed = True
                 try:
                     from . import paths
@@ -487,14 +524,15 @@ class NativeWindow:
     LOAD_WAIT = 45.0
 
     def _reveal_room(self, ready: bool) -> None:
-        """首张房间图已解码或等待超时。刷新、迟到的回调不能再次弹出窗口。"""
+        """首张房间图已绘制或等待超时。刷新、迟到的回调不能再次弹出窗口。"""
         with self._reveal_lock:
             if not self._await_room or self._quitting:
                 return
             self._await_room = False
-        if not ready:
-            print("房间首帧未就绪，先显示主窗口", flush=True)
         self.show()
+        if ready is not True:
+            from . import checkup
+            checkup.fell_back("room_first_paint", "房间首帧未就绪，先显示主窗口")
 
     def _watch_load(self) -> None:
         """窗口显示出来了，页面却迟迟没载入（窗口内核卡住）：记一行，排查时知道是这一步。"""
@@ -511,6 +549,7 @@ class NativeWindow:
         print("远黛的窗口：页面载入了", flush=True)
         if self._await_room:
             try:
+                self.on_ui(self._prepare_paint)
                 self.window.evaluate_js("Promise.resolve(window.yuandaiRoomReady || false)", self._reveal_room)
             except Exception:  # WebView2 脚本桥尚不可用，仍要让用户看到窗口
                 self._reveal_room(False)

@@ -9594,21 +9594,26 @@ setInterval(() => { if (document.visibilityState === "visible") loadNeeds(); }, 
   };
   checkStale();
   checkUpdates();
-  // 隐藏的 WebView2 会暂停动画帧和 Image.decode()。用位图解码确认首张房间图可用。
+  // 图像下载、解码都可能早于 WebView2 的第一帧。只认当前房间的实际绘制，忽略默认卧室的旧帧。
   window.yuandaiRoomReady = loadPresence().then(async () => {
     const stage = $("#stage-img");
-    let src;
-    do {
-      src = stage.dataset.src;
-      const image = new Image();
-      await new Promise((resolve, reject) => {
-        image.onload = resolve;
-        image.onerror = reject;
-        image.src = src;
+    const painted = await new Promise(resolve => {
+      let observer;
+      const finish = ok => { clearTimeout(timer); observer?.disconnect(); resolve(ok); };
+      const timer = setTimeout(() => finish(false), 4000);
+      if (!window.PerformanceObserver?.supportedEntryTypes?.includes('element')) {
+        const image = new Image();
+        image.src = stage.dataset.src;
+        image.decode().then(() => finish(true), () => finish(false));
+        return;
+      }
+      observer = new PerformanceObserver(list => {
+        if (list.getEntries().some(e => e.identifier === 'room' && e.url.endsWith(stage.dataset.src) && e.renderTime > 0)) finish(true);
       });
-      if (window.createImageBitmap) (await createImageBitmap(image)).close();
-    } while (src !== stage.dataset.src);
-    return true;
+      observer.observe({type:'element', buffered:true});
+    });
+    if (painted) await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    return painted;
   }).catch(() => false);
   const ok = await step("远黛的状态", loadState);
   loadTaskBadge(); loadPlatforms(); loadNeeds();

@@ -244,7 +244,7 @@ try {
       } finally { feed.remove(); }
     });
     assert.deepEqual(localThoughtState, {closed:true,continued:true,finished:true,nextClosed:true}, '本地模型过程的思考折叠、刷新或焦点异常');
-    assert.ok(await page.evaluate(() => window.yuandaiRoomReady), '首张房间图未能解码');
+    assert.ok(await page.evaluate(() => window.yuandaiRoomReady), '首张房间图未能绘制');
     if (!await page.$('body[data-view=settings]')) await page.click('.nav[data-view="settings"]');
     await page.waitForFunction(() => !document.querySelector('.views').getAnimations().some(a => a.playState === 'running'), {timeout:5000});
     // 旧版用顶栏预留宽度推断可点性；直接检查 Windows 无边框、更新与长模型名同时出现的命中区。

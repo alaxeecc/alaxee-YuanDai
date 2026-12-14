@@ -364,7 +364,7 @@ async function setup() {
 
 async function openApp() {
   await page.goto(BASE, { waitUntil: "networkidle0" });
-  assert.equal(await page.evaluate(() => window.yuandaiRoomReady), true, '首张房间图未能解码');
+  assert.equal(await page.evaluate(() => window.yuandaiRoomReady), true, '首张房间图未能绘制');
 }
 
 // 与 v8/preview.jpg 的四格同构图。只操作正式入口，使用隔离副本里的对话、任务和设置。
