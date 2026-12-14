@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def verify(ui: bool) -> None:
     steps = [['-m', 'pytest', '-q', 'tests'], ['tests/e2e/run_ui_check.py']]
     if ui:
+        steps.append(['tests/e2e/run_isolated_layout.py', '--interaction-audit'])
         steps.append(['tests/e2e/run_ui_audit.py'])
     for args in steps:
         subprocess.run([sys.executable, *args], cwd=ROOT, check=True)

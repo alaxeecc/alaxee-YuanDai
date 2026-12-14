@@ -57,7 +57,7 @@
 <div class="bg-glow" aria-hidden="true"><i></i><i></i></div>
 <div class="app">
   <div class="stage" id="stage" aria-hidden="true">
-    <div class="stage-img" id="stage-img"></div>
+    <div class="stage-img" id="stage-img" elementtiming="room"></div>
     <div class="stage-sky"></div>
     <div class="stage-shade"></div>
     <div class="stage-stars" id="stage-stars"></div>
@@ -72,7 +72,7 @@
       <button class="nav" data-view="memory"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 0C13 8 16 11 24 12Q13 13 12 24Q11 13 0 12Q11 11 12 0Z" stroke="none" fill="currentColor"/></svg><span>记忆</span></button>
       <button class="nav" data-view="tasks"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="17" rx="4"/><path d="M9 2v4m6-4v4M8 13l3 3 5-6"/></svg><span>她的事</span><b class="nav-badge" id="tasks-badge" hidden></b></button>
        <button class="nav" data-view="room"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-38 12 12)"/><path d="M6 6a8 8 0 0 1 11-1m1 13a8 8 0 0 1-11 1"/></svg><span>她自己</span></button>
-      <button class="nav" data-view="settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-1.7-1L15 3.5h-4l-.4 2.5a7.4 7.4 0 0 0-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 1.7 1l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 1.7-1l2.4 1 2-3.4z"/></svg><span>设置</span></button>
+      <button class="nav" data-view="settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.7 2.7 2.2 1.2 2.7-.6 2 3.4-2 2v2.6l2 2-2 3.4-2.7-.6-2.2 1.2L14 22h-4l-.7-2.7-2.2-1.2-2.7.6-2-3.4 2-2v-2.6l-2-2 2-3.4 2.7.6 2.2-1.2Z"/><circle cx="12" cy="12" r="3.4"/></svg><span>设置</span></button>
       <button type="button" id="dock-side" aria-label="换边" title="点击换边，或拖到另一侧"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14m4-7h11m-5-5 5 5-5 5"/></svg></button>
     </nav>
   </aside>
@@ -143,18 +143,6 @@
           </div>
         </div>
       </div>
-      <div class="flow-tools">
-      <button type="button" id="flow-period" class="flow-period" title="切换天色" aria-label="切换天色"><i></i><span>守夜</span></button>
-      <button type="button" id="flow-lab-btn" popovertarget="flow-lab" aria-label="流光设置" title="打开流光设置"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg><span>流光</span></button>
-      </div>
-      <aside id="flow-lab" popover aria-label="流光设置">
-        <h3>对话框</h3><div id="flow-motions" class="ax-light"></div>
-        <button id="flow-replay">重播动效 ↻</button>
-        <h3>天色</h3><div id="flow-times" class="ax-light"></div>
-        <label>显示标志 <input id="flow-logo" class="toggle" type="checkbox"></label>
-        <label>开场动画 <input id="flow-intro-on" class="toggle" type="checkbox"></label>
-        <div><button id="flow-play">重播开场</button><button id="flow-settings">房间显示 ↗</button></div>
-      </aside>
       <button type="button" class="update-pill" id="update-pill" hidden aria-label="有新版本，点击更新" aria-describedby="update-tip">
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18.5V7M7.5 11.5 12 7l4.5 4.5"/><path d="M6.5 20.5h11"/></svg>
         <i class="up-spark" aria-hidden="true"></i>
@@ -164,6 +152,7 @@
 
     <div class="views">
     <header id="flow-head"><h1>对话</h1><span></span>
+      <button type="button" id="version-link" aria-controls="update-card">版本与更新</button>
       <button class="ghost small" id="tasks-refresh">刷新</button>
     <button type="button" class="panel-close" id="panel-close" title="收起页面（Esc）" aria-label="收起页面"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
@@ -476,8 +465,8 @@
     <section id="view-settings" class="view">
       <div class="page">
         <div id="welcome" class="welcome" hidden>
-          <b>先选一个模型</b>
-          <span>选择服务，填入 Key，选模型，保存。之后可以随时更换。</span>
+          <b>首次使用</b>
+          <span>在「模型服务」中选择服务商和模型，保存后即可对话。</span>
         </div>
         <header class="page-head"><h2>版本</h2>
           <!-- 各设置子页共用版本与更新操作；有更新时顶栏另有直接入口。 -->
@@ -528,17 +517,14 @@
 
         <div class="set-pane" data-pane="model">
         <section id="model-summary" hidden>
-          <h3>模型服务</h3>
           <button class="flow-row" id="edit-service">服务商 <span></span></button>
           <button class="flow-row" id="select-model" aria-expanded="false" aria-controls="switch-panel">模型 <span></span></button>
           <div class="flow-row">连接 <button id="probe-service">测试连接</button></div>
           <div id="probe-result" role="status"></div>
-          <h3>本机</h3>
-          <button class="flow-row" data-settings="brain">本机大脑 <span id="brain-summary"></span></button>
-          <button class="flow-row" data-settings="voice">本机语音 <span id="speech-summary"></span></button>
-          <h3>使用记录</h3><div id="flow-usage"></div>
+          <button class="flow-row" data-settings="brain">本地模型 <span id="brain-summary"></span></button>
+          <button class="flow-row" data-settings="voice">声音与朗读 <span id="speech-summary"></span></button>
+          <h3>最近调用</h3><div id="flow-usage"></div>
           <button class="flow-row" data-settings="model-usage">全部记录 <span>查看 ↗</span></button>
-          <button class="flow-row" data-settings="groups">模型组 <span>管理 ↗</span></button>
         </section>
         <button id="model-back" class="link" hidden>← 模型服务</button>
         <div class="card">
@@ -615,7 +601,7 @@
         </div>
         <div class="set-pane" data-pane="groups">
         <div class="card" id="mg-card">
-          <h3>模型组 <span class="hint">将多个模型组合使用；响应过慢、出错或额度不足时切换备用模型</span></h3>
+          <p class="hint">模型响应过慢、出错或额度不足时，可切换到组内备用模型。</p>
           <div class="mg-now" id="mg-now"></div>
           <div class="mg-tpl-row"><span class="hint" id="mg-tpl-label">从模板创建：</span><span id="mg-tpl"></span><button type="button" id="mg-new" class="ghost small">新建模型组</button></div>
           <nav id="mg-group-pages" class="mem-pages" aria-label="模型组翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
@@ -648,10 +634,9 @@
         </div>
         <div class="set-pane" data-pane="brain">
         <div class="card" id="brain-card">
-          <h3>本地模型 <span class="hint">在本机运行模型；速度和资源占用取决于硬件与模型</span></h3>
           <label class="switch-line brain-main-switch">
             <input type="checkbox" id="brain-enabled" aria-describedby="brain-enable-help">
-            <span><b>让远黛自己运行本机模型</b></span>
+            <span><b>启用本地模型</b></span>
           </label>
           <p class="hint brain-enable-help" id="brain-enable-help">开启后准备引擎、选择模型并尝试优化速度。若启用 UE 让显存，本机模型可能暂停；其他模型是否接管取决于配置，云端调用可能产生费用。</p>
           <div class="brain-status" id="brain-status"><span class="brain-dot"></span><b id="brain-state">没开</b><span id="brain-error" class="hint"></span></div>
@@ -667,7 +652,7 @@
             </div>
           </div>
           <details class="pi-how" id="brain-facts-box" hidden>
-            <summary>更多细节 <small class="hint">要注意的、为什么这样跑、她自己做了什么</small></summary>
+            <summary>运行详情与优化记录</summary>
             <div class="brain-facts" id="brain-facts"></div>
           </details>
           <div class="test-row" id="brain-rec" hidden>
@@ -681,34 +666,34 @@
             <nav id="brain-models-pages" class="mem-pages" aria-label="本地模型翻页" hidden><button type="button" class="ghost small" data-page="previous">上一页</button><span class="hint" role="status" aria-live="polite"></span><button type="button" class="ghost small" data-page="next">下一页</button></nav>
             <div class="brain-models" id="brain-models"></div>
           </details>
-          <label class="field">
-            <span><b>思考模式</b> <small class="hint">适用于本机模型</small></span>
+          <div class="field">
+            <span><label for="brain-thinking">思考模式</label></span>
             <select id="brain-thinking">
-              <option value="auto">她按情况定（随口聊天不想，算账、做决定、做事时先想）</option>
+              <option value="auto">自动（复杂任务优先思考）</option>
               <option value="off">一直关闭</option>
               <option value="on">一直开启（可能需要更长时间）</option>
-              <option value="server">不管，跟着模型程序自己的设置</option>
+              <option value="server">使用引擎默认设置</option>
             </select>
-          </label>
+          </div>
           <details class="pi-how">
-            <summary>自己指定（一般不用）</summary>
-            <label class="field">
-              <span>模型文件 <small class="hint">空着 = 她自己挑</small></span>
+            <summary>手动指定模型和引擎</summary>
+            <div class="field">
+              <span><label for="brain-gguf">模型文件</label></span>
               <div class="input-with-btn">
-                <input id="brain-gguf" placeholder="空着就让她自己挑" spellcheck="false" autocomplete="off">
+                <input id="brain-gguf" placeholder="留空自动选择" spellcheck="false" autocomplete="off">
                 <button type="button" id="brain-scan" class="ghost small">在电脑上找</button>
               </div>
-              <select id="brain-gguf-list" hidden></select>
+              <select id="brain-gguf-list" aria-label="找到的模型文件" aria-describedby="brain-scan-result" hidden></select>
               <small id="brain-scan-result" class="hint"></small>
-            </label>
+            </div>
             <label class="field">
-              <span>引擎（llama-server） <small class="hint">空着 = 用她自己下载的（每周自己查新版）</small></span>
-              <input id="brain-engine" placeholder="空着就用她自己下载的" spellcheck="false" autocomplete="off">
+              <span>引擎（llama-server） <small class="hint">默认引擎每周检查更新</small></span>
+              <input id="brain-engine" placeholder="留空使用默认引擎" spellcheck="false" autocomplete="off">
             </label>
             <label class="switch-line"><input type="checkbox" id="brain-mtp"><span><b>MTP</b><small>兼容的模型可尝试推测生成；是否加速取决于模型和硬件，程序会测试。</small></span></label>
             <label class="switch-line"><input type="checkbox" id="brain-vision"><span><b>看图</b><small>模型旁边有看图文件（mmproj）就带上，你发的图她自己看</small></span></label>
             <label class="switch-line"><input type="checkbox" id="brain-yield"><span><b>UE 开着时停掉</b><small>把显存让给 UE</small></span></label>
-            <label class="field"><span>额外参数 <small class="hint">原样加在启动命令后面，不懂就空着</small></span>
+            <label class="field"><span>额外参数 <small class="hint">可选，原样附加到启动命令</small></span>
               <input id="brain-extra" spellcheck="false" autocomplete="off"></label>
             <div class="test-row">
               <button type="button" id="brain-save" class="primary small">保存</button>
@@ -727,14 +712,13 @@
         </div>
         <div class="set-pane" data-pane="network">
         <div class="card" id="net-card">
-          <h3>网络 <span class="hint">下载、搜索和模型服务的连接方式</span></h3>
-          <p class="hint">可自动查找或手动填写 HTTP 代理。请求会按地址选择直连或代理，连接失败时可能切换；代理是否可用取决于你的网络。</p>
+          <p class="hint">下载、搜索和模型服务按地址选择直连或 HTTP 代理，连接失败时可能切换。</p>
           <div class="brain-status" id="net-status"><span class="brain-dot"></span><b id="net-state">正在看…</b><span id="net-source" class="hint"></span></div>
           <label class="field">
             <span><b>代理</b></span>
             <select id="net-mode">
-              <option value="auto">自动找（推荐）</option>
-              <option value="manual">我自己填</option>
+              <option value="auto">自动检测</option>
+              <option value="manual">手动填写</option>
               <option value="off">不用代理（全部直连）</option>
             </select>
           </label>
@@ -768,7 +752,6 @@
         </div>
         <div class="set-pane" data-pane="voice">
         <div class="card" id="voice-pick-card">
-          <h3>朗读设置 <span class="hint">选择模型和声音</span></h3>
           <div class="voice-model-row">
             <label class="field">
               <span>朗读模型 <a id="v-tts-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
@@ -799,20 +782,20 @@
           <div id="voice-pick" class="voice-pick"></div>
           <div class="test-row"><span id="v-result" class="test-result"></span></div>
           <details class="voice-clone" id="vd-box">
-            <summary>＋ 用一句话描述，做一个新声音（本机 VoxCPM2，免费）</summary>
+            <summary>按描述生成新声音</summary>
             <p class="hint">按描述生成参考声音，每次 <b id="vd-count">3</b> 个；每个约需半分钟到两分钟，实际用时取决于设备。完成后显示在列表顶部。</p>
             <details class="vd-tips">
-              <summary>怎么写描述更像</summary>
+              <summary>描述示例</summary>
               <p class="hint">描述声音特征，例如“声音轻、气声多，语速慢、尾音略长”。避免相互矛盾的词；建议 30～60 字，也可用英文。</p>
             </details>
-            <label class="field"><span>想要什么样的声音</span><textarea id="vd-desc" rows="3" maxlength="240"></textarea></label>
+            <label class="field"><span>声音描述</span><textarea id="vd-desc" rows="3" maxlength="240"></textarea></label>
             <label class="field"><span>参考录音念的话 <small class="hint">可不填；填写时为 8～80 个字</small></span>
               <textarea id="vd-line" rows="2" maxlength="80"></textarea></label>
             <label class="switch-line"><input type="checkbox" id="vd-use-style" checked>
               <span><b>每句话都按这个语气说</b><small>为每句话设置语气；下面不填则使用上面的声音描述</small></span></label>
             <label class="field" id="vd-style-field"><span>每句话的语气 <small class="hint">可以不填</small></span>
               <input id="vd-style" maxlength="120" placeholder="例如：语速慢，声音轻，尾音稍长"></label>
-            <label class="field"><span>给它起个名字 <small class="hint">可以不填，做好了也能改</small></span><input id="vd-name" maxlength="16" placeholder="例如：耳边小声"></label>
+            <label class="field"><span>声音名称 <small class="hint">可选，生成后可改名</small></span><input id="vd-name" maxlength="16" placeholder="例如：轻声"></label>
             <div class="test-row">
               <button type="button" id="vd-make" class="primary small">做这个声音</button>
               <span id="vd-result" class="test-result" role="status" aria-live="polite"></span>
@@ -824,7 +807,7 @@
             <summary>＋ 用你喜欢的一段录音做她的声音（硅基流动）</summary>
             <p class="hint">选一段 8～30 秒、单人清晰说话且无背景音乐的录音（mp3、wav、m4a）；较长的录音只用前 25 秒。录音会上传至硅基流动，请先确认已获声音使用授权。服务使用语音识别的 Key，账户需实名认证。</p>
             <label class="field"><span>声音文件</span><input type="file" id="vc-file" accept="audio/*,.m4a,.mp3,.wav"></label>
-            <label class="field"><span>给它起个名字</span><input id="vc-name" maxlength="30" placeholder="例如：温柔一点的"></label>
+            <label class="field"><span>声音名称</span><input id="vc-name" maxlength="30" placeholder="例如：温柔"></label>
             <label class="field"><span>这段录音说的是什么 <small class="hint">可以不填，她会自己听写</small></span><input id="vc-text"></label>
             <div class="test-row">
               <button type="button" id="vc-make" class="primary small">做成她的声音</button>
@@ -837,55 +820,54 @@
         </div>
         <div class="set-pane" data-pane="voice-chat">
         <div class="card" id="voice-card">
-          <h3>语音对话</h3>
           <section class="voice-chat-group" aria-labelledby="voice-text-heading">
-          <h4 id="voice-text-heading">文字对话中的语音回复</h4>
+          <h4 id="voice-text-heading">文字聊天中的语音回复</h4>
           <div class="voice-chat-grid" data-voice-group="text">
-          <label class="field">
-            <span>回复频率</span>
+          <div class="field">
+            <span><label for="v-chat-voice">回复频率</label></span>
             <select id="v-chat-voice" aria-label="回复频率" aria-describedby="v-chat-voice-help v-chat-voice-hint"></select>
-            <small id="v-chat-voice-help" class="hint">使用“声音与朗读”中选定的声音。</small>
             <small id="v-chat-voice-hint" class="hint"></small>
+            <small id="v-chat-voice-help" class="hint">音色可在「声音与朗读」中更换。</small>
             <small id="v-chat-result" class="test-result" role="status" aria-live="polite"></small>
-          </label>
+          </div>
           <label class="switch-line">
             <input type="checkbox" id="v-autoplay">
-            <span><b>自动播放语音条</b><small>关闭后需手动播放。</small><small id="v-autoplay-result" class="test-result" role="status" aria-live="polite"></small></span>
+            <span><b>自动播放语音</b><small id="v-autoplay-result" class="test-result" role="status" aria-live="polite"></small></span>
           </label>
           </div>
           </section>
           <section class="voice-chat-group" aria-labelledby="voice-call-heading">
           <h4 id="voice-call-heading">语音通话</h4>
           <div class="voice-chat-grid" data-voice-group="call">
-          <label class="field">
-            <span>语音启动方式</span>
+          <div class="field">
+            <span><label for="v-start">语音启动方式</label></span>
             <select id="v-start" aria-label="语音启动方式" aria-describedby="v-start-help v-start-hint v-wake-hint"></select>
-            <small id="v-start-help" class="hint">陪伴模式下也可按空格接听或挂断。</small>
+            <small id="v-start-help" class="hint">在房间里也可按空格接通或挂断。</small>
             <small id="v-start-hint" class="hint"></small>
             <small id="v-wake-hint" class="hint" role="status" aria-live="polite"></small>
             <small id="v-start-result" class="test-result" role="status" aria-live="polite"></small>
-          </label>
-          <label class="field">
-            <span>结束说话的停顿时间</span>
-            <select id="v-turn-wait" aria-label="结束说话的停顿时间" aria-describedby="v-turn-wait-hint"></select>
+          </div>
+          <div class="field">
+            <span><label for="v-turn-wait">接话前的停顿</label></span>
+            <select id="v-turn-wait" aria-label="接话前的停顿" aria-describedby="v-turn-wait-hint"></select>
             <small id="v-turn-wait-hint" class="hint"></small>
             <small id="v-turn-wait-result" class="test-result" role="status" aria-live="polite"></small>
-          </label>
+          </div>
           <div class="voice-hangup-field">
-            <label class="field">
-              <span>挂断口令</span>
+            <div class="field">
+              <span><label for="v-hangup">挂断口令</label></span>
               <input id="v-hangup" type="text" maxlength="80" placeholder="例如：先挂了，挂了吧" autocomplete="off" aria-label="挂断口令" aria-describedby="v-hangup-help v-hangup-result">
               <small id="v-hangup-help" class="hint">说出口令挂断，正在做的事继续。多个口令用逗号隔开；留空不启用。</small>
-            </label>
+            </div>
             <div class="test-row"><button type="button" id="v-hangup-save" class="small" hidden>保存挂断口令</button><span id="v-hangup-result" class="test-result" role="status" aria-live="polite"></span></div>
           </div>
-          <label class="field">
-            <span>语音模型驻留</span>
+          <div class="field">
+            <span><label for="v-ready">语音模型驻留</label></span>
             <select id="v-ready" aria-label="语音模型驻留" aria-describedby="v-ready-help v-ready-hint"></select>
             <small id="v-ready-help" class="hint">常驻可减少加载等待，但会占用内存和显存。</small>
             <small id="v-ready-hint" class="hint"></small>
             <small id="v-ready-result" class="test-result" role="status" aria-live="polite"></small>
-          </label>
+          </div>
           </div>
           <div class="test-row">
             <button type="button" id="v-note-test" class="ghost small">测试录音</button>
@@ -896,12 +878,11 @@
         </div>
         <div class="set-pane" data-pane="voice-stt">
         <div class="card voice-stt-card" id="voice-stt-card">
-          <h3>语音识别 <span class="hint" id="v-stt-now"></span></h3>
-          <label class="field">
-            <span>语音识别（把你说的话变成文字） <a id="v-stt-key-link" target="_blank" rel="noopener noreferrer" hidden>去哪里拿 Key ↗</a></span>
+          <div class="field">
+            <span><label for="v-stt">识别服务</label> <small class="hint" id="v-stt-now"></small> <a id="v-stt-key-link" target="_blank" rel="noopener noreferrer" hidden>获取 Key ↗</a></span>
             <select id="v-stt" aria-describedby="v-stt-note"></select>
             <small id="v-stt-note" class="hint"></small>
-          </label>
+          </div>
           <div id="v-stt-local" class="voice-local" hidden>
             <small id="v-stt-local-text" class="hint"></small>
             <button type="button" id="v-stt-local-btn" class="small" hidden>准备本机识别</button>
@@ -953,6 +934,10 @@
           <h3>显示选项</h3>
           <div class="appearance-options">
             <label class="switch-line">
+              <input type="checkbox" id="flow-logo">
+              <span><b>显示左上角标志</b></span>
+            </label>
+            <label class="switch-line">
               <input type="checkbox" id="ui-calm">
               <span><b>减少动效</b><small>关闭光球、星光和流光动画。Windows 关闭动画效果时也会自动生效。</small></span>
             </label>
@@ -965,13 +950,12 @@
         </div>
         <div class="set-pane" data-pane="room-display">
         <div class="card">
-          <h3>房间显示 <span class="hint">设置房间内显示的内容</span></h3>
           <div class="imm-row"><b>输入框</b>
             <div class="theme-pick" role="radiogroup" aria-label="输入框">
               <label class="theme-opt"><input type="radio" name="ui-composer" value="hover"><b>平时收起</b><small>移到窗口底部、打字、粘贴或拖入文件时显示</small></label>
               <label class="theme-opt"><input type="radio" name="ui-composer" value="always"><b>一直显示</b></label>
             </div></div>
-          <div class="imm-row"><b>流光</b>
+          <div class="imm-row"><b>输入框动效</b>
             <div class="theme-pick" role="radiogroup" aria-label="对话框动效">
               <label class="theme-opt"><input type="radio" name="ui-motion" value="dew"><b>星露</b></label>
               <label class="theme-opt"><input type="radio" name="ui-motion" value="dawn"><b>破晓</b></label>
@@ -988,9 +972,9 @@
               <label class="theme-opt"><input type="radio" name="ui-callsub" value="none"><b>不显示字幕</b><small>对话仍记录在聊天中</small></label>
               <label class="theme-opt"><input type="radio" name="ui-callsub" value="faint"><b>显示后淡出</b><small>通话双方的文字显示在线下方</small></label>
             </div></div>
-          <div class="imm-row"><b>顶上的按钮</b>
-            <div class="theme-pick" role="radiogroup" aria-label="顶上的按钮">
-              <label class="theme-opt"><input type="radio" name="ui-chrome" value="hover"><b>平时收起</b><small>移到窗口顶部时显示</small></label>
+          <div class="imm-row"><b>顶栏和功能栏</b>
+            <div class="theme-pick" role="radiogroup" aria-label="顶栏和功能栏">
+              <label class="theme-opt"><input type="radio" name="ui-chrome" value="hover"><b>平时收起</b><small>移到窗口顶部或功能栏一侧时显示</small></label>
               <label class="theme-opt"><input type="radio" name="ui-chrome" value="idle"><b>闲置时收起</b><small>鼠标静止几秒后淡出，移动后显示</small></label>
               <label class="theme-opt"><input type="radio" name="ui-chrome" value="always"><b>一直显示</b></label>
             </div></div>
@@ -998,13 +982,13 @@
         </div>
         <div class="set-pane" data-pane="avatar">
         <div class="card" id="avatar-card">
-          <h3>UE5 形象 <span class="hint">将表情、口型和头部动作发送到 UE 的 MetaHuman，无需 iPhone。安装和连接方法见 docs/UE5.md。</span></h3>
+          <p class="hint">将表情、口型和头部动作发送到 UE 的 MetaHuman。安装和连接方法见 docs/UE5.md。</p>
           <label class="switch-line">
             <input type="checkbox" id="av-enabled">
             <span><b>发给 UE5</b><small>同步状态和表情。通话口型跟随声音；文字回复的口型按字数估计。</small></span>
           </label>
           <details class="pi-how">
-            <summary>连接设置（一般不用改）</summary>
+            <summary>连接设置</summary>
             <div class="device-settings-grid">
             <label class="field"><span>UE 所在电脑的地址</span><input id="av-host" spellcheck="false" placeholder="127.0.0.1"></label>
             <label class="field"><span>端口</span><input id="av-port" type="number" min="1" max="65535" placeholder="11111"></label>
@@ -1027,7 +1011,7 @@
         </div>
         <div class="set-pane" data-pane="eyes">
         <div class="card" id="eyes-card">
-          <h3>摄像头 <span class="hint">画面只在本机处理，不保存、不上传。说明见 docs/CAMERA.md</span></h3>
+          <p class="hint">画面只在本机处理，不保存、不上传。</p>
           <p class="hint">刷脸、指纹或 PIN 确认重要操作：<button type="button" class="link" id="camera-to-hello">前往文件与权限</button></p>
           <div id="cam-install" class="voice-install" hidden>
             <span id="cam-install-text"></span>
@@ -1038,22 +1022,23 @@
           </div>
           <label class="switch-line">
             <input type="checkbox" id="cam-enabled">
-            <span><b>用摄像头看你在不在</b><small>检测是否有人及其位置，用于暂停对空说话和 UE5 注视；不识别身份。</small></span>
+            <span><b>在场检测</b><small>离开时暂停主动对话。UE5 可根据你的位置调整视线，不识别身份。</small></span>
           </label>
           <details class="pi-how">
             <summary>摄像头设置</summary>
             <div class="device-settings-grid">
-            <label class="field"><span>用哪个摄像头</span>
+            <div class="field"><span><label for="cam-source">摄像头来源</label></span>
               <select id="cam-source" aria-describedby="cam-source-help">
                 <option value="auto">自动选择</option>
                 <option value="rgb">普通摄像头</option>
                 <option value="ir">Windows Hello 红外摄像头</option>
               </select>
-              <small class="hint" id="cam-source-help">自动选择会在画面太暗时从普通摄像头切到红外。普通摄像头没有对着你时，也可以选红外摄像头。</small>
-            </label>
+              <small class="hint" id="cam-source-help">自动选择时，画面过暗会切换到红外摄像头。</small>
+            </div>
             <label class="field"><span>普通摄像头的编号 <small class="hint">有好几个摄像头时：0 是第一个，1 是第二个……</small></span><input id="cam-index" type="number" min="0" max="9"></label>
             </div>
-            <label class="switch-line"><input type="checkbox" id="cam-mirror"><span><b>左右反过来</b><small>UE5 里她看的方向和你坐的位置左右相反时勾上</small></span></label>
+            <label class="switch-line"><input type="checkbox" id="cam-mirror"><span><b>反转注视方向</b><small>UE5 中的视线左右颠倒时开启。</small></span></label>
+            <p class="hint">预览只读取内存中的最近一帧。摄像头与 Windows Hello 的使用说明见源码仓库 <code>docs/CAMERA.md</code>。</p>
           </details>
           <div class="test-row">
             <button type="button" id="cam-save" class="primary small">保存</button>
@@ -1164,7 +1149,7 @@
         </div>
         <div class="set-pane" data-pane="paint">
         <div class="card" id="paint-card">
-          <h3>图像生成 <span class="hint">配置云端图像服务</span></h3>
+          <h3>云端图像服务</h3>
           <p class="hint">两家都配置时通常先用硅基流动；账号或限流等问题可能切换到魔搭，描述也会发送给另一家。内容审核未通过等情况不会切换。硅基流动图片默认带 AI 水印；配额和费用以服务商为准。</p>
           <div id="paint-services"></div>
           <p class="hint" id="paint-status">正在看能不能画…</p>
@@ -1187,7 +1172,6 @@
         </div>
         <div class="set-pane" data-pane="ext">
         <div class="card catalog-card" id="catalog-card">
-          <h3>扩展</h3>
           <div class="catalog-layout">
           <div class="catalog-controls">
           <div id="catalog-runtime" class="catalog-runtime" hidden></div>
@@ -1276,7 +1260,7 @@
         </div>
         <div class="set-pane" data-pane="cloud">
         <div class="card" id="pi-card">
-          <h3>云端账号 <span class="hint">同步记忆、设置和已配置的服务；具体状态见下方</span></h3>
+          <p class="hint">登录后可同步记忆、设置和已配置的服务。</p>
           <p id="pi-status" class="pi-status"></p>
           <p id="pi-settings" class="hint" hidden></p>
           <div id="pi-setup">
@@ -1420,7 +1404,6 @@
   </div>
   </main>
 </div>
-<div id="flow-intro" hidden><img alt="" width="176" height="176"><button type="button">跳过</button></div>
 <div id="stale-banner" class="stale-banner" hidden>
   <b>远黛已更新，但仍在运行旧版本，部分功能可能异常。</b>
   <span id="stale-how">请关闭远黛后重新打开。</span>

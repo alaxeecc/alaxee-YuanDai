@@ -34,7 +34,7 @@ flowchart TD
     C --> C1["✅ 批 1/2/5 + 主页面 D-1..D-6"]
     C --> C2["✅ 批 3 圆角/间距/字号 · 批 4 时长"]
     C --> C3["✅ 批 6 Logo 矩阵<br/>docs/BRAND_MATRIX.md"]
-    C --> C4["🔄 流光 v8 · 正式四页重做，待验收"]
+    C --> C4["🔄 流光 v8 · 启动器冷启动已测，待发版验收"]
     B --> B1["🌱 赚钱线<br/>12-06 venture/flip 不做，无进展"]
     F --> F1["✅ 本机模型页改版已实现<br/>待他电脑复验"]
     H --> H1["✅ 12-08 第二轮梳理 66d3c0c"]
@@ -64,7 +64,7 @@ flowchart TD
 | 批 3 圆角 + 间距 + 字号统一 | ✅ | 12-09 主人定“做”：圆角 4 档（`--radius` 20→16）、间距 4/8/12/16/24/40（margin/padding/gap 全站机械替换，白名单 1px/≥44px 结构位/calc 22px）、字号五档 11–15；`style.css`+`world.html`；全量 2214 passed；**观感待他电脑复验** |
 | 批 4 时长收敛 + !important 清算 | ✅ | UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；`test_webui_feel.py` +2 守门；全量 2214 passed |
 | 批 6 Logo 品牌位矩阵 | ✅ | 12-09 主人定“做”并裁定：`docs/BRAND_MATRIX.md`——软件内无框 V13 / Windows 位与 README 远山 C、12 个位逐行（源文件/尺寸/状态）、6 条禁用规则；裁定项全不采用（不加“关于远黛”卡 / README 维持二态 / 开屏不改） |
-| 界面 v8 · 流光 | 🔄 | 12-14 [可交互原型](../design/ui/mockups/v8/index.html) · [正式四页实拍](../design/ui/flow-v8-live/four-pages.webp) · 窄功能栏与玻璃一体展开、模型概览、房间时间线和共享输入框；视觉审计 0 错误/0 提醒，主流程 87/87，隔离布局 1568/760/390/320 四档通过；[星海潮汐与鱼](../design/ui/TIDE_DESIGN.md) 搁置。 |
+| 界面 v8 · 流光 | 🔄 | 12-14 #458 v1.7.1 实机退回：[复盘与修复](postmortems/2026-12-14-flow-171.md) · [原型](../design/ui/mockups/v8/index.html) · [换边实拍](../design/ui/flow-v8-live/repair-dock.webp) · [冷启动首帧](../design/ui/flow-v8-live/cold-start-first-frames.webp)。实际启动器搭配分支代码，正常、慢加载和超时均已验证。待新包验收；[星海潮汐与鱼](../design/ui/TIDE_DESIGN.md) 搁置。 |
 
 ## D · 她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md）
 

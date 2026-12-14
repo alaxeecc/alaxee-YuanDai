@@ -109,8 +109,69 @@ def test_close_button_only_hides_quit_really_closes(tmp_path):
 def test_hidden_when_started_quietly(tmp_path):
     fake = FakeWebview()
     win = nw.NativeWindow("http://x", tmp_path, hidden=True, webview_module=fake)
-    _run(win, lambda w: win.quit())
+    def during(w):
+        w.events.shown.fire()
+        w.events.loaded.fire()
+        assert not w.calls and not win.placed
+        win.quit()
+    _run(win, during)
     assert fake.window.kw["hidden"] is True                 # 开机自启：只在托盘里
+
+
+def test_desktop_waits_for_room_and_late_signals_do_not_reopen(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from yuandai import checkup, paths
+
+    monkeypatch.setenv("YUANDAI_SPLASH", "1234")
+    monkeypatch.setattr(nw, 'unminimize', lambda w: None)
+    monkeypatch.setattr(nw, 'dark_caption', lambda hwnd: True)
+    monkeypatch.setattr(nw.NativeWindow, '_icon_setup', lambda self: None)
+    for first in ("painted", "timeout", "tray", "quit", "hide"):
+        fake = FakeWebview()
+        win = nw.NativeWindow("http://x", tmp_path, webview_module=fake)
+        events = []
+        monkeypatch.setattr(win, 'on_ui', lambda fn: fn())
+        monkeypatch.setattr(paths, 'close_splash', lambda: events.append('splash closed'))
+        monkeypatch.setattr(checkup, 'fell_back', lambda cap, why: events.append(cap))
+
+        def during(w):
+            callbacks = []
+            w.native = SimpleNamespace(Handle=SimpleNamespace(ToInt64=lambda: 1), Text=w.kw['title'], Opacity=1)
+            w.native.Show = lambda: events.append(('paint', w.native.Opacity))
+            win._place = lambda hwnd: events.append(('place', w.native.Opacity))
+            win.save_placement = lambda: None
+            w.evaluate_js = lambda script, callback: callbacks.append(callback)
+            assert w.kw["hidden"]
+            w.events.shown.fire()
+            w.events.loaded.fire()
+            assert len(callbacks) == 1 and not w.calls
+            assert events == [('paint', 0), ('place', 0)] and w.native.Text != nw.TITLE
+            if first == "tray":
+                win.show()
+            elif first == "quit":
+                win.quit()
+            elif first == "hide":
+                win.hide_to_tray()
+                callbacks[0](True)
+                assert 'show' not in w.calls
+                win.show()
+            elif first == "timeout":
+                win._room_timer.function(*win._room_timer.args)
+            else:
+                callbacks[0](True)
+            if first != 'quit':
+                assert w.calls.count('show') == 1 and w.native.Opacity == 1 and w.native.Text == nw.TITLE
+                assert events.count(('place', 0)) == 1 and ('place', 1) not in events
+                assert 'splash closed' in events
+                assert ('room_first_paint' in events) == (first == 'timeout')
+            else:
+                assert w.calls == ['destroy']
+            w.hide()
+            callbacks[0](True)
+            win._reveal_room(False)
+            assert w.calls[-1] == "hide"
+            win.quit()
+        _run(win, during)
 
 
 def test_window_comes_back_where_he_left_it(tmp_path, monkeypatch):
@@ -140,6 +201,7 @@ def test_window_comes_back_where_he_left_it(tmp_path, monkeypatch):
         screen["place"] = {"rect": [1900, 200, 3000, 1000], "max": True}   # 他拖到副屏、最大化
         w.events.closing.fire()                             # 点 ×：收起来时记下
         win.quit()
+        assert win.hwnd is None                            # 关闭后不再检测已销毁的窗口
     _run(win, during)
     assert win.load_placement() == {"rect": [1900, 200, 3000, 1000], "max": True, "v": nw.PLACE_V}
 

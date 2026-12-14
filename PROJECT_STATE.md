@@ -5,6 +5,20 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-14 · 实际启动器隔离冷启动验证
+
+- `780468a` 解码完成后仍采到 17 帧纯色。改为主窗透明预绘制，等当前房间底图真正画出。v1.7.1 启动器副本 + 分支代码，正常、延迟 1.25 秒、延迟 7 秒三轮均可输入，换边保留草稿，82 个主窗口样本无纯色帧。[首帧对照](design/ui/flow-v8-live/cold-start-first-frames.webp) · [窗口采样回放](design/ui/flow-v8-live/cold-start-samples.webp) · [环境与边界](docs/postmortems/2026-12-14-flow-171.md)。尚未出新包。
+- 修正后 `python scripts/verify.py --ui` 串行通过：pytest 2231 通过、66 跳过、32 警告；主流程 87/87，四档交互 0 异常，三尺寸和四时截图 0 错误、0 提醒。云端记忆仅验界面。
+
+## 2026-12-14 · 流光实机问题修正，待安装版验证
+
+- `ui/flow-171-audit`：移除网页二次开场和顶栏实验入口，修正停靠、输入框、设置导航、说明误触和自然周。隔离 WebView2 已核对常规及慢加载时序。[换边三帧](design/ui/flow-v8-live/repair-dock.webp) · [对话](design/ui/flow-v8-live/repair-chat.webp) · [语音设置](design/ui/flow-v8-live/repair-voice.webp) · [复盘](docs/postmortems/2026-12-14-flow-171.md)。待新安装包整段冷启动验证。
+- 补回摄像头说明出处后重跑 `python scripts/verify.py --ui`：2231 通过、66 跳过、32 警告；主流程 87/87，交互 1280 / 760 / 390 / 320 均 0 异常，三尺寸（含 19 个设置子页）及四时截图审计 0 错误、0 提醒。云端记忆仅检查界面。
+
+## 2026-12-14 · #458 已发布 v1.7.1，实机体验退回
+
+- 安装版返回的 7 份界面文件与 `ad31c06` 一致。[复盘、试改对照和复现命令](docs/postmortems/2026-12-14-flow-171.md)：隔离 Edge 逐帧和真实点击发现 7 类异常。试改仅在隔离页面验证，正式界面待修；此前 87/87 和静态审计不能证明实机体验通过。
+
 ## 2026-12-14 · 流光 v8 正式四页重做，待体验
 
 - `ui/flow-v8-live-implementation`：[原稿](design/ui/mockups/v8/preview.jpg) · [四页实拍](design/ui/flow-v8-live/four-pages.webp) · [房间输入](design/ui/flow-v8-live/home.webp) · [小窗口](design/ui/flow-v8-live/small.webp) · [手机宽度](design/ui/flow-v8-live/mobile.webp)。正式程序隔离副本、本机测试服务；[验收口径](docs/decisions/0007-flow-v8-live.md)。

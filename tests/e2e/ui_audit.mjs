@@ -233,7 +233,7 @@ let page;
 
 // 隐去文字后截图；按文字框中部的 9 个点取最不利值（浅色字取最亮底色）。
 async function sampleBackgrounds() {
-  const selectors = ['#presence b','#presence-where','#flow-period span','#flow-lab-btn span','#self-place','#v8-self-doing'];
+  const selectors = ['#presence b','#presence-where','#self-place','#v8-self-doing'];
   const style = await page.addStyleTag({content:`${selectors.join(',')} { -webkit-text-fill-color:transparent; text-shadow:none; }`});
   let pixels;
   try { pixels = await page.screenshot({encoding:'base64'}); }
@@ -364,8 +364,7 @@ async function setup() {
 
 async function openApp() {
   await page.goto(BASE, { waitUntil: "networkidle0" });
-  if (await page.$('#flow-intro:not([hidden])')) await page.click('#flow-intro button');
-  await page.waitForSelector('#flow-intro[hidden]');
+  assert.equal(await page.evaluate(() => window.yuandaiRoomReady), true, '首张房间图未能绘制');
 }
 
 // 与 v8/preview.jpg 的四格同构图。只操作正式入口，使用隔离副本里的对话、任务和设置。
@@ -386,26 +385,31 @@ async function flowPreview() {
   await send('周报已经写好了。');
   await page.click('#panel-close');
   await page.waitForSelector('body.mode-her[data-view=chat]');
+  const display = async tab => {
+    if (!await page.$('body[data-view=settings]')) await page.click('.nav[data-view=settings]');
+    await page.locator('.set-group[data-group=look]').click();
+    await page.locator(`.set-tab[data-tab="${tab}"]`).click();
+  };
   const period = async key => {
-    await page.click('#flow-lab-btn');
-    await page.waitForSelector('#flow-lab:popover-open');
-    await page.click(`#flow-times [data-key="${key}"]`);
-    await page.keyboard.press('Escape');
-    await page.waitForSelector('#flow-lab:not(:popover-open)');
+    await display('appearance');
+    await page.locator(`.theme-opt:has(input[name=ui-theme][value="${key}"])`).click();
     if (key !== 'auto') assert.equal(await page.$eval('html', e => e.dataset.p), key);
   };
   const dock = async left => {
     if (await page.$eval('body', b => b.classList.contains('letter-left')) !== left) {
       await page.click('#dock-side');
       await page.waitForFunction(l => document.body.classList.contains('letter-left') === l &&
-        !document.querySelector('#flow-dock').getAnimations().some(a => a.id === 'cross'), {}, left);
+        !document.getAnimations().some(a => a.id === 'cross'), {}, left);
     }
     await page.mouse.move(555, 36);
   };
   await period('night');
   for (const motion of ['dew','gravity','dawn']) {
-    await page.click('#flow-lab-btn');
-    await page.click(`#flow-motions [data-key="${motion}"]`);
+    await display('room-display');
+    await page.locator(`.theme-opt:has(input[name=ui-motion][value="${motion}"])`).click();
+    await page.click('#panel-close');
+    await page.waitForSelector('body.mode-her[data-view=chat]');
+    await page.mouse.move(555, 720);
     await page.waitForFunction(key => {
       const form = document.querySelector('#composer');
       return form.parentElement.dataset.motion === key && !form.inert && +getComputedStyle(form).opacity === 1;
@@ -424,10 +428,13 @@ async function flowPreview() {
   await page.waitForFunction(() => document.querySelector('#messages .msg.assistant:last-child .answer')?.textContent.includes('周报的标题'), {timeout:15000});
   await check('对话', '流光');
   for (const [view, key, left, label] of [['settings','morning',false,'设置'],['tasks','day',true,'她的事'],['room','noon',false,'她自己']]) {
-    await page.click(`.nav[data-view="${view}"]`);
     await period(key);
+    if (view !== 'settings') await page.click(`.nav[data-view="${view}"]`);
     await dock(left);
-    if (view === 'settings') await page.click('.set-group[data-group=models]');
+    if (view === 'settings') {
+      await page.click('.set-group[data-group=models]');
+      await page.locator('.set-tab[data-tab=model]').click();
+    }
     if (view === 'tasks') await page.locator('#task-history summary').setTimeout(8000).click();
     await page.waitForSelector(`body[data-view=${view}] #view-${view}.active`, {visible:true});
     await check(label, '流光');
@@ -471,8 +478,14 @@ for (const [label, vp] of [["桌面", { width: 1280, height: 800 }], ["小窗口
   }
   await page.click('.nav[data-view="settings"]');
   for (const g of await page.$$eval(".set-group", (xs) => xs.map((x) => [x.dataset.group, x.textContent.trim()]))) {
-    await page.click(`.set-group[data-group="${g[0]}"]`);
-    await check(`设置-${g[1]}`, label);
+    await page.locator(`.set-group[data-group="${g[0]}"]`).click();
+    const tabs = await page.$$eval('.set-tab:not([hidden])', items => items.map(b => [b.dataset.tab, b.textContent.trim()]));
+    for (const [i, [tab, title]] of tabs.entries()) {
+      if (tabs.length > 1) await page.locator(`.set-tab[data-tab="${tab}"]`).setTimeout(5000).click();
+      await page.waitForSelector(`.set-pane.active[data-pane="${tab}"]`, {visible:true, timeout:5000});
+      await page.mouse.move(vp.width / 2, 30);
+      await check(i ? `设置-${g[1]}-${title}` : `设置-${g[1]}`, label);
+    }
   }
   await transitionCheck(label);
   await page.close();
