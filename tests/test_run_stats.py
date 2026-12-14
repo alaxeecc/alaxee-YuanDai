@@ -1,4 +1,4 @@
-"""12-06：每一句的运行数据——写多快（tok/s）、等了多久才开始写、谁答的——回答下面直接看得到（models.stats_brief）。"""
+"""回复的 token 用量、用时、生成速度，以及记录和计时来源。"""
 from __future__ import annotations
 
 import json
@@ -42,7 +42,8 @@ def test_engine_timings_give_exact_speed_and_the_first_wait_counts():
     b = stats_brief(acc, 135.0, tools=2)
     assert b["tps"] == round(352 / 26, 1) and b["out"] == 352      # 一句里问了两次：写的加起来算
     assert b["ttft"] == 100.0                                       # 等多久按第一次
-    assert b["in"] == 19769 and b["in_tps"] == round(19769 / 102.5) and b["reused"] == 37000
+    assert b["in"] == 19769 and b["in_tps"] == round(19769 / 102.5) and b["reused"] == 55000
+    assert b["input_total"] == 74769
     assert b["used"] == 37569 and b["total"] == 135.0 and b["tools"] == 2 and b["calls"] == 2
     assert b["local"] is True and "approx" not in b and b["finish"] == "stop"
 
@@ -54,11 +55,26 @@ def test_calls_outside_a_turn_are_not_counted():
     assert stats_brief(acc) == {} and models.current_stats() is None
 
 
+def test_total_only_usage_does_not_invent_output_or_dilute_measured_speed():
+    acc = new_stats()
+    with_stats(acc, lambda: note_call_stats("a", False, None, 1, 2, 9, {"total_tokens": 240}, None))
+    brief = stats_brief(acc)
+    assert brief["total_tokens"] == 240 and "out" not in brief and "tps" not in brief
+    with_stats(acc, lambda: note_call_stats("b", True, None, 10, 11, 13, None,
+                                          {"prompt_n": 20, "cache_n": 10, "predicted_n": 32, "predicted_ms": 2000}))
+    brief = stats_brief(acc)
+    assert brief["total_tokens"] == 302 and brief["tps"] == 16
+    with_stats(acc, lambda: note_call_stats("b", True, None, 14, 15, 19, None, {"predicted_n": 70}))
+    brief = stats_brief(acc)
+    assert brief["total_tokens"] == 372 and "tps" not in brief
+
+
 def test_cloud_streaming_records_real_model_wait_speed_and_cut_off():
     resp = _sse({"model": "deepseek-v4-flash", "choices": [{"delta": {"content": "好"}}]},
                 {"choices": [{"delta": {"content": "的，"}}]},
                 {"choices": [{"delta": {"content": "写完了"}, "finish_reason": "length"}]},
                 {"choices": [], "usage": {"prompt_tokens": 900, "completion_tokens": 120,
+                                          "prompt_tokens_details": {"cached_tokens": 600},
                                           "completion_tokens_details": {"reasoning_tokens": 40}}})
     resp.headers["x-magpie-model"] = "deepseek/deepseek-v4-flash"
     acc = new_stats()
@@ -67,8 +83,27 @@ def test_cloud_streaming_records_real_model_wait_speed_and_cut_off():
     b = stats_brief(acc)
     assert b["model"] == "deepseek/deepseek-v4-flash" and b["local"] is False   # magpie 派去答的真实模型
     assert b["out"] == 120 and b["approx"] is True and b["think"] == 40 and b["in"] == 900
+    assert b["input_total"] == 900 and b["reused"] == 600
     assert b["finish"] == "length" and b["ttft"] is not None and b["tps"] > 0
-    assert acc["live_n"] == 3                                        # 每来一段字都数到了（实时速度靠它）
+    assert stats_live(acc) is None  # 三个网络片段不能代表 120 个输出 token 的实时生成速度
+
+
+def test_whole_response_uses_request_duration_instead_of_json_parsing_time(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(models.time, "time", lambda: clock[0])
+
+    def reply(request):
+        assert json.loads(request.content)["stream"]
+        clock[0] += 4
+        return httpx.Response(200, json={"choices": [{"message": {"content": "回复"}}],
+                                        "usage": {"prompt_tokens": 100, "completion_tokens": 40}})
+
+    client = OpenAICompatibleClient(Settings(base_url="http://m/v1", model="demo"),
+                                    transport=httpx.MockTransport(reply), pacer=Pacer())
+    acc = new_stats()
+    with_stats(acc, lambda: client.chat([{"role": "user", "content": "hi"}], on_text=lambda t: None))
+    b = stats_brief(acc)
+    assert b["approx"] and b["tps"] == 10 and "ttft" not in b
 
 
 def test_local_brain_asks_for_per_token_timings_and_shows_live_speed():
@@ -150,16 +185,10 @@ def test_the_page_shows_the_numbers_people_care_about_first():
     css = (ROOT / "yuandai" / "webui" / "style.css").read_text(encoding="utf-8")
     # 四档：<10 慢 · 10–25 能用 · 25–50 流畅 · ≥50 快
     assert re.search(r'tps < 10 \? \["slow", "慢"\] : tps < 25 \? \["mid", "能用"\] : tps < 50 \? \["ok", "流畅"\] : \["fast", "快"\]', js)
-    # 12-06 他：“等了 / 共”看不懂，常用的是 总 token、时间、tok/s——按他说的顺序：共多少 token · 用时 · 写多快 · 模型
-    line = js[js.index("function runStats("):js.index("const det = el(\"div\", \"rs-detail\")")]
-    assert line.index("共 ${fmtTok(tok)} token") < line.index("用时 ${fmtWait(total)}") < line.index("rs-tps") < line.index("rs-model")
-    # 点开的细节里不再重复上面已经有的（速度、token 的解释）
-    det = js[js.index("const det = el(\"div\", \"rs-detail\")"):js.index("const warns = [];", js.index("function runStats("))]
-    assert "tok/s" not in det and 'row("token"' not in det
-    assert "等了" not in line and "waitTier" not in js
+    # 固定三项的顺序、窄屏布局和历史记录由 ui_interactions.mjs 在正式页面验证。
+    reply = js.split("function runStats(", 1)[1].split("\n}", 1)[0]
+    assert "api(" not in reply and "st.stages" not in reply and "addRecall(" not in js
     for cls in ("spd-slow", "spd-mid", "spd-ok", "spd-fast"):
         assert f".{cls}" in css
-    assert 'id="switch-speed"' in html                         # 顶栏模型按钮上的速度
+    assert 'id="ui-model-name"' in html and 'id="ui-stats"' not in html
     assert "还要约" in js and "runStats(ev.stats" in js and "runStats(m.stats)" in js
-    # 回答下面那行一直看得到（不是鼠标放上去才出来的 .meta）
-    assert ".run-stats" in css and 'el("div", "run-stats")' in js

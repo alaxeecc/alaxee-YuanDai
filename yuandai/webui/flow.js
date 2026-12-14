@@ -18,6 +18,7 @@
   const host = $('#xi');
   const input = $('#input');
   const rail = $('.nav-list');
+  rail.addEventListener('scroll', () => rail.style.setProperty('--scroll', `${rail.scrollTop}px`));
   const side = $('#dock-side');
   const panel = $('.views');
   let dragX = null, dragged = false;

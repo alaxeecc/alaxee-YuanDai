@@ -109,13 +109,13 @@ class Updates:
 
     def unavailable(self) -> str:
         if shutil.which(self.git) is None:
-            return "这台电脑上没有 git，没法自动更新（装 Git for Windows 以后就可以）"
+            return "未检测到 Git，无法自动更新。"
         try:
             inside = self._git("rev-parse", "--is-inside-work-tree", timeout=20).strip()
         except (RuntimeError, OSError, subprocess.SubprocessError):
             inside = ""
         if inside != "true":
-            return "程序文件夹不是用 git 拿下来的，没法自动更新"
+            return "未检测到 Git 工作区，无法自动更新。"
         return ""
 
     def head_label(self) -> str:

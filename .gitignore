@@ -47,6 +47,7 @@ __pycache__/
 
 # 网页界面自检（tests/e2e）的浏览器依赖
 tests/e2e/node_modules/
+/screenshots/clarity/
 
 # 各处的 npm 依赖（memory/ 下的测试包等）
 node_modules/

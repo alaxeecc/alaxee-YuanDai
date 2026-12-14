@@ -23,11 +23,11 @@ MAX_LIST = 12
 
 # 自检里每种提醒的白话（agent._run 交差前那一串）
 ASK_WORD = {
-    "promise": "答应了以后做却没安排", "claims": "说做过却没用工具", "unbacked": "话对不上记录",
-    "meta": "提到他没看过的上一版", "unfinished": "计划没做完", "bench": "副本没合并回去",
-    "verify": "验收没验完", "repair": "检查员说不对、改一次",
+    "promise": "后续任务未安排", "claims": "操作缺少工具记录", "unbacked": "回复与记录不符",
+    "meta": "提及未展示的草稿", "unfinished": "计划未完成", "bench": "副本未合并",
+    "verify": "验收未完成", "repair": "检查未通过，需修正",
 }
-GRADE_WORD = {"important": "要紧", "hard": "复杂", "normal": "一般", "easy": "简单"}
+GRADE_WORD = {"important": "重要", "hard": "复杂", "normal": "一般", "easy": "简单"}
 
 
 def _quiet(fn):
@@ -128,55 +128,55 @@ class Ledger:
         if r.get("outcome") == FAILED:
             return "出错：" + str(r.get("why") or "")
         if r.get("outcome") == SKIPPED:
-            return str(r.get("why") or "这次不用")
+            return str(r.get("why") or "已跳过")
         if not r.get("outcome"):
-            return "没走到"
+            return "未执行"
         bits: list[str] = []
         if s == UNDERSTAND:
             if r.get("grade"):
-                bits.append(f"算{GRADE_WORD.get(r['grade'], r['grade'])}的事")
+                bits.append(f"任务分类：{GRADE_WORD.get(r['grade'], r['grade'])}")
             if r.get("images"):
-                bits.append(f"看了 {r['images']} 张图")
+                bits.append(f"图片 {r['images']} 张")
             if r.get("files"):
-                bits.append(f"读了 {r['files']} 个文件")
+                bits.append(f"文件 {r['files']} 个")
             if r.get("stronger"):
-                bits.append(f"换更强的 {r['stronger']}")
+                bits.append(f"切换至 {r['stronger']}")
             if r.get("added"):
                 bits.append(f"中途补充 {r['added']} 句")
         elif s == RECALL:
             if "picked" in r:
-                bits.append(f"放进 {r['picked']} 条" + (f"（共 {r['total']} 条）" if r.get("total") else ""))
+                bits.append(f"选入 {r['picked']} 条" + (f"（共 {r['total']} 条）" if r.get("total") else ""))
             if r.get("more"):
-                bits.append(f"做着又找了 {r['more']} 次")
+                bits.append(f"追加检索 {r['more']} 次")
             if r.get("turns"):
-                bits.append(f"带着最近 {r['turns']} 轮对话")
+                bits.append(f"最近 {r['turns']} 轮对话")
         elif s == PLAN:
             if r.get("steps"):
-                bits.append(f"{r['steps']} 步" + (f"，做完 {r['done']}" if r.get("done") is not None else ""))
+                bits.append(f"共 {r['steps']} 步" + (f"，已完成 {r['done']} 步" if r.get("done") is not None else ""))
             if r.get("checks"):
                 bits.append(f"验收 {r['checks']} 条")
             if r.get("updates") and not r.get("steps"):
-                bits.append(f"改了 {r['updates']} 次")
+                bits.append(f"更新 {r['updates']} 次")
         elif s == ACT:
-            bits.append(f"问模型 {r.get('calls', 0)} 次")
+            bits.append(f"执行阶段调用模型 {r.get('calls', 0)} 次")
             if r.get("tools"):
-                bits.append(f"用工具 {r['tools']} 次" + (f"（{r['tool_errors']} 次出错）" if r.get("tool_errors") else ""))
+                bits.append(f"工具调用 {r['tools']} 次" + (f"（{r['tool_errors']} 次失败）" if r.get("tool_errors") else ""))
             if r.get("switched"):
-                bits.append(f"换过 {r['switched']} 次模型")
+                bits.append(f"切换模型 {r['switched']} 次")
         elif s == CHECK:
             asks = r.get("asks") or []
             if asks:
-                bits.append("提醒自己：" + "、".join(dict.fromkeys(ASK_WORD.get(a, a) for a in asks)))
+                bits.append("检查提示：" + "、".join(dict.fromkeys(ASK_WORD.get(a, a) for a in asks)))
             elif r.get("gates") == "passed":
-                bits.append("交差前几道关都过了")
+                bits.append("基本检查通过")
             if r.get("stepbacks"):
-                bits.append(f"退一步看 {r['stepbacks']} 次")
+                bits.append(f"复核 {r['stepbacks']} 次")
             if r.get("verdict"):
-                bits.append(f"检查员：{r['verdict']}")
+                bits.append(f"结果核对：{r['verdict']}")
             if r.get("repairs"):
-                bits.append(f"改了 {r['repairs']} 次")
+                bits.append(f"修正 {r['repairs']} 次")
         elif s == REPORT:
-            bits.append(str(r.get("status_text") or "答完"))
+            bits.append(str(r.get("status_text") or "回复完成"))
             if r.get("media"):
                 bits.append("、".join(r["media"]))
-        return " · ".join(b for b in bits if b) or "用了"
+        return " · ".join(b for b in bits if b) or "已执行"

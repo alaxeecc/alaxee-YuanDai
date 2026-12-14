@@ -302,9 +302,9 @@ def test_empty_states_share_one_spark():
     # 任务页空态不再 !important 盖自己，和记忆的一样带星居中
     assert "#view-tasks .task-idle" not in CSS
     assert ".task-idle { background: var(--chip);" in CSS
-    # 文案一个字没改
+    # 空记录和无进行中任务需区分
     assert "现在没有生效的记忆" in (Path("yuandai/webui/app.js").read_text(encoding="utf-8"))
-    assert "当前没有进行中的任务。" in (Path("yuandai/webui/app.js").read_text(encoding="utf-8"))
+    assert "暂无进行中的任务。" in JS and "暂无任务。" in JS
 
 
 def test_main_pages_audit_fixes():
@@ -385,12 +385,12 @@ def test_sky_recomputes_only_when_active_set_or_query_changes():
 def test_local_brain_off_is_never_shown_as_running():
     # 12-09 他：“我这都没开模型，上面卡片显示在运行”——以 /api/brain/now 的 status 为准
     assert '"off" || (brainNow.status || "") === "failed"' in JS
-    assert 'ownOff' in JS and '本地模型（没开）' in JS
-    assert 'if (own && !ownOn) $("#switch-speed").hidden = true;' in JS   # 没开着就收起上一句的速度字样
+    assert 'ownOff' in JS and '本地未运行' in JS
+    assert 'id="switch-speed"' not in HTML  # 速度属于当次回复，不挂在模型选择器上
     # 面板顶部的本地卡在没开时不画上一句的 token/速度（别再冒充“在运行 239 tok/s”）
     i = JS.index('ownOff')
     render_run_card = JS[i:i + 4000]
-    assert 'ownOff) {' in render_run_card and '没开' in render_run_card
+    assert 'ownOff) {' in render_run_card and '未运行' in render_run_card
 
 def test_models_all_has_timeout_and_cache_fallback():
     # 12-09 他：“点击之后半天才刷出来，根本没法用”——15 秒超时 + 本地缓存兜底
