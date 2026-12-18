@@ -5,6 +5,11 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-18 · KR1 封闭集：换入 6 张修复图，重打 17 对训练包
+
+- 按主人决定原位更新 `cand_04/36/42/45/53`、`t_kr1_34`。仅局部修复额外深点，两颗标志痣的保护区逐像素不变。其余 11 张图、17 份字幕及候选原图不变，64–66 未入包。
+- [修复明细和新包校验值](design/yuandai/look/lora_dataset.md)：17 张图长边均为 1024，ZIP 的 `img/` 下 34 项逐一与训练目录一致。未启动训练。
+
 ## 2026-12-18 · KR1 新图 64–66：只归档，不入训
 
 - 主人生成的三张 PNG 按画面朝向、表情重命名，原图逐字节核对一致。[候选清单与缺口](design/yuandai/look/lora_dataset.md)：64 优先复看；65 朝左但近侧嘴角点在她左脸；66 与现有回眸接近。下一轮先补朝左 3/4、双向正侧与双眼闭合。

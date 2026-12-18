@@ -37,7 +37,7 @@ RX 9060 XT 16GB，**Windows 下没有 CUDA**，Kolors/diffusers 的训练是靠 
    - **不要租 vGPU-32GB（约 1.58 元/时）**：多人分时共享物理卡，CUDA 能力残缺，Kolors 训练大概率报错白烧钱。
    - 哪个机房按钮显示“1卡可租”就点哪个；选完按量计费即可。
    - 账户余额¥0.00时先充值——**充 10 元足够**（1.88 元/时，训练 20~40 分钟）。
-3. 下载仓库里的 **`design/yuandai/look/lora_dataset.zip`**（img/ 结构，约 3.0MB，现为 **17 张图 + 17 个同名字幕**，12-17 清瑕疵后重打包），
+3. 下载仓库里的 **`design/yuandai/look/lora_dataset.zip`**（img/ 结构，约 3.0MB，现为 **17 张图 + 17 个同名字幕**，12-18 换入 6 张修复图后重打包），
    上传到实例（AutoDL 控制台 → 文件 → 上传）；
 4. 打开实例**终端**，先 `nvidia-smi` 确认看到 4090D（驱动 ≥ 570；本例 620.73 ✓），
    然后**整段粘贴完整训练脚本块**（Arena 会直接给出，含 Kolors 克隆、模型下载、解压配对校验、rank8/1500 步训练）——
@@ -56,7 +56,7 @@ RX 9060 XT 16GB，**Windows 下没有 CUDA**，Kolors/diffusers 的训练是靠 
    D:\lora\yuandai\img\yd_01.txt
    ...
    ```
-   - **当前 ZIP 为 12-17 清理后的 17 对**，SHA-256：`a0d6e79d4b5b18c3903b6da1891c701ea7a62a30215c70010c4fade461a13bdf`。新候选经你确认入集后才重打包。
+   - **当前 ZIP 为 12-18 局部修复版**，SHA-256：`5addda233fd160bacbdc112b84cdad22d5a8ac8153633ea9a513c38f5e9ae51d`。12-17 旧包也是 17 对，须核对哈希才能区分。候选 64–66 未入包。
 2. 每张图配一个同名 `.txt`（已全部配好），统一触发词 `ydchr`：
    ```
    ydchr, 1girl, black wavy hair, air bangs, peach-blossom eyes, soft makeup, 20 years old

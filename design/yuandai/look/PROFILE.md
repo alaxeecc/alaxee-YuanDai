@@ -229,7 +229,7 @@ warm daylight from window, Shanghai skyline outside, 20 years old, korean style 
 | `look/lora_dataset/front_kr_1_face.jpg` | 正面化版 | 正面一致性 |
 | `look/lora_dataset/t_kr1_34_face.jpg` | 3/4 侧 | 角度一致性（正侧档 12-17 删后缺位，待补） |
 | `look/lora_dataset/cand_*_face.jpg` + `.txt`（共 14 张） | 表情/角度/穿搭/光线变体 | 找“同一张脸换条件”的依据 |
-| `look/lora_dataset/` 全部 | 17 张脸裁切 + 17 个 `.txt` | LoRA 训练封闭集（他逐张把关，12-17 清瑕疵后） |
+| `look/lora_dataset/` 全部 | 17 张脸裁切 + 17 个 `.txt` | LoRA 训练封闭集（12-17 清理，12-18 原位修复 6 张） |
 | `data/media/img-20261211-155445-8f942e.png` | 全身白底裸体基础状态（3072×5472） | **身材/姿态唯一基准** |
 | `2026-12-11 远黛形象档案/measure_body.py` | 轮廓测量脚本 | 复现第 2 节的量化数据 |
 
@@ -276,3 +276,4 @@ warm daylight from window, Shanghai skyline outside, 20 years old, korean style 
   - **正侧角度缺位**：`t_kr1_side` 因痣位冲突删除，三角度检验暂缺正侧档，等重新生成；
   - `peach-blossom eyes` 覆盖率从 20/25 变 14/17，身份串仍建议每张都带；
   - 换脸工作流默认脸源从 `cand_45_face.jpg`（左嘴角淡点）换成主锚 `pick_kr_1_face.jpg`。
+- 2026-12-18 [原位修复 6 张训练裁切](lora_dataset.md)：`cand_04/36/42/45/53` 和 `t_kr1_34`。两颗标志痣、默认主锚、17 对名单和字幕不变；64–66 仍为候选。
