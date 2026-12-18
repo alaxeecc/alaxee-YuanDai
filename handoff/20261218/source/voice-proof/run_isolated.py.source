@@ -1,0 +1,171 @@
+"""Local-only runner. No external test plugins, no model, no PI, no fact store."""
+import ast, io, dataclasses, types, functools
+from typing import Callable
+import faulthandler, json, os, socket, sys, tempfile, threading
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace as NS
+here = Path(__file__).resolve().parent
+root = here / 'joint'
+assert here.parent==Path(tempfile.gettempdir()).resolve() and root.resolve().is_relative_to(here)
+assert (root/'yuandai/server.py').exists() and sys.flags.isolated and sys.dont_write_bytecode
+allowed_reads=(root,Path(__file__).resolve(),Path(sys.base_prefix).resolve(),Path(sys.prefix).resolve())
+
+temp = Path(tempfile.mkdtemp(dir=here, prefix='isolate-')).resolve()
+os.chdir(temp)
+for key in list(os.environ):
+    if key.upper() not in {'SYSTEMROOT','WINDIR','COMSPEC','SYSTEMDRIVE','PATHEXT'}:
+        del os.environ[key]
+for key in 'HOME USERPROFILE APPDATA LOCALAPPDATA TEMP TMP TMPDIR XDG_CACHE_HOME XDG_CONFIG_HOME YUANDAI_HOME'.split():
+    os.environ[key] = str(temp)
+os.environ.update(YUANDAI_NO_PY_HOOK='1', YUANDAI_BACKUP_DIR=str(temp/'backup'), PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
+tempfile.tempdir = str(temp)
+socket.gethostname = lambda: 'fixture-host'
+sys.dont_write_bytecode = True
+faulthandler.dump_traceback_later(55, exit=True)
+violations, thread_errors, wake = [], [], []
+def inside(p):
+    return isinstance(p, int) or Path(os.fsdecode(p)).resolve().is_relative_to(temp)
+def readable(p):
+    if inside(p) or str(p).lower() in ('nul', 'nul:', os.devnull.lower()): return True
+    p=Path(os.fsdecode(p)).resolve()
+    return any(p.is_relative_to(base) for base in allowed_reads)
+def guard(ev, args):
+    bad = False
+    name = ''
+    if ev.startswith('socket.') and ev not in ('socket.__new__', 'socket.gethostname'):
+        if ev in ('socket.bind','socket.connect') and isinstance(args[1],tuple) and args[1][0] in ('127.0.0.1','::1'):
+            frame=sys._getframe(1)
+            if frame.f_code.co_name=='connect' and Path(frame.f_code.co_filename).name=='test_memory_reopen_after_restart.py':
+                frame=frame.f_back
+            if frame.f_code is getattr(socket.socketpair,'__code__',None) and frame.f_back.f_code.co_name=='_make_self_pipe':
+                wake.append(ev)
+                return
+        bad=True
+    elif ev in {'subprocess.Popen','os.system','os.startfile','os.posix_spawn','os.exec','os.spawn','os.symlink','os.link'}:
+        bad=True
+    elif ev=='open' and not isinstance(args[0],int):
+        p,mode,flags=args
+        name=Path(os.fsdecode(p)).name.lower()
+        writing=bool((flags or 0)&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_APPEND|os.O_TRUNC))
+        bad= (not readable(p)) or name.endswith(('.gguf','.safetensors','.onnx','.pt','.pth.tar','.ckpt')) or name=='facts.jsonl' or ((writing or name.startswith('.env') or name in ('chat_history.jsonl','settings.local.yaml','memory.json','credentials.json')) and not inside(p))
+    elif ev in ('os.listdir','os.scandir') and args and args[0] is not None:
+        bad=not readable(args[0])
+    elif ev in ('os.mkdir','os.remove','os.rename','os.rmdir','os.chmod','os.truncate','os.utime'):
+        paths=args[:2] if ev=='os.rename' else args[:1]
+        bad=any(not inside(p) or (not isinstance(p,int) and Path(os.fsdecode(p)).name.lower()=='facts.jsonl') for p in paths)
+    elif ev=='import' and args[0].split('.')[0] in {'torch','onnxruntime','llama_cpp','sounddevice','pyaudio','sherpa_onnx','nvidia','pynvml','pipecat'}:
+        bad=True; name=args[0].split('.')[0]
+    if bad:
+        f=sys._getframe(1); frames=[]
+        while f and len(frames)<9:
+            frames.append(f.f_code.co_name); f=f.f_back
+        violations.append((ev,name,frames))
+        raise PermissionError('blocked by test guard: '+ev+' '+name)
+sys.addaudithook(guard)
+threading.excepthook=lambda e: thread_errors.append((e.thread.name,e.exc_type.__name__))
+sys.path[:0]=[str(root),str(root/'tests')]
+import pytest
+from yuandai import server, skills, memory, agent, models, jobs, net, exam_auto, ventures
+assert Path(server.__file__).resolve()==root/'yuandai/server.py'
+net.NET.configure(mode='off'); net.NET.locked=True
+skills.default_external_dirs=lambda: []
+exam_auto.AUTO=False
+ventures.ROUTES_FILE=None
+server.AppState.MIND_EVERY=None
+server.AppState.POOL_AUTO=False
+server.AppState.voice_note=None
+server.AppState.voice_used=lambda self: None
+server.AppState.tts_engine=staticmethod(lambda brain: None)
+server.Extensions.start=lambda *a,**kw: None
+memory.prune_purged=lambda *a,**kw: None
+forbidden=[]
+def deny(kind):
+    def blocked(*a,**kw):
+        forbidden.append(kind)
+        raise AssertionError(kind+' disabled')
+    return blocked
+from yuandai import local_tts, local_stt, wake as wake_mod
+for mod, names in [(local_stt, ('prepare','transcribe','load')), (local_tts.LocalTTS, ('start','prepare','speak')), (wake_mod,('prepare','spot')), (server.lb.LocalBrain,('start','tick','download_engine','hardware'))]:
+    for name in names:
+        if hasattr(mod, name): setattr(mod,name,deny(name))
+# Only the pipeline value type, exception and PCM formatter. No pipecat/STT/TTS imports.
+filename=root/'yuandai/voice_pipeline.py'
+code=ast.parse(filename.read_text('utf-8-sig'),str(filename))
+parts=[n for n in code.body if isinstance(n, (ast.ClassDef,ast.FunctionDef)) and n.name in {'Brain','BrainBusy','pcm_to_wav'}]
+assert len(parts)==3
+pipe=types.ModuleType('yuandai.voice_pipeline'); pipe.__file__=str(filename)
+pipe.__dict__.update(io=io,Callable=Callable,dataclass=dataclasses.dataclass)
+sys.modules[pipe.__name__]=pipe
+exec(compile(ast.Module(parts,type_ignores=[]),str(filename),'exec'),pipe.__dict__)
+real_reload=server.AppState.reload
+def guarded_reload(self):
+    self.brain_hardware=lambda: {}
+    self.brain_runner=deny('engine-process')
+    self.brain_popen=deny('engine-popen')
+    self.brain_roots=lambda: []
+    self.brain_processes=lambda: []
+    self.brain_every=None
+    self.wake_prepare=deny('wake-prepare')
+    def mock_tts_prepare(tts):
+        assert tts is self.tts
+        self.mock_tts_requests=getattr(self,'mock_tts_requests',0)+1
+        return {}
+    self.local_tts_prepare=mock_tts_prepare
+    self.local_stt_prepare=deny('stt-prepare')
+    return real_reload(self)
+server.AppState.reload=guarded_reload
+class ReadOnly:
+    def __init__(self, path): self.path=path
+    def list_all(self): return []
+for m in (server, memory, agent):
+    if hasattr(m,'FileMemoryService'): m.FileMemoryService=ReadOnly
+server.pc.PIManager=lambda root,*_: NS(root=root/'pi',migrated=False, client=None,stop=lambda:None)
+server.pc.CloudMemoryService=deny('PI')
+main=models.MockLLM([])
+server.OpenAICompatibleClient=lambda *a,**k:main
+states=[]
+real_init=server.AppState.__init__
+def init(self,*a,**kw):
+    assert not a and all(inside(kw[k]) for k in ('config_path','env_path','local_path')) and not kw.get('environ')
+    real_init(self,*a,**kw)
+    assert self.client_factory is server.OpenAICompatibleClient and inside(self.settings.data_dir) and inside(self.settings.working_dir)
+    self.keeper.poke=lambda *a,**kw:None
+    self.brain_every=None
+    self.updates=None  # TestClient lifespan otherwise asks Git which version is running.
+    states.append(self)
+server.AppState.__init__=init
+class Hooks:
+    passed=Counter()
+    skipped=[]
+    failed=[]
+    @pytest.fixture
+    def tmp_path(self): return Path(tempfile.mkdtemp(dir=temp))
+    @pytest.fixture(scope='session')
+    @staticmethod
+    def tmp_path_factory(): return NS(mktemp=lambda prefix:Path(tempfile.mkdtemp(dir=temp,prefix=prefix)))
+    def pytest_runtest_logreport(self, report):
+        if report.passed and report.when=='call': self.passed[Path(report.nodeid.split('::')[0]).stem]+=1
+        if report.skipped: self.skipped.append(report.nodeid)
+        if report.failed: self.failed.append(report.nodeid)
+h=Hooks()
+paths=[]
+selected=sys.argv[1:]
+assert selected
+for name in selected:
+    fn,sep,test=name.partition('::')
+    assert fn in ('architecture','voice_order','settings_reload','voice','voice_boundary') and (fn!='voice' or test.startswith('test_'))
+    p=root/'tests'/('test_'+fn+'.py')
+    assert p.is_file()
+    paths.append(str(p)+sep+test)
+args=['-c',str(root/'pytest.ini'),'--noconftest','-p','no:cacheprovider','-p','no:logging','-p','no:tmpdir','-s','-q','--tb=short','--maxfail=3','-W','error::pytest.PytestUnhandledThreadExceptionWarning','-W','error::pytest.PytestUnraisableExceptionWarning']
+rc=pytest.main(args+paths,plugins=[h])
+for state in states:
+    watch=getattr(state.agent,'source_watch',None)
+    if watch: watch.stop()
+    if state.extensions: state.extensions.close()
+local=[Path(m.__file__).resolve() for n,m in sys.modules.copy().items() if (n.split('.')[0]=='yuandai' or n.startswith('scripts.weekly_') or n.startswith('test_')) and getattr(m,'__file__',None)]
+wrong=[p.name for p in local if not p.is_relative_to(root)]
+print(json.dumps(dict(rc=int(rc),passed=h.passed,skipped=len(h.skipped),failed=len(h.failed),audit=violations[:5],violations=len(violations),thread_errors=thread_errors,self_pipe=len(wake),main_calls=len(main.calls),local=len(local),wrong=wrong,forbidden=forbidden,states=len(states)),ensure_ascii=False))
+faulthandler.cancel_dump_traceback_later()
+sys.exit(rc or int(bool(wrong or not h.passed or h.skipped or h.failed or violations or thread_errors or main.calls or forbidden)))

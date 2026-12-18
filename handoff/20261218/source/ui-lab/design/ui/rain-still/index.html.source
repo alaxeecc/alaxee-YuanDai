@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN" data-ax-theme="dusk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:; base-uri 'none'; form-action 'none'; connect-src 'none'">
+  <title>雨中读书 · 雨中黄昏第 01 格</title>
+  <link rel="stylesheet" href="../../alaxee-kit/tokens/tokens.css">
+  <link rel="stylesheet" href="../../alaxee-kit/fonts/fonts.css">
+  <link rel="stylesheet" href="still.css">
+</head>
+<body>
+<main>
+  <header>
+    <div class="title">
+      <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" fill="none">
+        <path d="M21 32v12l3-2 3 2V32" fill="#df8493"/>
+        <path d="M4 12q10-1 20 5 10-6 20-5v21q-11 0-20 5-9-5-20-5ZM24 17v21M8 8q9 0 16 5 7-5 16-5" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M34 16q.4 7 6 7-5.6.2-6 7-.4-6.8-6-7 5.6 0 6-7" fill="currentColor"/>
+      </svg>
+      <h1>雨中读书</h1><span>雨中黄昏　第 01 格</span>
+    </div>
+    <div class="actions">
+      <a id="save" download="reading-8x3.png" href="reading-8x3.png">保存构图 PNG</a>
+      <button id="pick" class="outline" aria-describedby="privacy">打开本机样片</button>
+      <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
+    </div>
+  </header>
+  <section aria-label="构图与裁幅">
+    <div id="stage">
+      <img id="reference" width="1920" height="720" src="reading-8x3.png" alt="构图示意：沙发在左，读书的人居中，小罩灯在画面右后，右侧是雨窗与江面。">
+      <canvas id="wide" width="1920" height="720" hidden role="img" aria-label="当前图片的 8 比 3 宽底片"></canvas>
+      <canvas id="left" width="1280" height="720" hidden role="img" aria-label="左停靠裁幅，画面左侧多见沙发"></canvas>
+      <canvas id="right" width="1280" height="720" hidden role="img" aria-label="右停靠裁幅，画面右侧多见江面"></canvas>
+    </div>
+    <div class="toolbar">
+      <div id="modes" role="group" aria-label="查看取景">
+        <button data-view="wide" aria-pressed="true">宽底片</button>
+        <button data-view="pair" aria-pressed="false">左右对照</button>
+        <button data-view="left" aria-pressed="false">左停靠</button>
+        <button data-view="right" aria-pressed="false">右停靠</button>
+      </div>
+      <div class="tools">
+        <label><input type="checkbox" id="guide">安全线</label>
+        <button id="zoom">看原大</button>
+        <button id="reset" hidden>恢复示意</button>
+      </div>
+    </div>
+    <div id="adjust" hidden>
+      <label for="pan" id="axis">上下取景</label>
+      <input type="range" min="0" max="100" value="50" id="pan" aria-describedby="cut">
+      <button id="centre">居中</button>
+    </div>
+    <div class="caption" aria-live="polite">
+      <p><strong id="source">构图示意</strong><span id="cut">1920 × 720</span></p>
+      <p id="hint">只看取景和光向，不照搬画风、脸和手势。</p>
+    </div>
+    <p id="error" role="alert" hidden></p>
+    <noscript>用浏览器打开单文件并启用 JavaScript，即可切换裁幅。下方提示词可直接选中复制。</noscript>
+  </section>
+  <div class="notes">
+    <section aria-labelledby="prompt-title">
+      <div class="line">
+        <h2 id="prompt-title">写实静帧提示词</h2>
+        <div class="actions">
+          <select id="ratio" aria-label="出图比例，只改变提示词">
+            <option value="wide">8:3　首选</option>
+            <option value="cinema">21:9　宽屏</option>
+            <option value="normal">16:9　备用</option>
+          </select>
+          <button id="copy" class="primary">复制提示词</button>
+        </div>
+      </div>
+      <p id="copyStatus" role="status"></p>
+      <div id="prompt">
+        <p id="framing">一张横向 8:3 的写实电影剧照，单一连续空间，画面铺满。发顶在画高约 11% 处，眼睛在上三分之一附近，红丝带末端在画高约 82% 处。</p>
+        <p>雨天黄昏，从沙发西端扶手上方朝东面的落地窗拍摄，接近坐姿视线，略微俯拍，40 毫米自然透视。人物居中，头、双手、整本书和小灯罩都收在画面中间约三分之一宽的区域。左侧舒展出暗色沙发靠背、墙与收起的纱帘，右侧留出大幅雨窗和江景。</p>
+        <p>一位成年女性，中分薄刘海、黑色微卷长发，穿柔软的米色针织衫。她斜坐在靠窗一端，身体略朝镜头，肩颈放松，坐垫自然下陷。她还没察觉镜头，微低头，双眼睁着，视线落在她自己右页的下半部，嘴唇自然合拢，不笑。</p>
+        <p>胸下摊开一本深青色硬壳书，书页朝她，封面朝镜头。她的右手在画面左侧，双肘有支撑，两手稳托书，拇指贴着书脊旁的纸页，指腹下有细小接触阴影。纸页静止，只有一小截红丝带垂出书脊下端。</p>
+        <p>玻璃外侧有雨痕，冷紫灰的雨云下，远岸只剩一线暖霞。画面右后方一盏细杆、小号布罩落地灯，罩顶低于发顶，暖光只勾亮发丝与肩线。柔和侧光托起面部，纸面微微反光。保留真实皮肤与针织纹理，近眼清晰，手指和页边可辨，远岸灯火稍虚。</p>
+        <p>不要插画或塑料皮肤，不看镜头、不闭眼、不翻页，不露第二枚书签。避免手指穿纸、窗框穿眼和满屏橙光。无拼接、黑边、字幕、水印或界面。</p>
+      </div>
+      <p class="muted" id="proportion">首选 1920 × 720 或等比更大。上图只供看位置，不用它定脸。</p>
+    </section>
+    <section class="review" aria-labelledby="look-title">
+      <h2 id="look-title">拿到第一张，先看人</h2>
+      <div class="details" aria-hidden="true">
+        <canvas id="eyes" width="360" height="180"></canvas>
+        <canvas id="hands" width="480" height="240"></canvas>
+      </div>
+      <p class="small" id="detailNote">示意图里的目光偏向一旁。写实样片要让人看出她在读字。</p>
+      <h3>她真的在读吗？</h3>
+      <p>第一眼应看出目光落在纸上，不是望向窗外。只在本机对照已确认的形象，看脸、发缝和刘海。没有可比依据就先记「身份待核」。</p>
+      <h3>书的重量落在哪儿？</h3>
+      <p>点「看原大」，沿袖口看到手腕，再看指腹、页边和阴影。书不能悬空，红丝带在书脊下；杏色小签要等翻过这一页才露出来。</p>
+      <h3>换边后，灯和书还完整吗？</h3>
+      <p>看「左右对照」，打开安全线。两边都要看清脸、手、书和小灯罩，书签不压输入框。只换裁幅，不翻转，也不让另一张图来补。</p>
+    </section>
+  </div>
+  <footer>
+    <p><strong>最多两轮。</strong>第一轮看整体，第二轮只修最明显的一处。仍不像她、双手托不住书或两边放不下，就回到构图，不转视频。</p>
+    <p id="privacy">打开样片只在本页预览，不上传、不保存、不改原图。支持 PNG、JPEG、WebP。安全线是预留位置，不会自动判断合格。</p>
+  </footer>
+</main>
+<dialog id="loupe" aria-labelledby="original-title">
+  <div class="line"><h2 id="original-title">原图</h2><div class="actions"><button id="eyeSpot">看眼睛</button><button id="handSpot">看手和书</button><button id="close" class="outline" autofocus>关闭</button></div></div>
+  <div id="scroll" tabindex="0" aria-label="原始尺寸图，可滚动查看全图"><canvas id="original" width="1" height="1"></canvas></div>
+</dialog>
+<script src="still.js"></script>
+</body>
+</html>

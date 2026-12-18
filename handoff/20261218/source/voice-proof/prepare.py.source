@@ -1,0 +1,102 @@
+"""Assemble only locally available code and synthetic tests. Never write into a checkout."""
+from pathlib import Path as P
+import subprocess,ast,difflib,hashlib,os,json,tempfile,textwrap
+here = P(__file__).resolve().parent
+assert here.parent == P(tempfile.gettempdir()).resolve()
+ui = P.cwd().resolve()
+core=ui.parent/'alaxee-YuanDai-independent-dev'
+source=ui/'tmp_stage1_joint_01'
+cand=source/'joint'
+assert not here.is_relative_to(ui) and not here.is_relative_to(core)
+assert not (here/'joint').exists()
+main='8e9c67161a9931574df1e2205daf0903ac5f1ffb'
+old='98073f4420373fe20d2a00310113e62bee4b2845'
+os.environ.update(GIT_NO_LAZY_FETCH='1', GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0')
+def git(*a,stdin=None):return subprocess.check_output(['git','--no-optional-locks',*a],input=stdin)
+assert git('rev-parse','refs/heads/main','refs/heads/main^').decode().split()==[main,old]
+assert git('-C',str(core),'rev-parse','HEAD').decode().strip()=='6d4d351d0758bbb35f5c46b4d9d77d44e7f30686'
+files={}; inputs={}
+def pick(folder,f,fp=None):
+    p=folder/f
+    assert p.is_file() and p.resolve().is_relative_to(folder.resolve())
+    b=p.read_bytes(); sha=hashlib.sha256(b).hexdigest(); inputs[str(p)]=sha
+    assert not fp or sha.startswith(fp), f
+    return b
+def text(b):return b.decode('utf-8-sig').replace('\r\n','\n')
+def diff(b,v):return [(i,j,v[k:l]) for op,i,j,k,l in difflib.SequenceMatcher(None,b,v,autojunk=False).get_opcodes() if op!='equal']
+def merge(base,ops):
+    out=[]; pos=0
+    for i,j,a in sorted(ops):
+        assert i>=pos, (pos,i,j)
+        out+=base[pos:i]+a; pos=j
+    return out+base[pos:]
+def once(s,old,new):
+    assert s.count(old)==1, (old,s.count(old))
+    return s.replace(old,new)
+sel=['pytest.ini','tests/test_later.py','tests/_sparse.py','tests/test_voice.py','tests/test_architecture.py','tests/route_snapshot.txt']
+for raw in git('ls-tree','-r','--name-only','-z',main,'yuandai').decode().split('\0'):
+    if raw.endswith('.py') or (raw.startswith('yuandai/webui/') and raw.endswith(('.js','.css','.html','.mjs','.json'))):sel.append(raw)
+assert len(sel)==len(set(sel)) and all('..' not in x and not P(x).is_absolute() for x in sel)
+stream=git('cat-file','--batch',stdin=''.join(main+':'+s+'\n' for s in sel).encode());offset=0
+for f in sel:
+    k=stream.index(b'\n',offset); obj,typ,size=stream[offset:k].split(); assert typ==b'blob'
+    b=stream[k+1:k+1+int(size)];offset=k+2+int(size)
+    assert hashlib.sha1(b'blob '+size+b'\0'+b).hexdigest()==obj.decode();files[f]=b
+assert offset==len(stream)
+print('Main baseline scripts, web code and tests:',len(files))
+core_set={'api/memory':'c7d1289d52d61e0c','checkup':'aeb0699e7e420fcc','conversation':'fbb2fafe7e10f88c','dialog_focus':'8e86ba4d72b2efc9','memory':'803235ec31b46b03','selfhood':'12e24167b7dc215a','turn_memory':'e7ba738507aa06b5','turn_semantics':'d475112252332f37'}
+for mod,fp in core_set.items():
+    f='yuandai/'+mod+'.py'
+    if f in files:assert git('show',old+':'+f)==files[f],f
+    files[f]=pick(core,f,fp)
+files['tests/test_settings_reload.py']=pick(core,'tests/test_settings_reload.py','86494f33ee')
+for f,fp in [('yuandai/voice_calls.py','079fd0321f'),('tests/test_voice_order.py','bc8f3d1f45'),('tests/voice_wire.json','daa596bdc0'),('tests/test_voice_hangup_ui.py','a288097e58')]:
+    assert f not in files; files[f]=pick(cand,f,fp)
+assert files['tests/test_voice_hangup_ui.py']==pick(ui,'tests/test_voice_hangup_ui.py','a288097e58')
+for mod,fp in [('server','26c20c381b'),('agent','bc947a1279'),('models','b3ab225572cc6a63'),('evolve','7a625ee1b9d7c1fb')]:
+    f='yuandai/'+mod+'.py'; b=text(git('show',old+':'+f)).splitlines(True)
+    mh=diff(b,text(files[f]).splitlines(True)); ch=diff(b,text(pick(core,f,fp)).splitlines(True))
+    assert (len(mh),len(ch))=={'server':(1,26),'agent':(0,37),'models':(19,2),'evolve':(3,1)}[mod]
+    if mod in ('server','agent'):
+        vh=diff(b,text(pick(cand,f,'84b0dd36fd' if mod=='server' else 'e3f852cd67')).splitlines(True))
+        if mod=='server':
+            assert len(vh)==33 and mh==[vh[1]] and 'stopped' in ''.join(vh[2][-1])
+            assert vh[19][:2]==(4398,4398) and 'if retired()' in ''.join(vh[19][-1])
+            added=[h for k,h in enumerate(vh) if k not in {1,2,19}]
+        else:assert len(vh)==2; added=vh
+    else:added=[]
+    s=''.join(merge(b,mh+ch+added))
+    if mod=='server':
+        # Retire and reserve under the SAME non-recursive lock. A busy turn is not a retired one.
+        s=once(s,'def claim_turn(self, *, taking_added=False, voice=None, away=False):','def claim_turn(self, *, taking_added=False, voice=None, away=False, retired=None):')
+        s=once(s,'        with self.lock:\n            if self.busy:\n                return None\n            self.busy = True\n','        with self.lock:\n            if self.busy or (retired is not None and retired()):\n                return None\n            self.busy = True\n')
+        s=once(s,'            token = st.claim_turn(voice=talk)\n            if token is None:\n','            token = st.claim_turn(voice=talk, retired=retired)\n            if token is None:\n                if retired():\n                    return ""\n')
+        assert 'voice_handler' not in s and 'models_mod.local_label = self.brain.model_label' in s and '主进程已退出，子进程状态未确认' not in s
+        assert s.count('def _voice_brain(call=None):')==1 and s.count('st.claim_turn(')==3 and 'task_id=task_id' in s
+        print('Before extraction:',len(s.splitlines()),'budget=5900')
+        # Move just the background continuation body next to the call state machine. Preserve thread injection.
+        i=s.index('        def work() -> None:',s.index('    def _voice_carry_on(')); j=s.index('        threading.Thread(target=work, daemon=True, name="voice-carry-on").start()',i)
+        carry=textwrap.dedent(s[i:j]); assert 'token = st.claim_turn(voice=voice_talk, away=True)' in carry
+        carry=once(carry,'def work() -> None:', 'def run_carry_on(st, voice_talk, task_id: str, finish_turn) -> None:')
+        carry=once(carry,'_finish_turn(token, voice=voice_talk)','finish_turn(token, voice=voice_talk)')
+        modfile='yuandai/voice_calls.py'; files[modfile]=(text(files[modfile]).rstrip()+'\n\n\n'+carry).encode()
+        s=s[:i]+'        def work():\n            run_carry_on(st, voice_talk, task_id, _finish_turn)\n'+s[j:]
+        s=once(s,'from .voice_calls import VoiceCalls','from .voice_calls import VoiceCalls, run_carry_on')
+    if mod=='agent':assert 'def attach_media(self, answer: str, media: dict, *, task_id: str = "")' in s and 'if task_id and m.get("task_id") != task_id:' in s
+    files[f]=s.encode();print(mod,'main/core/voice hunks:',len(mh),len(ch),len(added),'trial lines:',len(s.splitlines()))
+f='yuandai/webui/app.js'; b=text(git('show',old+':'+f)).splitlines(True)
+mh=diff(b,text(files[f]).splitlines(True)); uh=diff(b,text(pick(ui,f,'14162b5545')).splitlines(True)); mixed=merge(b,mh+uh)
+tar=pick(cand,f,'4cc7f52552'); extra=diff(mixed,text(tar).splitlines(True)); assert len(extra)==9
+files[f]=''.join(merge(mixed,extra)).encode();assert files[f]==tar
+assert all(needle in text(tar) for needle in ['voiceCallRevision','X-Voice-Dial','voice.turn.taskId','voice_timing'])
+print('UI:',len(mh),len(uh),len(extra),'matching app.js:',len(text(tar).splitlines()))
+f='tests/e2e/voice_hangup.mjs';before=text(pick(ui,f,'b7060a39f2')).splitlines(True);after=pick(cand,f,'e669f66c35'); ops=diff(before,text(after).splitlines(True));assert len(ops)==6
+files[f]=''.join(merge(before,ops)).encode();assert files[f]==after
+capture=pick(source,'capture.mjs');runner=pick(source,'isolated.py')
+for f,data in files.items():
+    if f.endswith('.py'):ast.parse(data,filename=f)
+assert not (here/'capture.mjs').exists()
+for name,data in [('capture.mjs',capture),('runner.template',runner),('inputs.json',json.dumps(inputs).encode()),*[('joint/'+k,v) for k,v in files.items()]]:
+    dest=here/name;assert dest.resolve().is_relative_to(here);dest.parent.mkdir(parents=True,exist_ok=True)
+    with dest.open('xb') as h:h.write(data)
+print('Created isolated tree; parsed',sum(f.endswith('.py') for f in files),'Python sources, pinned',len(inputs),'local inputs; no model files')

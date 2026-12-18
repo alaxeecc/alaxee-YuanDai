@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN" data-ax-theme="dusk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>远黛 · 水与鲸 04</title>
+  <link rel="icon" href="../../../yuandai/webui/icons/icon-night-bare.svg">
+  <link rel="stylesheet" href="../../alaxee-kit/tokens/tokens.css">
+  <link rel="stylesheet" href="../../alaxee-kit/fonts/fonts.css">
+  <link rel="stylesheet" href="lab.css">
+  <style>
+    #hud .glass{background:linear-gradient(120deg,#10273fd4,#221e3ec7);box-shadow:inset 0 1px #ffffff16,0 8px 26px #00152a24}
+    #hud header{filter:drop-shadow(0 1px 3px #05203499)}
+    #hud .tools{padding:5px 9px}#hud button{padding:0 13px;white-space:nowrap}
+    #hud button[aria-pressed=true]{background:#ffe1ef25;color:#ffdeeb}
+    #hud nav{padding:7px 13px 12px;display:block;border-radius:24px;width:min(548px,100% - 28px)}
+    .modes,.scrub{display:flex;align-items:center;justify-content:space-between;gap:2px}
+    .scrub{padding:6px 8px 0;gap:11px}#time{font:12px var(--ax-mono);letter-spacing:.05em;color:#f9e4f0;white-space:nowrap}
+    #play{padding:0!important}#play svg{height:16px}#hud #scale{min-width:56px}#hud #help{font-size:16px}
+    #hud aside{max-height:calc(100% - 224px);background:#11283eea}
+    #hud .modes button{flex:auto}#hud #restore{opacity:.35}#seek{min-width:20px}
+    body.free #hud nav{border-color:#ffc3df70}
+    @media(max-width:590px){#hud button{padding:0 6px;min-width:31px;font-size:12px}#hud .tools{padding:2px 5px}#hud header img{width:32px;height:32px}#hud header{gap:4px}#hud header b{font-size:16px}#hud header span{font-size:10px}#hud nav{padding:5px 7px 10px}#hud #scale{min-width:39px}}
+    @media(max-width:415px){#hud #full{display:none}#hud .tools{gap:1px}}
+  </style>
+</head>
+<body>
+  <canvas id="sea" tabindex="0" aria-label="水体与鲸的三维实验，拖动转向，滚轮穿行。"></canvas>
+  <div id="notice" role="status">正在绘制水体…</div>
+  <div id="hud" hidden>
+    <header><img src="../../../yuandai/webui/icons/icon-night-bare.svg" alt=""><div><b>远黛</b><span>水与鲸 · 04</span></div></header>
+    <div class="tools glass">
+      <button id="animal" aria-pressed="true" title="显示或隐藏鲸 (B)">鲸</button>
+      <button id="stars" aria-pressed="false" title="显示或隐藏水中星 (G)">星</button>
+      <button id="full" title="全屏 (F)">全屏</button>
+      <button id="hide" title="隐藏界面 (H)">隐藏</button>
+      <button id="help" aria-label="操作说明" aria-controls="guide" aria-expanded="false">?</button>
+    </div>
+    <aside id="guide" class="glass" hidden>
+      <h2>水与鲸</h2>
+      <p>随行镜头跟着鲸上浮，破水时切到水面。拖动进度条定格，再切换机位看同一时刻。点「鲸跃」重看破水段。</p>
+      <dl><dt>1 / 2 / 3 / 4</dt><dd>切换视角</dd><dt>B / G</dt><dd>鲸 / 水中星</dd><dt>拖动 / 滚轮</dt><dd>环视 / 穿行</dd><dt>W S / A D</dt><dd>前后 / 横移</dd><dt>Q E / R</dt><dd>升降 / 恢复镜头</dd><dt>H / F</dt><dd>隐藏 / 全屏</dd></dl>
+    </aside>
+    <nav class="glass" aria-label="观察同一片水">
+      <div class="modes">
+        <button id="play" aria-label="暂停" title="播放或暂停 (空格)"><svg viewBox="0 0 24 24"><path id="glyph" fill="currentColor" stroke="none"/></svg></button>
+        <button id="follow" aria-pressed="true">随行</button><button data-view="0">深水</button><button data-view="1">仰望</button><button data-view="2">水面</button><button data-view="3">海床</button>
+        <button id="jump" title="从上浮前重看">鲸跃</button><button id="scale" title="切换播放速度">1×</button>
+      </div>
+      <div class="scrub"><input id="seek" aria-label="时间（秒）" type="range" min="0" max="28" value="0" step="0.01"><output id="time"></output></div>
+    </nav>
+  </div>
+  <button id="restore" class="glass" hidden aria-label="显示界面"><i></i></button>
+  <script src="../../../yuandai/webui/vendor/three.min.js"></script>
+  <script src="ocean.js"></script>
+  <script src="whale.js"></script>
+  <script src="flight.js"></script>
+  <script src="study.js"></script>
+</body>
+</html>

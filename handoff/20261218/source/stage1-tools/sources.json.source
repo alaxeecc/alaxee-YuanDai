@@ -1,0 +1,20 @@
+{
+  "base": "8e9c67161a9931574df1e2205daf0903ac5f1ffb",
+  "front_patch": "75d478329d2a51dc89b8fb2c62ca313e93f0d998014b5648fbacb17e239dda5a",
+  "source_inputs": {
+    "alaxee-YuanDai-independent-dev/yuandai/memory.py": "803235ec31b46b037b47fa8c9eb0457db0454b37e988c94d7304226b48103379",
+    "alaxee-YuanDai-independent-dev/tests/test_memory_prompt_history.py": "8bf27873bf526c643042d543a265c2c3f21c3d178d06841bb3705697401628a2",
+    "alaxee-YuanDai-independent-dev/tests/test_memory_acceptance.py": "171a64c9cfbef7ae6258171f405f4178d58fdca52f329df0e15968f13271e32c",
+    "alaxee-YuanDai-independent-dev/tests/test_weekly_blind.py": "b66c2c5ea8b6e5e0428adce0f42141942a1fb311c853ede15f11b3797da675bc",
+    "alaxee-YuanDai-independent-dev/scripts/weekly_score.py": "ed2c7cf9bf697502058f5f9119a331d62869e5b59ecfc08e1fc29332a5b99070",
+    "alaxee-YuanDai-independent-dev/scripts/weekly_blind.py": "4d997b65f1f51d1f5366a05a9a536bfb277d12f021bcc6874d37a346500e1452",
+    "alaxee-YuanDai-independent-dev/evals/weekly_blind.json": "feab2da2059391c6ad74e6291612f4cc34203247193ebb9449246d3d1a70e27f",
+    "alaxee-YuanDai-independent-dev/evals/weekly_rubric.md": "2d6593ae69f60458ec28a028e0d9611462bb6f660c122c5d73ae1d59f3f18f92",
+    "quizzical-lichterman-4e1e46/yuandai/jobs.py": "6333228ac12f2fde3ad3c449169f0a31d517eb5766b364d7ca6839b9752fdd89",
+    "quizzical-lichterman-4e1e46/tests/test_jobs_stop.py": "c076eb78676de35cdb949336396b2a93113ac6db574279b1f04ba2d5669b9cc1",
+    "xenodochial-albattani-1900d7/tests/test_memory_reopen_after_restart.py": "0e61ce99fc43e2864704f63fd24923b98a1c898616992f6f3152b20cd4788dab",
+    "alaxee-YuanDai/yuandai/webui/app.js": "14162b55455fd60174177c08ad1a35f7e716c8b140f4ce3a67a92f847ad4efc5",
+    "alaxee-YuanDai/tests/e2e/voice_hangup.mjs": "b7060a39f2779459fc5b11e8c4d74163b891e4109b73b138997c222b9e04d733",
+    "alaxee-YuanDai/tests/test_voice_hangup_ui.py": "a288097e58f83e675d3a4b10af0718af2541fbede81525f5998d3094ad39d89c"
+  }
+}

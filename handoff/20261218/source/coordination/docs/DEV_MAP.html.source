@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>远黛开发树 · 状态看板</title>
+<style>
+:root { --bg:#16101a; --panel:#201726; --panel-2:#241a2a; --ink:#efe3ec; --muted:#a89aa6; --line:#3a2c3e; --accent:#e8a0c4; --ok:#8ee0a8; --doing:#8ecbff; --todo:#cfc3cf; --hold:#ffd79a; --seed:#b7e08e; --cut:#ff9aa8; }
+* { box-sizing: border-box; }
+body { margin:0; background: radial-gradient(1200px 600px at 15% -10%, #2a1c2a 0, transparent 60%), var(--bg); color:var(--ink); font:15px/1.65 "Noto Serif SC","Songti SC",serif; }
+header { position:sticky; top:0; z-index:10; display:flex; gap:12px; align-items:center; padding:10px 22px; background:#1a1320e6; backdrop-filter:blur(12px); border-bottom:1px solid var(--line); }
+header h1 { font-size:17px; margin:0; color:var(--accent); white-space:nowrap; }
+header input[type=search] { flex:0 1 340px; margin-left:auto; background:var(--panel); border:1px solid var(--line); color:var(--ink); border-radius:999px; padding:7px 15px; font-size:13px; outline:none; }
+header input[type=search]:focus { border-color:var(--accent); }
+.filterbar { position:sticky; top:57px; z-index:9; display:flex; gap:10px; flex-wrap:wrap; align-items:center; padding:8px 22px; background:#1a1320cc; backdrop-filter:blur(10px); border-bottom:1px solid var(--line); font-size:12.5px; color:var(--muted); }
+.filterbar label { display:inline-flex; gap:6px; align-items:center; padding:4px 10px; border:1px solid var(--line); border-radius:999px; cursor:pointer; background:#201726aa; }
+.filterbar input { accent-color: var(--accent); }
+.btn { background:var(--panel); border:1px solid var(--line); color:var(--ink); border-radius:8px; padding:5px 10px; font-size:13px; cursor:pointer; }
+.btn:hover { border-color:var(--accent); color:var(--accent); }
+main { padding:18px 22px 90px; max-width:1560px; margin:0 auto; }
+h1,h2 { color:var(--accent); } h2 { border-bottom:1px solid var(--line); padding-bottom:6px; margin-top:28px; }
+blockquote { border-left:3px solid var(--accent); margin:0 0 8px; padding:2px 14px; color:var(--muted); }
+code { background:#2a1f30; border:1px solid var(--line); border-radius:6px; padding:0 6px; font-size:13px; }
+hr { border:none; border-top:1px solid var(--line); margin:22px 0; }
+.legend { display:flex; gap:8px; flex-wrap:wrap; margin:8px 0 0; }
+.badge { display:inline-flex; align-items:center; gap:4px; border-radius:999px; padding:1px 10px; font-size:12.5px; white-space:nowrap; border:1px solid transparent; }
+.badge.ok { color:var(--ok); border-color:#2f6b46; background:#12251a; }
+.badge.doing { color:var(--doing); border-color:#2c4f73; background:#101f2d; }
+.badge.todo { color:var(--todo); border-color:#4a3f4e; background:#221a26; }
+.badge.hold { color:var(--hold); border-color:#6b5632; background:#261c10; }
+.badge.seed { color:var(--seed); border-color:#4a5c2c; background:#161f10; }
+.badge.cut { color:var(--cut); border-color:#6e303c; background:#251016; }
+.hero { display:flex; gap:24px; align-items:center; padding:20px 22px; border:1px solid var(--line); border-radius:20px; background:linear-gradient(135deg, #241928 0, #1d1623 55%, #1a1420 100%); box-shadow:0 18px 50px #0006; }
+.ring { --p:0; width:124px; height:124px; flex:0 0 auto; border-radius:50%; display:grid; place-items:center; background: conic-gradient(var(--ok) calc(var(--p) * 1%), #332735 0); }
+.ring::before { content:""; grid-area:1/1; width:88px; height:88px; border-radius:50%; background:var(--panel); box-shadow:inset 0 0 0 1px var(--line); }
+.ring > div { grid-area:1/1; text-align:center; line-height:1.15; }
+.ring b { display:block; font-size:26px; color:var(--ok); }
+.ring small { color:var(--muted); font-size:12px; }
+.hero-copy h1 { margin:0 0 6px; font-size:26px; }
+.hero-copy p { margin:0 0 12px; color:var(--muted); max-width:920px; }
+.summary-chips { display:flex; gap:8px; flex-wrap:wrap; }
+.sum-chip { display:inline-flex; align-items:center; gap:6px; padding:5px 11px; border-radius:999px; background:#2b2030; border:1px solid var(--line); font-size:12.5px; color:var(--muted); }
+.sum-chip b { color:var(--ink); font-size:14px; }
+.sum-chip.doing { border-color:#2c4f73; } .sum-chip.todo { border-color:#4a3f4e; } .sum-chip.hold { border-color:#6b5632; } .sum-chip.seed { border-color:#4a5c2c; } .sum-chip.cut { border-color:#6e303c; opacity:.85; }
+.audit-panel h2 { margin-top:18px; }
+.audit-grid { display:grid; grid-template-columns:repeat(5, minmax(180px, 1fr)); gap:12px; }
+.audit-card { background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--todo); border-radius:16px; padding:12px 14px; min-height:178px; }
+.audit-card.owner { border-left-color:var(--hold); } .audit-card.doing { border-left-color:var(--doing); } .audit-card.todo { border-left-color:var(--todo); } .audit-card.weak { border-left-color:var(--accent); } .audit-card.open { border-left-color:var(--accent); }
+.audit-card h3 { margin:0; font-size:15px; display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+.audit-card h3 b { font-size:24px; color:var(--accent); }
+.audit-card p { margin:6px 0 8px; color:var(--muted); font-size:12px; line-height:1.5; }
+.audit-card ul { margin:0; padding-left:18px; font-size:12.5px; }
+.audit-card li { margin:3px 0; }
+.audit-card a { color:var(--ink); text-decoration:none; }
+.audit-card a:hover { color:var(--accent); }
+.audit-none { color:var(--muted); list-style:none; margin-left:-18px; }
+.audit-more { color:var(--muted); }
+.view-tabs { display:flex; gap:8px; flex-wrap:wrap; margin:18px 0 12px; position:sticky; top:103px; z-index:8; padding:8px; background:#1a1320d9; backdrop-filter:blur(10px); border:1px solid var(--line); border-radius:14px; }
+.view-tab { background:transparent; border:1px solid transparent; color:var(--muted); border-radius:10px; padding:8px 14px; font:inherit; cursor:pointer; }
+.view-tab:hover { color:var(--ink); background:#241a2a; }
+.view-tab.active { color:#160f18; background:var(--accent); font-weight:700; }
+.view[hidden] { display:none; }
+.board { display:grid; grid-template-columns:repeat(6, minmax(230px, 1fr)); gap:12px; align-items:start; overflow-x:auto; padding-bottom:10px; scroll-snap-type:x proximity; }
+.lane { scroll-snap-align:start; min-width:230px; background:#1e1723; border:1px solid var(--line); border-radius:16px; padding:10px; }
+.lane header { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; padding:2px 2px 8px; border-bottom:1px solid var(--line); }
+.lane header b { font-size:24px; color:var(--muted); }
+.lane-items { display:flex; flex-direction:column; gap:9px; max-height:72vh; overflow:auto; padding-right:2px; }
+.item-card { display:block; color:var(--ink); text-decoration:none; background:var(--panel-2); border:1px solid var(--line); border-left:4px solid var(--todo); border-radius:12px; padding:10px 11px; transition:transform .12s ease, border-color .12s ease, box-shadow .12s ease; }
+.item-card.ok { border-left-color:var(--ok); } .item-card.doing { border-left-color:var(--doing); } .item-card.todo { border-left-color:var(--todo); } .item-card.hold { border-left-color:var(--hold); } .item-card.seed { border-left-color:var(--seed); } .item-card.cut { border-left-color:var(--cut); opacity:.78; }
+.item-card:hover { transform:translateY(-2px); border-color:var(--accent); box-shadow:0 10px 24px #0007; }
+.item-card b { display:block; font-size:13px; line-height:1.5; }
+.card-meta { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px; }
+.card-meta em { font-style:normal; color:var(--muted); font-size:12px; border:1px solid var(--line); border-radius:6px; padding:0 6px; }
+.card-ev { display:block; color:var(--muted); font-size:11.5px; line-height:1.5; margin-top:6px; max-height:4.5em; overflow:hidden; }
+.lane-empty { color:var(--muted); text-align:center; padding:22px 8px; font-size:12.5px; border:1px dashed var(--line); border-radius:12px; }
+.mind-wrap { display:grid; grid-template-columns:220px minmax(0, 1fr); gap:16px; align-items:start; }
+.mind-root { position:sticky; top:170px; min-height:220px; display:flex; flex-direction:column; justify-content:center; gap:6px; padding:22px; border-radius:22px; border:1px solid var(--accent); background:radial-gradient(circle at 30% 20%, #3a2234, #211825 70%); box-shadow:0 0 40px #e8a0c42a; }
+.mind-root span { color:var(--muted); font-size:12px; letter-spacing:.25em; }
+.mind-root b { font-size:30px; line-height:1.2; color:var(--accent); }
+.mind-root small { color:var(--muted); line-height:1.5; }
+.mind-branches { display:flex; flex-direction:column; gap:10px; }
+.section-node { border:1px solid var(--line); border-radius:16px; background:var(--panel); overflow:hidden; }
+.section-node summary { display:grid; grid-template-columns:44px minmax(0, 1fr) auto; gap:12px; align-items:center; cursor:pointer; padding:11px 14px; list-style:none; }
+.section-node summary::-webkit-details-marker { display:none; }
+.section-key { width:34px; height:34px; display:grid; place-items:center; border-radius:10px; background:#2a1f30; color:var(--accent); font-weight:800; border:1px solid var(--line); }
+.section-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.section-counts { color:var(--muted); font-size:12px; white-space:nowrap; }
+.tree-children { display:flex; flex-direction:column; gap:8px; padding:10px 12px 12px 56px; border-top:1px solid var(--line); background:#1a1420; }
+.tree-node { display:grid; grid-template-columns:28px minmax(0, 1fr); gap:10px; align-items:start; text-decoration:none; color:var(--ink); border:1px solid var(--line); border-left:4px solid var(--todo); background:#211a26; border-radius:12px; padding:8px 10px; }
+.tree-node.ok { border-left-color:var(--ok); } .tree-node.doing { border-left-color:var(--doing); } .tree-node.hold { border-left-color:var(--hold); } .tree-node.seed { border-left-color:var(--seed); } .tree-node.cut { border-left-color:var(--cut); opacity:.78; }
+.tree-node:hover { border-color:var(--accent); }
+.tree-emoji { width:24px; height:24px; display:grid; place-items:center; border-radius:50%; background:#2b2030; }
+.tree-main b { display:block; font-size:12.5px; line-height:1.5; }
+.tree-main small { display:block; color:var(--muted); margin-top:3px; line-height:1.45; }
+.detail-content { max-width:1280px; }
+.tbl-wrap { overflow-x:auto; margin:10px 0; border:1px solid var(--line); border-radius:12px; }
+table { border-collapse:collapse; width:100%; font-size:13.5px; }
+th,td { padding:7px 12px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+thead th { background:#241b2c; color:var(--accent); font-weight:600; white-space:nowrap; }
+tbody tr:hover { background:#221a28; }
+.hit { outline:1px solid var(--accent); } .miss { display:none !important; }
+footer { color:var(--muted); font-size:12.5px; padding:0 22px 26px; max-width:1560px; margin:0 auto; }
+@media (max-width: 1200px) { .audit-grid { grid-template-columns:repeat(2, minmax(220px, 1fr)); } .mind-wrap { grid-template-columns:1fr; } .mind-root { position:static; min-height:auto; } }
+@media (max-width: 760px) { header { flex-wrap:wrap; } header input[type=search] { flex:1 1 100%; margin-left:0; } .filterbar { top:96px; } .view-tabs { top:134px; } .hero { flex-direction:column; text-align:center; } .hero-copy p { margin-left:auto; margin-right:auto; } .summary-chips { justify-content:center; } .audit-grid { grid-template-columns:1fr; } .board { grid-template-columns:repeat(6, minmax(82vw, 1fr)); } .tree-children { padding-left:12px; } .section-node summary { grid-template-columns:36px minmax(0,1fr); } .section-counts { grid-column:2; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>远黛开发树</h1>
+  <div class="legend"><div class='legend'><span class="badge ok">✅ 已完成</span><span class="badge doing">🔄 进行中</span><span class="badge todo">⬜ 还没开始</span><span class="badge hold">⏸ 等你决定</span><span class="badge seed">🌱 暂缓</span><span class="badge cut">🪓 废弃</span></div></div>
+  <input type="search" id="q" placeholder="搜索节点 / 证据（如：D-6、DEV_MAP、#403）…">
+</header>
+<div class="filterbar">
+  <span>快速筛选</span>
+  <label><input type="checkbox" id="onlyOpen"> 只看未收口（不含 ✅/🪓）</label>
+  <label><input type="checkbox" id="onlyOwner"> 只看等你定（⏸）</label>
+  <label><input type="checkbox" id="onlyWeak"> 只看证据偏少</label>
+</div>
+<main>
+<section class="hero">
+  <div class="ring" style="--p:15"><div><b>15%</b><small>完成率</small></div></div>
+  <div class="hero-copy">
+    <h1>开发树总览</h1>
+    <p>有效计划 <b>26</b> 件（🪓 废案 0 件单独留在树里，防止重复提）；已完成 <b>4</b> 件。这个页面只能暴露 <code>DEV_MAP.md</code> 里记录过的进度；没写进树里的遗漏，需要补树。</p>
+    <div class="summary-chips"><span class="sum-chip ok"><b>4</b>✅ 已完成</span><span class="sum-chip doing"><b>11</b>🔄 进行中</span><span class="sum-chip todo"><b>1</b>⬜ 还没开始</span><span class="sum-chip hold"><b>6</b>⏸ 等你决定</span><span class="sum-chip seed"><b>4</b>🌱 暂缓 / 等数据</span><span class="sum-chip cut"><b>0</b>🪓 已否决 / 废弃</span></div>
+  </div>
+</section>
+<section class="audit-panel">
+  <h2>一眼看漏掉</h2>
+  <div class="audit-grid">
+  <div class="audit-card open"><h3>未收口 <b>22</b></h3><p>不是 AI 否定它们，只是没到 ✅ / 🪓。先别把它们当“做完了”。</p><ul><li><a href="#row-1"><b>A</b> 取出层语义补题（问法词汇重合度低的题）</a></li>
+<li><a href="#row-2"><b>A</b> 出题/练习真机验证链路（exam_auto 接浏览器考试）</a></li>
+<li><a href="#row-3"><b>A</b> UE5 建模/动作 pipeline</a></li>
+<li><a href="#row-4"><b>A</b> 本机模型页按 PLAN_BRAIN_PAGE 改版</a></li>
+<li><a href="#row-5"><b>B</b> 赚钱路子整体</a></li>
+<li class="audit-more">另外 17 件，见下方证据表</li></ul></div>
+  <div class="audit-card owner"><h3>等你定 <b>6</b></h3><p>这些不会自己推进；不露出来就会被默认搁着。</p><ul><li><a href="#row-1"><b>A</b> 取出层语义补题（问法词汇重合度低的题）</a></li>
+<li><a href="#row-2"><b>A</b> 出题/练习真机验证链路（exam_auto 接浏览器考试）</a></li>
+<li><a href="#row-3"><b>A</b> UE5 建模/动作 pipeline</a></li>
+<li><a href="#row-15"><b>D</b> 进化缺口② 第 3 类信号</a></li>
+<li><a href="#row-19"><b>E</b> SCENE_VIDEO 影级预渲染方案（她在房间里生活）</a></li>
+<li class="audit-more">另外 1 件，见下方证据表</li></ul></div>
+  <div class="audit-card todo"><h3>还没动 <b>1</b></h3><p>在计划里，但还没开始。</p><ul><li><a href="#row-4"><b>A</b> 本机模型页按 PLAN_BRAIN_PAGE 改版</a></li></ul></div>
+  <div class="audit-card doing"><h3>正在做 <b>11</b></h3><p>需要收口证据 / 复验，别一直挂着。</p><ul><li><a href="#row-9"><b>C</b> 界面 v8 · 流光</a></li>
+<li><a href="#row-10"><b>C</b> 记忆 · 流光星脉</a></li>
+<li><a href="#row-11"><b>C</b> 天色与共时天气</a></li>
+<li><a href="#row-12"><b>C</b> 雨中黄昏 · 静态分镜</a></li>
+<li><a href="#row-13"><b>C</b> 雨中黄昏 · 主镜头方案</a></li>
+<li class="audit-more">另外 6 件，见下方证据表</li></ul></div>
+  <div class="audit-card weak"><h3>证据偏少 <b>11</b></h3><p>自动检查：没看到 PR / commit / 文档路径等硬锚点；只是提示补一条，不代表错。</p><ul><li><a href="#row-1"><b>A</b> 取出层语义补题（问法词汇重合度低的题）</a></li>
+<li><a href="#row-2"><b>A</b> 出题/练习真机验证链路（exam_auto 接浏览器考试）</a></li>
+<li><a href="#row-10"><b>C</b> 记忆 · 流光星脉</a></li>
+<li><a href="#row-11"><b>C</b> 天色与共时天气</a></li>
+<li><a href="#row-12"><b>C</b> 雨中黄昏 · 静态分镜</a></li>
+<li class="audit-more">另外 6 件，见下方证据表</li></ul></div>
+</div>
+</section>
+<div class="view-tabs" role="tablist" aria-label="开发树查看方式">
+  <button class="view-tab active" data-view="board" role="tab" aria-selected="true">状态分栏</button>
+  <button class="view-tab" data-view="tree" role="tab" aria-selected="false">开发线折叠图</button>
+  <button class="view-tab" data-view="table" role="tab" aria-selected="false">证据总表</button>
+</div>
+<section id="view-board" class="view view-board" role="tabpanel">
+  <div class="board">
+    <section class="lane lane-ok" data-status="ok">
+  <header><span class="badge ok">✅ 已完成</span><b>4</b></header>
+  <div class="lane-items"><a class="item-card ok" href="#row-6" data-search="C 批 3 圆角 + 间距 + 字号统一 ✅ 12-09 主人定“做”：圆角 4 档（--radius 20→16）、间距 4/8/12/16/24/40（margin/padding/gap 全站机械替换，白名单 1px/≥44px 结构位/calc 22px）、字号五档 11–15；style.css+world.html；全量 2214 passed；观感待他电脑复验" data-state-group="closed" data-wait-owner="0" data-weak="1">
+  <span class="card-meta"><em>C</em><span class="badge ok">✅</span></span>
+  <b>批 3 圆角 + 间距 + 字号统一</b>
+  <span class="card-ev">12-09 主人定“做”：圆角 4 档（<code>--radius</code> 20→16）、间距 4/8/12/16/24/40（margin/padding/gap 全站机械替换，白名单 1px/≥44px 结构位/calc 22px）、字号五档 11–15；<code>style.css</code>+<code>world.html</code>；全量 2214 passed；<strong>观感待他电脑复验</strong></span>
+</a><a class="item-card ok" href="#row-7" data-search="C 批 4 时长收敛 + !important 清算 ✅ UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；test_webui_feel.py +2 守门；全量 2214 passed" data-state-group="closed" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>C</em><span class="badge ok">✅</span></span>
+  <b>批 4 时长收敛 + !important 清算</b>
+  <span class="card-ev">UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；<code>test_webui_feel.py</code> +2 守门；全量 2214 passed</span>
+</a><a class="item-card ok" href="#row-8" data-search="C 批 6 Logo 品牌位矩阵 ✅ 12-09 主人定“做”并裁定：docs/BRAND_MATRIX.md——软件内无框 V13 / Windows 位与 README 远山 C、12 个位逐行（源文件/尺寸/状态）、6 条禁用规则；裁定项全不采用（不加“关于远黛”卡 / README 维持二态 / 开屏不改）" data-state-group="closed" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>C</em><span class="badge ok">✅</span></span>
+  <b>批 6 Logo 品牌位矩阵</b>
+  <span class="card-ev">12-09 主人定“做”并裁定：<code>docs/BRAND_MATRIX.md</code>——软件内无框 V13 / Windows 位与 README 远山 C、12 个位逐行（源文件/尺寸/状态）、6 条禁用规则；裁定项全不采用（不加“关于远黛”卡 / README 维持二态 / 开屏不改）</span>
+</a><a class="item-card ok" href="#row-21" data-search="F 本机模型页改版（方案定稿+四轮草图） ✅ 已实现并合入（#304–#312 系列：回答下面一行 tok/s、顶栏胶囊、小面板显卡内存分开、本地模型页重排、最近 7 天曲线、出事才提示、界面外观开关；12-06/07 PR 合并，v0.13.0+ 出包）；树上这一格之前误标“未开工”，12-09 纠正；复验项见 docs/archive/REVIEW_QUEUE_2026-12.md #304/#306/#308/#309/#311/#312" data-state-group="closed" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>F</em><span class="badge ok">✅</span></span>
+  <b>本机模型页改版（方案定稿+四轮草图）</b>
+  <span class="card-ev">已实现并合入（#304–#312 系列：回答下面一行 tok/s、顶栏胶囊、小面板显卡内存分开、本地模型页重排、最近 7 天曲线、出事才提示、界面外观开关；12-06/07 PR 合并，v0.13.0+ 出包）；树上这一格之前误标“未开工”，12-09 纠正；复验项见 <code>docs/archive/REVIEW_QUEUE_2026-12.md</code> #304/#306/#308/#309/#311/#312</span>
+</a></div>
+</section>
+    <section class="lane lane-doing" data-status="doing">
+  <header><span class="badge doing">🔄 进行中</span><b>11</b></header>
+  <div class="lane-items"><a class="item-card doing" href="#row-9" data-search="C 界面 v8 · 流光 🔄 12-14 #458 v1.7.1 实机退回：复盘与修复postmortems/2026-12-14-flow-171.md · 原型../design/ui/mockups/v8/index.html · 换边实拍../design/ui/flow-v8-live/repair-dock.webp · 冷启动首帧../design/ui/flow-v8-live/cold-start-first-frames.webp。实际启动器搭配分支代码，正常、慢加载和超时均已验证。待新包验收。" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>C</em><span class="badge doing">🔄</span></span>
+  <b>界面 v8 · 流光</b>
+  <span class="card-ev">12-14 #458 v1.7.1 实机退回：<a href="postmortems/2026-12-14-flow-171.md">复盘与修复</a> · <a href="../design/ui/mockups/v8/index.html">原型</a> · <a href="../design/ui/flow-v8-live/repair-dock.webp">换边实拍</a> · <a href="../design/ui/flow-v8-live/cold-start-first-frames.webp">冷启动首帧</a>。实际启动器搭配分支代码，正常、慢加载和超时均已验证。待新包验收。</span>
+</a><a class="item-card doing" href="#row-10" data-search="C 记忆 · 流光星脉 🔄 12-15 01–05../design/ui/TIDE_DESIGN.md与字纹../design/ui/memory-imprint/README.md均退回。记得体现在自然回应里，不在主画面铺陈内容。新试验星脉../design/ui/memory-pulse/README.md沿用流光的入口和呼吸，星点彼此牵动，主动查找才读文字。未接正式页。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="card-meta"><em>C</em><span class="badge doing">🔄</span></span>
+  <b>记忆 · 流光星脉</b>
+  <span class="card-ev">12-15 <a href="../design/ui/TIDE_DESIGN.md">01–05</a>与<a href="../design/ui/memory-imprint/README.md">字纹</a>均退回。记得体现在自然回应里，不在主画面铺陈内容。新试验<a href="../design/ui/memory-pulse/README.md">星脉</a>沿用流光的入口和呼吸，星点彼此牵动，主动查找才读文字。未接正式页。</span>
+</a><a class="item-card doing" href="#row-11" data-search="C 天色与共时天气 🔄 12-15 离线联动样稿../design/ui/shared-sky/README.md已交付：四时../design/ui/shared-sky/periods.webp、同刻天气../design/ui/shared-sky/weather.webp。当前场景未完工，仅作临时对照；拆掉客厅后远山与星脉 40 组定帧抽检通过。实况与授权边界../design/ui/SKY_WEATHER.md不变；未接天气服务和正式页。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="card-meta"><em>C</em><span class="badge doing">🔄</span></span>
+  <b>天色与共时天气</b>
+  <span class="card-ev">12-15 <a href="../design/ui/shared-sky/README.md">离线联动样稿</a>已交付：<a href="../design/ui/shared-sky/periods.webp">四时</a>、<a href="../design/ui/shared-sky/weather.webp">同刻天气</a>。当前场景未完工，仅作临时对照；拆掉客厅后远山与星脉 40 组定帧抽检通过。<a href="../design/ui/SKY_WEATHER.md">实况与授权边界</a>不变；未接天气服务和正式页。</span>
+</a><a class="item-card doing" href="#row-12" data-search="C 雨中黄昏 · 静态分镜 🔄 12-16 12 格整版../design/ui/rain-story/sequence.webp与逐格稿../design/ui/rain-story/index.html已交付，源稿和单文件离线复测通过。构图与连续性../design/ui/rain-story/README.md待体验；非最终场景，E 线视频及 UE 制作仍搁置。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="card-meta"><em>C</em><span class="badge doing">🔄</span></span>
+  <b>雨中黄昏 · 静态分镜</b>
+  <span class="card-ev">12-16 <a href="../design/ui/rain-story/sequence.webp">12 格整版</a>与<a href="../design/ui/rain-story/index.html">逐格稿</a>已交付，源稿和单文件离线复测通过。<a href="../design/ui/rain-story/README.md">构图与连续性</a>待体验；非最终场景，E 线视频及 UE 制作仍搁置。</span>
+</a><a class="item-card doing" href="#row-13" data-search="C 雨中黄昏 · 主镜头方案 🔄 12-17 离线审阅稿../design/ui/rain-master/index.html与制作说明../design/ui/rain-master/README.md待评审。40 mm 同一底片取左右两幅，三种灯罩摆法可对照。第 01 格出图参考../design/ui/rain-still/README.md与本机验图页../design/ui/rain-still/index.html已备，离线复测通过。未做写实静帧、动画或正式接入。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="card-meta"><em>C</em><span class="badge doing">🔄</span></span>
+  <b>雨中黄昏 · 主镜头方案</b>
+  <span class="card-ev">12-17 <a href="../design/ui/rain-master/index.html">离线审阅稿</a>与<a href="../design/ui/rain-master/README.md">制作说明</a>待评审。40 mm 同一底片取左右两幅，三种灯罩摆法可对照。第 01 格<a href="../design/ui/rain-still/README.md">出图参考</a>与<a href="../design/ui/rain-still/index.html">本机验图页</a>已备，离线复测通过。未做写实静帧、动画或正式接入。</span>
+</a><a class="item-card doing" href="#row-18" data-search="E 雨中黄昏 · 第 7 格静帧工作流 🔄 12-16 07-A/B/C../design/yuandai/look/comfy/rain-07/README.md静态检查不代表出图成功。07-A 实跑 20 步后全灰；VAE 隔离对照../design/yuandai/look/comfy/rain-07/vae-control.png26 份解码未复现，含 BF16 原尺寸整图、FP32 显卡方图分块。未重跑采样，根因未定。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="card-meta"><em>E</em><span class="badge doing">🔄</span></span>
+  <b>雨中黄昏 · 第 7 格静帧工作流</b>
+  <span class="card-ev">12-16 <a href="../design/yuandai/look/comfy/rain-07/README.md">07-A/B/C</a>静态检查不代表出图成功。07-A 实跑 20 步后全灰；<a href="../design/yuandai/look/comfy/rain-07/vae-control.png">VAE 隔离对照</a>26 份解码未复现，含 BF16 原尺寸整图、FP32 显卡方图分块。未重跑采样，根因未定。</span>
+</a><a class="item-card doing" href="#row-20" data-search="E 租 4090 训练 LoRA（AutoDL 实例 617） 🔄 已训完待下权重验收（REPO_MAP §6，12-09）" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>E</em><span class="badge doing">🔄</span></span>
+  <b>租 4090 训练 LoRA（AutoDL 实例 617）</b>
+  <span class="card-ev">已训完待下权重验收（REPO_MAP §6，12-09）</span>
+</a><a class="item-card doing" href="#row-22" data-search="G 第一阶段 · 长期记忆与交互可靠性 🔄 12-18 验收清单与接入顺序architecture/STAGE1_MEMORY_ACCEPTANCE.md：同版候选通过③隔离验证，周报输入 60/60 符合快照，重开旧对话、更正与撤回、叫停续办和通话乱序回放通过。正式程序未接入，浏览器交互和真实成稿待验。见复跑记录../PROJECT_STATE.md。" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>G</em><span class="badge doing">🔄</span></span>
+  <b>第一阶段 · 长期记忆与交互可靠性</b>
+  <span class="card-ev">12-18 <a href="architecture/STAGE1_MEMORY_ACCEPTANCE.md">验收清单与接入顺序</a>：同版候选通过③隔离验证，周报输入 60/60 符合快照，重开旧对话、更正与撤回、叫停续办和通话乱序回放通过。正式程序未接入，浏览器交互和真实成稿待验。见<a href="../PROJECT_STATE.md">复跑记录</a>。</span>
+</a><a class="item-card doing" href="#row-23" data-search="G 记忆与 Agent 可靠性 🔄 12-14 单次召回、推测筛选、历史追溯、对话更正和明确转述/玩笑拦截已接入。正式程序隔离重启，复验换模型、更正、恢复与撤回decisions/0006-memory-restore.md；真实模型遵循、跨端同步待验证。见 PROJECT_STATE../PROJECT_STATE.md；语境复测research/MEMORY_AGENT_BASELINE.md e90ac58 留作基线。" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>G</em><span class="badge doing">🔄</span></span>
+  <b>记忆与 Agent 可靠性</b>
+  <span class="card-ev">12-14 单次召回、推测筛选、历史追溯、对话更正和明确转述/玩笑拦截已接入。正式程序隔离重启，复验换模型、更正、<a href="decisions/0006-memory-restore.md">恢复与撤回</a>；真实模型遵循、跨端同步待验证。见 <a href="../PROJECT_STATE.md">PROJECT_STATE</a>；<a href="research/MEMORY_AGENT_BASELINE.md">语境复测</a> <code>e90ac58</code> 留作基线。</span>
+</a><a class="item-card doing" href="#row-25" data-search="H 模块分工与同版交接 🔄 12-18 PROJECT_STATE · 模块分工与交接../PROJECT_STATE.md#模块分工与交接：各窗口保留原计划；按样例分开验证，共享文件逐项接入。第一阶段先核对长期记忆候选与目标版本。" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>H</em><span class="badge doing">🔄</span></span>
+  <b>模块分工与同版交接</b>
+  <span class="card-ev">12-18 <a href="../PROJECT_STATE.md#模块分工与交接">PROJECT_STATE · 模块分工与交接</a>：各窗口保留原计划；按样例分开验证，共享文件逐项接入。第一阶段先核对长期记忆候选与目标版本。</span>
+</a><a class="item-card doing" href="#row-26" data-search="H 第一阶段逐文件接入清单 🔄 12-18 PROJECT_STATE · 正式接入基线../PROJECT_STATE.md#第一阶段正式接入基线已定为 8e9c671；28 份候选差异和验收条件../PROJECT_STATE.md#第一阶段逐文件接入清单另需核对 19 个路径。未建分支，正式程序未接入。" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>H</em><span class="badge doing">🔄</span></span>
+  <b>第一阶段逐文件接入清单</b>
+  <span class="card-ev">12-18 <a href="../PROJECT_STATE.md#第一阶段正式接入基线">PROJECT_STATE · 正式接入基线</a>已定为 <code>8e9c671</code>；<a href="../PROJECT_STATE.md#第一阶段逐文件接入清单">28 份候选差异和验收条件</a>另需核对 19 个路径。未建分支，正式程序未接入。</span>
+</a></div>
+</section>
+    <section class="lane lane-todo" data-status="todo">
+  <header><span class="badge todo">⬜ 还没开始</span><b>1</b></header>
+  <div class="lane-items"><a class="item-card todo" href="#row-4" data-search="A 本机模型页按 PLAN_BRAIN_PAGE 改版 ⬜ 方案+四轮草图已定稿（docs/PLAN_BRAIN_PAGE.md），未开工" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>A</em><span class="badge todo">⬜</span></span>
+  <b>本机模型页按 PLAN_BRAIN_PAGE 改版</b>
+  <span class="card-ev">方案+四轮草图已定稿（<code>docs/PLAN_BRAIN_PAGE.md</code>），未开工</span>
+</a></div>
+</section>
+    <section class="lane lane-hold" data-status="hold">
+  <header><span class="badge hold">⏸ 等你决定</span><b>6</b></header>
+  <div class="lane-items"><a class="item-card hold" href="#row-1" data-search="A 取出层语义补题（问法词汇重合度低的题） ⏸ 评估结论：唯一缺口；需要她的机器验证，已排队" data-state-group="open" data-wait-owner="1" data-weak="1">
+  <span class="card-meta"><em>A</em><span class="badge hold">⏸</span></span>
+  <b>取出层语义补题（问法词汇重合度低的题）</b>
+  <span class="card-ev">评估结论：唯一缺口；<strong>需要她的机器验证</strong>，已排队</span>
+</a><a class="item-card hold" href="#row-2" data-search="A 出题/练习真机验证链路（exam_auto 接浏览器考试） ⏸ PLAN_AGENT_CORE；等真机数据" data-state-group="open" data-wait-owner="1" data-weak="1">
+  <span class="card-meta"><em>A</em><span class="badge hold">⏸</span></span>
+  <b>出题/练习真机验证链路（exam_auto 接浏览器考试）</b>
+  <span class="card-ev">PLAN_AGENT_CORE；等真机数据</span>
+</a><a class="item-card hold" href="#row-3" data-search="A UE5 建模/动作 pipeline ⏸ 12-09 裁定暂缓（9ebbe9b）" data-state-group="open" data-wait-owner="1" data-weak="0">
+  <span class="card-meta"><em>A</em><span class="badge hold">⏸</span></span>
+  <b>UE5 建模/动作 pipeline</b>
+  <span class="card-ev">12-09 裁定暂缓（<code>9ebbe9b</code>）</span>
+</a><a class="item-card hold" href="#row-15" data-search="D 进化缺口② 第 3 类信号 ⏸ 等信号质量验证（PLAN 内）" data-state-group="open" data-wait-owner="1" data-weak="1">
+  <span class="card-meta"><em>D</em><span class="badge hold">⏸</span></span>
+  <b>进化缺口② 第 3 类信号</b>
+  <span class="card-ev">等信号质量验证（PLAN 内）</span>
+</a><a class="item-card hold" href="#row-19" data-search="E SCENE_VIDEO 影级预渲染方案（她在房间里生活） ⏸ docs/SCENE_VIDEO_PLAN.md（12-09 方案稿，等他拍板方向）" data-state-group="open" data-wait-owner="1" data-weak="0">
+  <span class="card-meta"><em>E</em><span class="badge hold">⏸</span></span>
+  <b>SCENE_VIDEO 影级预渲染方案（她在房间里生活）</b>
+  <span class="card-ev"><code>docs/SCENE_VIDEO_PLAN.md</code>（12-09 方案稿，<strong>等他拍板方向</strong>）</span>
+</a><a class="item-card hold" href="#row-24" data-search="G 取出层评估 + 语义补题 ⏸ 47d99db；补题需她机器验证，已排队" data-state-group="open" data-wait-owner="1" data-weak="0">
+  <span class="card-meta"><em>G</em><span class="badge hold">⏸</span></span>
+  <b>取出层评估 + 语义补题</b>
+  <span class="card-ev"><code>47d99db</code>；补题需她机器验证，已排队</span>
+</a></div>
+</section>
+    <section class="lane lane-seed" data-status="seed">
+  <header><span class="badge seed">🌱 暂缓 / 等数据</span><b>4</b></header>
+  <div class="lane-items"><a class="item-card seed" href="#row-5" data-search="B 赚钱路子整体 🌱 挂账 docs/PLAN_2026-12.md；自 12-06 无进展记录，等主人点燃" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="card-meta"><em>B</em><span class="badge seed">🌱</span></span>
+  <b>赚钱路子整体</b>
+  <span class="card-ev">挂账 <code>docs/PLAN_2026-12.md</code>；自 12-06 无进展记录，等主人点燃</span>
+</a><a class="item-card seed" href="#row-14" data-search="C 流光 · 交互审查与跨软件样稿 🌱 12-17 审查报告../design/ui/flow-portable/AUDIT.md、折页样稿../design/ui/flow-portable/flow-portable.html、接入说明../design/ui/flow-portable/README.md与清单起步页../design/ui/flow-portable/proof.html。312 项断言通过，仅保留技术验证稿；先打磨远黛本体的视觉与动效，再提炼模板。正式流光只审查未修。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="card-meta"><em>C</em><span class="badge seed">🌱</span></span>
+  <b>流光 · 交互审查与跨软件样稿</b>
+  <span class="card-ev">12-17 <a href="../design/ui/flow-portable/AUDIT.md">审查报告</a>、<a href="../design/ui/flow-portable/flow-portable.html">折页样稿</a>、<a href="../design/ui/flow-portable/README.md">接入说明</a>与<a href="../design/ui/flow-portable/proof.html">清单起步页</a>。312 项断言通过，仅保留技术验证稿；先打磨远黛本体的视觉与动效，再提炼模板。正式流光只审查未修。</span>
+</a><a class="item-card seed" href="#row-16" data-search="D 退休/合并/防打架（方法泛滥） 🌱 等 last_used 数据攒够" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="card-meta"><em>D</em><span class="badge seed">🌱</span></span>
+  <b>退休/合并/防打架（方法泛滥）</b>
+  <span class="card-ev">等 last_used 数据攒够</span>
+</a><a class="item-card seed" href="#row-17" data-search="D 方法进 PI 作为程序性记忆 🌱 EVOLVE_ROADMAP ⑥末尾那个问号；未裁决" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="card-meta"><em>D</em><span class="badge seed">🌱</span></span>
+  <b>方法进 PI 作为程序性记忆</b>
+  <span class="card-ev">EVOLVE_ROADMAP ⑥末尾那个问号；未裁决</span>
+</a></div>
+</section>
+    <section class="lane lane-cut" data-status="cut">
+  <header><span class="badge cut">🪓 已否决 / 废弃</span><b>0</b></header>
+  <div class="lane-items"><div class="lane-empty">这一栏是空的</div></div>
+</section>
+  </div>
+</section>
+<section id="view-tree" class="view view-tree" role="tabpanel" hidden>
+  <div class="mind-wrap">
+    <div class="mind-root"><span>根</span><b>远黛开发树</b><small>状态没有混在一起：先看状态，再看线</small></div>
+    <div class="mind-branches">
+      <details class="section-node" open>
+  <summary><span class="section-key">A</span><span class="section-name">远黛 Agent 主线（docs/TOP_AGENT.md，主人 12-05 定：必须落实）</span><span class="section-counts">⬜ 1 · ⏸ 3</span></summary>
+  <div class="tree-children"><a class="tree-node hold" href="#row-1" data-search="A 远黛 Agent 主线（docs/TOP_AGENT.md，主人 12-05 定：必须落实） 取出层语义补题（问法词汇重合度低的题） ⏸ 评估结论：唯一缺口；需要她的机器验证，已排队" data-state-group="open" data-wait-owner="1" data-weak="1">
+  <span class="tree-emoji">⏸</span>
+  <span class="tree-main"><b>取出层语义补题（问法词汇重合度低的题）</b><small>评估结论：唯一缺口；<strong>需要她的机器验证</strong>，已排队</small></span>
+</a><a class="tree-node hold" href="#row-2" data-search="A 远黛 Agent 主线（docs/TOP_AGENT.md，主人 12-05 定：必须落实） 出题/练习真机验证链路（exam_auto 接浏览器考试） ⏸ PLAN_AGENT_CORE；等真机数据" data-state-group="open" data-wait-owner="1" data-weak="1">
+  <span class="tree-emoji">⏸</span>
+  <span class="tree-main"><b>出题/练习真机验证链路（exam_auto 接浏览器考试）</b><small>PLAN_AGENT_CORE；等真机数据</small></span>
+</a><a class="tree-node hold" href="#row-3" data-search="A 远黛 Agent 主线（docs/TOP_AGENT.md，主人 12-05 定：必须落实） UE5 建模/动作 pipeline ⏸ 12-09 裁定暂缓（9ebbe9b）" data-state-group="open" data-wait-owner="1" data-weak="0">
+  <span class="tree-emoji">⏸</span>
+  <span class="tree-main"><b>UE5 建模/动作 pipeline</b><small>12-09 裁定暂缓（<code>9ebbe9b</code>）</small></span>
+</a><a class="tree-node todo" href="#row-4" data-search="A 远黛 Agent 主线（docs/TOP_AGENT.md，主人 12-05 定：必须落实） 本机模型页按 PLAN_BRAIN_PAGE 改版 ⬜ 方案+四轮草图已定稿（docs/PLAN_BRAIN_PAGE.md），未开工" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">⬜</span>
+  <span class="tree-main"><b>本机模型页按 PLAN_BRAIN_PAGE 改版</b><small>方案+四轮草图已定稿（<code>docs/PLAN_BRAIN_PAGE.md</code>），未开工</small></span>
+</a></div>
+</details>
+      <details class="section-node" open>
+  <summary><span class="section-key">B</span><span class="section-name">赚到真钱（docs/PLAN_2026-12.md，12-02 起主线之一）</span><span class="section-counts">🌱 1</span></summary>
+  <div class="tree-children"><a class="tree-node seed" href="#row-5" data-search="B 赚到真钱（docs/PLAN_2026-12.md，12-02 起主线之一） 赚钱路子整体 🌱 挂账 docs/PLAN_2026-12.md；自 12-06 无进展记录，等主人点燃" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">🌱</span>
+  <span class="tree-main"><b>赚钱路子整体</b><small>挂账 <code>docs/PLAN_2026-12.md</code>；自 12-06 无进展记录，等主人点燃</small></span>
+</a></div>
+</details>
+      <details class="section-node" open>
+  <summary><span class="section-key">C</span><span class="section-name">UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md）</span><span class="section-counts">✅ 3 · 🔄 5 · 🌱 1</span></summary>
+  <div class="tree-children"><a class="tree-node ok" href="#row-6" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 批 3 圆角 + 间距 + 字号统一 ✅ 12-09 主人定“做”：圆角 4 档（--radius 20→16）、间距 4/8/12/16/24/40（margin/padding/gap 全站机械替换，白名单 1px/≥44px 结构位/calc 22px）、字号五档 11–15；style.css+world.html；全量 2214 passed；观感待他电脑复验" data-state-group="closed" data-wait-owner="0" data-weak="1">
+  <span class="tree-emoji">✅</span>
+  <span class="tree-main"><b>批 3 圆角 + 间距 + 字号统一</b><small>12-09 主人定“做”：圆角 4 档（<code>--radius</code> 20→16）、间距 4/8/12/16/24/40（margin/padding/gap 全站机械替换，白名单 1px/≥44px 结构位/calc 22px）、字号五档 11–15；<code>style.css</code>+<code>world.html</code>；全量 2214 passed；<strong>观感待他电脑复验</strong></small></span>
+</a><a class="tree-node ok" href="#row-7" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 批 4 时长收敛 + !important 清算 ✅ UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；test_webui_feel.py +2 守门；全量 2214 passed" data-state-group="closed" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">✅</span>
+  <span class="tree-main"><b>批 4 时长收敛 + !important 清算</b><small>UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；<code>test_webui_feel.py</code> +2 守门；全量 2214 passed</small></span>
+</a><a class="tree-node ok" href="#row-8" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 批 6 Logo 品牌位矩阵 ✅ 12-09 主人定“做”并裁定：docs/BRAND_MATRIX.md——软件内无框 V13 / Windows 位与 README 远山 C、12 个位逐行（源文件/尺寸/状态）、6 条禁用规则；裁定项全不采用（不加“关于远黛”卡 / README 维持二态 / 开屏不改）" data-state-group="closed" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">✅</span>
+  <span class="tree-main"><b>批 6 Logo 品牌位矩阵</b><small>12-09 主人定“做”并裁定：<code>docs/BRAND_MATRIX.md</code>——软件内无框 V13 / Windows 位与 README 远山 C、12 个位逐行（源文件/尺寸/状态）、6 条禁用规则；裁定项全不采用（不加“关于远黛”卡 / README 维持二态 / 开屏不改）</small></span>
+</a><a class="tree-node doing" href="#row-9" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 界面 v8 · 流光 🔄 12-14 #458 v1.7.1 实机退回：复盘与修复postmortems/2026-12-14-flow-171.md · 原型../design/ui/mockups/v8/index.html · 换边实拍../design/ui/flow-v8-live/repair-dock.webp · 冷启动首帧../design/ui/flow-v8-live/cold-start-first-frames.webp。实际启动器搭配分支代码，正常、慢加载和超时均已验证。待新包验收。" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">🔄</span>
+  <span class="tree-main"><b>界面 v8 · 流光</b><small>12-14 #458 v1.7.1 实机退回：<a href="postmortems/2026-12-14-flow-171.md">复盘与修复</a> · <a href="../design/ui/mockups/v8/index.html">原型</a> · <a href="../design/ui/flow-v8-live/repair-dock.webp">换边实拍</a> · <a href="../design/ui/flow-v8-live/cold-start-first-frames.webp">冷启动首帧</a>。实际启动器搭配分支代码，正常、慢加载和超时均已验证。待新包验收。</small></span>
+</a><a class="tree-node doing" href="#row-10" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 记忆 · 流光星脉 🔄 12-15 01–05../design/ui/TIDE_DESIGN.md与字纹../design/ui/memory-imprint/README.md均退回。记得体现在自然回应里，不在主画面铺陈内容。新试验星脉../design/ui/memory-pulse/README.md沿用流光的入口和呼吸，星点彼此牵动，主动查找才读文字。未接正式页。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="tree-emoji">🔄</span>
+  <span class="tree-main"><b>记忆 · 流光星脉</b><small>12-15 <a href="../design/ui/TIDE_DESIGN.md">01–05</a>与<a href="../design/ui/memory-imprint/README.md">字纹</a>均退回。记得体现在自然回应里，不在主画面铺陈内容。新试验<a href="../design/ui/memory-pulse/README.md">星脉</a>沿用流光的入口和呼吸，星点彼此牵动，主动查找才读文字。未接正式页。</small></span>
+</a><a class="tree-node doing" href="#row-11" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 天色与共时天气 🔄 12-15 离线联动样稿../design/ui/shared-sky/README.md已交付：四时../design/ui/shared-sky/periods.webp、同刻天气../design/ui/shared-sky/weather.webp。当前场景未完工，仅作临时对照；拆掉客厅后远山与星脉 40 组定帧抽检通过。实况与授权边界../design/ui/SKY_WEATHER.md不变；未接天气服务和正式页。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="tree-emoji">🔄</span>
+  <span class="tree-main"><b>天色与共时天气</b><small>12-15 <a href="../design/ui/shared-sky/README.md">离线联动样稿</a>已交付：<a href="../design/ui/shared-sky/periods.webp">四时</a>、<a href="../design/ui/shared-sky/weather.webp">同刻天气</a>。当前场景未完工，仅作临时对照；拆掉客厅后远山与星脉 40 组定帧抽检通过。<a href="../design/ui/SKY_WEATHER.md">实况与授权边界</a>不变；未接天气服务和正式页。</small></span>
+</a><a class="tree-node doing" href="#row-12" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 雨中黄昏 · 静态分镜 🔄 12-16 12 格整版../design/ui/rain-story/sequence.webp与逐格稿../design/ui/rain-story/index.html已交付，源稿和单文件离线复测通过。构图与连续性../design/ui/rain-story/README.md待体验；非最终场景，E 线视频及 UE 制作仍搁置。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="tree-emoji">🔄</span>
+  <span class="tree-main"><b>雨中黄昏 · 静态分镜</b><small>12-16 <a href="../design/ui/rain-story/sequence.webp">12 格整版</a>与<a href="../design/ui/rain-story/index.html">逐格稿</a>已交付，源稿和单文件离线复测通过。<a href="../design/ui/rain-story/README.md">构图与连续性</a>待体验；非最终场景，E 线视频及 UE 制作仍搁置。</small></span>
+</a><a class="tree-node doing" href="#row-13" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 雨中黄昏 · 主镜头方案 🔄 12-17 离线审阅稿../design/ui/rain-master/index.html与制作说明../design/ui/rain-master/README.md待评审。40 mm 同一底片取左右两幅，三种灯罩摆法可对照。第 01 格出图参考../design/ui/rain-still/README.md与本机验图页../design/ui/rain-still/index.html已备，离线复测通过。未做写实静帧、动画或正式接入。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="tree-emoji">🔄</span>
+  <span class="tree-main"><b>雨中黄昏 · 主镜头方案</b><small>12-17 <a href="../design/ui/rain-master/index.html">离线审阅稿</a>与<a href="../design/ui/rain-master/README.md">制作说明</a>待评审。40 mm 同一底片取左右两幅，三种灯罩摆法可对照。第 01 格<a href="../design/ui/rain-still/README.md">出图参考</a>与<a href="../design/ui/rain-still/index.html">本机验图页</a>已备，离线复测通过。未做写实静帧、动画或正式接入。</small></span>
+</a><a class="tree-node seed" href="#row-14" data-search="C UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md） 流光 · 交互审查与跨软件样稿 🌱 12-17 审查报告../design/ui/flow-portable/AUDIT.md、折页样稿../design/ui/flow-portable/flow-portable.html、接入说明../design/ui/flow-portable/README.md与清单起步页../design/ui/flow-portable/proof.html。312 项断言通过，仅保留技术验证稿；先打磨远黛本体的视觉与动效，再提炼模板。正式流光只审查未修。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="tree-emoji">🌱</span>
+  <span class="tree-main"><b>流光 · 交互审查与跨软件样稿</b><small>12-17 <a href="../design/ui/flow-portable/AUDIT.md">审查报告</a>、<a href="../design/ui/flow-portable/flow-portable.html">折页样稿</a>、<a href="../design/ui/flow-portable/README.md">接入说明</a>与<a href="../design/ui/flow-portable/proof.html">清单起步页</a>。312 项断言通过，仅保留技术验证稿；先打磨远黛本体的视觉与动效，再提炼模板。正式流光只审查未修。</small></span>
+</a></div>
+</details>
+      <details class="section-node" open>
+  <summary><span class="section-key">D</span><span class="section-name">她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md）</span><span class="section-counts">⏸ 1 · 🌱 2</span></summary>
+  <div class="tree-children"><a class="tree-node hold" href="#row-15" data-search="D 她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md） 进化缺口② 第 3 类信号 ⏸ 等信号质量验证（PLAN 内）" data-state-group="open" data-wait-owner="1" data-weak="1">
+  <span class="tree-emoji">⏸</span>
+  <span class="tree-main"><b>进化缺口② 第 3 类信号</b><small>等信号质量验证（PLAN 内）</small></span>
+</a><a class="tree-node seed" href="#row-16" data-search="D 她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md） 退休/合并/防打架（方法泛滥） 🌱 等 last_used 数据攒够" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="tree-emoji">🌱</span>
+  <span class="tree-main"><b>退休/合并/防打架（方法泛滥）</b><small>等 last_used 数据攒够</small></span>
+</a><a class="tree-node seed" href="#row-17" data-search="D 她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md） 方法进 PI 作为程序性记忆 🌱 EVOLVE_ROADMAP ⑥末尾那个问号；未裁决" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="tree-emoji">🌱</span>
+  <span class="tree-main"><b>方法进 PI 作为程序性记忆</b><small>EVOLVE_ROADMAP ⑥末尾那个问号；未裁决</small></span>
+</a></div>
+</details>
+      <details class="section-node" open>
+  <summary><span class="section-key">E</span><span class="section-name">形象与视频（KR 1 主人锁面 → appearance 档案 → LoRA）</span><span class="section-counts">🔄 2 · ⏸ 1</span></summary>
+  <div class="tree-children"><a class="tree-node doing" href="#row-18" data-search="E 形象与视频（KR 1 主人锁面 → appearance 档案 → LoRA） 雨中黄昏 · 第 7 格静帧工作流 🔄 12-16 07-A/B/C../design/yuandai/look/comfy/rain-07/README.md静态检查不代表出图成功。07-A 实跑 20 步后全灰；VAE 隔离对照../design/yuandai/look/comfy/rain-07/vae-control.png26 份解码未复现，含 BF16 原尺寸整图、FP32 显卡方图分块。未重跑采样，根因未定。" data-state-group="open" data-wait-owner="0" data-weak="1">
+  <span class="tree-emoji">🔄</span>
+  <span class="tree-main"><b>雨中黄昏 · 第 7 格静帧工作流</b><small>12-16 <a href="../design/yuandai/look/comfy/rain-07/README.md">07-A/B/C</a>静态检查不代表出图成功。07-A 实跑 20 步后全灰；<a href="../design/yuandai/look/comfy/rain-07/vae-control.png">VAE 隔离对照</a>26 份解码未复现，含 BF16 原尺寸整图、FP32 显卡方图分块。未重跑采样，根因未定。</small></span>
+</a><a class="tree-node hold" href="#row-19" data-search="E 形象与视频（KR 1 主人锁面 → appearance 档案 → LoRA） SCENE_VIDEO 影级预渲染方案（她在房间里生活） ⏸ docs/SCENE_VIDEO_PLAN.md（12-09 方案稿，等他拍板方向）" data-state-group="open" data-wait-owner="1" data-weak="0">
+  <span class="tree-emoji">⏸</span>
+  <span class="tree-main"><b>SCENE_VIDEO 影级预渲染方案（她在房间里生活）</b><small><code>docs/SCENE_VIDEO_PLAN.md</code>（12-09 方案稿，<strong>等他拍板方向</strong>）</small></span>
+</a><a class="tree-node doing" href="#row-20" data-search="E 形象与视频（KR 1 主人锁面 → appearance 档案 → LoRA） 租 4090 训练 LoRA（AutoDL 实例 617） 🔄 已训完待下权重验收（REPO_MAP §6，12-09）" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">🔄</span>
+  <span class="tree-main"><b>租 4090 训练 LoRA（AutoDL 实例 617）</b><small>已训完待下权重验收（REPO_MAP §6，12-09）</small></span>
+</a></div>
+</details>
+      <details class="section-node" open>
+  <summary><span class="section-key">F</span><span class="section-name">本机模型（docs/PLAN_BRAIN_PAGE.md）</span><span class="section-counts">✅ 1</span></summary>
+  <div class="tree-children"><a class="tree-node ok" href="#row-21" data-search="F 本机模型（docs/PLAN_BRAIN_PAGE.md） 本机模型页改版（方案定稿+四轮草图） ✅ 已实现并合入（#304–#312 系列：回答下面一行 tok/s、顶栏胶囊、小面板显卡内存分开、本地模型页重排、最近 7 天曲线、出事才提示、界面外观开关；12-06/07 PR 合并，v0.13.0+ 出包）；树上这一格之前误标“未开工”，12-09 纠正；复验项见 docs/archive/REVIEW_QUEUE_2026-12.md #304/#306/#308/#309/#311/#312" data-state-group="closed" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">✅</span>
+  <span class="tree-main"><b>本机模型页改版（方案定稿+四轮草图）</b><small>已实现并合入（#304–#312 系列：回答下面一行 tok/s、顶栏胶囊、小面板显卡内存分开、本地模型页重排、最近 7 天曲线、出事才提示、界面外观开关；12-06/07 PR 合并，v0.13.0+ 出包）；树上这一格之前误标“未开工”，12-09 纠正；复验项见 <code>docs/archive/REVIEW_QUEUE_2026-12.md</code> #304/#306/#308/#309/#311/#312</small></span>
+</a></div>
+</details>
+      <details class="section-node" open>
+  <summary><span class="section-key">G</span><span class="section-name">记忆（ALAXEE Personal Intelligence + 远黛侧）</span><span class="section-counts">🔄 2 · ⏸ 1</span></summary>
+  <div class="tree-children"><a class="tree-node doing" href="#row-22" data-search="G 记忆（ALAXEE Personal Intelligence + 远黛侧） 第一阶段 · 长期记忆与交互可靠性 🔄 12-18 验收清单与接入顺序architecture/STAGE1_MEMORY_ACCEPTANCE.md：同版候选通过③隔离验证，周报输入 60/60 符合快照，重开旧对话、更正与撤回、叫停续办和通话乱序回放通过。正式程序未接入，浏览器交互和真实成稿待验。见复跑记录../PROJECT_STATE.md。" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">🔄</span>
+  <span class="tree-main"><b>第一阶段 · 长期记忆与交互可靠性</b><small>12-18 <a href="architecture/STAGE1_MEMORY_ACCEPTANCE.md">验收清单与接入顺序</a>：同版候选通过③隔离验证，周报输入 60/60 符合快照，重开旧对话、更正与撤回、叫停续办和通话乱序回放通过。正式程序未接入，浏览器交互和真实成稿待验。见<a href="../PROJECT_STATE.md">复跑记录</a>。</small></span>
+</a><a class="tree-node doing" href="#row-23" data-search="G 记忆（ALAXEE Personal Intelligence + 远黛侧） 记忆与 Agent 可靠性 🔄 12-14 单次召回、推测筛选、历史追溯、对话更正和明确转述/玩笑拦截已接入。正式程序隔离重启，复验换模型、更正、恢复与撤回decisions/0006-memory-restore.md；真实模型遵循、跨端同步待验证。见 PROJECT_STATE../PROJECT_STATE.md；语境复测research/MEMORY_AGENT_BASELINE.md e90ac58 留作基线。" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">🔄</span>
+  <span class="tree-main"><b>记忆与 Agent 可靠性</b><small>12-14 单次召回、推测筛选、历史追溯、对话更正和明确转述/玩笑拦截已接入。正式程序隔离重启，复验换模型、更正、<a href="decisions/0006-memory-restore.md">恢复与撤回</a>；真实模型遵循、跨端同步待验证。见 <a href="../PROJECT_STATE.md">PROJECT_STATE</a>；<a href="research/MEMORY_AGENT_BASELINE.md">语境复测</a> <code>e90ac58</code> 留作基线。</small></span>
+</a><a class="tree-node hold" href="#row-24" data-search="G 记忆（ALAXEE Personal Intelligence + 远黛侧） 取出层评估 + 语义补题 ⏸ 47d99db；补题需她机器验证，已排队" data-state-group="open" data-wait-owner="1" data-weak="0">
+  <span class="tree-emoji">⏸</span>
+  <span class="tree-main"><b>取出层评估 + 语义补题</b><small><code>47d99db</code>；补题需她机器验证，已排队</small></span>
+</a></div>
+</details>
+      <details class="section-node" open>
+  <summary><span class="section-key">H</span><span class="section-name">仓库与文档（本树所在线）</span><span class="section-counts">🔄 2</span></summary>
+  <div class="tree-children"><a class="tree-node doing" href="#row-25" data-search="H 仓库与文档（本树所在线） 模块分工与同版交接 🔄 12-18 PROJECT_STATE · 模块分工与交接../PROJECT_STATE.md#模块分工与交接：各窗口保留原计划；按样例分开验证，共享文件逐项接入。第一阶段先核对长期记忆候选与目标版本。" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">🔄</span>
+  <span class="tree-main"><b>模块分工与同版交接</b><small>12-18 <a href="../PROJECT_STATE.md#模块分工与交接">PROJECT_STATE · 模块分工与交接</a>：各窗口保留原计划；按样例分开验证，共享文件逐项接入。第一阶段先核对长期记忆候选与目标版本。</small></span>
+</a><a class="tree-node doing" href="#row-26" data-search="H 仓库与文档（本树所在线） 第一阶段逐文件接入清单 🔄 12-18 PROJECT_STATE · 正式接入基线../PROJECT_STATE.md#第一阶段正式接入基线已定为 8e9c671；28 份候选差异和验收条件../PROJECT_STATE.md#第一阶段逐文件接入清单另需核对 19 个路径。未建分支，正式程序未接入。" data-state-group="open" data-wait-owner="0" data-weak="0">
+  <span class="tree-emoji">🔄</span>
+  <span class="tree-main"><b>第一阶段逐文件接入清单</b><small>12-18 <a href="../PROJECT_STATE.md#第一阶段正式接入基线">PROJECT_STATE · 正式接入基线</a>已定为 <code>8e9c671</code>；<a href="../PROJECT_STATE.md#第一阶段逐文件接入清单">28 份候选差异和验收条件</a>另需核对 19 个路径。未建分支，正式程序未接入。</small></span>
+</a></div>
+</details>
+    </div>
+  </div>
+</section>
+<section id="view-table" class="view view-table" role="tabpanel" hidden>
+  <div class="detail-content">
+<blockquote>一层一层展示所有开发线的进度。<strong>这棵树是索引和进度板，不是规格说明</strong>——细节进各文档/代码/<code>git log</code>。</blockquote>
+<blockquote>复用骨架（别的仓库照着搭）见 <code>templates/dev-map/</code>。更新规则见文末「怎么更新」。</blockquote>
+<blockquote>主干 A–H 只留未收口节点；已完成/废案逐行收在文末「收起 · 已完成 / 废案」，不删证据。</blockquote>
+<blockquote>2026-12-09 从 <code>git log</code> + 现有文档<strong>一次性回填</strong>；之后每条改动同提交更新。</blockquote>
+<blockquote>想图形化看：直接打开 <code>docs/DEV_MAP.html</code>（单文件，自带状态分栏、待你处理提示、开发线折叠图、搜索/筛选；无需网络）。本文件改完务必重跑 <code>python scripts/build_dev_map_html.py</code>。</blockquote>
+<blockquote>想连接任何仓库：双击 <code>tools/dev-map-viewer.html</code>（独立单文件查看器）。拖入只是临时副本、不会自动更新；要看最新，一次选中本仓 <code>docs/DEV_MAP.md</code>（下次打开自动读最新）或用固定跳转链接 + 只读 token 直连：&lt;https://alaxeecc.github.io/alaxee-dev-map-template/&gt;。查看器有“脑图（可缩放）”和“✎ 主人备注”：备注写进 <code>docs/DEV_MAP.md</code> 末尾的 <code>## ✎ 主人备注</code>，Agent 工作前先读；私有仓在查看器里有“一键打开预填只读 token 表单”和“读取仓库列表”。</blockquote>
+<p>图例：✅ 已完成　🔄 进行中　⬜ 未开始/排队　⏸ 搁置，等主人的决定　🌱 暂缓（等数据/时机）　🪓 废弃（日期+原因+复活方式都写在节点上）</p>
+<h2 id="a-agent-docs-top-agent-md-12-05-">A · 远黛 Agent 主线（docs/TOP_AGENT.md，主人 12-05 定：必须落实）</h2>
+<div class="tbl-wrap"><table>
+<thead><tr>
+<th>节点</th>
+<th>状态</th>
+<th>证据 / 去向</th>
+</tr></thead><tbody>
+<tr id="row-1" data-search="取出层语义补题（问法词汇重合度低的题） ⏸ 评估结论：唯一缺口；需要她的机器验证，已排队" data-state-group="open" data-wait-owner="1" data-weak="1"><td>取出层语义补题（问法词汇重合度低的题）</td><td><span class="badge hold">⏸</span></td><td>评估结论：唯一缺口；<strong>需要她的机器验证</strong>，已排队</td></tr>
+<tr id="row-2" data-search="出题/练习真机验证链路（exam_auto 接浏览器考试） ⏸ PLAN_AGENT_CORE；等真机数据" data-state-group="open" data-wait-owner="1" data-weak="1"><td>出题/练习真机验证链路（exam_auto 接浏览器考试）</td><td><span class="badge hold">⏸</span></td><td>PLAN_AGENT_CORE；等真机数据</td></tr>
+<tr id="row-3" data-search="UE5 建模/动作 pipeline ⏸ 12-09 裁定暂缓（9ebbe9b）" data-state-group="open" data-wait-owner="1" data-weak="0"><td>UE5 建模/动作 pipeline</td><td><span class="badge hold">⏸</span></td><td>12-09 裁定暂缓（<code>9ebbe9b</code>）</td></tr>
+<tr id="row-4" data-search="本机模型页按 PLAN_BRAIN_PAGE 改版 ⬜ 方案+四轮草图已定稿（docs/PLAN_BRAIN_PAGE.md），未开工" data-state-group="open" data-wait-owner="0" data-weak="0"><td>本机模型页按 PLAN_BRAIN_PAGE 改版</td><td><span class="badge todo">⬜</span></td><td>方案+四轮草图已定稿（<code>docs/PLAN_BRAIN_PAGE.md</code>），未开工</td></tr>
+</tbody></table></div>
+<h2 id="b-docs-plan-2026-12-md-12-02-">B · 赚到真钱（docs/PLAN_2026-12.md，12-02 起主线之一）</h2>
+<div class="tbl-wrap"><table>
+<thead><tr>
+<th>节点</th>
+<th>状态</th>
+<th>证据 / 去向</th>
+</tr></thead><tbody>
+<tr id="row-5" data-search="赚钱路子整体 🌱 挂账 docs/PLAN_2026-12.md；自 12-06 无进展记录，等主人点燃" data-state-group="open" data-wait-owner="0" data-weak="0"><td>赚钱路子整体</td><td><span class="badge seed">🌱</span></td><td>挂账 <code>docs/PLAN_2026-12.md</code>；自 12-06 无进展记录，等主人点燃</td></tr>
+</tbody></table></div>
+<h2 id="c-ui-design-ui-ui-unity-md-design-ui-main-pages-md-">C · UI 统一（design/ui/UI_UNITY.md；主页面专项见 design/ui/MAIN_PAGES.md）</h2>
+<div class="tbl-wrap"><table>
+<thead><tr>
+<th>节点</th>
+<th>状态</th>
+<th>证据 / 去向</th>
+</tr></thead><tbody>
+<tr id="row-6" data-search="批 3 圆角 + 间距 + 字号统一 ✅ 12-09 主人定“做”：圆角 4 档（--radius 20→16）、间距 4/8/12/16/24/40（margin/padding/gap 全站机械替换，白名单 1px/≥44px 结构位/calc 22px）、字号五档 11–15；style.css+world.html；全量 2214 passed；观感待他电脑复验" data-state-group="closed" data-wait-owner="0" data-weak="1"><td>批 3 圆角 + 间距 + 字号统一</td><td><span class="badge ok">✅</span></td><td>12-09 主人定“做”：圆角 4 档（<code>--radius</code> 20→16）、间距 4/8/12/16/24/40（margin/padding/gap 全站机械替换，白名单 1px/≥44px 结构位/calc 22px）、字号五档 11–15；<code>style.css</code>+<code>world.html</code>；全量 2214 passed；<strong>观感待他电脑复验</strong></td></tr>
+<tr id="row-7" data-search="批 4 时长收敛 + !important 清算 ✅ UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；test_webui_feel.py +2 守门；全量 2214 passed" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>批 4 时长收敛 + !important 清算</td><td><span class="badge ok">✅</span></td><td>UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；<code>test_webui_feel.py</code> +2 守门；全量 2214 passed</td></tr>
+<tr id="row-8" data-search="批 6 Logo 品牌位矩阵 ✅ 12-09 主人定“做”并裁定：docs/BRAND_MATRIX.md——软件内无框 V13 / Windows 位与 README 远山 C、12 个位逐行（源文件/尺寸/状态）、6 条禁用规则；裁定项全不采用（不加“关于远黛”卡 / README 维持二态 / 开屏不改）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>批 6 Logo 品牌位矩阵</td><td><span class="badge ok">✅</span></td><td>12-09 主人定“做”并裁定：<code>docs/BRAND_MATRIX.md</code>——软件内无框 V13 / Windows 位与 README 远山 C、12 个位逐行（源文件/尺寸/状态）、6 条禁用规则；裁定项全不采用（不加“关于远黛”卡 / README 维持二态 / 开屏不改）</td></tr>
+<tr id="row-9" data-search="界面 v8 · 流光 🔄 12-14 #458 v1.7.1 实机退回：复盘与修复postmortems/2026-12-14-flow-171.md · 原型../design/ui/mockups/v8/index.html · 换边实拍../design/ui/flow-v8-live/repair-dock.webp · 冷启动首帧../design/ui/flow-v8-live/cold-start-first-frames.webp。实际启动器搭配分支代码，正常、慢加载和超时均已验证。待新包验收。" data-state-group="open" data-wait-owner="0" data-weak="0"><td>界面 v8 · 流光</td><td><span class="badge doing">🔄</span></td><td>12-14 #458 v1.7.1 实机退回：<a href="postmortems/2026-12-14-flow-171.md">复盘与修复</a> · <a href="../design/ui/mockups/v8/index.html">原型</a> · <a href="../design/ui/flow-v8-live/repair-dock.webp">换边实拍</a> · <a href="../design/ui/flow-v8-live/cold-start-first-frames.webp">冷启动首帧</a>。实际启动器搭配分支代码，正常、慢加载和超时均已验证。待新包验收。</td></tr>
+<tr id="row-10" data-search="记忆 · 流光星脉 🔄 12-15 01–05../design/ui/TIDE_DESIGN.md与字纹../design/ui/memory-imprint/README.md均退回。记得体现在自然回应里，不在主画面铺陈内容。新试验星脉../design/ui/memory-pulse/README.md沿用流光的入口和呼吸，星点彼此牵动，主动查找才读文字。未接正式页。" data-state-group="open" data-wait-owner="0" data-weak="1"><td>记忆 · 流光星脉</td><td><span class="badge doing">🔄</span></td><td>12-15 <a href="../design/ui/TIDE_DESIGN.md">01–05</a>与<a href="../design/ui/memory-imprint/README.md">字纹</a>均退回。记得体现在自然回应里，不在主画面铺陈内容。新试验<a href="../design/ui/memory-pulse/README.md">星脉</a>沿用流光的入口和呼吸，星点彼此牵动，主动查找才读文字。未接正式页。</td></tr>
+<tr id="row-11" data-search="天色与共时天气 🔄 12-15 离线联动样稿../design/ui/shared-sky/README.md已交付：四时../design/ui/shared-sky/periods.webp、同刻天气../design/ui/shared-sky/weather.webp。当前场景未完工，仅作临时对照；拆掉客厅后远山与星脉 40 组定帧抽检通过。实况与授权边界../design/ui/SKY_WEATHER.md不变；未接天气服务和正式页。" data-state-group="open" data-wait-owner="0" data-weak="1"><td>天色与共时天气</td><td><span class="badge doing">🔄</span></td><td>12-15 <a href="../design/ui/shared-sky/README.md">离线联动样稿</a>已交付：<a href="../design/ui/shared-sky/periods.webp">四时</a>、<a href="../design/ui/shared-sky/weather.webp">同刻天气</a>。当前场景未完工，仅作临时对照；拆掉客厅后远山与星脉 40 组定帧抽检通过。<a href="../design/ui/SKY_WEATHER.md">实况与授权边界</a>不变；未接天气服务和正式页。</td></tr>
+<tr id="row-12" data-search="雨中黄昏 · 静态分镜 🔄 12-16 12 格整版../design/ui/rain-story/sequence.webp与逐格稿../design/ui/rain-story/index.html已交付，源稿和单文件离线复测通过。构图与连续性../design/ui/rain-story/README.md待体验；非最终场景，E 线视频及 UE 制作仍搁置。" data-state-group="open" data-wait-owner="0" data-weak="1"><td>雨中黄昏 · 静态分镜</td><td><span class="badge doing">🔄</span></td><td>12-16 <a href="../design/ui/rain-story/sequence.webp">12 格整版</a>与<a href="../design/ui/rain-story/index.html">逐格稿</a>已交付，源稿和单文件离线复测通过。<a href="../design/ui/rain-story/README.md">构图与连续性</a>待体验；非最终场景，E 线视频及 UE 制作仍搁置。</td></tr>
+<tr id="row-13" data-search="雨中黄昏 · 主镜头方案 🔄 12-17 离线审阅稿../design/ui/rain-master/index.html与制作说明../design/ui/rain-master/README.md待评审。40 mm 同一底片取左右两幅，三种灯罩摆法可对照。第 01 格出图参考../design/ui/rain-still/README.md与本机验图页../design/ui/rain-still/index.html已备，离线复测通过。未做写实静帧、动画或正式接入。" data-state-group="open" data-wait-owner="0" data-weak="1"><td>雨中黄昏 · 主镜头方案</td><td><span class="badge doing">🔄</span></td><td>12-17 <a href="../design/ui/rain-master/index.html">离线审阅稿</a>与<a href="../design/ui/rain-master/README.md">制作说明</a>待评审。40 mm 同一底片取左右两幅，三种灯罩摆法可对照。第 01 格<a href="../design/ui/rain-still/README.md">出图参考</a>与<a href="../design/ui/rain-still/index.html">本机验图页</a>已备，离线复测通过。未做写实静帧、动画或正式接入。</td></tr>
+<tr id="row-14" data-search="流光 · 交互审查与跨软件样稿 🌱 12-17 审查报告../design/ui/flow-portable/AUDIT.md、折页样稿../design/ui/flow-portable/flow-portable.html、接入说明../design/ui/flow-portable/README.md与清单起步页../design/ui/flow-portable/proof.html。312 项断言通过，仅保留技术验证稿；先打磨远黛本体的视觉与动效，再提炼模板。正式流光只审查未修。" data-state-group="open" data-wait-owner="0" data-weak="1"><td>流光 · 交互审查与跨软件样稿</td><td><span class="badge seed">🌱</span></td><td>12-17 <a href="../design/ui/flow-portable/AUDIT.md">审查报告</a>、<a href="../design/ui/flow-portable/flow-portable.html">折页样稿</a>、<a href="../design/ui/flow-portable/README.md">接入说明</a>与<a href="../design/ui/flow-portable/proof.html">清单起步页</a>。312 项断言通过，仅保留技术验证稿；先打磨远黛本体的视觉与动效，再提炼模板。正式流光只审查未修。</td></tr>
+</tbody></table></div>
+<h2 id="d-docs-evolve-md-evolve-roadmap-md-">D · 她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md）</h2>
+<div class="tbl-wrap"><table>
+<thead><tr>
+<th>节点</th>
+<th>状态</th>
+<th>证据 / 去向</th>
+</tr></thead><tbody>
+<tr id="row-15" data-search="进化缺口② 第 3 类信号 ⏸ 等信号质量验证（PLAN 内）" data-state-group="open" data-wait-owner="1" data-weak="1"><td>进化缺口② 第 3 类信号</td><td><span class="badge hold">⏸</span></td><td>等信号质量验证（PLAN 内）</td></tr>
+<tr id="row-16" data-search="退休/合并/防打架（方法泛滥） 🌱 等 last_used 数据攒够" data-state-group="open" data-wait-owner="0" data-weak="1"><td>退休/合并/防打架（方法泛滥）</td><td><span class="badge seed">🌱</span></td><td>等 last_used 数据攒够</td></tr>
+<tr id="row-17" data-search="方法进 PI 作为程序性记忆 🌱 EVOLVE_ROADMAP ⑥末尾那个问号；未裁决" data-state-group="open" data-wait-owner="0" data-weak="1"><td>方法进 PI 作为程序性记忆</td><td><span class="badge seed">🌱</span></td><td>EVOLVE_ROADMAP ⑥末尾那个问号；未裁决</td></tr>
+</tbody></table></div>
+<h2 id="e-kr-1-appearance-lora-">E · 形象与视频（KR 1 主人锁面 → appearance 档案 → LoRA）</h2>
+<div class="tbl-wrap"><table>
+<thead><tr>
+<th>节点</th>
+<th>状态</th>
+<th>证据 / 去向</th>
+</tr></thead><tbody>
+<tr id="row-18" data-search="雨中黄昏 · 第 7 格静帧工作流 🔄 12-16 07-A/B/C../design/yuandai/look/comfy/rain-07/README.md静态检查不代表出图成功。07-A 实跑 20 步后全灰；VAE 隔离对照../design/yuandai/look/comfy/rain-07/vae-control.png26 份解码未复现，含 BF16 原尺寸整图、FP32 显卡方图分块。未重跑采样，根因未定。" data-state-group="open" data-wait-owner="0" data-weak="1"><td>雨中黄昏 · 第 7 格静帧工作流</td><td><span class="badge doing">🔄</span></td><td>12-16 <a href="../design/yuandai/look/comfy/rain-07/README.md">07-A/B/C</a>静态检查不代表出图成功。07-A 实跑 20 步后全灰；<a href="../design/yuandai/look/comfy/rain-07/vae-control.png">VAE 隔离对照</a>26 份解码未复现，含 BF16 原尺寸整图、FP32 显卡方图分块。未重跑采样，根因未定。</td></tr>
+<tr id="row-19" data-search="SCENE_VIDEO 影级预渲染方案（她在房间里生活） ⏸ docs/SCENE_VIDEO_PLAN.md（12-09 方案稿，等他拍板方向）" data-state-group="open" data-wait-owner="1" data-weak="0"><td>SCENE_VIDEO 影级预渲染方案（她在房间里生活）</td><td><span class="badge hold">⏸</span></td><td><code>docs/SCENE_VIDEO_PLAN.md</code>（12-09 方案稿，<strong>等他拍板方向</strong>）</td></tr>
+<tr id="row-20" data-search="租 4090 训练 LoRA（AutoDL 实例 617） 🔄 已训完待下权重验收（REPO_MAP §6，12-09）" data-state-group="open" data-wait-owner="0" data-weak="0"><td>租 4090 训练 LoRA（AutoDL 实例 617）</td><td><span class="badge doing">🔄</span></td><td>已训完待下权重验收（REPO_MAP §6，12-09）</td></tr>
+</tbody></table></div>
+<h2 id="f-docs-plan-brain-page-md-">F · 本机模型（docs/PLAN_BRAIN_PAGE.md）</h2>
+<div class="tbl-wrap"><table>
+<thead><tr>
+<th>节点</th>
+<th>状态</th>
+<th>证据 / 去向</th>
+</tr></thead><tbody>
+<tr id="row-21" data-search="本机模型页改版（方案定稿+四轮草图） ✅ 已实现并合入（#304–#312 系列：回答下面一行 tok/s、顶栏胶囊、小面板显卡内存分开、本地模型页重排、最近 7 天曲线、出事才提示、界面外观开关；12-06/07 PR 合并，v0.13.0+ 出包）；树上这一格之前误标“未开工”，12-09 纠正；复验项见 docs/archive/REVIEW_QUEUE_2026-12.md #304/#306/#308/#309/#311/#312" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>本机模型页改版（方案定稿+四轮草图）</td><td><span class="badge ok">✅</span></td><td>已实现并合入（#304–#312 系列：回答下面一行 tok/s、顶栏胶囊、小面板显卡内存分开、本地模型页重排、最近 7 天曲线、出事才提示、界面外观开关；12-06/07 PR 合并，v0.13.0+ 出包）；树上这一格之前误标“未开工”，12-09 纠正；复验项见 <code>docs/archive/REVIEW_QUEUE_2026-12.md</code> #304/#306/#308/#309/#311/#312</td></tr>
+</tbody></table></div>
+<h2 id="g-alaxee-personal-intelligence-">G · 记忆（ALAXEE Personal Intelligence + 远黛侧）</h2>
+<div class="tbl-wrap"><table>
+<thead><tr>
+<th>节点</th>
+<th>状态</th>
+<th>证据 / 去向</th>
+</tr></thead><tbody>
+<tr id="row-22" data-search="第一阶段 · 长期记忆与交互可靠性 🔄 12-18 验收清单与接入顺序architecture/STAGE1_MEMORY_ACCEPTANCE.md：同版候选通过③隔离验证，周报输入 60/60 符合快照，重开旧对话、更正与撤回、叫停续办和通话乱序回放通过。正式程序未接入，浏览器交互和真实成稿待验。见复跑记录../PROJECT_STATE.md。" data-state-group="open" data-wait-owner="0" data-weak="0"><td>第一阶段 · 长期记忆与交互可靠性</td><td><span class="badge doing">🔄</span></td><td>12-18 <a href="architecture/STAGE1_MEMORY_ACCEPTANCE.md">验收清单与接入顺序</a>：同版候选通过③隔离验证，周报输入 60/60 符合快照，重开旧对话、更正与撤回、叫停续办和通话乱序回放通过。正式程序未接入，浏览器交互和真实成稿待验。见<a href="../PROJECT_STATE.md">复跑记录</a>。</td></tr>
+<tr id="row-23" data-search="记忆与 Agent 可靠性 🔄 12-14 单次召回、推测筛选、历史追溯、对话更正和明确转述/玩笑拦截已接入。正式程序隔离重启，复验换模型、更正、恢复与撤回decisions/0006-memory-restore.md；真实模型遵循、跨端同步待验证。见 PROJECT_STATE../PROJECT_STATE.md；语境复测research/MEMORY_AGENT_BASELINE.md e90ac58 留作基线。" data-state-group="open" data-wait-owner="0" data-weak="0"><td>记忆与 Agent 可靠性</td><td><span class="badge doing">🔄</span></td><td>12-14 单次召回、推测筛选、历史追溯、对话更正和明确转述/玩笑拦截已接入。正式程序隔离重启，复验换模型、更正、<a href="decisions/0006-memory-restore.md">恢复与撤回</a>；真实模型遵循、跨端同步待验证。见 <a href="../PROJECT_STATE.md">PROJECT_STATE</a>；<a href="research/MEMORY_AGENT_BASELINE.md">语境复测</a> <code>e90ac58</code> 留作基线。</td></tr>
+<tr id="row-24" data-search="取出层评估 + 语义补题 ⏸ 47d99db；补题需她机器验证，已排队" data-state-group="open" data-wait-owner="1" data-weak="0"><td>取出层评估 + 语义补题</td><td><span class="badge hold">⏸</span></td><td><code>47d99db</code>；补题需她机器验证，已排队</td></tr>
+</tbody></table></div>
+<h2 id="h-">H · 仓库与文档（本树所在线）</h2>
+<div class="tbl-wrap"><table>
+<thead><tr>
+<th>节点</th>
+<th>状态</th>
+<th>证据 / 去向</th>
+</tr></thead><tbody>
+<tr id="row-25" data-search="模块分工与同版交接 🔄 12-18 PROJECT_STATE · 模块分工与交接../PROJECT_STATE.md#模块分工与交接：各窗口保留原计划；按样例分开验证，共享文件逐项接入。第一阶段先核对长期记忆候选与目标版本。" data-state-group="open" data-wait-owner="0" data-weak="0"><td>模块分工与同版交接</td><td><span class="badge doing">🔄</span></td><td>12-18 <a href="../PROJECT_STATE.md#模块分工与交接">PROJECT_STATE · 模块分工与交接</a>：各窗口保留原计划；按样例分开验证，共享文件逐项接入。第一阶段先核对长期记忆候选与目标版本。</td></tr>
+<tr id="row-26" data-search="第一阶段逐文件接入清单 🔄 12-18 PROJECT_STATE · 正式接入基线../PROJECT_STATE.md#第一阶段正式接入基线已定为 8e9c671；28 份候选差异和验收条件../PROJECT_STATE.md#第一阶段逐文件接入清单另需核对 19 个路径。未建分支，正式程序未接入。" data-state-group="open" data-wait-owner="0" data-weak="0"><td>第一阶段逐文件接入清单</td><td><span class="badge doing">🔄</span></td><td>12-18 <a href="../PROJECT_STATE.md#第一阶段正式接入基线">PROJECT_STATE · 正式接入基线</a>已定为 <code>8e9c671</code>；<a href="../PROJECT_STATE.md#第一阶段逐文件接入清单">28 份候选差异和验收条件</a>另需核对 19 个路径。未建分支，正式程序未接入。</td></tr>
+</tbody></table></div>
+<hr>
+<h2 id="-">怎么更新（纪律，违反=树会骗人）</h2>
+<p>1. <strong>同提交更新</strong>：完工 / 搁置 / 改方案 / 裁废，必须和改动在<strong>同一个提交</strong>里改对应节点的状态（AGENTS.md 已挂这条）。</p>
+<p>2. <strong>新开主线先挂节点</strong>：分支还没开工，就先在树里占位（⬜），免得做完再打捞。</p>
+<p>3. <strong>废弃必须写三样</strong>：日期 + 一句原因 + 复活方式（<code>git revert</code> 哪个提交 / 去哪翻历史）。不写就不算废弃，只是没记进来。</p>
+<p>4. <strong>图例只有六种</strong>：✅ 🔄 ⬜ ⏸ 🌱 🪓；想要新图例先改本文件和 <code>templates/dev-map/docs/DEV_MAP.md</code>，两处一起改。</p>
+<p>5. <strong>树只放主干</strong>：节点名 ≤ 一行、证据写 commit/PR；细节进文档。节点超过 ~60 个就把已完成的叶子收进「已完成·历史」一节或 docs/archive，不堆主干。</p>
+<p>6. <strong>回填（一次性）</strong>：2026-12-09 从 git log 回填到本文件；之后只增量。</p>
+<h2 id="-">归档一条废弃路线（操作说明）</h2>
+<p>1. 代码：优先 <code>git revert</code>/删除；<strong>零引用的旧原型/草图/未采纳候选直接删</strong>（可从 git 历史找回）。</p>
+<p>2. 文档：<code>git mv</code> 进 <code>docs/archive/&lt;年月&gt;/</code>，并在 <code>docs/archive/README.md</code> 加一行（原位置/原因/被谁取代）。</p>
+<p>3. 树：该节点标 🪓 + 日期 + 复活方式；主干图挪不动就这样挂着，等总节奏收进「已完成·历史」。</p>
+<p>4. 全仓链接：<code>git grep</code> 旧路径，改成新路径或「见 git 历史」。</p>
+<p>5. <code>docs/DECISIONS_AND_OPEN_QUESTIONS.md</code> 里相关行顺手标注，不留幽灵待办。</p>
+<h2 id="-">收起 · 已完成 / 废案（不占主干）</h2>
+<blockquote>2026-12-09 按“节点多就把已完成叶子收起”整理：原位置 A–H，逐行保留；主干 A–H 现在只留 🔄/⬜/⏸/🌱。要查证据，搜这里的 ✅/🪓 或节点名。</blockquote>
+<div class="tbl-wrap"><table>
+<thead><tr>
+<th>节点（线）</th>
+<th>状态</th>
+<th>证据 / 去向</th>
+</tr></thead><tbody>
+<tr id="row-27" data-search="A · agent 内核 + 防漏体系（PLAN_AGENT_CORE） ✅ 运行账本第二批 d49f52a（12-09）；when_to_use 29 个内置工具 f1fecf3" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>A · agent 内核 + 防漏体系（PLAN_AGENT_CORE）</td><td><span class="badge ok">✅</span></td><td>运行账本第二批 <code>d49f52a</code>（12-09）；when_to_use 29 个内置工具 <code>f1fecf3</code></td></tr>
+<tr id="row-28" data-search="A · 场景考试 v3（anning，专考记忆用没用上） ✅ #352（57c7f69）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>A · 场景考试 v3（anning，专考记忆用没用上）</td><td><span class="badge ok">✅</span></td><td>#352（<code>57c7f69</code>）</td></tr>
+<tr id="row-29" data-search="A · 引擎选择按证据（这一轮快筛完的按快筛选） ✅ #353；等他电脑上验证 14B/27B + b13030" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>A · 引擎选择按证据（这一轮快筛完的按快筛选）</td><td><span class="badge ok">✅</span></td><td>#353；<strong>等他电脑上验证 14B/27B + b13030</strong></td></tr>
+<tr id="row-30" data-search="A · 并行子代理（delegate，1–3 只读助手分头干） ✅ #362" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>A · 并行子代理（delegate，1–3 只读助手分头干）</td><td><span class="badge ok">✅</span></td><td>#362</td></tr>
+<tr id="row-31" data-search="A · P1 Proposal 规矩（拒绝过的不再重复记） ✅ 3cb0f57；进懒组" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>A · P1 Proposal 规矩（拒绝过的不再重复记）</td><td><span class="badge ok">✅</span></td><td><code>3cb0f57</code>；进懒组</td></tr>
+<tr id="row-32" data-search="A · P2 记忆预取 BM25 / chat 后台热向量 ✅ #371（42ac7ce）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>A · P2 记忆预取 BM25 / chat 后台热向量</td><td><span class="badge ok">✅</span></td><td>#371（<code>42ac7ce</code>）</td></tr>
+<tr id="row-33" data-search="A · P2 源变化监控（Diff Engine，过的网页盯变化） ✅ #372（24e833f）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>A · P2 源变化监控（Diff Engine，过的网页盯变化）</td><td><span class="badge ok">✅</span></td><td>#372（<code>24e833f</code>）</td></tr>
+<tr id="row-34" data-search="A · P3 浏览器真用考试（离线小站 + Playwright MCP） ✅ #376（9dd8b06）；基线 9/10（9ebbe9b）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>A · P3 浏览器真用考试（离线小站 + Playwright MCP）</td><td><span class="badge ok">✅</span></td><td>#376（<code>9dd8b06</code>）；基线 9/10（<code>9ebbe9b</code>）</td></tr>
+<tr id="row-35" data-search="A · 记忆硬需求评估 + 取出层评估 ✅ 65eea34 / 47d99db（12-08，纯评估）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>A · 记忆硬需求评估 + 取出层评估</td><td><span class="badge ok">✅</span></td><td><code>65eea34</code> / <code>47d99db</code>（12-08，纯评估）</td></tr>
+<tr id="row-36" data-search="A · 能力清单对标 CAPABILITY_TOP ✅ ad5ec10（12-08，清单，落地分批）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>A · 能力清单对标 CAPABILITY_TOP</td><td><span class="badge ok">✅</span></td><td><code>ad5ec10</code>（12-08，清单，落地分批）</td></tr>
+<tr id="row-37" data-search="B · venture/flip 合并 🪓 12-06 主人裁定不做（da78b1f 对账）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>B · venture/flip 合并</td><td><span class="badge cut">🪓</span></td><td>12-06 主人裁定不做（<code>da78b1f</code> 对账）</td></tr>
+<tr id="row-38" data-search="C · 月与曦 · 标志及字标试稿 🪓 2026-12-17 退回：主人更喜欢原版视觉和动效，四时不改成同形换色与统一节拍。保留退回记录../design/ui/xi-mark/README.md；复看可打开离线对照稿../design/ui/xi-mark/index.html切到「试稿」，仅在主人明确重启后再议。" data-state-group="closed" data-wait-owner="0" data-weak="1"><td>C · 月与曦 · 标志及字标试稿</td><td><span class="badge cut">🪓</span></td><td>2026-12-17 退回：主人更喜欢原版视觉和动效，四时不改成同形换色与统一节拍。保留<a href="../design/ui/xi-mark/README.md">退回记录</a>；复看可打开<a href="../design/ui/xi-mark/index.html">离线对照稿</a>切到「试稿」，仅在主人明确重启后再议。</td></tr>
+<tr id="row-39" data-search="C · 批 1+2：删暮粉 B 死代码、焦点环单一化、设置弹簧胶囊 ✅ 41929c4（12-09）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>C · 批 1+2：删暮粉 B 死代码、焦点环单一化、设置弹簧胶囊</td><td><span class="badge ok">✅</span></td><td><code>41929c4</code>（12-09）</td></tr>
+<tr id="row-40" data-search="C · 批 5：空状态 + 主页面按钮压住统一 ✅ d05bf92（12-09，主人说做）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>C · 批 5：空状态 + 主页面按钮压住统一</td><td><span class="badge ok">✅</span></td><td><code>d05bf92</code>（12-09，主人说做）</td></tr>
+<tr id="row-41" data-search="C · README 顶部远山 logo（深浅色自动切换） ✅ f4dc511" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>C · README 顶部远山 logo（深浅色自动切换）</td><td><span class="badge ok">✅</span></td><td><code>f4dc511</code></td></tr>
+<tr id="row-42" data-search="C · 主页面 D-1…D-6（星图暗片/空态 h1 宋体/120ms 色变/D-4 记录/胶囊出入） ✅ d00df89 3b02491 888d3c6 df72bf2 28f1cdd 003bf92" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>C · 主页面 D-1…D-6（星图暗片/空态 h1 宋体/120ms 色变/D-4 记录/胶囊出入）</td><td><span class="badge ok">✅</span></td><td><code>d00df89</code> <code>3b02491</code> <code>888d3c6</code> <code>df72bf2</code> <code>28f1cdd</code> <code>003bf92</code></td></tr>
+<tr id="row-43" data-search="C · .seg 陪伴/聊天胶囊 🪓（隐藏，未删代码） 12-09 D-6 主人：“这好像没必要”；入口 = 左上角陪伴大钮 / Esc / 房间照片 / 命令面板 / ?mode=her。要放出：删 style.css 末尾那行 .seg{display:none !important}" data-state-group="closed" data-wait-owner="0" data-weak="1"><td>C · .seg 陪伴/聊天胶囊</td><td><span class="badge cut">🪓（隐藏，未删代码）</span></td><td>12-09 D-6 主人：“这好像没必要”；入口 = 左上角陪伴大钮 / Esc / 房间照片 / 命令面板 / <code>?mode=her</code>。要放出：删 <code>style.css</code> 末尾那行 <code>.seg{display:none !important}</code></td></tr>
+<tr id="row-44" data-search="C · 右轨「她此刻 / 她的家」（.chat-aside/.now-pic） 🪓 12-09 主人裁定“右轨没用就不留了”，整块移除；复活 = git show 看上一版 index.html/app.js/style.css" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>C · 右轨「她此刻 / 她的家」（.chat-aside/.now-pic）</td><td><span class="badge cut">🪓</span></td><td>12-09 主人裁定“右轨没用就不留了”，整块移除；复活 = <code>git show</code> 看上一版 index.html/app.js/style.css</td></tr>
+<tr id="row-45" data-search="C · mockups v2（改版诊断草图） 🪓 12-09 清理：REDESIGN.md 判词=结构像工具软件；见 git 历史 03a65f7" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>C · mockups v2（改版诊断草图）</td><td><span class="badge cut">🪓</span></td><td>12-09 清理：REDESIGN.md 判词=结构像工具软件；见 git 历史 <code>03a65f7</code></td></tr>
+<tr id="row-46" data-search="C · icon-concepts（6 个没选上的图标方向，3.1M） 🪓 12-09 清理；见 git 历史" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>C · icon-concepts（6 个没选上的图标方向，3.1M）</td><td><span class="badge cut">🪓</span></td><td>12-09 清理；见 git 历史</td></tr>
+<tr id="row-47" data-search="C · 桌面图标 v15（SVG 重掷版，零引用） 🪓 12-09 清理；12-04 他说先放一放；复活 = git revert 清理提交" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>C · 桌面图标 v15（SVG 重掷版，零引用）</td><td><span class="badge cut">🪓</span></td><td>12-09 清理；12-04 他说先放一放；复活 = <code>git revert</code> 清理提交</td></tr>
+<tr id="row-48" data-search="C · 暮粉 B（schema B 配色） 🪓 12-09 批 1 删死代码" data-state-group="closed" data-wait-owner="0" data-weak="1"><td>C · 暮粉 B（schema B 配色）</td><td><span class="badge cut">🪓</span></td><td>12-09 批 1 删死代码</td></tr>
+<tr id="row-49" data-search="D · 进化频率旋钮（快/正常/慢/停）+ 静默换模型一行字 + 自动换下一批 ✅ #359（5b788b3）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>D · 进化频率旋钮（快/正常/慢/停）+ 静默换模型一行字 + 自动换下一批</td><td><span class="badge ok">✅</span></td><td>#359（<code>5b788b3</code>）</td></tr>
+<tr id="row-50" data-search="D · 缺口②前两类信号（走弯路出题 + “你确定吗”式不满） ✅ #354" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>D · 缺口②前两类信号（走弯路出题 + “你确定吗”式不满）</td><td><span class="badge ok">✅</span></td><td>#354</td></tr>
+<tr id="row-51" data-search="D · 缺口③挑得准/看得见（last_used、多久没用上） ✅ #355" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>D · 缺口③挑得准/看得见（last_used、多久没用上）</td><td><span class="badge ok">✅</span></td><td>#355</td></tr>
+<tr id="row-52" data-search="D · 缺口④第一轮（按模型看成绩+推荐，只提醒不换）+ ④b（新模型先过旧题） ✅ #357 / #358" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>D · 缺口④第一轮（按模型看成绩+推荐，只提醒不换）+ ④b（新模型先过旧题）</td><td><span class="badge ok">✅</span></td><td>#357 / #358</td></tr>
+<tr id="row-53" data-search="D · auto_any：同题程序判分证明更好→自动换（通知+一键撤回） ✅ #362（12-08 他定）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>D · auto_any：同题程序判分证明更好→自动换（通知+一键撤回）</td><td><span class="badge ok">✅</span></td><td>#362（12-08 他定）</td></tr>
+<tr id="row-54" data-search="D · 缺口⑥ 技能沙箱第 1 步 + 准入闸 2 层 + 多题归纳 ✅ #363/#364/#366/#367（12-08）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>D · 缺口⑥ 技能沙箱第 1 步 + 准入闸 2 层 + 多题归纳</td><td><span class="badge ok">✅</span></td><td>#363/#364/#366/#367（12-08）</td></tr>
+<tr id="row-55" data-search="D · ⑥ ⑤：同题异参变体 + 评估题面按种子变异 ✅ 82610f5（12-09）、485e882" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>D · ⑥ ⑤：同题异参变体 + 评估题面按种子变异</td><td><span class="badge ok">✅</span></td><td><code>82610f5</code>（12-09）、<code>485e882</code></td></tr>
+<tr id="row-56" data-search="E · KR 1 参考图（韩系妆锁）→ appearance 定版 ✅ 3e1b457 / 8a3fcbd（12-09）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>E · KR 1 参考图（韩系妆锁）→ appearance 定版</td><td><span class="badge ok">✅</span></td><td><code>3e1b457</code> / <code>8a3fcbd</code>（12-09）</td></tr>
+<tr id="row-57" data-search="E · LoRA 封闭集 25 张（7 轮候选，他逐张挑）+ zip + 教学文档 ✅ a8d0b02→58f341d（#382–#399）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>E · LoRA 封闭集 25 张（7 轮候选，他逐张挑）+ zip + 教学文档</td><td><span class="badge ok">✅</span></td><td><code>a8d0b02</code>→<code>58f341d</code>（#382–#399）</td></tr>
+<tr id="row-58" data-search="E · ComfyUI 换脸工作流 + 扩图锚图（op/hb/全身候选） ✅ 0c61ee3 e931c8c a881d0d 536ce0b f3e1b2d（12-09）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>E · ComfyUI 换脸工作流 + 扩图锚图（op/hb/全身候选）</td><td><span class="badge ok">✅</span></td><td><code>0c61ee3</code> <code>e931c8c</code> <code>a881d0d</code> <code>536ce0b</code> <code>f3e1b2d</code>（12-09）</td></tr>
+<tr id="row-59" data-search="E · 远黛 v2 全身候选（丰满但写实十组） ✅ 536ce0b" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>E · 远黛 v2 全身候选（丰满但写实十组）</td><td><span class="badge ok">✅</span></td><td><code>536ce0b</code></td></tr>
+<tr id="row-60" data-search="E · H3/FL2VA 本机视频生成 🪓（搁置） 12-09：单机装不下（原案 KR 1 视频线搁置）" data-state-group="closed" data-wait-owner="0" data-weak="1"><td>E · H3/FL2VA 本机视频生成</td><td><span class="badge cut">🪓（搁置）</span></td><td>12-09：单机装不下（原案 KR 1 视频线搁置）</td></tr>
+<tr id="row-61" data-search="E · 本地 AMD 训练 LoRA（路线 C） 🪓 ROADMAP 里不推荐（无 bf16/显存），弃用" data-state-group="closed" data-wait-owner="0" data-weak="1"><td>E · 本地 AMD 训练 LoRA（路线 C）</td><td><span class="badge cut">🪓</span></td><td>ROADMAP 里不推荐（无 bf16/显存），弃用</td></tr>
+<tr id="row-62" data-search="F · 脑内模型路由 2~4 步（TOP_AGENT 〇 第 5/6 条） ✅ a27c276 对账（#348）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>F · 脑内模型路由 2~4 步（TOP_AGENT 〇 第 5/6 条）</td><td><span class="badge ok">✅</span></td><td><code>a27c276</code> 对账（#348）</td></tr>
+<tr id="row-63" data-search="G · 记忆考试 v3（anning 4 题） ✅ #352" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>G · 记忆考试 v3（anning 4 题）</td><td><span class="badge ok">✅</span></td><td>#352</td></tr>
+<tr id="row-64" data-search="G · 记忆预取 BM25 + 热向量 #371 ✅ 42ac7ce" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>G · 记忆预取 BM25 + 热向量 #371</td><td><span class="badge ok">✅</span></td><td><code>42ac7ce</code></td></tr>
+<tr id="row-65" data-search="G · 记忆硬需求评估（忘了昨天=承担不了陪伴） ✅ 65eea34（结论：非短板，剩打磨）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>G · 记忆硬需求评估（忘了昨天=承担不了陪伴）</td><td><span class="badge ok">✅</span></td><td><code>65eea34</code>（结论：非短板，剩打磨）</td></tr>
+<tr id="row-66" data-search="H · 12-08 第二轮梳理（PROJECT_STATE 145→16KB；三份旧计划进 archive） ✅ 66d3c0c" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>H · 12-08 第二轮梳理（PROJECT_STATE 145→16KB；三份旧计划进 archive）</td><td><span class="badge ok">✅</span></td><td><code>66d3c0c</code></td></tr>
+<tr id="row-67" data-search="H · 双仓（青阁 v2 双仓方案） 🪓 12-09 主人裁定：双仓废弃 + 角色两版并存（fafeb30 #378/#380）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>H · 双仓（青阁 v2 双仓方案）</td><td><span class="badge cut">🪓</span></td><td>12-09 主人裁定：双仓废弃 + 角色两版并存（<code>fafeb30</code> #378/#380）</td></tr>
+<tr id="row-68" data-search="H · 文档守门（README 测试数 vs tests/ 实测差 &gt;15% 变红） ✅ b8e0628" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>H · 文档守门（README 测试数 vs tests/ 实测差 &gt;15% 变红）</td><td><span class="badge ok">✅</span></td><td><code>b8e0628</code></td></tr>
+<tr id="row-69" data-search="H · engine_bench + REPO_MAP ✅ 6382929" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>H · engine_bench + REPO_MAP</td><td><span class="badge ok">✅</span></td><td><code>6382929</code></td></tr>
+<tr id="row-70" data-search="H · docs/archive 索引 + 12-09 三轮清理 ✅ docs/archive/README.md（75533e9，12-09）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>H · docs/archive 索引 + 12-09 三轮清理</td><td><span class="badge ok">✅</span></td><td><code>docs/archive/README.md</code>（<code>75533e9</code>，12-09）</td></tr>
+<tr id="row-71" data-search="H · DEV_MAP 开发树 + templates/dev-map 骨架 ✅ c990f70（12-09）；templates 独立模板 872f6da" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>H · <strong>DEV_MAP 开发树 + templates/dev-map 骨架</strong></td><td><span class="badge ok">✅</span></td><td><code>c990f70</code>（12-09）；templates 独立模板 <code>872f6da</code></td></tr>
+<tr id="row-72" data-search="H · DEV_MAP 查看器升级：状态分栏、等你定/未收口/证据偏少一键筛、开发线折叠图；md→html 同步守门 ✅ d32ec60（12-09）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>H · DEV_MAP 查看器升级：状态分栏、等你定/未收口/证据偏少一键筛、开发线折叠图；md→html 同步守门</td><td><span class="badge ok">✅</span></td><td><code>d32ec60</code>（12-09）</td></tr>
+<tr id="row-73" data-search="H · 独立开发树查看器：tools/dev-map-viewer.html，双击即开，拖入任何 docs/DEV_MAP.md 或连 GitHub 仓库 ✅ fd767e1（12-09）" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>H · 独立开发树查看器：<code>tools/dev-map-viewer.html</code>，双击即开，拖入任何 <code>docs/DEV_MAP.md</code> 或连 GitHub 仓库</td><td><span class="badge ok">✅</span></td><td><code>fd767e1</code>（12-09）</td></tr>
+<tr id="row-74" data-search="H · 2026-12-09 仓库梳理：删 12-08 私人截图 9 张（6.1MB）、LoRA 定版联系表 2 张；yuandai_home.glb（22MB）移出 git 跟踪、由 release-home-glb.yml 从历史 blob 传 Releases home-export-2026-09（已上传，run 48418631934）；REVIEW_QUEUE 待复验/已验老账整体入档；AGENTS.md 三家协作/先合后验整体移除；DEV_MAP「本提交」证据改具体 commit ✅ 见 PROJECT_STATE.md「2026-12-09 · 仓库梳理」" data-state-group="closed" data-wait-owner="0" data-weak="0"><td>H · 2026-12-09 仓库梳理：删 12-08 私人截图 9 张（6.1MB）、LoRA 定版联系表 2 张；<code>yuandai_home.glb</code>（22MB）移出 git 跟踪、由 <code>release-home-glb.yml</code> 从历史 blob 传 Releases <code>home-export-2026-09</code>（已上传，run 48418631934）；REVIEW_QUEUE 待复验/已验老账整体入档；AGENTS.md 三家协作/先合后验整体移除；DEV_MAP「本提交」证据改具体 commit</td><td><span class="badge ok">✅</span></td><td>见 PROJECT_STATE.md「2026-12-09 · 仓库梳理」</td></tr>
+<tr id="row-75" data-search="H · 编码指令与 Skills 按需加载 ✅ scripts/context_audit.py --census --json 逐文件盘点；开发入口与运行时目录分计，复用技能解析，见测量边界decisions/0004-agent-context.md。" data-state-group="closed" data-wait-owner="0" data-weak="1"><td>H · 编码指令与 Skills 按需加载</td><td><span class="badge ok">✅</span></td><td><code>scripts/context_audit.py --census --json</code> 逐文件盘点；开发入口与运行时目录分计，复用技能解析，见<a href="decisions/0004-agent-context.md">测量边界</a>。</td></tr>
+</tbody></table></div>
+  </div>
+</section>
+</main>
+<footer>本页由 scripts/build_dev_map_html.py 于 2026-12-18 10:38 从 docs/DEV_MAP.md 生成，请改 md 后重跑脚本；本页不依赖网络、框架或外部图片。</footer>
+<script>
+const q = document.getElementById("q");
+const onlyOpen = document.getElementById("onlyOpen");
+const onlyOwner = document.getElementById("onlyOwner");
+const onlyWeak = document.getElementById("onlyWeak");
+const viewButtons = document.querySelectorAll(".view-tab");
+const applyView = (name) => {
+  document.querySelectorAll(".view").forEach(s => { s.hidden = s.id !== "view-" + name; });
+  viewButtons.forEach(b => { const active = b.dataset.view === name; b.classList.toggle("active", active); b.setAttribute("aria-selected", String(active)); });
+};
+viewButtons.forEach(btn => btn.addEventListener("click", () => applyView(btn.dataset.view)));
+const applyFilters = () => {
+  const kw = q.value.trim().toLowerCase();
+  const items = document.querySelectorAll("[data-search]");
+  items.forEach(el => {
+    let hit = !kw || (el.dataset.search || "").toLowerCase().includes(kw);
+    if (hit && onlyOpen.checked && el.dataset.stateGroup !== "open") hit = false;
+    if (hit && onlyOwner.checked && el.dataset.waitOwner !== "1") hit = false;
+    if (hit && onlyWeak.checked && el.dataset.weak !== "1") hit = false;
+    el.classList.toggle("miss", !hit);
+    el.classList.toggle("hit", !!kw && hit);
+  });
+  document.querySelectorAll(".lane").forEach(lane => {
+    const visible = [...lane.querySelectorAll(".item-card")].some(c => !c.classList.contains("miss"));
+    lane.classList.toggle("lane-filtered-empty", !visible);
+  });
+};
+[q, onlyOpen, onlyOwner, onlyWeak].forEach(el => el.addEventListener("input", applyFilters));
+[onlyOpen, onlyOwner, onlyWeak].forEach(el => el.addEventListener("change", applyFilters));
+</script>
+</body>
+</html>

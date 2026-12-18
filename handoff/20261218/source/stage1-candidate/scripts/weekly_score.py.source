@@ -1,0 +1,6 @@
+def delivered(case, draft):
+    """只适用于本题库：隔离数据中除了这一条偏好没有其他可入选记录。"""
+    expected = [case['active']] if case['active'] else []
+    picked = draft['picked']
+    return (picked is not None and len(picked) == len(expected)
+            and draft.get('active_ids') == picked and draft['active'] == expected)

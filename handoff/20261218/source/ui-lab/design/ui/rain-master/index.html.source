@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN" data-ax-theme="dusk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>雨中黄昏 · 远黛主镜头构图稿</title>
+  <link rel="stylesheet" href="../../alaxee-kit/tokens/tokens.css">
+  <link rel="stylesheet" href="../../alaxee-kit/fonts/fonts.css">
+  <link rel="stylesheet" href="review.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>雨中黄昏</h1><span>远黛 · 主镜头</span>
+    <small>静态构图示意，非写实样片</small><a href="#notes">看制作说明</a>
+  </header>
+  <noscript>请在浏览器中启用 JavaScript 后打开本地文件。无需联网。</noscript>
+  <div class="desk">
+    <div class="mat">
+      <canvas id="frame" width="1920" height="1080" role="img" aria-label="窗边阅读的构图示意"></canvas>
+      <span id="loading" role="status">正在铺开分镜…</span>
+    </div>
+    <aside aria-label="主镜头审阅">
+      <div class="turn"><span id="count"></span><span class="arrows">
+        <button id="prev" aria-label="上一格" title="上一格（←）">←</button>
+        <button id="next" aria-label="下一格" title="下一格（→）">→</button>
+      </span></div>
+      <div id="caption" aria-live="polite" aria-atomic="true"><h2 id="title"></h2><p id="action"></p></div>
+      <div class="controls">
+        <div role="group" aria-label="流光贴边" data-key="side"><b>流光</b>
+          <button data-val="left">左停靠</button><button data-val="right">右停靠</button>
+        </div>
+        <div role="group" aria-label="界面叠放试验" data-key="layer"><b>界面</b>
+          <button data-val="auto">随分镜</button><button data-val="clean">净画</button><button data-val="chat">对话</button><button data-val="input">输入</button>
+        </div>
+        <div role="group" aria-label="落地灯方案" data-key="lamp"><b>落地灯</b>
+          <button data-val="old">原位</button><button data-val="move">只挪灯</button><button data-val="small">挪灯换小罩</button>
+        </div>
+        <label><input id="guide" type="checkbox">叠加安全线</label>
+      </div>
+      <p id="obs" role="status"></p>
+    </aside>
+    <nav id="strip" aria-label="十二个静态节拍"></nav>
+  </div>
+  <section class="notes" id="notes" aria-labelledby="why">
+    <h2 id="why">一张底片，两个取景框</h2>
+    <p>镜头放在沙发西端，高 1.25 米，用 40 毫米镜头沿沙发朝东窗看。她斜坐着，窗外的船往右走。你唤她时，先动的是眼睛，压着书页的手没有松。镜头留在原地。</p>
+    <div class="cut">
+      <figure><canvas id="wide" width="1920" height="720" role="img" aria-label="同一张宽底片上，两种等宽裁切的范围"></canvas>
+        <figcaption id="cut-caption"></figcaption>
+      </figure>
+      <div><h3>从第一帧就留好位置</h3>
+        <p>左停靠取底片靠左的部分，让人落在画右；右停靠反过来取景。书签、手和灯都不翻转。打开对话不挪镜头，切换停靠只比较两张定帧。</p>
+        <p>画幅按 1280 × 720 校核。勾选安全线，虚线标出面板和单行输入的边界，角线标出眼、手和书的预留范围。两条虚线可同时看，界面只开一种。窄屏仅缩放评审图。</p>
+      </div>
+    </div>
+    <div class="note-row"><h3>为什么换灯罩</h3><div>
+      <p>原位的灯罩和头发叠在一起。左停靠时，罩沿离面板只剩约 1 像素；右停靠时，灯顶又衬在左上角的「远黛」后面。</p>
+      <p>把灯向南挪 83 厘米。左停靠时，灯罩仍在画内，距右边约 7 像素，亮处正压着窗口按钮；右停靠时，它会伸入面板约 17 像素。</p>
+      <p>建议把下口直径从 46 缩到 32 厘米，灯罩再降 12 厘米。这样两边都能看见完整灯罩，较紧的右停靠也留出约 24 像素。这里只比轮廓，没有重算脸上的光。</p>
+      <p>暖灯从身后描出发边，画外柔光和书页反光托起脸。窗外雨幕偏冷，别给整张画面套暖色滤镜。</p>
+    </div></div>
+    <div class="note-row"><h3>打断阅读</h3><div><p>输入「我回来了。」时她仍在读。收到新的对话状态才抬眼，翻到一半先稳住纸；轮中补话不重演。回复慢就等，没收到文字不替她开口。十二格没有播放时钟。</p><p>星脉接走一滴雨的亮光，不带走聊天文字。回来先恢复对话和草稿，再由你收起面板。末格是假设她仍在读书的一个分支。橘子是虚构的猫，示例不代表记忆命中。</p></div></div>
+    <div class="note-row"><h3>只先做这一镜</h3><div><p>房间只当离线布景。先看一张写实阅读静帧，脸、手、纸页、灯与双侧裁幅都成立，才值得做抬眼和回读的短表演。人物与书手一起制作，雨、江面和流光分层叠加。</p><p>建议静帧最多两轮。若仍不像远黛，或手与书不能自然接触，就停在这里，不靠换模型或精修整屋补救。真实素材制作尚未开始。</p></div></div>
+    <footer>沿用《雨中黄昏》十二格的人物示意与星脉试稿。仅供看机位、动作和构图；不是新定脸图，也未接入正式程序。<a href="#frame">回到镜头</a></footer>
+  </section>
+</main>
+<script src="../rain-story/boards.js"></script>
+<script src="pose.js"></script>
+<script src="camera.js"></script>
+<script src="review.js"></script>
+</body>
+</html>

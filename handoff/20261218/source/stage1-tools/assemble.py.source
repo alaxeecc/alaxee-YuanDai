@@ -1,0 +1,110 @@
+"""Local export only: never check out a branch, stage, touch a source worktree or read private data."""
+from pathlib import Path
+import ast, hashlib, io, json, subprocess, tarfile
+
+here = Path(__file__).resolve().parent
+root = here.parent
+base = '8e9c67161a9931574df1e2205daf0903ac5f1ffb'
+core = root.with_name(root.name + '-independent-dev')
+stop = root / '.claude/worktrees/quizzical-lichterman-4e1e46'
+reopen = root / '.claude/worktrees/xenodochial-albattani-1900d7'
+out = here / 'joint'
+verify_existing = out.exists()
+assert not (here/'sources.json').exists()
+
+def git(*args, cwd=root):
+    return subprocess.check_output(['git', *args], cwd=cwd)
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+def text(path):
+    return path.read_text(encoding='utf-8')
+
+def put(rel, data):
+    p = out / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    raw = data.encode('utf-8') if isinstance(data, str) else data
+    if verify_existing and p.exists():
+        assert p.read_bytes() == raw, rel
+    else:
+        with p.open('xb') as f: f.write(raw)
+
+def function(source, name):
+    n, = [n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name == name]
+    return ast.get_source_segment(source, n)
+
+assert git('rev-parse','refs/remotes/origin/main').decode().strip() == base
+for tree in (stop, reopen):
+    assert git('rev-parse','HEAD',cwd=tree).decode().strip() == base
+for tree,path,blob in [(stop,'yuandai/jobs.py','ad471a00c4dc2be400aa6acd673ad04dcc127150'), (stop,'tests/test_jobs_stop.py','c8ca19f132f13bc9eeaf07d0b6bb150d3765725c'), (reopen,'tests/test_memory_reopen_after_restart.py','c614ed4062d1b7e5ec43cd7a16696b3174c9069a')]:
+    assert git('hash-object',path,cwd=tree).decode().strip() == blob, path
+patch = git('diff','--no-ext-diff','--no-textconv','-U1','--','yuandai/webui/app.js')
+assert sha(patch) == '75d478329d2a51dc89b8fb2c62ca313e93f0d998014b5648fbacb17e239dda5a'
+paths = ['yuandai','pytest.ini','tests/test_architecture.py','tests/test_later.py','tests/route_snapshot.txt','tests/test_honesty.py','tests/test_planning.py','tests/test_detours.py']
+records = {}
+with tarfile.open(fileobj=io.BytesIO(git('-c','core.autocrlf=false','archive','--format=tar',base,'--',*paths)),mode='r:') as t:
+    for member in t:
+        if member.isdir(): continue
+        rel = member.name
+        assert member.isfile() and (out/rel).resolve().is_relative_to(out) and not rel.endswith(('.env','settings.local.yaml','facts.jsonl','chat_history.jsonl'))
+        records[rel] = t.extractfile(member).read()
+assert records['yuandai/server.py'] == git('show',base+':yuandai/server.py')
+print('local exports',len(records),'base',base[:12])
+for rel,data in records.items():
+    if rel in ('yuandai/memory.py','yuandai/jobs.py','yuandai/server.py'): continue
+    put(rel,data)
+for tree, files in [(stop,['yuandai/jobs.py','tests/test_jobs_stop.py']), (reopen,['tests/test_memory_reopen_after_restart.py']), (root,['tests/e2e/voice_hangup.mjs','tests/test_voice_hangup_ui.py']), (core,['tests/test_memory_prompt_history.py','evals/weekly_blind.json','evals/weekly_rubric.md'])]:
+    for path in files: put(path, text(tree / path))
+# Reuse only the common ancestry reader; keep the baseline's existing merged/newer marker behavior.
+src = records['yuandai/memory.py'].decode()
+other = text(core/'yuandai/memory.py')
+desc = function(src,'describe')
+new_desc = desc[:desc.index('    # A → B → C')] + '    by_replaces = _replacement_steps(memories)\n' + desc[desc.index('    out: dict'):]
+assert 'newer=True' in new_desc
+src = src.replace(desc,function(other,'_replacement_steps')+'\n\n\n'+new_desc)
+src = src.replace(function(src,'superseded_ids'),function(other,'superseded_ids'))
+ast.parse(src)
+put('yuandai/memory.py',src)
+src = records['yuandai/server.py'].decode()
+old = '("跑完了，成功" if j.code == 0 else f"跑完了，退出码 {j.code}")'
+assert src.count(old)==1
+src = src.replace(old,'\n                        ("已收到停止请求，主进程已退出，子进程状态未确认" if getattr(j, "stopped", False) else\n                         "跑完了，成功" if j.code == 0 else f"跑完了，退出码 {j.code}")').replace('）" + \n                        ("已收到停止请求','）" +\n                        ("已收到停止请求')
+assert 'models_mod.local_label = self.brain.model_label' in src and len(src.splitlines())<=5900
+ast.parse(src)
+put('yuandai/server.py',src)
+# Tests copied from the sibling development tree are limited to read-only snapshots on this revision.
+turn = text(core/'tests/test_memory_acceptance.py')
+put('tests/test_memory_acceptance.py', 'from datetime import datetime\nfrom yuandai.agent import Agent\nfrom yuandai.config import Settings\nfrom yuandai.models import MockLLM\n\n\n'+function(turn,'turn')+'\n')
+blind = text(core/'scripts/weekly_blind.py')
+put('scripts/weekly_blind.py',blind.split('if __name__')[0].rstrip()+'\n')
+put('scripts/weekly_score.py',function(text(core/'scripts/weekly_score.py'),'delivered')+'\n')
+weekly = text(core/'tests/test_weekly_blind.py')
+weekly = weekly[:weekly.index('def weekly_cases(')] + 'CASES = [pytest.param(r, id=f"{i:02}") for i, r in enumerate(trials())]\n\n\n' + weekly[weekly.index('class Snapshot:'):]
+weekly = weekly[:weekly.index('    decisions = fresh.last_turn_memory')] + '\n\n' + weekly[weekly.index("@pytest.mark.parametrize",weekly.index('    decisions = fresh.last_turn_memory')):]
+weekly = weekly[:weekly.index('@pytest.mark.parametrize',weekly.index('def test_weekly_wrong_prompt_id'))].rstrip()+'\n'
+weekly = weekly.replace('in weekly_cases() if', 'in trials() if')
+assert 'weekly_cases(' not in weekly and 'test_weekly_input' not in weekly and 'test_weekly_snapshot' in weekly and 'test_weekly_wrong_prompt_id' in weekly
+ast.parse(weekly)
+put('tests/test_weekly_blind.py',weekly)
+# Applying under a Git subfolder can silently skip paths. Match every hunk in exact source order.
+js_path = out/'yuandai/webui/app.js'
+js = text(js_path)
+assert js == records['yuandai/webui/app.js'].decode()
+import re
+cursor = 0
+hunks = re.split(r'^@@ [^\n]*\n',patch.decode(),flags=re.M)[1:]
+assert len(hunks) == 14
+for h in hunks:
+    lines = h.splitlines(keepends=True)
+    before,after = (''.join(l[1:] for l in lines if l[0] in kinds) for kinds in (' -',' +'))
+    pos = js.index(before, cursor)
+    assert pos >= js.index('let voiceInfo = null;') and pos < js.index('const HOTKEY =')
+    js = js[:pos] + after + js[pos+len(before):]
+    cursor = pos + len(after)
+assert sha(js.encode()).startswith('d176230083f8dd15')
+js_path.write_bytes(js.encode('utf-8'))
+js = text(js_path)
+assert sha(js.encode()).startswith('d176230083f8dd15') and 'voice.turn.taskId' in js and 'voice_timing' in js
+print('server lines',len(src.splitlines()),'JS',sha(js.encode())[:16], 'read-only weekly:',[n.name for n in ast.parse(weekly).body if isinstance(n,ast.FunctionDef) and n.name.startswith('test_')])
+(here/'sources.json').write_text(json.dumps({'base':base, 'front_patch':sha(patch), 'source_inputs':{f'{d.name}/{f}':sha((d/f).read_bytes()) for d,files in [(core,['yuandai/memory.py','tests/test_memory_prompt_history.py','tests/test_memory_acceptance.py','tests/test_weekly_blind.py','scripts/weekly_score.py','scripts/weekly_blind.py','evals/weekly_blind.json','evals/weekly_rubric.md']), (stop,['yuandai/jobs.py','tests/test_jobs_stop.py']), (reopen,['tests/test_memory_reopen_after_restart.py']), (root,['yuandai/webui/app.js','tests/e2e/voice_hangup.mjs','tests/test_voice_hangup_ui.py'])] for f in files}},indent=2),encoding='utf-8')

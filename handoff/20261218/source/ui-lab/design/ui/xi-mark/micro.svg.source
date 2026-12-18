@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="32" height="32" role="img" aria-labelledby="title">
+  <title id="title">月与曦 · 16–24 像素单色印</title>
+  <path fill="currentColor" d="M7 1A7 7 0 1 0 14 10Q12 12 9.9 12C6.4 12 4 9.5 4 6.2C4 4 5 2 7 1Z"/>
+  <path fill="var(--spark,currentColor)" d="M7 3Q10 5 10.6 4.4L15.5 0.5L12 5.6Q11.6 6.3 14 9.5Q10.6 7.3 10 7.8L6.9 9.8L9 6.8Q9.4 6.2 7 3Z"/>
+</svg>

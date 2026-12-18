@@ -1,0 +1,66 @@
+[
+  {
+    "path": "/api/voice",
+    "method": "GET",
+    "headers": {
+      "X-Voice-Dial": "1"
+    },
+    "issued": "ticket-1"
+  },
+  {
+    "path": "/api/voice/offer",
+    "method": "POST",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "sdp": "mic-1",
+      "type": "offer",
+      "first": "",
+      "call_id": "ticket-1"
+    }
+  },
+  {
+    "path": "/api/voice/hangup",
+    "method": "POST",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "by": "button",
+      "call_id": "ticket-1"
+    }
+  },
+  {
+    "path": "/api/voice",
+    "method": "GET",
+    "headers": {
+      "X-Voice-Dial": "1"
+    },
+    "issued": "ticket-2"
+  },
+  {
+    "path": "/api/voice/offer",
+    "method": "POST",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "sdp": "mic-2",
+      "type": "offer",
+      "first": "",
+      "call_id": "ticket-2"
+    }
+  },
+  {
+    "path": "/api/voice/hangup",
+    "method": "POST",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "by": "page",
+      "call_id": "ticket-2"
+    }
+  }
+]

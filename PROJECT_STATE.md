@@ -5,6 +5,10 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-18 · 工作区交接（只归档，不接入）
+
+本分支只用于恢复和对照，不合入主线。[交接站](handoff/20261218/README.md)按来源拆分核心、UI、专项、设计与候选，含[原远程分支台账](handoff/20261218/BRANCHES.md)。正式接入基线为 `8e9c671`，交接前已复核。10 个工作区两次扫描一致；本轮唯一增量为 UI 树 PROJECT_STATE.md。另从临时目录保全通话交接补丁与前后清单，26 个输入和 183 份重放结果匹配。校验仅证明来源与重放一致，第一阶段仍停留在隔离验证，不是实机验收或发布。
+
 ## 2026-12-15 · 流光界面本地验收（ui/flow-clarity，未发布）
 
 - #459 已发布 v1.7.2。本轮在 `98073f4` 基础上，按用户决定固定显示 token、时间、tok/s，缺值省略。顶部只显示简称，全名和服务商在模型菜单核对。对话不显示召回，手动更正在记忆页。[桌面和窄屏截图](design/ui/flow-v8-live/reply-clarity.webp) · [显示依据](docs/W_UI_COPY.md) · [退回记录](docs/decisions/0007-flow-v8-live.md)。

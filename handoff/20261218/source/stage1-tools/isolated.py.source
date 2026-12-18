@@ -1,0 +1,111 @@
+"""Local-only runner. No external test plugins, no model, no PI, no fact store."""
+import faulthandler, json, os, socket, sys, tempfile, threading
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace as NS
+here = Path(__file__).resolve().parent
+root = here / 'joint'
+assert (root/'yuandai/server.py').exists()
+temp = Path(tempfile.mkdtemp(dir=here, prefix='isolate-')).resolve()
+os.chdir(temp)
+for key in list(os.environ):
+    if key.upper() not in {'SYSTEMROOT','WINDIR','COMSPEC','SYSTEMDRIVE','PATHEXT'}:
+        del os.environ[key]
+for key in 'HOME USERPROFILE APPDATA LOCALAPPDATA TEMP TMP TMPDIR XDG_CACHE_HOME XDG_CONFIG_HOME YUANDAI_HOME'.split():
+    os.environ[key] = str(temp)
+os.environ.update(YUANDAI_NO_PY_HOOK='1', YUANDAI_BACKUP_DIR=str(temp/'backup'), PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
+tempfile.tempdir = str(temp)
+socket.gethostname = lambda: 'fixture-host'
+sys.dont_write_bytecode = True
+faulthandler.dump_traceback_later(55, exit=True)
+violations, thread_errors, wake = [], [], []
+def inside(p):
+    return isinstance(p, int) or Path(os.fsdecode(p)).resolve().is_relative_to(temp)
+def guard(ev, args):
+    bad = False
+    name = ''
+    if ev.startswith('socket.') and ev not in ('socket.__new__', 'socket.gethostname'):
+        if ev in ('socket.bind','socket.connect') and isinstance(args[1],tuple) and args[1][0] in ('127.0.0.1','::1'):
+            frame=sys._getframe(1)
+            if frame.f_code.co_name=='connect' and Path(frame.f_code.co_filename).name=='test_memory_reopen_after_restart.py':
+                frame=frame.f_back
+            if frame.f_code is getattr(socket.socketpair,'__code__',None) and frame.f_back.f_code.co_name=='_make_self_pipe':
+                wake.append(ev)
+                return
+        bad=True
+    elif ev in {'subprocess.Popen','os.system','os.startfile','os.posix_spawn','os.exec','os.spawn','os.symlink','os.link'}:
+        bad=True
+    elif ev=='open' and not isinstance(args[0],int):
+        p,mode,flags=args
+        name=Path(os.fsdecode(p)).name.lower()
+        writing=bool((flags or 0)&(os.O_WRONLY|os.O_RDWR|os.O_CREAT|os.O_APPEND|os.O_TRUNC))
+        bad= name=='facts.jsonl' or ((writing or name.startswith('.env') or name in ('chat_history.jsonl','settings.local.yaml','memory.json','credentials.json')) and not inside(p))
+    elif ev in ('os.mkdir','os.remove','os.rename','os.rmdir','os.chmod','os.truncate','os.utime'):
+        paths=args[:2] if ev=='os.rename' else args[:1]
+        bad=any(not inside(p) or (not isinstance(p,int) and Path(os.fsdecode(p)).name.lower()=='facts.jsonl') for p in paths)
+    if bad:
+        f=sys._getframe(1); frames=[]
+        while f and len(frames)<9:
+            frames.append(f.f_code.co_name); f=f.f_back
+        violations.append((ev,name,frames))
+        raise PermissionError('blocked by test guard: '+ev+' '+name)
+sys.addaudithook(guard)
+threading.excepthook=lambda e: thread_errors.append((e.thread.name,e.exc_type.__name__))
+sys.path[:0]=[str(root),str(root/'tests')]
+import pytest
+from yuandai import server, skills, memory, agent, models, jobs, net, exam_auto, ventures
+assert Path(server.__file__).resolve()==root/'yuandai/server.py'
+net.NET.configure(mode='off'); net.NET.locked=True
+skills.default_external_dirs=lambda: []
+exam_auto.AUTO=False
+ventures.ROUTES_FILE=None
+server.AppState.MIND_EVERY=None
+server.AppState.POOL_AUTO=False
+server.AppState.voice_note=None
+class ReadOnly:
+    def __init__(self, path): self.path=path
+    def list_all(self): return []
+for m in (server, memory, agent):
+    if hasattr(m,'FileMemoryService'): m.FileMemoryService=ReadOnly
+server.pc.PIManager=lambda root,*_: NS(root=root/'pi',migrated=False, client=None,stop=lambda:None)
+server.pc.CloudMemoryService=lambda *a,**k: (_ for _ in ()).throw(AssertionError('PI disabled'))
+main=models.MockLLM([])
+server.OpenAICompatibleClient=lambda *a,**k:main
+states=[]
+real_init=server.AppState.__init__
+def init(self,*a,**kw):
+    real_init(self,*a,**kw)
+    self.brain_every=None
+    self.updates=None  # TestClient lifespan otherwise asks Git which version is running.
+    states.append(self)
+server.AppState.__init__=init
+class Hooks:
+    passed=Counter()
+    skipped=[]
+    failed=[]
+    @pytest.fixture
+    def tmp_path(self): return Path(tempfile.mkdtemp(dir=temp))
+    @pytest.fixture(scope='session')
+    @staticmethod
+    def tmp_path_factory(): return NS(mktemp=lambda prefix:Path(tempfile.mkdtemp(dir=temp,prefix=prefix)))
+    def pytest_runtest_logreport(self, report):
+        if report.passed and report.when=='call': self.passed[Path(report.nodeid.split('::')[0]).stem]+=1
+        if report.skipped: self.skipped.append(report.nodeid)
+        if report.failed: self.failed.append(report.nodeid)
+h=Hooks()
+paths=[]
+for name in sys.argv[1:]:
+    fn,sep,test=name.partition('::')
+    p=root/'tests'/('test_'+fn+'.py')
+    assert p.is_file()
+    paths.append(str(p)+sep+test)
+args=['-c',str(root/'pytest.ini'),'--noconftest','-p','no:cacheprovider','-p','no:logging','-p','no:tmpdir','-s','-q','--tb=short','--maxfail=3','-W','error::pytest.PytestUnhandledThreadExceptionWarning','-W','error::pytest.PytestUnraisableExceptionWarning','-k','not test_said_remembered_after_remembering_is_not_asked and not test_tryout_finds_how_each_project_is_tried and not test_changing_code_gets_a_real_run_before_handing_in']
+rc=pytest.main(args+paths,plugins=[h])
+for state in states:
+    state.agent.source_watch.stop()
+    state.extensions.close()
+local=[Path(m.__file__).resolve() for n,m in sys.modules.copy().items() if (n.split('.')[0]=='yuandai' or n.startswith('scripts.weekly_') or n.startswith('test_')) and getattr(m,'__file__',None)]
+wrong=[p.name for p in local if not p.is_relative_to(root)]
+print(json.dumps(dict(rc=int(rc),passed=h.passed,skipped=len(h.skipped),failed=len(h.failed),audit=violations[:5],violations=len(violations),thread_errors=thread_errors,self_pipe=len(wake),main_calls=len(main.calls),local=len(local),wrong=wrong),ensure_ascii=False))
+faulthandler.cancel_dump_traceback_later()
+sys.exit(rc or int(bool(wrong or not h.passed or h.skipped or h.failed or violations or thread_errors or main.calls)))

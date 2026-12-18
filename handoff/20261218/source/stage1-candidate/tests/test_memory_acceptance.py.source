@@ -1,0 +1,28 @@
+from datetime import datetime
+from yuandai.agent import Agent
+from yuandai.config import Settings
+from yuandai.models import MockLLM
+
+
+def turn(root, user, *, tool=None, model='mock-a', memory=None, **args):
+    """每轮重新构造 Agent，默认重读临时文件，周报只读体检显式传入快照。"""
+    settings = Settings(working_dir=root, data_dir=root / 'data', model=model,
+                        base_url='mock://offline', memory_auto=False, evolve_rate='off')
+    script = []
+    if tool:
+        script.append({'role': 'assistant', 'content': None, 'tool_calls': [
+            {'id': 'test', 'name': tool, 'arguments': args}]})
+    script.append({'role': 'assistant', 'content': '收到。', 'tool_calls': []})
+    llm = MockLLM(script)
+    agent = Agent(settings, llm, memory=memory)
+    agent.now = lambda: datetime(2026, 12, 14, 12).timestamp()
+    result = agent.chat(user)
+    assert result.ok and len(llm.calls) == len(script)
+    events = agent.tasks.events(result.task_id)
+    started, = [e['data'] for e in events if e['type'] == 'task.started']
+    cap, = [e['data'] for e in events if e['type'] == 'cap.memory']
+    assert started['model'] == model and started['context_turns'] == 0
+    assert cap['outcome'] == ('used' if started['memories'] else 'skipped')
+    assert cap['chosen'] == len(started['memories'])
+    prompt = '\n'.join(m.get('content') or '' for m in llm.calls[0])
+    return agent, started['memories'], prompt, events

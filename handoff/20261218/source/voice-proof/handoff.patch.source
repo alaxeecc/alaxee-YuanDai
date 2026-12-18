@@ -1,0 +1,949 @@
+diff --git a/tests/test_voice_boundary.py b/tests/test_voice_boundary.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_voice_boundary.py
+@@ -0,0 +1,561 @@
++"""Deterministic handoff at task checkpoints. No audio, network, model or real data."""
++import asyncio
++import json
++import threading
++from types import SimpleNamespace as NS
++
++import pytest
++from test_voice import env  # noqa: F401
++from yuandai import server, voice as vc
++from yuandai.models import MockLLM
++
++
++class Handler:
++    def __init__(self):
++        self._pcs_map = {}
++        self.closed = 0
++
++    async def handle_web_request(self, request, ready):
++        pc = object()
++        await ready(pc)
++        self._pcs_map['pc'] = pc
++        return {'sdp': 'fixture-sdp', 'pc_id': 'pc'}
++
++    async def close(self):
++        self.closed += 1
++        self._pcs_map.clear()
++
++
++class Rig:
++    def __init__(self, env, patch):
++        self.st, self.app = env['state'], env['app']
++        self.client = env['client']
++        self.calls = self.st.in_call.__self__
++        self.talk = self.app.state.voice_talk
++        self.st.agent.llm = MockLLM([{'role': 'assistant', 'content': '已完成。', 'tool_calls': []}] * 4)
++        patch.setattr(vc, 'sdp_candidates', lambda sdp: sdp == 'fixture-sdp')
++        patch.setattr(server.diag, 'event', lambda *a, **kw: None)
++        self.results, self.errors, self.events, self.tasks, self.logs = {}, [], [], [], []
++        self.threads, self.carries = [], []
++        self.ready, self.release = {}, {}
++        self.thread_start_failure = False
++        original_record = self.st.record_active_task
++        original_log = self.st.agent.log_turn
++
++        def record(step):
++            original_record(step)
++            if step.kind == 'task':
++                self.tasks.append((step.data['task_id'], bool(step.data['resumed'])))
++                self.pause('task-' + str(len(self.tasks)))
++
++        def log(text, answer, result):
++            self.logs.append((result.task_id, result.status))
++            original_log(text, answer, result)
++
++        def thread(*a, **kw):
++            if kw.get('name') != 'voice-carry-on':
++                return threading.Thread(*a, **kw)
++            if self.thread_start_failure:
++                def fail():
++                    raise RuntimeError('synthetic thread failure')
++                return NS(start=fail)
++            work = kw.pop('target')
++            number = len(self.carries) + 1
++            def run():
++                self.pause('start-' + str(number))
++                work()
++            t = threading.Thread(*a, target=lambda: self.safe(run), **kw)
++            self.carries.append(t)
++            self.threads.append(t)
++            return t
++
++        patch.setattr(self.st, 'record_active_task', record)
++        patch.setattr(self.st.agent, 'log_turn', log)
++        patch.setattr(server, 'threading', NS(**{**vars(threading), 'Thread': thread}))
++
++    def safe(self, fn):
++        try:
++            fn()
++        except BaseException as exc:
++            self.errors.append(exc)
++
++    def block(self, *names):
++        for name in names:
++            self.ready[name], self.release[name] = threading.Event(), threading.Event()
++
++    def pause(self, name):
++        if name in self.ready:
++            self.ready[name].set()
++            if not self.release[name].wait(6):
++                self.errors.append(TimeoutError('gate ' + name))
++
++    def wait(self, name):
++        assert self.ready[name].wait(3), (name, self.errors)
++
++    def go(self, name):
++        self.release[name].set()
++
++    def join(self, thread):
++        thread.join(4)
++        assert not thread.is_alive(), thread.name
++        assert not self.errors, self.errors
++
++    def route(self, path):
++        return next(r.endpoint for r in self.app.routes if getattr(r, 'path', None) == path)
++
++    def dial(self):
++        def start(call, pc):
++            call.brain = self.app.state.make_voice_brain(call)
++        ticket = self.calls.issue()
++        known = self.calls.claim(ticket, None)
++        assert known is None
++        asyncio.run(self.calls.offer(ticket, known, Handler, NS(sdp='input'), start))
++        call = self.calls.current
++        assert call.ticket == ticket and self.st.in_call()
++        return call
++
++    def say(self, call, name='first'):
++        text = '请写一句问候。' if name == 'first' else '改成早上好。'
++        def run():
++            self.results[name] = call.brain.run(text, self.events.append)
++        th = threading.Thread(target=lambda: self.safe(run), name=name, daemon=True)
++        self.threads.append(th)
++        th.start()
++        return th
++
++    def hang(self, call):
++        fn = self.route('/api/voice/hangup')
++        resp = asyncio.run(fn(server.HangupIn(by='button', call_id=call.ticket)))
++        assert resp['ok'] and call.closed and call.handler.closed == 1
++        call.brain.stop()  # pipe finally, same call
++        return resp['working']
++
++    def interrupted(self, hang_first=False):
++        self.block('task-1')
++        c = self.dial()
++        t = self.say(c)
++        self.wait('task-1')
++        assert self.st.busy and self.talk['owned'] and self.st.active_task_id
++        c.brain.interject()
++        assert self.st.stop_event.is_set()
++        if hang_first:
++            assert self.hang(c)
++        self.go('task-1')
++        self.join(t)
++        assert self.results['first'] == ''
++        if not hang_first:
++            assert self.talk['task'] == self.tasks[0][0] and not self.st.busy
++            assert not self.hang(c)
++        return c
++
++    def check(self, case, runs, interjections):
++        for th in self.threads:
++            self.join(th)
++        tid = self.tasks[0][0]
++        meta = self.st.tasks.meta(tid)
++        events = [ev['type'] for ev in self.st.tasks.events(tid)]
++        desc = dict(case=case, state=meta['status'], runs=meta['runs'], workers=len(self.carries),
++                    pending=bool(self.talk['task']), ids=len(set(k for k, _ in self.tasks)),
++                    resumed=[res for _, res in self.tasks], logged=[s for _, s in self.logs],
++                    stopped=events.count('task.stopped'), edits=events.count('task.interjected'),
++                    answers=events.count('task.completed'), model=len(self.st.agent.llm.calls),
++                    busy=self.st.busy, owned=self.talk['owned'])
++        print('handoff', json.dumps(desc))
++        assert not self.st.busy and not self.talk['owned'] and self.st.active_job is None
++        assert not self.st.active_task_id and not self.talk['task']
++        assert len(self.st.tasks.list(limit=10)) == 1
++        assert meta['status'] == 'completed' and meta['runs'] == runs
++        assert self.tasks == [(tid, False)] + [(tid, True)] * (runs-1)
++        assert self.logs == [(tid, 'completed')]
++        assert events.count('task.stopped') == runs-1 and events.count('task.completed') == 1
++        assert events.count('task.interjected') == interjections and 'tool.called' not in events
++        assert len(self.st.agent.llm.calls) == 1 and len(self.st.agent.history) == 2
++        assert self.st.agent.history[-1]['task_id'] == tid
++        assert self.st.agent.history[-1]['content'] == '已完成。'
++        if interjections:
++            assert '改成早上好' in self.st.agent.history[-2]['content']
++            assert '改成早上好' in self.st.agent.llm.calls[0][-1]['content']
++
++
++@pytest.fixture
++def rig(env, monkeypatch):
++    rig = Rig(env, monkeypatch)
++    try:
++        yield rig
++    finally:
++        for gate in rig.release.values():
++            gate.set()
++        for th in rig.threads:
++            th.join(4)
++        assert not any(th.is_alive() for th in rig.threads) and not rig.errors
++
++
++def test_normal_hangup_after_interjection(rig):
++    rig.interrupted()
++    rig.check('control', 2, 0)
++
++
++def test_hangup_while_interrupted_before_checkpoint_returns(rig):
++    rig.interrupted(hang_first=True)
++    rig.check('hang-before-return', 2, 0)
++
++
++def test_redial_claims_before_worker_start(rig):
++    rig.block('start-1', 'task-2')
++    old = rig.interrupted()
++    rig.wait('start-1')
++    c = rig.dial()
++    t = rig.say(c, 'second')
++    rig.wait('task-2')
++    old.brain.interject()
++    assert not rig.st.stop_event.is_set()
++    rig.go('start-1')
++    rig.join(rig.carries[0])
++    rig.go('task-2')
++    rig.join(t)
++    rig.hang(c)
++    rig.check('redial-first', 2, 1)
++
++
++def test_worker_claims_before_redial(rig):
++    rig.block('task-2')
++    rig.interrupted()
++    rig.wait('task-2')
++    assert rig.talk['away'] and rig.talk['owned'] and not rig.st.stop_event.is_set()
++    c = rig.dial()
++    t = rig.say(c, 'second')
++    assert rig.st.stop_event.wait(3)
++    rig.go('task-2')
++    rig.join(t)
++    rig.hang(c)
++    rig.check('worker-first', 3, 1)
++
++
++def park(rig):
++    """插话已到达检查点，尚未挂断或提交下一句。"""
++    rig.block('task-1')
++    call = rig.dial()
++    first = rig.say(call)
++    rig.wait('task-1')
++    call.brain.interject()
++    rig.go('task-1')
++    rig.join(first)
++    assert not rig.st.busy and rig.results['first'] == ''
++    assert rig.talk['task'] == rig.tasks[0][0] and not rig.talk['away']
++    assert not rig.carries
++    return call
++
++
++def check_parked(rig, runs, workers, *, logged_stop=False, switched=False):
++    for th in rig.threads:
++        rig.join(th)
++    st, hand = rig.st, rig.st.voice_handoff
++    tid = rig.tasks[0][0]
++    meta = st.tasks.meta(tid)
++    kinds = [e['type'] for e in st.tasks.events(tid)]
++    assert len(st.tasks.list(limit=10)) == 1 and rig.tasks == [(tid, False)] + [(tid, True)] * (runs - 1)
++    assert meta['status'] == 'stopped' and meta['runs'] == runs
++    assert kinds.count('task.stopped') == runs
++    assert not {'task.completed', 'tool.called', 'task.interjected'}.intersection(kinds)
++    assert not st.agent.llm.calls
++    if switched:
++        assert not st.agent.history
++    else:
++        user, reply = st.agent.history
++        assert user['role'] == 'user' and user['failed']
++        assert reply['role'] == 'assistant' and reply['task_id'] == tid and reply['error']
++        assert reply['status'] == 'stopped' and reply['resumable']
++    assert rig.logs == ([(tid, 'stopped')] if logged_stop else [])
++    assert len(rig.carries) == workers and not rig.talk['task']
++    assert hand.queued is None and not hand.waiters and hand.chat_id is None
++    assert not st.busy and not rig.talk['owned'] and st.active_job is None and not st.active_task_id
++
++
++def explicit_stop(rig, by_task):
++    if by_task:
++        tid = rig.tasks[0][0]
++        assert rig.st.active_task_id == tid
++        out = rig.client.post(f'/api/tasks/{tid}/stop', json={})
++    else:
++        out = rig.client.post('/api/stop', json={})
++    assert out.status_code == 200 and out.json()['ok'] and rig.st.stop_event.is_set()
++    assert rig.talk['cancelled'] and not rig.talk['interjected'] and not rig.talk['task']
++
++
++@pytest.mark.parametrize('by_task', [False, True])
++def test_explicit_stop_overrides_interjection_before_return(rig, by_task):
++    rig.block('task-1')
++    call = rig.dial()
++    th = rig.say(call)
++    rig.wait('task-1')
++    call.brain.interject()
++    assert rig.talk['interjected']
++    explicit_stop(rig, by_task)
++    call.brain.interject()
++    assert not rig.talk['interjected']
++    rig.go('task-1')
++    rig.join(th)
++    assert rig.results['first'] == '' and not rig.hang(call)
++    assert rig.events[-1]['type'] == 'done' and not rig.events[-1]['ok']
++    check_parked(rig, 1, 0, logged_stop=True)
++
++
++@pytest.mark.parametrize('queued', [False, True])
++def test_stop_before_worker_claim_invalidates_parked_task(rig, queued):
++    call = park(rig)
++    if queued:
++        rig.block('start-1')
++        assert not rig.hang(call)
++        rig.wait('start-1')
++        assert rig.st.voice_handoff.queued is not None
++    resp = rig.client.post(f'/api/tasks/{rig.tasks[0][0]}/stop', json={})
++    assert resp.status_code == 409 and rig.talk['task'] == rig.tasks[0][0]
++    explicit_stop(rig, False)
++    if queued:
++        rig.go('start-1')
++    else:
++        assert not rig.hang(call)
++    call.brain.stop()
++    check_parked(rig, 1, int(queued))
++
++
++@pytest.mark.parametrize('by_task', [False, True])
++@pytest.mark.parametrize('redial', [False, True])
++def test_stop_carry_cancels_automatic_and_waiting_claims(rig, by_task, redial):
++    rig.block('task-2')
++    rig.interrupted()
++    rig.wait('task-2')
++    assert rig.talk['away'] and rig.talk['owned']
++    assert not rig.st.stop_event.is_set()
++    if redial:
++        call = rig.dial()
++        th = rig.say(call, 'second')
++        assert rig.st.stop_event.wait(3)
++        with rig.st.lock:
++            assert rig.st.voice_handoff.waiters and rig.talk['interjected']
++    explicit_stop(rig, by_task)
++    assert not rig.st.voice_handoff.waiters
++    rig.go('task-2')
++    rig.join(rig.carries[0])
++    if redial:
++        rig.join(th)
++        assert rig.results['second'] == '' and not rig.hang(call)
++    check_parked(rig, 2, 1)
++
++
++def test_wrong_task_stop_does_not_cancel_worker(rig):
++    rig.block('task-2')
++    rig.interrupted()
++    rig.wait('task-2')
++    resp = rig.client.post('/api/tasks/stale-task/stop', json={})
++    assert resp.status_code == 409 and not rig.st.stop_event.is_set()
++    rig.go('task-2')
++    rig.check('wrong-stop', 2, 0)
++
++
++def test_start_failure_retains_task_for_redial_and_reports_once(rig, monkeypatch):
++    failures = []
++    monkeypatch.setattr(server.checkup, 'fell_back', lambda cap, why: failures.append((cap, why)))
++    rig.thread_start_failure = True
++    old = rig.interrupted(hang_first=True)
++    old.brain.stop()
++    assert failures == [('voice_call', '挂断续做线程未能启动，保留任务等待接手')]
++    tid = rig.tasks[0][0]
++    assert rig.talk['away'] and rig.talk['task'] == tid and not rig.st.busy
++    assert rig.st.voice_handoff.queued is None and not rig.carries and not rig.logs
++    assert rig.st.tasks.meta(tid)['status'] == 'stopped'
++    rig.thread_start_failure = False
++    call = rig.dial()
++    rig.join(rig.say(call, 'second'))
++    assert not rig.hang(call) and not rig.carries
++    rig.check('start-failure-redial', 2, 1)
++
++
++def test_reset_refused_while_working_then_retried(rig):
++    rig.block('task-2')
++    rig.interrupted()
++    rig.wait('task-2')
++    old = rig.st.chat_id
++    reset = rig.route('/api/reset')
++    with pytest.raises(server.HTTPException) as err:
++        reset({'expected_chat_id': old})
++    assert err.value.status_code == 409 and rig.st.chat_id == old
++    assert rig.st.busy and rig.st.active_task_id == rig.tasks[0][0]
++    rig.go('task-2')
++    rig.check('busy-reset', 2, 0)
++    out = reset({'expected_chat_id': old})
++    assert out['ok'] and old != out['chat_id'] == rig.st.chat_id and not rig.st.agent.history
++    assert rig.st.tasks.meta(rig.tasks[0][0])['status'] == 'completed'
++
++
++def test_stale_reset_keeps_parked_task_in_original_chat(rig):
++    call = park(rig)
++    old = rig.st.chat_id
++    with pytest.raises(server.HTTPException) as err:
++        rig.route('/api/reset')({'expected_chat_id': 'stale-chat'})
++    assert err.value.status_code == 409 and rig.st.chat_id == old
++    assert rig.talk['task'] == rig.tasks[0][0] and not rig.hang(call)
++    rig.check('stale-reset', 2, 0)
++
++
++def test_successful_reset_does_not_move_a_task_to_the_new_chat(rig, monkeypatch):
++    rig.block('start-1')
++    rig.interrupted()
++    rig.wait('start-1')
++    old = rig.st.chat_id
++    assert rig.st.voice_handoff.chat_id == old
++    marks = []
++    monkeypatch.setattr(server.checkup, 'mark', lambda run, cap, outcome, why='', **kw: marks.append((cap, outcome, why)))
++    out = rig.route('/api/reset')({'expected_chat_id': old})
++    assert out['ok'] and old != out['chat_id'] == rig.st.chat_id
++    rig.go('start-1')
++    check_parked(rig, 1, 1, switched=True)
++    assert ('voice_call', 'skipped', '对话已切换，原任务保留在任务页') in marks
++
++
++def test_resume_failure_leaves_manual_checkpoint_not_automatic_loop(rig, monkeypatch):
++    def failed(*a, **kw):
++        raise OSError('fixture')
++    failures = []
++    monkeypatch.setattr(server.checkup, 'fell_back', lambda cap, why: failures.append((cap, why)))
++    monkeypatch.setattr(rig.st.agent, 'resume', failed)
++    rig.interrupted()
++    check_parked(rig, 1, 1)
++    assert failures == [('voice_call', '挂断后续做失败，请在任务页确认进度')]
++
++
++def stream_in_thread(rig, path, body):
++    def request():
++        resp = rig.client.post(path, json=body)
++        assert resp.status_code == 200, resp.status_code
++        events = [json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith('data: ')]
++        assert events[-1]['type'] == 'done' and sum(e['type'] == 'done' for e in events) == 1
++        rig.results['stream'] = events[-1]
++    th = threading.Thread(target=lambda: rig.safe(request), daemon=True, name='fixture-sse')
++    rig.threads.append(th)
++    th.start()
++    return th
++
++
++@pytest.mark.parametrize('queued,stop', [(True, 'task'), (False, 'chat'), (True, None), (False, None)])
++def test_manual_resume_owns_checkpoint_even_after_stop(rig, monkeypatch, queued, stop):
++    failures = []
++    monkeypatch.setattr(server.checkup, 'fell_back', lambda cap, why: failures.append((cap, why)))
++    call = park(rig)
++    tid = rig.tasks[0][0]
++    if queued:
++        rig.block('start-1')
++        assert not rig.hang(call)
++        rig.wait('start-1')
++    rig.block('task-2')
++    req = stream_in_thread(rig, f'/api/tasks/{tid}/resume', {})
++    rig.wait('task-2')
++    assert rig.st.active_task_id == tid and not rig.talk['owned']
++    if stop:
++        path = f'/api/tasks/{tid}/stop' if stop == 'task' else '/api/stop'
++        resp = rig.client.post(path, json={})
++        assert resp.status_code == 200 and resp.json()['ok'] and rig.st.stop_event.is_set()
++    rig.go('task-2')
++    rig.join(req)
++    result = rig.results['stream']
++    assert result['task_id'] == tid and result['status'] == ('stopped' if stop else 'completed')
++    if queued:
++        rig.go('start-1')
++    else:
++        assert not rig.hang(call)
++    for th in rig.threads:
++        rig.join(th)
++    meta = rig.st.tasks.meta(tid)
++    print('manual', json.dumps(dict(queued=queued, stop=stop, stream=result['status'], final=meta['status'],
++                                   runs=meta['runs'], workers=len(rig.carries), fallback=len(failures),
++                                   model=len(rig.st.agent.llm.calls))))
++    assert meta['status'] == result['status'] and meta['runs'] == 2
++    assert rig.tasks == [(tid, False), (tid, True)] and not rig.logs and not failures
++    assert len(rig.carries) == int(queued) and not rig.st.busy and not rig.talk['task']
++    assert rig.st.voice_handoff.queued is None and rig.st.voice_handoff.chat_id is None
++    assert len(rig.st.agent.llm.calls) == int(not stop)
++    if stop:
++        check_parked(rig, 2, int(queued))
++
++
++@pytest.mark.parametrize('stop,fail', [(False, True), (True, True), (True, False), (False, False)])
++def test_hangup_between_manual_claim_and_thread_start(rig, monkeypatch, stop, fail):
++    call = park(rig)
++    tid = rig.tasks[0][0]
++    factory = server.threading.Thread
++
++    def thread(*a, **kw):
++        if not getattr(kw.get('target'), '__qualname__', '').endswith('_stream_job.<locals>.run'):
++            return factory(*a, **kw)
++
++        def start():
++            assert rig.st.busy and not rig.st.active_task_id and rig.st.resuming_task_id == tid
++            assert not rig.hang(call) and not rig.carries
++            assert rig.client.post(f'/api/tasks/{tid}/stop').status_code == 409
++            if stop:
++                assert rig.route('/api/stop')()['ok'] and rig.st.stop_event.is_set()
++            if fail:
++                raise RuntimeError('fixture manual start')
++            factory(*a, **kw).start()
++        return NS(start=start)
++
++    monkeypatch.setattr(server.threading, 'Thread', thread)
++    path = f'/api/tasks/{tid}/resume'
++    if fail:
++        with pytest.raises(RuntimeError, match='fixture manual start'):
++            rig.client.post(path, json={})
++    else:
++        rig.join(stream_in_thread(rig, path, {}))
++        assert rig.results['stream']['status'] == ('stopped' if stop else 'completed')
++    if stop:
++        check_parked(rig, 1 if fail else 2, 0)
++    elif fail:
++        rig.check('manual-start-failed', 2, 0)
++    else:
++        assert not rig.carries and not rig.logs and rig.tasks == [(tid, False), (tid, True)]
++    assert call.closed and not rig.st.resuming_task_id and not rig.talk['task']
++
++
++def test_stop_unrelated_text_does_not_lose_pending_voice(rig):
++    rig.block('start-1', 'task-2', 'start-2')
++    rig.interrupted()
++    rig.wait('start-1')
++    tid = rig.tasks[0][0]
++    req = stream_in_thread(rig, '/api/chat', {'message': '另外写个标题。'})
++    rig.wait('task-2')
++    other = rig.st.active_task_id
++    assert other != tid and not rig.talk['owned']
++    assert rig.client.post(f'/api/tasks/{tid}/resume', json={}).status_code == 409
++    rig.go('start-1')
++    rig.join(rig.carries[0])
++    assert rig.client.post('/api/stop', json={}).status_code == 200
++    assert rig.st.stop_event.is_set() and rig.talk['task'] == tid
++    rig.go('task-2')
++    rig.join(req)
++    rig.wait('start-2')
++    rig.go('start-2')
++    rig.join(rig.carries[1])
++    assert rig.results['stream']['status'] == 'stopped' and rig.results['stream']['task_id'] == other
++    assert rig.st.tasks.meta(other)['status'] == 'stopped' and rig.st.tasks.meta(tid)['status'] == 'completed'
++    assert rig.tasks == [(tid, False), (other, False), (tid, True)]
++    assert rig.logs == [(other, 'stopped'), (tid, 'completed')] and len(rig.st.agent.llm.calls) == 1
++    assert not rig.talk['task'] and not rig.st.busy and rig.st.voice_handoff.queued is None
++
++
++def test_redial_times_out_without_stealing_or_dropping_task(rig, monkeypatch):
++    from yuandai import voice_calls, voice_pipeline
++    rig.block('task-2')
++    rig.interrupted()
++    rig.wait('task-2')
++    call = rig.dial()
++    with monkeypatch.context() as m:
++        ticks = iter([10, 10.01, 30.01])
++        delays = []
++        m.setattr(voice_calls, 'time', NS(monotonic=lambda: next(ticks), sleep=delays.append))
++        with pytest.raises(voice_pipeline.BrainBusy):
++            call.brain.run('超时的补充。', rig.events.append)
++    assert delays == [0.05] and not rig.st.voice_handoff.waiters
++    assert rig.st.busy and rig.st.stop_event.is_set() and rig.st.active_task_id == rig.tasks[0][0]
++    assert rig.hang(call)
++    rig.go('task-2')
++    rig.check('timeout', 3, 0)
+diff --git a/yuandai/server.py b/yuandai/server.py
+--- a/yuandai/server.py
++++ b/yuandai/server.py
+@@ -55,7 +55,7 @@
+ from . import routing
+ from . import usage
+ from . import voice as vc
+-from .voice_calls import VoiceCalls, run_carry_on
++from .voice_calls import VoiceCalls, VoiceHandoff
+ from . import share as sh
+ from . import skill_evals as se
+ from . import skills_install as si
+@@ -80,7 +80,7 @@
+     migrate_legacy_custom,
+     new_custom_id,
+ )
+-from .tasks import INTERRUPTED, RESUMABLE, STOPPED, STATUS_TEXT, TaskStore, check_sequence, summarize
++from .tasks import INTERRUPTED, RESUMABLE, STATUS_TEXT, TaskStore, check_sequence, summarize
+ from .api import brain as brain_api, checkup as checkup_api
+ from .api import task_actions as task_actions_api, update_guard, remote_tts as remote_tts_api
+ from .api import memory as memory_api
+@@ -228,6 +228,7 @@
+         self.lock = threading.Lock()
+         self.busy = False
+         self.active_task_id = ""          # 只在当前前台任务报告身份后设置，由 lock 保护
++        self.resuming_task_id = ""        # 任务页已占前台但线程可能尚未启动，不能据此接受定向停止
+         self.active_job = None             # 流的身份：旧连接结束时不得停掉新工作
+         self.reload_pending = False      # 她回答时改的设置：已经存好，这一轮说完再换上（apply_settings）
+         self._reload_mcp_pending = False  # 云端恢复还需重连外部服务；只重试重连时不用再换 Agent
+@@ -393,7 +394,7 @@
+                 checkup.fell_back("settings_preview", type(e).__name__)
+             return False
+ 
+-    def claim_turn(self, *, taking_added=False, voice=None, away=False, retired=None):
++    def claim_turn(self, *, taking_added=False, voice=None, away=False, retired=None, resuming=""):
+         """文字、语音和挂断续做共用一个前台位置；拒绝时不动已有任务。"""
+         with self.lock:
+             if self.busy or (retired is not None and retired()):
+@@ -401,12 +402,11 @@
+             self.busy = True
+             self.active_job = object()
+             self.active_task_id = ""
++            self.resuming_task_id = resuming
+             self.taking_added = taking_added
+             self.stop_event.clear()
+             if voice is not None:
+-                voice["owned"], voice["away"] = True, away
+-                if not away:
+-                    voice["interjected"] = False
++                voice.update(owned=True, away=away, interjected=False, cancelled=False)
+             return self.active_job
+ 
+     def turn_over(self, token=None, *, voice=None, stream=None) -> None:
+@@ -417,7 +417,7 @@
+                     return
+                 self.busy = self.taking_added = False
+                 self.active_job = None
+-                self.active_task_id = ""
++                self.active_task_id = self.resuming_task_id = ""
+                 if voice is not None:
+                     voice["owned"] = False
+             try:
+@@ -849,7 +849,9 @@
+         self._last_turn = {"end": time.time(), "secs": secs, "kind": kind}
+ 
+     def turn_stopped(self) -> None:
+-        """他按了停止。"""
++        """他按了停止。两个入口都在前台锁内调用。"""
++        if getattr(self, "voice_handoff", None):
++            self.voice_handoff.cancel_locked()
+         t = self._turn
+         if t is not None and self.patience is not None and not t["judged"]:
+             t["judged"] = True
+@@ -3847,8 +3849,9 @@
+         return {"ok": True}
+     @app.post("/api/stop")
+     def stop():
+-        st.turn_stopped()
+-        st.stop_event.set()
++        with st.lock:
++            st.turn_stopped()
++            st.stop_event.set()
+         return {"ok": True}
+ 
+     def _finish_turn(token, *, voice=None, stream=None):
+@@ -3859,11 +3862,12 @@
+             diag.report_exc("对话收尾保存")
+         finally:
+             st.turn_over(token, voice=voice, stream=stream)
+-
+-    def _stream_job(job, log_input: str | None):
++            handoff.schedule()  # 等保存、设置切换和前台交还完成，包括文字轮抢先的情况
++
++    def _stream_job(job, log_input: str | None, *, resuming=""):
+         """在后台线程里跑一个 Agent 任务（新对话或继续任务），把每一步推给网页（SSE）。"""
+         q: queue.Queue = queue.Queue()
+-        job_token = st.claim_turn(taking_added=log_input is not None)
++        job_token = st.claim_turn(taking_added=log_input is not None, resuming=resuming)
+         if job_token is None:
+             raise HTTPException(409, "远黛还在回答上一条")
+ 
+@@ -3877,6 +3881,9 @@
+             answer, gesture = "", ""
+             hub = None
+             try:
++                if resuming:
++                    with st.lock:
++                        handoff.manual_claim_locked()
+                 agent = st.agent
+                 hub = st.world_active()
+                 if log_input is not None:
+@@ -3916,6 +3923,7 @@
+             threading.Thread(target=run, daemon=True).start()
+         except Exception:
+             st.turn_over(job_token)
++            handoff.schedule()  # 手动线程没能启动，不能吞掉此时等待接手的任务
+             raise
+ 
+         return StreamingResponse(task_actions_api.stream_queue(st, q, job_token), media_type="text/event-stream",
+@@ -4398,16 +4406,12 @@
+             _save_voice_settings(s)
+             return {"ok": True, "voice": _voice_info()}
+ 
+-    # 电话里交给她的那件事：所有电话共用（挂了以后她接着做；再打过来说话，就像电话里插话一样接着同一个任务）
+-    # owned = 正在做的这件是电话里交的；interjected = 被你说话打断，下一句接着这个任务（task）；away = 已经挂了电话
+-    voice_talk = {"owned": False, "interjected": False, "task": "", "away": False}
+-    app.state.voice_talk = voice_talk
+-
+-    def _voice_carry_on(task_id: str) -> None:
+-        """挂电话时刚好被你一句话打断、那句话还没交给她：电话没了，她自己接着把那件事做完（不当成你让她停）。"""
+-        def work():
+-            run_carry_on(st, voice_talk, task_id, _finish_turn)
++    def _voice_carry_on(work) -> None:
+         threading.Thread(target=work, daemon=True, name="voice-carry-on").start()
++
++    # 所有电话共用：挂断不等于停止，重拨时下一句仍能接手同一个任务。
++    handoff = st.voice_handoff = VoiceHandoff(st, _voice_carry_on, _finish_turn)
++    voice_talk = app.state.voice_talk = handoff.talk
+ 
+     def _voice_brain(call=None):
+         from .voice_pipeline import Brain, BrainBusy
+@@ -4419,23 +4423,9 @@
+             return call is not None and (call.closed or handed_over)
+ 
+         def run(text: str, emit) -> str:
+-            with st.lock:
+-                if retired():    # 管道已挂断，后台线程这时才拿到这句话
+-                    return ""
+-                waiting_on_away = st.busy and talk["owned"] and talk["away"]
+-                if waiting_on_away:
+-                    # 挂了电话她还在做上一件事，你又打过来说话：和电话里插话一样——她先停下来听，接着同一个任务
+-                    talk["interjected"] = True
+-                    st.stop_event.set()
+-            if waiting_on_away:
+-                t_end = time.time() + 20
+-                while st.busy and not retired() and time.time() < t_end:
+-                    time.sleep(0.1)
+-            token = st.claim_turn(voice=talk, retired=retired)
++            token = handoff.claim(retired, BrainBusy)
+             if token is None:
+-                if retired():
+-                    return ""
+-                raise BrainBusy("我还在忙上一件事，等我做完再说吧。")
++                return ""
+             try:
+                 st.note_user()
+                 agent, t0 = st.agent, time.time()
+@@ -4455,7 +4445,7 @@
+                     st.turn_step(step.kind)
+                     emit({"type": step.kind, **step.data})
+ 
+-                task, talk["task"] = talk["task"], ""
++                task = handoff.take()
+                 result = None
+                 if task:
+                     try:
+@@ -4466,10 +4456,8 @@
+                 if result is None:
+                     result = agent.chat(text, on_step=on_step, should_stop=st.stop_event.is_set, voice=True,
+                                         heard=raw if got["changed"] else "")
+-                st.turn_end(result, interjected=talk["interjected"])
+-                if talk["interjected"] and result.status == STOPPED:
++                if handoff.complete(result):
+                     # 被你的插话停下的：不算出错，下一句接着这个任务
+-                    talk["task"] = result.task_id
+                     emit({"type": "done", "ok": True, "answer": "", "error": "", "interjected": True,
+                           "task_id": result.task_id, "status": result.status, "resumable": False,
+                           "seconds": round(time.time() - t0, 1)})
+@@ -4493,18 +4481,13 @@
+                 if call is not None and handed_over:   # 管道退出、挂断和换线只交接一次
+                     return
+                 handed_over = True
+-                if talk["owned"]:
+-                    talk["away"] = True
+-                    return
+-                task, talk["task"] = talk["task"], ""
+-            if task:
+-                _voice_carry_on(task)
++                talk["away"] = True
++            handoff.schedule()
+ 
+         def interject() -> None:
+             with st.lock:
+-                if not retired() and talk["owned"]:
+-                    talk["interjected"] = True
+-                    st.stop_event.set()
++                if not retired():
++                    handoff.interrupt_locked()
+ 
+         def heard(spoken: str, part: str) -> None:
+             if not retired() and st.agent.mark_cut(spoken, part):
+@@ -4689,7 +4672,7 @@
+         if meta.get("status") not in RESUMABLE:
+             raise HTTPException(400, f"这个任务{STATUS_TEXT.get(meta.get('status'), '')}，不需要继续")
+         return _stream_job(lambda agent, on_step, stop: agent.resume(task_id, on_step=on_step, should_stop=stop),
+-                           None)
++                           None, resuming=task_id)
+ 
+     # ---------- 能力评估 ----------
+     @app.get("/api/evals")
+diff --git a/yuandai/voice_calls.py b/yuandai/voice_calls.py
+--- a/yuandai/voice_calls.py
++++ b/yuandai/voice_calls.py
+@@ -10,6 +10,7 @@
+ from fastapi import HTTPException
+ 
+ from . import checkup, diagnostics as diag, voice as vc
++from .tasks import STOPPED
+ 
+ 
+ @dataclass(eq=False)
+@@ -204,19 +205,135 @@
+             await self.close(call)
+ 
+ 
+-def run_carry_on(st, voice_talk, task_id: str, finish_turn) -> None:
+-    token = st.claim_turn(voice=voice_talk, away=True)
+-    if token is None:
+-        return
+-    try:
+-        agent = st.agent
+-        def on_step(step):
+-            st.record_active_task(step)
+-            st.turn_step(step.kind)
+-        result = agent.resume(task_id, on_step=on_step, should_stop=st.stop_event.is_set)
+-        if result.answer:
+-            agent.log_turn("（挂了电话，她接着做完电话里交代的事）", result.answer, result)
+-    except Exception as e:  # noqa: BLE001
+-        print(f"挂了电话后接着做没成：{type(e).__name__}: {e}", flush=True)
+-    finally:
+-        finish_turn(token, voice=voice_talk)
++class VoiceHandoff:
++    """待续任务只放一处；前台归属、插话和明确停止都由 st.lock 仲裁。"""
++
++    def __init__(self, st, start_worker, finish_turn):
++        self.st, self.start_worker, self.finish_turn = st, start_worker, finish_turn
++        self.talk = dict(owned=False, away=False, interjected=False, cancelled=False, task="")
++        self.waiters = set()
++        self.queued = None  # 只给线程发领取凭证，不提前交走任务
++        self.chat_id = None
++
++    def _clear_pending_locked(self):
++        self.talk.update(interjected=False, task="")
++        self.queued = self.chat_id = None
++        self.waiters.clear()
++
++    def manual_claim_locked(self):
++        """任务页的线程确已开始，或启动前已明确停止；只撤销同一任务的自动接手。"""
++        if self.talk["task"] and self.talk["task"] == self.st.resuming_task_id:
++            self._clear_pending_locked()
++
++    def cancel_locked(self):
++        """明确停止优先于插话，包括已停在检查点、接手线程还没启动的空档。"""
++        if self.st.busy and not self.talk["owned"]:
++            self.manual_claim_locked()  # 无关的文字轮或其他任务不影响待续语音
++            return
++        self.talk["cancelled"] = True
++        self._clear_pending_locked()
++
++    def interrupt_locked(self):
++        if self.talk["owned"] and not self.talk["cancelled"]:
++            self.talk["interjected"] = True
++            self.st.stop_event.set()
++
++    def claim(self, retired, busy_error):
++        """新一句先登记，避免上一轮刚释放，续做线程就抢在这句话之前。"""
++        st, talk = self.st, self.talk
++        waiter = object()
++        with st.lock:
++            if retired():
++                return None
++            waiting = st.busy and talk["owned"] and talk["away"]
++            if waiting:
++                if talk["cancelled"]:
++                    return None
++                self.interrupt_locked()
++            self.waiters.add(waiter)
++        token = None
++        try:
++            if waiting:
++                deadline = time.monotonic() + 20
++                while st.busy and not retired() and time.monotonic() < deadline:
++                    time.sleep(0.05)
++            token = st.claim_turn(voice=talk, retired=lambda: retired() or waiter not in self.waiters)
++            if token is None:
++                with st.lock:
++                    if retired() or waiter not in self.waiters:
++                        return None
++                raise busy_error("我还在忙上一件事，等我做完再说吧。")
++            return token
++        finally:
++            with st.lock:
++                self.waiters.discard(waiter)
++            if token is None:
++                self.schedule()  # 等待重拨接手时又挂断了
++
++    def take(self):
++        """只有前台持有者在真正准备 resume 时取走；听写失败不吞掉任务。"""
++        with self.st.lock:
++            task, self.talk["task"] = self.talk["task"], ""
++            chat_id, self.chat_id = self.chat_id, None
++            self.queued = None
++            if chat_id is None or chat_id == getattr(self.st, "chat_id", None):
++                return task
++        checkup.mark(None, "voice_call", "skipped", "对话已切换，原任务保留在任务页")
++        return ""
++
++    def complete(self, result):
++        """说话打断的两种执行者都归还同一任务，不把停止说明记作完成。"""
++        with self.st.lock:
++            interrupted = self.talk["interjected"] and not self.talk["cancelled"]
++            parked = interrupted and result.status == STOPPED and bool(result.task_id)
++            if parked:
++                self.talk["task"] = result.task_id
++                self.chat_id = getattr(self.st, "chat_id", None)
++        self.st.turn_end(result, interjected=interrupted)
++        return parked
++
++    def _ready_locked(self):
++        return not self.st.busy and not self.waiters and self.talk["away"] and bool(self.talk["task"])
++
++    def schedule(self):
++        with self.st.lock:
++            if self.queued is not None or not self._ready_locked():
++                return
++            ticket = self.queued = object()
++        try:
++            self.start_worker(lambda: self._resume(ticket))
++        except Exception:  # noqa: BLE001
++            with self.st.lock:
++                if self.queued is ticket:
++                    self.queued = None
++            checkup.fell_back("voice_call", "挂断续做线程未能启动，保留任务等待接手")
++
++    def _resume(self, ticket):
++        st = self.st
++        token = st.claim_turn(voice=self.talk, away=True,
++                              retired=lambda: self.queued is not ticket or not self._ready_locked())
++        if token is None:
++            with st.lock:
++                if self.queued is not ticket:
++                    return
++                self.queued = None
++            self.schedule()  # 可能在竞争失败到释放凭证之间又空闲了
++            return
++        try:
++            task_id = self.take()
++            if not task_id:
++                return
++            agent = st.agent
++            st.turn_begin()
++
++            def on_step(step):
++                st.record_active_task(step)
++                st.turn_step(step.kind)
++
++            result = agent.resume(task_id, on_step=on_step, should_stop=st.stop_event.is_set)
++            if not self.complete(result) and result.status != STOPPED and result.answer:
++                agent.log_turn("（挂了电话，她接着做完电话里交代的事）", result.answer, result)
++        except Exception:  # noqa: BLE001
++            checkup.fell_back("voice_call", "挂断后续做失败，请在任务页确认进度")
++        finally:
++            self.finish_turn(token, voice=self.talk)

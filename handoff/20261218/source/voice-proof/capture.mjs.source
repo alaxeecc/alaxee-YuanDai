@@ -1,0 +1,38 @@
+// 只跑隔离网页的请求封装、通话和离页处理器；用与回归相同的替身记录 fetch / sendBeacon。
+import { readFileSync, writeFileSync } from 'node:fs';
+import { Script } from 'node:vm';
+import assert from 'node:assert/strict';
+const dir = new URL('./joint/', import.meta.url);
+const js = readFileSync(new URL('yuandai/webui/app.js', dir), 'utf8');
+const suite = readFileSync(new URL('tests/e2e/voice_hangup.mjs', dir), 'utf8');
+const begin = suite.indexOf('const toolsEnd ='), end = suite.indexOf('function assertIdle');
+assert.ok(begin > 0 && end > begin);
+const phone = new Function('js', 'Script', 'assert', `${suite.slice(begin, end)}\nreturn phone;`)(js, Script, assert);
+const p = phone();
+await p.dial(); assert.ok(p.call.voice.on); p.hang(); await p.dial(); assert.ok(p.call.voice.on);
+p.handlers.pagehide();
+assert.equal(p.call.voice.on, false);
+assert.deepEqual(p.offers, ['mic-1','mic-2']);
+assert.deepEqual(p.notices, []);
+const wire = p.requests;
+assert.equal(wire.length, 6);
+assert.ok(wire.at(-1).body instanceof Blob);
+wire.at(-1).body = JSON.parse(await wire.at(-1).body.text());
+for (const offset of [0, 3]) {
+  const [dial, offer, end] = wire.slice(offset, offset + 3);
+  assert.deepEqual([dial.path, offer.path, end.path], ['/api/voice', '/api/voice/offer', '/api/voice/hangup']);
+  assert.deepEqual([dial.method, offer.method, end.method], ['GET', 'POST', 'POST']);
+  assert.equal(dial.headers['X-Voice-Dial'], '1');
+  assert.ok(dial.issued && !dial.body);
+  for (const post of [offer, end]) {
+    assert.equal(post.headers['Content-Type'], 'application/json');
+    assert.equal(post.body.call_id, dial.issued);
+  }
+  assert.equal(end.body.by, offset ? 'page' : 'button');
+}
+assert.notEqual(wire[0].issued, wire[3].issued);
+const out = new URL('tests/voice_wire.json', dir);
+const captured = JSON.stringify(wire, null, 2) + '\n';
+if (process.argv.includes('--check')) assert.equal(readFileSync(out, 'utf8'), captured);
+else writeFileSync(out, captured);
+for (const req of wire) console.log(req.method, req.path, Object.keys(req.body || req.headers).join(','));
