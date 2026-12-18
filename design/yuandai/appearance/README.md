@@ -9,7 +9,7 @@
 | 东西放哪 | 内容 | 规矩 |
 |---|---|---|
 | `design/yuandai/appearance/`（本目录，本仓库） | 文字档案：设定、提示词、工作流、模型清单、实验LOG | 只放文本，永远不超过几百 KB |
-| [`design/yuandai/look/`](../look/)（本仓库） | 选脸历史：每一轮抽卡、他的反馈原话、建模底图、LOOK 迭代 | 只增不改，选脸过程的档案，不搬走 |
+| [`design/yuandai/look/`](../look/)（本仓库） | 选脸历史：每一轮抽卡、他的反馈原话、建模底图、LOOK 迭代 | 只增不改，选脸过程的档案，不搬走（例外：12-17 他拍板清掉有明确瑕疵的训练图与废案，明细见 `look/lora_dataset.md` 顶部，删的 tracked 文件可从 git 历史找回） |
 | ~~yuandai-visual-lab（公开仓库）~~ **双仓方案已废弃（12-09 他裁定）** | 视觉资产（参考图、turnaround、UE/ComfyUI 成片、小的 LoRA 清单）**全部放本私有仓库**；超大文件（>100MB 或成批 raw 图）走 GitHub Releases，**不进 git** | 公开仓 `alaxeecc/yuandai-visual-lab` 保留空 README，需要时再建用 |
 | `docs/UE5.md`、`docs/WORLD.md`、`docs/VOICE.md` | UE5/MetaHuman 接线、小世界协议、语音 | 实现细节，不搬进来 |
 

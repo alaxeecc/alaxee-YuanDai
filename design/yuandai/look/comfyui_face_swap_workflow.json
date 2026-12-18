@@ -17,7 +17,7 @@
         {"name": "MASK", "type": "MASK", "links": null, "slot_index": 1}
       ],
       "properties": {"Node name for S&R": "LoadImage"},
-      "widgets_values": ["cand_45_face.jpg", "image"]
+      "widgets_values": ["pick_kr_1_face.jpg", "image"]
     },
     {
       "id": 2,

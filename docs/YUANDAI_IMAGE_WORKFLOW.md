@@ -37,14 +37,14 @@ Kolors 可图（硅基流动，你已有额度）：出图速度可以、但人�
 2. 节点链（文字转图）：`UNET Loader（Z-Image-Turbo）` → `CLIP Loader（Qwen/带语言的编码器，按模型页说明）` → `VAE Loader` → `CLIP Text Encode (positive: ydchr 提示词)` + `negative` → `KSampler（8 步、cfg 3.5、res_multistep/sgm_uniform 一类按模型推荐）` → `VAE Decode` → `SaveImage`。
 3. 人物脸：在 KSampler 前挂 `Load LoRA → 权重 0.8–1.0`（配 ydchr 触发词）；要正脸加 `FaceDetailer`（采样 10 步、denoise 0.35）→ 再 `4x-UltraSharp`。
 4. 可选：`ControlNet（Depth/OpenPose）` 控姿势；`IP-Adapter` 拷房间光线（参考她房间的 jpg）；`Inpaint`（换服装、补手、清水印）。
-5. 保存为工作流 JSON 放 `design/yuandai/look/`（仓库里已存了大量参考，直接混用）。
+5. 保存为工作流 JSON 放 `design/yuandai/look/`。注意：仓库里的参考图**不会自动参与生图**——只有显式喂进节点（LoadImage / IP-Adapter / img2img）或进训练集的图才影响结果；未定稿候选别直接当参考混用。
 
 参数速查（Z-Image-Turbo）：步数 8、CFG 3.0–4.0、sampler `res_multistep`；Negative 基本不用（蒸馏模型）。
 FLUX.1 schnell：步数 1–4、CFG 0（schnell 专用），一样宽松。Qwen-Image：步数 20–40、CFG 4–7，negative 有用，出图较慢。
 
 ## 四、远黛脸 LoRA：20–40 张图就够
 
-前提：素材**只能是你生成的她的照（KR 1）**（仓库 `design/yuandai/look/` 已有），不用真人、不用林离。画像构成：正脸 ×2、3/4 角度 ×2、{闭眼/微笑/侧脸/远景}×若干、背景尽量多变（纯色、房间、夜景）；**不要**同一张图裁好几份当 N 张。
+前提：素材**只能是你生成的她的照（KR 1）**，且只从定稿封闭集 `design/yuandai/look/lora_dataset/`（现 17 对图+字幕，12-17 清瑕疵后）取，不用真人、不用林离、不用未定稿候选。画像构成：正脸 ×2、3/4 角度 ×2、{闭眼/微笑/侧脸/远景}×若干、背景尽量多变（纯色、房间、夜景）；**不要**同一张图裁好几份当 N 张。
 
 1. 每张图 caption 用：`ydchr, 1girl, black wavy hair, air bangs, peach-blossom eyes, soft makeup, 20 years old, <这一张的内容>`；触发词 `ydchr` 固定（见 `docs/YUANDAI_APPEARANCE_PROMPTS.md` KR 1 段）。
 2. 训练：Kohya `sd-scripts`（GitHub 搜 kohya-ss；requirements 用 torch+cu12x 稳妥）或 One Trainer；rank 16（角色小脸够），分辨率 1024 桶式（×832/×1216），lr 1e-4，**epoch 10–15**（盯 sample，眼睛崩了就停），cosine；数据集放 `lora_data/ydchr/`。

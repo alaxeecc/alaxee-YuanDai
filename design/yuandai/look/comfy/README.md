@@ -13,7 +13,7 @@
 3. 按下面每行下模型，**放到给定的 `ComfyUI/models/` 子目录**，文件名不要改。
 4. 反向加载：ComfyUI 网页 → 顶部 **`Workflow` → `Open`**，选 `design/yuandai/look/comfy/` 里任一个 `.json` → 按提示连蓝色按钮。
 5. 出图不满意：点 KSampler 的 `seed` 右边 🔄 换种子再跑；**带脸的图先降 denoise 不是先加提示词**。
-6. 每出一组图，把最满意的留在 `design/yuandai/look/`（仓库已存大量参考图，直接混用）。
+6. 每出一组图，把最满意的留在 `design/yuandai/look/`，等筛选定稿。**注意：参考图不会自动参与生图**——只有显式喂进工作流（档位 C 的 LoadImage）或进训练集的图才影响结果；没定稿的候选别当参考基准混用。
 
 ## 2. 模型下载（按需选一档，别全下）
 
@@ -51,10 +51,10 @@
 工作流：`design/yuandai/look/comfy/flux1_dev_uso_reference_image_gen.json`（FLUX.1 dev + ByteDance USO，参考图一致性专用）。
 
 **用法（不训 LoRA）**：
-1. 拿一张你定稿的 KR 1 正脸图（`design/yuandai/look/model/` 里几张任选），复制到 ComfyUI 的 `input/` 目录。
-2. 工作流里 **LoadImage 节点**点开，选这张；就这么简单。
-3. 改两个 `FluxGuidance`/text 输入为你想画的场景（提示词见下文）；`Simple` 线程保持；成图里她的脸就锚在 KR 1 上。
-4. 嫌脸僵：把 `USO` 两个节点的权重（`uso-flux1-dit-lora-v1` 旁的 strength）往下调到 0.7–0.8。
+1. 拿定稿脸主锚 `design/yuandai/look/lora_dataset/pick_kr_1_face.jpg`（12-17 定的换脸/参考默认锚），复制到 ComfyUI 的 `input/` 目录。**只用这一张锚脸**，别拿候选图或半身图混喂。
+2. 打开主图的 **LoadImage（47）**，选这张，送入 `USO Character Reference`（112）。主图 88/91 和角色子图内 46/53 的备用 LoadImage 保持旁路。
+3. 把 112 的模板例句换成场景提示词。模板的 `FluxGuidance` 为 3.5、KSampler 为 20 步；要比较提示词，先把角色子图 KSampler（31）的随机种子模式从 `randomize` 改为 `fixed`。出图后仍需核对脸型和痣位。
+4. 嫌脸僵，可试着把角色子图的 `uso-flux1-dit-lora-v1` 权重（43）从 1 降至 0.7–0.8；不必改旁路的风格参考分支。
 
 ### 档位 D · 快速出图不追求她的脸：FLUX.1 schnell（合并版 ckpt 一枚，~? GB）
 
@@ -87,14 +87,14 @@
 | 房间/星空/海报/无人插画（快） | 档位 A 或 B（Z-Image）/ 档位 D（FLUX schnell） |
 | 她本人出现在画里（像 KR1） | 档位 C（USO，参考 KR1 正脸） |
 | 图里要有中文字 | **档位 C 或魔搭 Qwen-Image**；其他模型中文字都糊 |
-| 想做她的四连图/同人图 | 档位 C 参考图的几张 KR1 都喂一次 |
+| 想做她的四连图/同人图 | 档位 C，同一张锚脸 `pick_kr_1_face` 出四次（换场景提示词，seed 各次随机或固定对比）；不要多张参考混喂 |
 
 ## 5. 红线（从 KR1 定稿守到现在，全适用）
 
 1. 素材/LoRA 只能是生成图，不能用真人照训练；林离不进库。
 2. 她的脸=KR1，别换脸、别混 KR 备选。
 3. 不画苦痛/阴郁到道德边界的对她的画；不裸露她的裸体图（建模底板除外，且只留库里）。
-4. 成图保留在 `design/yuandai/look/`，大文件按 `look/README.md` 来，别进 git LFS 之外的外链。
+4. 成图保留在 `design/yuandai/look/`，入不入 git 按 `design/yuandai/appearance/README.md` 的红线来，别进 git LFS 之外的外链。
 5. 网上找到的任何“免费 KR1 风格包”一律别用——KR1 是我们自己的，不是别人的包。
 
 来源：Comfy-Org 官方 workflow_templates 仓库（`https://github.com/Comfy-Org/workflow_templates`）的 `templates/` 目录原样拷贝，未改动；每个 JSON 内嵌说明里有模型直链。若以后 ComfyUI 提示节点版本不匹配，首先去 `管理器 → 更新节点`，其次看 issues 里的对应模板。

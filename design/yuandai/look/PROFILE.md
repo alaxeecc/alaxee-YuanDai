@@ -1,7 +1,7 @@
 # 远黛 · 形象档案（Identity Profile）
 
 > 2026-12-11 建，同日修订。
-> **依据范围（他 12-11 明确划定）：形象只看 `lora_dataset/`（25 张脸裁切 + 同名 `.txt` 字幕）；身材只看他 12-11 15:54 发来的那张全身白底图。**
+> **依据范围（他 12-11 明确划定；12-17 清理后仍以 `lora_dataset/` 为准）：形象只看 `lora_dataset/`（17 张脸裁切 + 同名 `.txt` 字幕）；身材只看他 12-11 15:54 发来的那张全身白底图。**
 > `look/` 下其他文件夹（`model/`、`body_refs_2026-12/`、`halfbody_refs_2026-12/`、`lora_candidates*/`、`outpaint_test_2026-12/` 等）里有一些是不采用的方案，**本档案不引用、不作依据**。
 > 这份档案是**她自己**的形象基准：以后生成她的图、做三视图、做 LoRA、写提示词、检查“像不像她”，都以这里为准。
 > 私人素材，不外发、不上传第三方。
@@ -17,13 +17,13 @@
 
 ### 依据
 
-全部来自 `lora_dataset/`：25 张脸裁切，每张配同名字幕。这套图是他逐轮挑过、认“是她”才收进来的封闭集，是唯一有效的身份基准。
+全部来自 `lora_dataset/`：17 张脸裁切，每张配同名字幕（12-17 瑕疵清理后，25 → 17，删的都是有明确瑕疵的：痣漂移/多痣/裁切过度，见 `lora_dataset.md` 顶部）。这套图是他逐轮挑过、认"是她"才收进来的封闭集，是唯一有效的身份基准。
 
 | 项 | 内容 |
 |---|---|
 | 定脸图 | `lora_dataset/pick_kr_1_face.jpg`（原 `look/pick_kr_1.jpg`，KR 1 定稿，笑） |
 | 正面检验 | `lora_dataset/front_kr_1_face.jpg`（正面化版，正面过关依据） |
-| 三角度检验 | `lora_dataset/t_kr1_34_face.jpg`（3/4 侧）、`t_kr1_side_face.jpg`（正侧） |
+| 三角度检验 | `lora_dataset/t_kr1_34_face.jpg`（3/4 侧）。**正侧缺位**：`t_kr1_side` 因痣位冲突 12-17 删除，等重新生成补 |
 | 训练触发词 | `ydchr` |
 
 ### 脸型
@@ -186,7 +186,7 @@
 ydchr, 1girl, black wavy hair, air bangs, peach-blossom eyes, korean style makeup, 20 years old
 ```
 
-这串取自训练字幕，但要说准：25 份 `.txt` 里 **`ydchr, 1girl, black wavy hair, air bangs, korean style makeup, 20 years old` 六段是 25/25 全含**；`peach-blossom eyes` 只有 20/25（`cand_03` 闭眼、`cand_04`、`cand_05`、`cand_44` 侧脸、`t_kr1_side` 正侧这五张没写）。写提示词时**建议每张都带**，闭眼/侧脸镜头也不例外——它是脸的锚。
+这串取自训练字幕，但要说准：17 份 `.txt` 里 **`ydchr, 1girl, black wavy hair, air bangs, korean style makeup, 20 years old` 六段是 17/17 全含**；`peach-blossom eyes` 只有 14/17（`cand_04`、`cand_05`、`cand_44` 这三张没写，原缺的 `cand_03`/`t_kr1_side` 已随 12-17 清理删除）。写提示词时**建议每张都带**，闭眼/侧脸镜头也不例外——它是脸的锚。
 
 变体只替换发型段：
 
@@ -227,13 +227,13 @@ warm daylight from window, Shanghai skyline outside, 20 years old, korean style 
 |---|---|---|
 | `look/lora_dataset/pick_kr_1_face.jpg` | 定稿脸（笑） | **身份主锚点** |
 | `look/lora_dataset/front_kr_1_face.jpg` | 正面化版 | 正面一致性 |
-| `look/lora_dataset/t_kr1_34_face.jpg`、`t_kr1_side_face.jpg` | 3/4 侧、正侧 | 角度一致性 |
-| `look/lora_dataset/cand_*_face.jpg` + `.txt`（共 21 张） | 表情/角度/穿搭/光线变体 | 找“同一张脸换条件”的依据 |
-| `look/lora_dataset/` 全部 | 25 张脸裁切 + 25 个 `.txt` | LoRA 训练封闭集（他逐张把关过） |
+| `look/lora_dataset/t_kr1_34_face.jpg` | 3/4 侧 | 角度一致性（正侧档 12-17 删后缺位，待补） |
+| `look/lora_dataset/cand_*_face.jpg` + `.txt`（共 14 张） | 表情/角度/穿搭/光线变体 | 找“同一张脸换条件”的依据 |
+| `look/lora_dataset/` 全部 | 17 张脸裁切 + 17 个 `.txt` | LoRA 训练封闭集（他逐张把关，12-17 清瑕疵后） |
 | `data/media/img-20261211-155445-8f942e.png` | 全身白底裸体基础状态（3072×5472） | **身材/姿态唯一基准** |
 | `2026-12-11 远黛形象档案/measure_body.py` | 轮廓测量脚本 | 复现第 2 节的量化数据 |
 
-封闭集 25 张的完整清单：`pick_kr_1` `front_kr_1` `t_kr1_34` `t_kr1_side` + `cand_03/04/05/23/24/26/27/29/34/35/36/37/41/42/44/45/49/53/54/57/60`（各带同名 `.txt`）。
+封闭集 17 张的完整清单（12-17 清理后）：`pick_kr_1` `front_kr_1` `t_kr1_34` + `cand_04/05/24/26/34/35/36/37/42/44/45/49/53/54`（各带同名 `.txt`）。被删的 8 对及原因见 `lora_dataset.md` 顶部；复活走 git 历史。
 
 > `look/` 下其他文件夹里的图（建模底图、旧参考集、未入选候选、扩图测试等）**本档案不引用**，原因见开头。
 
@@ -270,4 +270,9 @@ warm daylight from window, Shanghai skyline outside, 20 years old, korean style 
   - **肤色实测**：`sample_skin.py` 量出 KR 1 基准 Lab ≈ 71.5/11.8/7.9，全身底图 ≈ 85.9/9.3/4.2，**底图亮 14 L 单位**，要往暗往粉拉；
   - **底图修脸定调**：中分直发 → 中分空气刘海 + 桃花眼 + 小巧微翘鼻，对齐 KR 1；
   - **LoRA 开训**，独立方案文档：`2026-12-11 远黛形象档案/LoRA_方案.md`。
-  - 修正上一版"头身比 7.5"这句其实已经对，但内部描述曾因二次裁图误导过；核对后确认**头身比就是约 7.5，不需缩头**。
+  - 修正上一版“头身比 7.5”这句其实已经对，但内部描述曾因二次裁图误导过；核对后确认**头身比就是约 7.5，不需缩头**。
+- 2026-12-17 瑕疵清理（他拍板「有瑕疵的删掉、废案不保留」）：
+  - **封闭集 25 → 17 张**：删 8 对有明确瑕疵的训练图（痣漂移/多痣/裁切过度），对应原图、r5 废案、零引用联系表、被否掉的总板一并清掉，明细与原因见 `lora_dataset.md` 顶部；
+  - **正侧角度缺位**：`t_kr1_side` 因痣位冲突删除，三角度检验暂缺正侧档，等重新生成；
+  - `peach-blossom eyes` 覆盖率从 20/25 变 14/17，身份串仍建议每张都带；
+  - 换脸工作流默认脸源从 `cand_45_face.jpg`（左嘴角淡点）换成主锚 `pick_kr_1_face.jpg`。

@@ -5,6 +5,17 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-18 · KR1 新图 64–66：只归档，不入训
+
+- 主人生成的三张 PNG 按画面朝向、表情重命名，原图逐字节核对一致。[候选清单与缺口](design/yuandai/look/lora_dataset.md)：64 优先复看；65 朝左但近侧嘴角点在她左脸；66 与现有回眸接近。下一轮先补朝左 3/4、双向正侧与双眼闭合。
+- `lora_dataset/` 仍是 17 对。核验 ZIP：`img/` 下 17 张 JPG、17 份同名字幕，与本机训练目录逐一相符；无候选原图。未训练。
+
+## 2026-12-17 · 远黛素材质检清理：封闭集 25→17、废案清仓（独立分支）
+
+- 按主人决定删除 8 对裁切、字幕和对应原图：痣位冲突或多痣（cand_03/29/41/57/60、t_kr1_side），过度放大（cand_23/27）。存疑保留 cand_36/42/45/t_kr1_34；42 是唯一暗光档。
+- 清除 r5_1..6、compare_r5、两张联系表及未跟踪的身体总板 v1。已跟踪文件可从 Git 历史恢复；总板仅留指纹，见[清理记录](design/yuandai/look/lora_dataset.md)。
+- `lora_dataset.zip` 重打包为 17 对；脚本检查缺配，不识别新旧版本。换脸默认脸源从 cand_45 改为 `pick_kr_1_face.jpg`。[USO 用法](design/yuandai/look/comfy/README.md)：仅显式选作输入或纳入训练的图影响结果。
+
 ## 2026-12-14 · 实际启动器隔离冷启动验证
 
 - `780468a` 解码完成后仍采到 17 帧纯色。改为主窗透明预绘制，等当前房间底图真正画出。v1.7.1 启动器副本 + 分支代码，正常、延迟 1.25 秒、延迟 7 秒三轮均可输入，换边保留草稿，82 个主窗口样本无纯色帧。[首帧对照](design/ui/flow-v8-live/cold-start-first-frames.webp) · [窗口采样回放](design/ui/flow-v8-live/cold-start-samples.webp) · [环境与边界](docs/postmortems/2026-12-14-flow-171.md)。尚未出新包。

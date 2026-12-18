@@ -180,7 +180,7 @@ PI 迁入后原仓库根目录就是 `memory/`（协作规则集中在根 `AGENT
 | 「她怎么挑模型/引擎」 | `yuandai/routing.py`、`yuandai/router/`、`yuandai/local_brain.py`（`_proven_engine`/`_screen_engine`）、`docs/PLAN_BRAIN_PAGE.md`、`docs/EVOLVE_ROADMAP.md` |
 | 「引擎×模型搭配快慢」 | `yuandai/engine_bench.py`（12-09）、`engine_bench.example.yaml`、`docs/PLAN_BRAIN_PAGE.md` |
 | 「画画」 | `yuandai/painter.py`、`docs/DRAWING.md` + `./tests/test_painter.py` |
-| 「画她本人（LoRA）」 | `design/yuandai/look/lora_training.md`、`train_yuandai_lora.sh`、`lora_dataset/`、实例 `617机`、12-09 训练命令（见 `PROJECT_STATE.md` 最新条目） |
+| 「画她本人（LoRA）」 | `design/yuandai/look/lora_training.md`、`train_yuandai_lora.sh`、`lora_dataset/`（17 对，12-17 清瑕疵后）、实例 `617机`、12-09 训练命令（见 `PROJECT_STATE.md` 最新条目） |
 | 「记忆/忘了我她记得吗」 | `yuandai/memory*.py`、`docs/MEMORY.md` |
 | 「自动进化/换模型」 | `yuandai/evolve.py`、`yuandai/model_trial.py`、`docs/EVOLVE_ROADMAP.md` |
 | 「她会不会胡说/做完没做真没做」 | `yuandai/verify.py`、`honesty.py`、`docs/TOP_AGENT.md`（四层裁定） |
@@ -198,6 +198,6 @@ PI 迁入后原仓库根目录就是 `memory/`（协作规则集中在根 `AGENT
 - `yuandai/server.py` 与 `yuandai/local_brain.py` 内部逻辑（各 5900/6300 行；读它们只为你改的那段功能）；
 - `memory/` 完整结构（它自己的 `memory/README.md`、`memory/docs/`、`memory/supabase/migrations/` 是权威）；
 - UE5 那边的资产/工程本体（仓库内仅包装/脚本/JSON，不是 UE 工程仓库）；
-- `design/yuandai/look/` 素材挑选过程的裁剪争议（几轮讨论后的 25 张终版见 lora_dataset/）。
+- `design/yuandai/look/` 素材挑选过程的裁剪争议（12-09 的 25 张终版经 12-17 瑕疵清理缩为 17 张，见 `look/lora_dataset.md` 顶部）。
 
 有新功能落到远黛里，按现有规律放：模块放 `yuandai/`、API 路由放 `yuandai/api/`（或 `model_trial.py` 类新模块，server.py 不变长）、测试放 `tests/`、产品文档加 `docs/<TOPIC>.md`、状态更新 `PROJECT_STATE.md` 顶部。
