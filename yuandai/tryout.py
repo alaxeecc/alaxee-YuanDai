@@ -26,6 +26,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .verify import UNKNOWN_OUTCOME
+
 # 改了这些才要“真跑一遍”；文档、表格、文字不用
 CODE_EXT = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".html", ".htm",
             ".rs", ".go", ".java", ".kt", ".c", ".h", ".cpp", ".hpp", ".cs", ".rb", ".php", ".sh", ".ps1", ".bat", ".cmd",
@@ -42,7 +44,7 @@ NO_TEST = re.compile(r"no test specified", re.I)
 SCRATCH_DIRS = {"tmp", "temp", "scratch", ".tmp"}
 SCRATCH_NAME = re.compile(r"^(?:tmp|temp|scratch)[_\-.]", re.I)
 _EXIT = re.compile(r"\[exit=(-?\d+)\]")
-_JOB_EXIT = re.compile(r"(?:退出码|exit(?:\s*code)?)\s*[=:：]?\s*(-?\d+)", re.I)
+_QUICK_END = "它很快就结束了：\n"
 
 NEED_RUN, NEED_BROWSER = "run", "browser"
 NO_SHELL = "（现在没开“允许运行命令”：跑不了就记“验不了”，在回答里请他到设置里打开）"
@@ -73,18 +75,37 @@ def changed_file(name: str, args: dict, top: Path) -> Path | None:
         return p
 
 
+def _job_exit(job_id: str, report: str) -> int | None:
+    # 只信这一个任务的自然退出码。核对整个标签后的报告头（标签可带换行），
+    # 避免查询返回时还在跑、记账时恰好结束，把旧报告也当成退出凭证。
+    from .jobs import JOBS
+    job = JOBS.get(job_id)
+    if job is None or job.running or job.stopped or job.code is None:
+        return None
+    status = "成功" if job.code == 0 else "出错了"
+    if report.startswith(f"{job.id}（{job.label()}）跑完了，退出码 {job.code}（{status}），用了 "):
+        return job.code
+    return None
+
+
 def ran(name: str, args: dict, result: str) -> dict | None:
     """这次是不是真把命令跑起来了：{"command", "exit"}（exit 是 None 表示在后台跑着 / 看不出退出码）。"""
-    if name not in RUN_TOOLS or str(result).startswith("错误"):
+    if name not in RUN_TOOLS or str(result).startswith(("错误", UNKNOWN_OUTCOME)):
         return None
     args = args if isinstance(args, dict) else {}
-    cmd = " ".join(str(args.get("command") or args.get("job_id") or "").split())[:160]
+    if name == "check_command":
+        jid = str(args.get("job_id") or "").strip()
+        code = _job_exit(jid, result) if jid else None
+        return {"command": jid, "exit": code} if code is not None else None
+    cmd = " ".join(str(args.get("command") or "").split())[:160]
     exit_code = None
-    m = _EXIT.search(str(result)[:200]) if name == "run_command" else _JOB_EXIT.search(str(result))
-    if m:
-        exit_code = int(m.group(1))
-    if name == "check_command" and exit_code is None:
-        return None            # 只是瞄一眼还在跑的后台命令，不算跑完了一遍
+    if name == "run_command":
+        m = _EXIT.match(str(result)[:200])
+        if m:
+            exit_code = int(m.group(1))
+    elif result.startswith(_QUICK_END):
+        report = result[len(_QUICK_END):]
+        exit_code = _job_exit(report.partition("（")[0], report)
     return {"command": cmd or name, "exit": exit_code}
 
 

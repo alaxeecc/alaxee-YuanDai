@@ -1668,7 +1668,9 @@ class AppState(TrialHooks):
         if item.get("after_job"):
             from .jobs import JOBS
             j = JOBS.get(item["after_job"])
-            job_note = (f"后台命令 {j.id}（{j.label()}）" + ("跑完了，成功" if j.code == 0 else f"跑完了，退出码 {j.code}")
+            job_note = (f"后台命令 {j.id}（{j.label()}）" +
+                        ("已收到停止请求，主进程已退出，子进程状态未确认" if getattr(j, "stopped", False) else
+                         "跑完了，成功" if j.code == 0 else f"跑完了，退出码 {j.code}")
                         + "：先用 check_command 看结果。") if j is not None else \
                 f"后台命令 {item['after_job']} 已经不在了（多半是远黛重启过）：先看看它该做的事做成没有，没做成就重新做。"
         minutes = lt.LONG_SESSION_MINUTES if idle >= lt.LONG_IDLE else lt.SESSION_MINUTES

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 
 from . import tryout
 from .tools import Tool, ToolRegistry
+from .verify import UNKNOWN_OUTCOME
 
 PENDING, IN_PROGRESS, DONE, DROPPED = "pending", "in_progress", "done", "dropped"
 STATUS_TEXT = {PENDING: "待做", IN_PROGRESS: "进行中", DONE: "完成", DROPPED: "放弃"}
@@ -571,7 +572,7 @@ class LoopWatch:
             self.fail_streak += 1
             if self.fail_streak == FAIL_STREAK_AT:
                 hints.append(HINT_FAILS.format(n=self.fail_streak))
-        else:
+        elif not result.startswith(UNKNOWN_OUTCOME):  # 不明既不证明环境变了，也不挡住重试停止
             self.fail_streak = 0
             self.failed_calls.clear()          # 有一步成功了：环境可能变了（服务开起来了、文件写好了），之前失败的可以再试
             self.same_errors.clear()
