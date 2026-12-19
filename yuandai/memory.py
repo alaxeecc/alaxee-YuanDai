@@ -28,7 +28,10 @@ import threading
 import time
 from dataclasses import dataclass, field, asdict, fields
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from .turn_memory import TurnMemory
 
 ACTIVE = "active"
 NEGATED = "negated"
@@ -375,9 +378,8 @@ def is_denied(m: "Memory") -> bool:
     return m.status == NEGATED and not merged_into(m) and not newer_version(m)
 
 
-def describe(memories: list["Memory"]) -> dict[str, dict]:
-    """每条记忆的来龙去脉：{id: {"state": active|merged|corrected|denied, "into": 新的编号, "parts": [合并来的编号]}}。"""
-    # A → B → C：从仍生效的末端回溯，保留每一跳，避免把 A 显示成单独否定。
+def _replacement_steps(memories: list[Memory]) -> dict[str, str]:
+    """从仍生效的版本回溯，保留 A → B → C 的每一跳。断链、已访问或遇到在用版本即停。"""
     by_id = {m.id: m for m in memories}
     by_replaces = {}
     for current in memories:
@@ -389,6 +391,12 @@ def describe(memories: list["Memory"]) -> dict[str, dict]:
                 break
             by_replaces[previous.id] = current.id
             current = previous
+    return by_replaces
+
+
+def describe(memories: list["Memory"]) -> dict[str, dict]:
+    """每条记忆的来龙去脉：{id: {"state": active|merged|corrected|denied, "into": 新的编号, "parts": [合并来的编号]}}。"""
+    by_replaces = _replacement_steps(memories)
     out: dict[str, dict] = {m.id: {"state": "active" if m.status == ACTIVE else "denied", "into": "", "parts": []}
                             for m in memories}
     for m in memories:
@@ -728,6 +736,9 @@ def format_memory_block(memories: list[Memory]) -> str:
 _YEARLY = re.compile(r"生日|纪念日|每年|周年|忌日")
 
 
+_RANGE_END_DAY = re.compile(r"\s*(?:到|至|[-—~～])\s*(\d{1,2})[日号]")
+
+
 def _dates_in(m: Memory) -> list[_dt.date]:
     """记忆里写的具体日期（2026-09-12、9月12日、2026年9月12号）。没写年份的按记下那年算，
     比记下的日子早一个月以上的算下一年（12 月说的“1月5日”）。"""
@@ -744,7 +755,25 @@ def _dates_in(m: Memory) -> list[_dt.date]:
         except ValueError:
             continue
         out.append(d)
+        # 只补紧接范围符的省月尾日；写全的跨月日期由下一次匹配处理。
+        end = _RANGE_END_DAY.match(m.content, x.end())
+        if end:
+            try:
+                last = d.replace(day=int(end[1]))
+            except ValueError:
+                return []  # 尾日无效或疑似跨月时，不能仅凭首日断言计划已过。
+            if last < d:
+                return []
+            out.append(last)
     return out
+
+
+def plan_date_passed(m: Memory, now: float) -> bool:
+    """计划中明示的日期均已过；不代表办完了，也不据此改变长期状态。"""
+    if m.kind != 'plan' or _YEARLY.search(m.content) or re.search(r'每天|每周|每月|起长期|开始长期', m.content):
+        return False
+    dates = _dates_in(m)
+    return bool(dates and max(dates) < _dt.date.fromtimestamp(now))
 
 
 def when_note(m: Memory, now: float) -> str:
@@ -841,12 +870,13 @@ def keyword_scores(memories: list[Memory], query: str) -> dict[str, float]:
     return out
 
 
-def rank_memories(memories: list[Memory], query: str, meaning=None) -> tuple[list[tuple[Memory, float]], str]:
+def rank_memories(memories: list[Memory], query: str, meaning=None, *, local_context: str = '') -> tuple[list[tuple[Memory, float]], str]:
     """按和这句话的相关程度排序：[(记忆, 分数)]，以及用的方法（"meaning+keyword" / "keyword"）。
 
     有向量服务（meaning.MeaningIndex）时，关键词排名和意思排名用 RRF 融合；没有或出错时只按关键词。
     分数相同的：喜好习惯和关于你的事优先，再越新越优先。"""
-    kw = keyword_scores(memories, query)
+    # 历史话题只扩展本地 BM25，向量接口只见本轮原话。
+    kw = keyword_scores(memories, query + '\n' + local_context if local_context else query)
     sims = None
     if meaning is not None and memories and (query or "").strip():
         sims = meaning.similarities(query, [(m.id, m.content) for m in memories])
@@ -868,7 +898,7 @@ def rank_memories(memories: list[Memory], query: str, meaning=None) -> tuple[lis
 
 
 def select_for_prompt(memories: list[Memory], query: str, budget: int = PROMPT_BUDGET,
-                      meaning=None, core: list[Memory] | None = None) -> tuple[list[Memory], list[Memory]]:
+                      meaning=None, core: list[Memory] | None = None, *, local_context: str = '') -> tuple[list[Memory], list[Memory]]:
     """挑出放进系统提示的记忆：(有效的, 你否定过的)。
 
     记忆不多时全部放进去（不会因为没对上就“想不起来”，也不用调用向量服务）；超过字数上限时，
@@ -886,7 +916,7 @@ def select_for_prompt(memories: list[Memory], query: str, budget: int = PROMPT_B
     chosen = [m for m in core or [] if m.id in live]
     used = sum(len(m.content) + 30 for m in chosen)
     picked = {m.id for m in chosen}
-    ranked, _ = rank_memories([m for m in active if m.id not in picked], query, meaning)
+    ranked, _ = rank_memories([m for m in active if m.id not in picked], query, meaning, local_context=local_context)
     for m, _score in ranked:
         cost = len(m.content) + 30
         if used + cost > budget:
@@ -906,12 +936,12 @@ LESSON_BUDGET = 1500        # 系统提示里给“学到的做事方法”的�
 
 
 def select_lessons(memories: list[Memory], query: str, budget: int = LESSON_BUDGET, meaning=None,
-                   stats: dict[str, dict] | None = None) -> list[Memory]:
+                   stats: dict[str, dict] | None = None, *, local_context: str = '') -> list[Memory]:
     """优先选与当前请求相关的方法。兼容旧调用的 stats 只统计入选，不能证明方法有效。"""
     lessons = [m for m in memories if m.kind == LESSON and m.status == ACTIVE]
     if sum(len(m.content) + 30 for m in lessons) <= budget:
         return sorted(lessons, key=lambda m: m.created_at)
-    ranked, _ = rank_memories(lessons, query, meaning)
+    ranked, _ = rank_memories(lessons, query, meaning, local_context=local_context)
     chosen, used = [], 0
     for m, _score in ranked:
         cost = len(m.content) + 30
@@ -926,7 +956,7 @@ EPISODE_RECENT = 3          # 最近几次聊过的事总是放进去（接着�
 
 
 def select_episodes(memories: list[Memory], query: str, budget: int = EPISODE_BUDGET, meaning=None,
-                    now: float | None = None) -> list[Memory]:
+                    now: float | None = None, *, local_context: str = '') -> list[Memory]:
     """放进系统提示的“聊过的事”：最近几次总放；这句话说到的那几天（“上周三聊了什么”，给了 now 才认）的先放；
     其余按和这句话的相关程度挑，放到字数上限为止。按时间排。"""
     eps = sorted((m for m in memories if m.kind == EPISODE and m.status == ACTIVE), key=lambda m: m.created_at)
@@ -943,7 +973,7 @@ def select_episodes(memories: list[Memory], query: str, budget: int = EPISODE_BU
                 used += cost
     picked = {m.id for m in chosen}
     rest = [m for m in eps[:-EPISODE_RECENT] if m.id not in picked]
-    ranked, _ = rank_memories(rest, query, meaning) if rest else ([], "")
+    ranked, _ = rank_memories(rest, query, meaning, local_context=local_context) if rest else ([], "")
     for m, score in ranked:
         if score <= 0:
             break
@@ -956,7 +986,8 @@ def select_episodes(memories: list[Memory], query: str, budget: int = EPISODE_BU
 
 def superseded_ids(memories: list[Memory]) -> set[str]:
     """被一条在用的新说法替代了的旧记忆（情况变了 / 用户更正过 / 同一件事有了更新的说法）。"""
-    return {m.replaces for m in memories if m.replaces and m.status == ACTIVE} | {m.id for m in memories if newer_version(m)}
+    steps = _replacement_steps(memories)
+    return {m.id for m in memories if newer_version(m) or (m.id in steps and not merged_into(m))}
 
 
 def stated_near(memories: list[Memory], content: str, meaning=None, limit: int = 3) -> list[Memory]:
@@ -993,7 +1024,7 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
                          lessons: list[Memory] | None = None, episodes: list[Memory] | None = None,
                          total_episodes: int = 0, superseded: set[str] | None = None,
                          asks: set[str] | None = None, limits: dict[str, int] | None = None,
-                         now: float | None = None) -> str:
+                         now: float | None = None, turn: TurnMemory | None = None) -> str:
     """系统提示里的“长期记忆”一节（以及“从用户的纠正里学到的”“以前聊过的事”）。
 
     denied 里被新说法替代的（superseded）单独列成“以前的情况”：问到以前可以照这个说，回答现在以新的为准，也不能猜着推翻新的；
@@ -1016,8 +1047,18 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
     asks = asks or set()
     # 分类索引可能过期或误判，不能把推测升级成用户要求。
     stated = [m for m in chosen if m.source == "user_stated"]
-    req = [m for m in stated if m.id in asks]
-    prefs = req or [m for m in stated if m.kind == "preference"]
+    if turn is None:  # 兼容没有本轮问题的历史展示调用
+        req = [m for m in stated if m.id in asks]
+        prefs = req or [m for m in stated if m.kind == 'preference']
+        notes = {}
+    else:
+        req_ids = {d.memory_id for d in turn.decisions if d.use == 'requirement'}
+        pref_ids = {d.memory_id for d in turn.decisions if d.use == 'preference'}
+        req = [m for m in stated if m.id in req_ids]
+        prefs = req + [m for m in stated if m.id in pref_ids]
+        notes = {d.memory_id: d.note() for d in turn.decisions}
+        for mid in turn.related_facts:
+            notes[mid] += '（原话中也提到本轮所指的名称；仅作背景，不证明已选择或授权）'
     pref_ids = {m.id for m in prefs}
     facts = [m for m in chosen if m.id not in pref_ids]
     if facts or denied:
@@ -1029,7 +1070,7 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
                    "标了“远黛猜的”只当参考，不要当成用户说过的话；和用户现在说的矛盾时以现在为准。"
                    + ("后面括号里的“还有几天”“已经过去几天”是按今天算好的：过去了的计划别再说成要去做，可以问问怎么样了。" if now else "")
                    + more)
-        out += [_memory_line(m, now=now) for m in facts]
+        out += [_memory_line(m, now=now) + notes.get(m.id, '') for m in facts]
     old = [m for m in denied if m.id in superseded]
     wrong = [m for m in denied if m.id not in superseded]
     if old:
@@ -1053,12 +1094,17 @@ def format_memory_prompt(chosen: list[Memory], denied: list[Memory], total_activ
             out.append("")
         out.append("## 他对你的要求（这次回答前逐条对照）" if req else "## 用户的喜好和对你的要求（这次回答前逐条对照）")
         # 12-04 他说：别给她定死规矩、写“必须”，要她自己明白怎么做才对。所以这里讲为什么，不再替他加“不要列表格”这类他没说过的话
-        out.append("这些是他亲口说过希望你怎么做的。上面写的说话习惯是一般情况下的样子，他本人说的才是他真正想要的，"
-                   "两者不一样时照他说的来（他这次明确要别的除外）。说话方式的（多长、先说什么、格式、语气）是他每次读你回答时的感受："
-                   "要短就真的短，别“先给结论再展开一大段”；要先说结论，就让第一句就是结论。推荐和建议避开他不喜欢、不能吃的。")
+        if turn is not None and not req:
+            out.append('这些是他亲口说过的偏好。只在对象和场景相符时参考，不是每次都要执行的命令，也不代表操作授权。')
+        else:
+            out.append('这些是他亲口说过希望你怎么做的。只在相应情境下用，不能据此扩大授权。和这次明确要求不同的，以这次为准；'
+                       '要短就真的短，别“先给结论再展开一大段”；要先说结论，就让第一句就是结论。推荐和建议避开他不喜欢、不能吃的。')
         limits = limits or {}
-        out += [_memory_line(m, now=now) + (f"（照这条：这次回答 {limits[m.id]} 字以内，他这次明确要详细的除外）" if m.id in limits else "")
-                for m in prefs]
+        for m in prefs:
+            suffix = notes.get(m.id, '')
+            if turn is None and m.id in limits:
+                suffix = f'（照这条：这次回答 {limits[m.id]} 字以内，他这次明确要详细的除外）'
+            out.append(_memory_line(m, now=now) + suffix)
     while out and out[-1] == "":
         out.pop()
     return as_him("\n".join(out))
