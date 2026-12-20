@@ -71,7 +71,8 @@ class TestA19DuplicateScan(unittest.TestCase):
             link_dir = os.path.join(self.mem_dir, 'link_dir')
             os.symlink(external_dir, link_dir, target_is_directory=True)
         except OSError as error:
-            if error.errno not in (errno.EPERM, errno.EACCES, errno.ENOSYS):
+            # Windows 非提权时 os.symlink 报 WinError 1314（errno.EINVAL），和 POSIX 的 EPERM 一样是“建不了链接”，跳过而不是失败
+            if error.errno not in (errno.EPERM, errno.EACCES, errno.ENOSYS) and getattr(error, 'winerror', None) != 1314:
                 raise
             self.skipTest('Symbolic-link creation unavailable: ' + str(error))
         result = self.tools['memory_record'](

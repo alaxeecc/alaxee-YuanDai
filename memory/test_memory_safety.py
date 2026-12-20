@@ -49,7 +49,8 @@ class TestMemorySafety(unittest.TestCase):
         try:
             callback()
         except OSError as error:
-            if error.errno not in (errno.EPERM, errno.EACCES, errno.ENOSYS, errno.ENOTSUP):
+            # Windows 非提权时 os.symlink 报 WinError 1314（映射成 errno.EINVAL），和 POSIX 的 EPERM 一样是“建不了链接”，跳过而不是失败
+            if error.errno not in (errno.EPERM, errno.EACCES, errno.ENOSYS, errno.ENOTSUP) and getattr(error, "winerror", None) != 1314:
                 raise
             self.skipTest(f"Link creation unsupported: {error}")
 

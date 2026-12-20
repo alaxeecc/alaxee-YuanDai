@@ -7,6 +7,8 @@
 # 什么时候改：要用某个组件的新版、或者 requirements*.txt 加了组件时，跑 packaging/lock_deps.sh 重新生成，
 # 跑过测试再合。不要手改单个版本（依赖之间可能对不上）。
 # 只管安装包；开发用的虚拟环境、设置里另装的语音 / 摄像头组件照旧。
+# build.ps1 另外单独装 ziglang==0.17.1 编启动器（不在 requirements*.txt 里），也一并钉在这里由 -c 约束，
+# packaging/lock_deps.sh 的 extra 列表里带着它，重新生成不会丢。
 aiofiles==25.1.0
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.5
@@ -102,3 +104,4 @@ uvicorn==0.55.0
 websockets==17.4
 win32-setctime==1.2.1
 yarl==1.25.1
+ziglang==0.17.1

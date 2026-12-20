@@ -8,6 +8,11 @@
 # 只跑一小撮“改坏了会立刻红”的（本机 Linux 实测 289 过、2 跳过、14 秒）：架构守门、路径、计划、工具、记忆、文档、
 # 赚钱项目、诚实边界、说话方式，加上 12-04/05 新加的几道守门（动手前对规矩、版本号、账本、同步、星海）。
 # 往里加之前先本机计时；这条必须一两分钟跑完。某个用例在 runner 上水土不服就写明原因加 skipif，不要让它长期红着。
+# 12-xx 加固（D 窗口）：paths 补上 .gitignore（改忽略规则也会触发门禁）；清单加入离线守门
+# tests/test_gitignore_hygiene.py、test_packaging.py、test_exam_gate.py、test_release_notes.py、
+# test_release_updates.py、test_workflow_pins.py、test_release_pins.py（本机合计约 12 秒；最后一个守 ci.ps1 测试清单与 ziglang 锁定一致）。
+# tests/test_weekly_blind.py 暂不纳入：当前基线缺 turn_memory（P0），121 个用例会红；
+# 等 A 窗口接入 turn_memory 后复跑通过再加入。
 name: pre-merge-gate
 
 on:
@@ -30,6 +35,7 @@ on:
       - "远黛.pyw"
       - "requirements*"
       - "pytest.ini"
+      - ".gitignore"
       - ".github/workflows/pre-merge-gate.yml"
   workflow_dispatch:
 
@@ -86,7 +92,14 @@ jobs:
             tests/test_core_stages.py \
             tests/test_cloud_settings.py \
             tests/test_starmap_webgl.py \
-            tests/test_context_contracts.py > pytest-out.txt 2>&1
+            tests/test_context_contracts.py \
+            tests/test_gitignore_hygiene.py \
+            tests/test_packaging.py \
+            tests/test_exam_gate.py \
+            tests/test_release_notes.py \
+            tests/test_release_updates.py \
+            tests/test_workflow_pins.py \
+            tests/test_release_pins.py > pytest-out.txt 2>&1
           code=$?
           tail -n 200 pytest-out.txt
           grep -E "^(FAILED|ERROR) " pytest-out.txt | head -n 20 | while IFS= read -r line; do

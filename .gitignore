@@ -4,11 +4,42 @@
 
 # 凭据与密钥
 credentials/
+secrets/
 *.env
 *.secret
+*.secrets
+*.token
 *.pem
 *.key
+*.p12
+*.pfx
+*.keystore
+*.ppk
+id_rsa
+id_ed25519
+id_ecdsa
+id_dsa
+.npmrc
+.pypirc
+.netrc
+.aws/
+.ssh/
 private-keys/
+# .env 的各种变体（.env.production 等）；示例/模板不是凭据，保留可跟踪
+.env.*
+!.env.example
+!.env.template
+
+# 本地运行数据库与日志（散落在仓库里的本机运行文件）：不进仓库
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.log
+logs/
 
 # 大型模型文件
 *.gguf
@@ -65,6 +96,9 @@ node_modules/
 /tmp_*
 # 本机临时文件（调试导出、截图对比）：不进仓库
 /tmp_*
+
+# Worker / Agent 临时工作区（隔离快照、基线副本、临时报告）：只在本机，不进仓库
+.worker-call-baseline/
 
 # 大二进制导出件按 #379 规矩走 GitHub Releases，绝不进 git
 design/home/export/*.glb

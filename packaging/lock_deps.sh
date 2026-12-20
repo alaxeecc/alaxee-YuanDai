@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v uv >/dev/null || { echo "先装 uv：pip install uv" >&2; exit 1; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-printf 'pip\npytest>=8.0\n' > "$tmp/extra.txt"            # build.ps1 另外装的两样
+printf 'pip\npytest>=8.0\nziglang==0.17.1\n' > "$tmp/extra.txt"            # build.ps1 另外装的三样（ziglang 版本和 build.ps1 里钉的一致）
 args=(requirements.txt requirements-voice.txt requirements-desktop.txt "$tmp/extra.txt"
       --python-platform x86_64-pc-windows-msvc --python-version 3.12 --no-header --no-annotate -o "$tmp/out.txt")
 [ $# -ge 1 ] && args+=(--exclude-newer "$1")
