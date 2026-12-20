@@ -1605,9 +1605,10 @@ body.mode-her .voice-heard { color: #fff; }
   --x-star: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 0C12.9 7.6 16.4 11.1 24 12 16.4 12.9 12.9 16.4 12 24 11.1 16.4 7.6 12.9 0 12 7.6 11.1 11.1 7.6 12 0Z'/%3E%3C/svg%3E");
   /* 守夜（默认）：梅子夜、星最亮、樱粉 */
   --x-glass: rgba(26, 16, 30, .56); --x-ring: rgba(255, 236, 248, .06);
-  --x-ink: #F6EEF3; --x-muted: rgba(246, 238, 243, .66); --x-faint: rgba(246, 238, 243, .42);
+  /* 12-12 对比度：faint 从 .42 抬到 .57、muted .66→.68（11–12px 小字在暗玻璃上只有 3.3，抬到 4.7） */
+  --x-ink: #F6EEF3; --x-muted: rgba(246, 238, 243, .68); --x-faint: rgba(246, 238, 243, .57);
   --x-line: rgba(255, 222, 240, .14); --x-line-strong: rgba(255, 222, 240, .24);
-  --x-accent: #F28DB8; --x-accent-ink: #2A1622; --x-glow: rgba(242, 141, 184, .55);
+  --x-accent: #F28DB8; --x-accent-text: #F28DB8; --x-accent-ink: #2A1622; --x-glow: rgba(242, 141, 184, .55);
   --x-sky: linear-gradient(180deg, #181C5E 0%, #3A3E9E 30%, #6E5CD2 55%, #AB74D8 75%, #E880BE 100%);
   --x-horizon: linear-gradient(90deg, transparent, #8E7BEA 18%, #F092C2 50%, #FFD09E 82%, transparent);
   --x-shade: linear-gradient(180deg, rgba(14, 8, 22, .55) 0%, rgba(14, 8, 22, 0) 22%, rgba(14, 8, 22, 0) 58%, rgba(14, 8, 22, .6) 100%);
@@ -1618,9 +1619,9 @@ body.mode-her .voice-heard { color: #fff; }
 :root[data-theme][data-p=day] {
   --x-veil: rgba(48, 26, 36, .22); --x-wave-a: #D9659C; --x-wave-b: #EE8FB0; --x-wave-c: #FFC9A4;
   --x-glass: rgba(48, 26, 36, .46); --x-ring: rgba(255, 240, 236, .07);
-  --x-ink: #FBF2EE; --x-muted: rgba(251, 242, 238, .7); --x-faint: rgba(251, 242, 238, .46);
+  --x-ink: #FBF2EE; --x-muted: rgba(251, 242, 238, .7); --x-faint: rgba(251, 242, 238, .56);
   --x-line: rgba(255, 228, 220, .16); --x-line-strong: rgba(255, 228, 220, .28);
-  --x-accent: #F6A9BF; --x-accent-ink: #3A1E2A; --x-glow: rgba(255, 170, 160, .55);
+  --x-accent: #F6A9BF; --x-accent-text: #F6A9BF; --x-accent-ink: #3A1E2A; --x-glow: rgba(255, 170, 160, .55);
   --x-sky: linear-gradient(180deg, #D9659C 0%, #EE8FB0 45%, #FFC9A4 100%);
   --x-horizon: linear-gradient(90deg, transparent, #D9659C 18%, #EE8FB0 50%, #FFC9A4 82%, transparent);
   --x-shade: linear-gradient(180deg, rgba(40, 18, 28, .45) 0%, rgba(40, 18, 28, 0) 22%, rgba(40, 18, 28, 0) 58%, rgba(40, 18, 28, .55) 100%);
@@ -1631,9 +1632,10 @@ body.mode-her .voice-heard { color: #fff; }
 :root[data-theme][data-p=morning] {
   --x-veil: rgba(255, 247, 243, .3); --x-wave-a: #C95A9E; --x-wave-b: #E8708A; --x-wave-c: #E89A5C;
   --x-glass: rgba(255, 247, 243, .62); --x-ring: rgba(84, 44, 64, .05);
-  --x-ink: #3E2834; --x-muted: #7E6472; --x-faint: #A48D99;
+  /* 12-12 对比度：浅玻璃上 faint #A48D99 只有 2.6、muted 4.6，压深到 4.7 / 6.0；粉色小字另给 --x-accent-text（#A14B73 = 4.8），--x-accent 仍是原来那支粉，用在填充和描边上 */
+  --x-ink: #3E2834; --x-muted: #69535F; --x-faint: #74646D;
   --x-line: rgba(84, 44, 64, .12); --x-line-strong: rgba(84, 44, 64, .2);
-  --x-accent: #D9659C; --x-accent-ink: #FFFFFF; --x-glow: rgba(255, 196, 150, .65);
+  --x-accent: #D9659C; --x-accent-text: #A14B73; --x-accent-ink: #FFFFFF; --x-glow: rgba(255, 196, 150, .65);
   --x-sky: linear-gradient(180deg, #F7D9E4 0%, #FBE3E2 46%, #FFEBD8 100%);
   --x-horizon: linear-gradient(90deg, transparent, #E880BE 18%, #FFA894 50%, #FFD9A8 82%, transparent);
   --x-shade: linear-gradient(180deg, rgba(255, 240, 236, .35) 0%, rgba(255, 240, 236, 0) 20%, rgba(255, 240, 236, 0) 62%, rgba(40, 18, 28, .28) 100%);
@@ -1644,9 +1646,9 @@ body.mode-her .voice-heard { color: #fff; }
 :root[data-theme][data-p=noon] {
   --x-veil: rgba(255, 252, 249, .34); --x-wave-a: #D88A3C; --x-wave-b: #E0707C; --x-wave-c: #B8508E;
   --x-glass: rgba(255, 252, 249, .68); --x-ring: rgba(84, 44, 64, .045);
-  --x-ink: #33232C; --x-muted: #7A6570; --x-faint: #A3909A;
+  --x-ink: #33232C; --x-muted: #65545D; --x-faint: #72656C;
   --x-line: rgba(84, 44, 64, .11); --x-line-strong: rgba(84, 44, 64, .19);
-  --x-accent: #C8548B; --x-accent-ink: #FFFFFF; --x-glow: rgba(255, 214, 140, .65);
+  --x-accent: #C8548B; --x-accent-text: #A84775; --x-accent-ink: #FFFFFF; --x-glow: rgba(255, 214, 140, .65);
   --x-sky: linear-gradient(180deg, #FFF4E6 0%, #FFE9D6 60%, #FBDCE4 100%);
   --x-horizon: linear-gradient(90deg, transparent, #FFD9A8 18%, #FFA894 50%, #E880BE 82%, transparent);
   --x-shade: linear-gradient(180deg, rgba(255, 250, 244, .3) 0%, rgba(255, 250, 244, 0) 20%, rgba(255, 250, 244, 0) 62%, rgba(40, 18, 28, .26) 100%);
@@ -1786,7 +1788,7 @@ body.mode-her[data-view=chat] .winctl [data-win=close]:hover { color: #fff; back
 @media (min-width: 761px) {
   body:not(.mode-her)[data-view=chat] .views {
     --ink: var(--x-ink); --muted: var(--x-muted); --faint: var(--x-faint); --line: var(--x-line); --line-strong: var(--x-line-strong);
-    --accent: var(--x-accent); --chip: rgba(255, 255, 255, .07); --user: rgba(255, 255, 255, .1); --user-ink: var(--x-ink);
+    --accent: var(--x-accent); --accent-text: var(--x-accent-text); --chip: rgba(255, 255, 255, .07); --user: rgba(255, 255, 255, .1); --user-ink: var(--x-ink);
     top: 74px; bottom: 22px; left: auto; right: 22px; width: clamp(400px, 44vw, 640px);
     background: var(--x-glass); border: 1px solid var(--x-line); border-radius: 16px; color: var(--ink);
     backdrop-filter: blur(26px) saturate(1.25); -webkit-backdrop-filter: blur(26px) saturate(1.25);
@@ -2039,7 +2041,7 @@ body.chrome-hover.mode-her[data-view=chat]:not(.top-peek):not(.top-flash) :is(.t
 @media (min-width: 761px) {
   body:is([data-view=tasks], [data-view=memory], [data-view=settings], [data-view=room]) .views {
     --ink: var(--x-ink); --muted: var(--x-muted); --faint: var(--x-faint); --line: var(--x-line); --line-strong: var(--x-line-strong);
-    --accent: var(--x-accent); --chip: rgba(255, 255, 255, .06); --panel: rgba(255, 255, 255, .05);
+    --accent: var(--x-accent); --accent-text: var(--x-accent-text); --chip: rgba(255, 255, 255, .06); --panel: rgba(255, 255, 255, .05);
     top: 74px; bottom: 22px; left: auto; right: 22px; width: clamp(380px, 38vw, 540px); padding: 0;
     background: var(--x-glass); border: 1px solid var(--x-line); border-radius: 16px; color: var(--ink);
     backdrop-filter: blur(26px) saturate(1.25); -webkit-backdrop-filter: blur(26px) saturate(1.25);
@@ -2346,7 +2348,8 @@ body dialog.pal .pal-it.on .xstar { background: var(--x-accent); opacity: 1; }
 .mem-sky[data-open="1"] .sky-card:not([hidden]) { display: block; position: absolute; right: 16px; bottom: 16px; z-index: 4; width: min(380px, calc(100% - 32px)); max-height: calc(100% - 90px); overflow: auto;
   padding: 16px 16px 12px; border-radius: 16px; background: rgba(24, 13, 32, .8); border: 1px solid rgba(255, 222, 240, .16);
   backdrop-filter: blur(18px) saturate(1.2); -webkit-backdrop-filter: blur(18px) saturate(1.2); box-shadow: 0 24px 60px -24px rgba(0, 0, 0, .6);
-  --ink: #F6EEF3; --muted: rgba(246, 238, 243, .66); --faint: rgba(246, 238, 243, .42); --line: rgba(255, 222, 240, .14); --line-strong: rgba(255, 222, 240, .24);
+  --ink: #F6EEF3; --muted: rgba(246, 238, 243, .68); --faint: rgba(246, 238, 243, .57); --line: rgba(255, 222, 240, .14); --line-strong: rgba(255, 222, 240, .24);
+  --accent-text: #F28DB8; /* 这张卡一直是暗的，粉色字用亮的那支 */
   --panel: rgba(255, 255, 255, .05); --chip: rgba(255, 255, 255, .06); --sunken: rgba(255, 255, 255, .045); --field: rgba(255, 255, 255, .06);
   color: var(--ink); color-scheme: dark; animation: sky-card-in 260ms var(--ease-ui, ease); }
 /* 上一颗 / 下一颗 / 收起（同一片星云里按时间走；“收起”靠右）——和 .sky-back / .sky-close 同一套暗片 */
@@ -3003,3 +3006,44 @@ button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px
 
 .msg.user .added-copy { margin-top: 4px; padding: 5px 10px; min-height: 32px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--ink); font-size: 12px; }
 .msg.user .added-copy:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* =====================================================================
+   12-12 面板对比度 + 控件统一（主人 12-12 提的“控件风格一致、小字别发灰”）
+   1）粉色当“字”用时换成 --x-accent-text：浅色时段 #A14B73 / #A84775（在浅玻璃上 4.8，
+      原来是 2.9）；当填充、描边、光点、光标用时还是原来那支 --x-accent，观感不变。
+      深色时段两值相同，等于没动。
+   2）小号次级按钮统一成一套：高 28、胶囊、12px 字（原来 31 / 32 / 39 三种高度混着）。
+   ===================================================================== */
+a, .nav-link, .link,
+.plan li.in_progress,
+.checks-card .c-auto,
+.answer a.path-link,
+.file-kind,
+.tag,
+.step,
+.mem-more,
+.m-toggle:hover,
+.m-more summary:hover,
+.memory.task .m-meta .task-events summary:hover,
+.money-sum.ok b,
+.money-row .money-in,
+.brain-progress,
+.vn-wave,
+.vn-text-btn:hover,
+.song-title,
+.outing-badge,
+.outing-kind,
+.outing-src,
+.rs-more:hover, .rs-more.on,
+.bd-doing-n,
+.fd-read,
+.bd-try-t em,
+.mem-kind.active, .mem-kind.active b,
+.ghost:hover:not(:disabled),
+.voice-btn:hover:not(:disabled), .image-btn:hover:not(:disabled),
+.chip:hover { color: var(--accent-text, var(--accent)); }
+
+/* 小号次级按钮：一个高度、一种圆角、一档字号 */
+.ghost.small { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12px; line-height: 1; }
+.answer .code-copy { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 999px; font-size: 12px; line-height: 1; }
+.switch-btn { min-height: 40px; }
