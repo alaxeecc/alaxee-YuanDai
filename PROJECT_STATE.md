@@ -5,7 +5,7 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
-## 2026-12-20 · 统筹：三窗同版起点与 GitHub 同步
+## 2026-12-20 · 统筹：三窗同版起点，GitHub 已核对，验证未通过、未推送
 
 ### 三窗同版起点
 
@@ -15,9 +15,16 @@
 
 ### GitHub 同步
 
-- 12-20 实查 GitHub：远端 `main` 与本地 `main` 同为 `8e9c67161a9931574df1e2205daf0903ac5f1ffb`；共同基线的三个提交（`e4ed907`、`6f030ee`、`77d8e1f`）当时不在 GitHub（API 422）。远端另有 `handoff/20261218`（`64d4f99f85d1ad4a4e4f6bc25015af9c143c7bcd`）。
+- 12-20 实查 GitHub：远端 `main` 与本地 `main` 同为 `8e9c67161a9931574df1e2205daf0903ac5f1ffb`；按提交号查询 `e4ed907`、`6f030ee`、`77d8e1f` 时 GitHub API 返回 422，未确认这三项已上传。远端另有 `handoff/20261218`（`64d4f99f85d1ad4a4e4f6bc25015af9c143c7bcd`）。
 - 远端 `feat/independent-dev` 为 `5a7c5a7591e31aa6329258baf6b7667b8c8eba26`，与本地其他工作树同名分支 `6d4d351d0758bbb35f5c46b4d9d77d44e7f30686` 不同；不覆盖、不强推，本线不碰。远端 `ui/flow-171-audit` 与本地该分支同为 `a332d4e0a65d4e3bfa4d1898c775a59fea72d625`（另一条 UI 线）。
-- 本线只把 `77d8e1f` 加本次统筹文档记录推到新分支 `coord/stage1-base`（不推 `main`、不开 PR、不合并）；不动其他分支和工作树。
+- `coord/stage1-base` 仅在本地。核对时 GitHub 没有该分支、`coord/stage1-base-77d8e1f` 或上述三窗分支。推送前验证未通过，未推送、未开 PR、未合并。
+
+### 推送前验证
+
+- 在 `e9ac8fe` 的干净工作树用仓库虚拟环境运行 `python -B scripts/verify.py`：`122 failed, 2349 passed, 64 skipped, 32 warnings in 739.52s`，退出码 1，未进入界面主流程。相较 `77d8e1f` 只有 `PROJECT_STATE.md`、`docs/DEV_MAP.md` 和生成的 HTML 不同，程序、脚本、用例及评估素材相同。两类各取一例复跑，`2 failed in 8.88s`。
+- 周报盲评 121 项（快照 60、输入 60、错号 1）均在 `tests/test_weekly_blind.py:125` 读取 `Agent.last_turn_memory` 时报 `AttributeError`。基线仅测试引用该字段；应核对逐轮判定与 `cap.memory.turn` 的接入，不删断言。
+- 语音插话 1 项：`tests/test_voice.py:687` 前的停止、转交和插话事件断言通过，6.5 秒内播放记录里只有第一句，第二句缺失的原因未定。
+- 验证越界：全测和定向复跑的语音用例使用包内录音、模拟传输和识别／合成接口，但 `yuandai/voice_pipeline.py:1635,1661` 仍加载本机 Smart Turn 和 Silero 模型。运行前漏查了这两个依赖，不符合禁用真实模型的约束，已停止此类测试。后续须先核对模型加载路径，文档检查不替代全测。
 
 ### 第一阶段逐文件接入清单
 
