@@ -1,0 +1,18 @@
+:root{--x-accent:#f28db8;--x-glow:#f28db88c;--x-ink:#f6eef3;--x-tshadow:0 1px 8px #0a040eb3;--x-scene:saturate(1.05) brightness(.92);--x-solid:#190f27;--x-wave-a:#8e7bea;--x-wave-b:#f092c2;--x-wave-c:#ffd09e;--spring:var(--ax-spring);--ease-ui:var(--ax-ui-ease)}
+#scene{background-image:url('../../../yuandai/webui/rooms/living_night.jpg')}
+#mind{position:fixed;inset:0;z-index:2;background:#190f27;isolation:isolate}
+#openingLight{position:absolute;z-index:1;width:30px;height:30px;margin:-15px;pointer-events:none;filter:drop-shadow(0 0 12px #ff9dbf)}#openingLight:before{content:'';position:absolute;inset:0;mask:var(--ax-star) center/contain no-repeat;background:#fff1f9}
+#pulse{width:100%;height:100%;display:block;cursor:grab;touch-action:none}#pulse:active{cursor:grabbing}#pulse.near{cursor:pointer}
+#mind::after{position:absolute;inset:0;pointer-events:none;content:'';background:linear-gradient(#110b1c75,transparent 16%,transparent 86%,#110b1c42)}
+#mast{z-index:6}#mast .tools{transition:opacity .3s;background:rgba(41,26,46,.6);overflow:hidden}
+#inside button,#sideSwitch{width:38px;height:38px;padding:0;border-radius:50%}#inside svg{width:18px;height:18px}
+#where{font-size:12px;color:#f8e6f3}#rail{overflow:visible;top:calc(50% - clamp(46px,7vh,54px))}#dock{z-index:1}
+#entrance svg{animation:ax-pulse var(--ax-breath) var(--ax-breath-ease) infinite;color:#fff1f8;filter:drop-shadow(0 0 8px #ffabd1)}#entrance::after{content:'记忆';position:absolute;top:10px;left:45px;width:3em;font-size:13px;text-shadow:var(--x-tshadow)}[data-side=right] #entrance::after{left:auto;right:45px}[data-side=right] #sideSwitch svg{rotate:180deg}
+#quiet{z-index:1}#xiHome{--light:var(--accent);pointer-events:auto}#xiHome span{flex:1;padding:5px 20px;line-height:28px}#xiHome .send{color:var(--bright);background:var(--accent)}#xiHome .seed{z-index:1}#xiHome .seed[inert]{pointer-events:none}
+#caption{font:400 20px/1.65 var(--ax-serif);text-shadow:0 1px 6px #1b0a1e,0 0 15px #0d0717;display:block;text-align:center;padding:16px;min-height:65px}
+#queryPanel{position:fixed;inset:78px auto auto 16px;padding:0 26px 23px;width:min(436px,100vw - 32px);max-height:calc(100dvh - 94px);margin:0;color:var(--x-ink);overflow:hidden}
+[data-side=right] #queryPanel{left:auto;right:16px}#queryPanel[open]{display:flex;flex-direction:column;animation:appear .36s var(--ease-ui)}#queryPanel::backdrop{background:#10051638}
+#queryPanel .head{height:76px;flex:none;padding-right:0}#queryPanel h1{font-size:22px}.find{display:flex;align-items:center;border-radius:22px;background:var(--wash);border:1px solid var(--rule);padding:0 16px;gap:12px}.find:focus-within{border-color:var(--accent)}.find input{width:100%;min-width:0;outline:none;height:44px}.find input::placeholder{color:var(--quiet)}
+#results{padding:0;margin:12px 0}#results button{display:block;text-align:left;padding:10px 14px;width:100%;line-height:1.75}#results button:hover{background:var(--wash)}#results:empty{margin-bottom:2px}#unavailable{position:absolute;inset:42% 16px;text-align:center;color:var(--quiet)}
+@media(max-width:660px){#mast{padding-inline:12px;height:62px}#mast .brand img{width:32px;height:32px}#mast .brand b{font-size:17px}#mast .tools{gap:0}#inside button{width:35px;height:35px}#queryPanel{top:65px;max-height:calc(100dvh - 80px)}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

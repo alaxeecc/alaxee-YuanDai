@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 140" width="280" height="280" role="img" aria-labelledby="name">
+<title id="name">月与曦 · 破晓，月里藏远山，星里有 X</title>
+<defs>
+  <linearGradient id="body" x1="0.16" y1="0" x2="0.64" y2="1">
+    <stop stop-color="var(--tip,#fff6dc)"/><stop offset=".36" stop-color="var(--shell,#ffcfcc)"/><stop offset=".71" stop-color="var(--rose,#f6acc2)"/><stop offset="1" stop-color="var(--base,#d67fa8)"/>
+  </linearGradient>
+  <linearGradient id="ridge" x1="0" y1=".4" x2=".92" y2="1">
+    <stop stop-color="var(--far,#ec99b3)"/><stop offset=".56" stop-color="var(--valley,#b86195)"/><stop offset="1" stop-color="var(--tip,#ffe3b6)"/>
+  </linearGradient>
+  <linearGradient id="foot" x1="0" y1="0" x2=".85" y2=".75">
+    <stop stop-color="var(--near,#894580)"/><stop offset="1" stop-color="var(--slope,#e787a4)"/>
+  </linearGradient>
+  <linearGradient id="thread" x1="0" y1=".5" x2="1" y2=".5">
+    <stop stop-color="#ffe4c2" stop-opacity="0"/><stop offset=".27" stop-color="#fff0d4"/><stop offset=".8" stop-color="#fff5db"/><stop offset="1" stop-color="#ffdfaa" stop-opacity="0"/>
+  </linearGradient>
+  <radialGradient id="halo"><stop stop-color="#fff2bf" stop-opacity=".91"/><stop offset=".4" stop-color="#ffb97d" stop-opacity=".3"/><stop offset="1" stop-color="#ff9883" stop-opacity="0"/></radialGradient>
+  <radialGradient id="dawn"><stop stop-color="#fff8cf"/><stop offset=".28" stop-color="#ffd99a" stop-opacity=".8"/><stop offset="1" stop-color="#ffd5a4" stop-opacity="0"/></radialGradient>
+  <path id="moon" d="M62 13C33.2 11 9 34.4 9 64C9 94.9 32.9 118 62.6 118C84.2 118 102.8 104.3 109 85.8C101.2 91 92.6 94 82 94C56.2 94 37 74.4 37 49.8C37 33.7 47.2 19.5 62 13Z"/>
+  <clipPath id="limb"><use href="#moon"/></clipPath>
+</defs>
+<style>
+  @keyframes xi-rise {0%,100%{transform:translateY(3px);opacity:.28} 28%,54%{transform:translateY(-2px);opacity:1}}
+  @keyframes xi-light {0%,100%{opacity:.22} 47%{opacity:1} 78%{opacity:.37}}
+  @keyframes xi-shine {
+    0%,22%{transform:translate(-44px,44px);opacity:0}
+    46%{transform:translate(0,0);opacity:1}
+    73%,100%{transform:translate(37px,-37px);opacity:0}
+  }
+  .sunrise,.bloom,.gleam {animation:5.6s cubic-bezier(.46,0,.32,1) infinite}
+  .sunrise{animation-name:xi-rise}.bloom{animation-name:xi-light}.gleam{animation-name:xi-shine;opacity:0}
+  @media (prefers-reduced-motion:reduce){.sunrise,.bloom,.gleam{animation:none}.bloom{opacity:.6}}
+</style>
+<g class="bloom"><circle cx="86" cy="51" r="41" fill="url(#halo)"/><path d="M41 51Q81 50 86 48Q91 50 132 51Q91 52 86 54Q81 52 41 51Z" fill="url(#thread)" opacity=".73"/></g>
+<g id="landscape">
+  <use href="#moon" fill="url(#body)" stroke="var(--rim,none)" stroke-width="var(--key,1.35)" stroke-linejoin="round"/>
+  <g clip-path="url(#limb)">
+    <path d="M62 13C22 32 24 75 49 93C65 105 92 104 110 86C85 98 47 96 39 60C34 37 48 21 62 13Z" fill="#fff4da" opacity=".4"/>
+    <path d="M6 81C32 89 35 80 58 89C78 97 103 91 115 83V122H7Z" fill="#fdc5bd" opacity=".65"/>
+    <g class="sunrise"><circle cx="42" cy="95" r="21" fill="url(#dawn)"/><circle cx="42" cy="95" r="7.8" fill="#fff6cb"/></g>
+    <path d="M6 97C26 100 36 86 56 94C73 102 94 94 114 85V122H6Z" fill="url(#ridge)"/>
+    <path d="M6 97C26 100 36 86 56 94C73 102 94 94 114 85" fill="none" stroke="url(#thread)" stroke-width=".8"/>
+    <path d="M10 97C36 93 51 112 78 104C89 101 102 96 115 85V124H10Z" fill="url(#foot)"/>
+    <path d="M9 64C9 34.4 33.2 11 62 13C34 13.6 11.8 36.1 10.7 63C10 85 24 105 48 119C17 105 9 86 9 64Z" fill="#fff1d6" opacity=".94"/>
+  </g>
+  <path d="M62 13C47.2 19.5 37 33.7 37 49.8C37 72.8 53.8 91.6 76 93.6" fill="none" stroke="url(#thread)" stroke-width="1.5"/>
+</g>
+<g id="orbit" fill="none" stroke="url(#thread)" stroke-width=".77">
+  <path d="M3 103C24 108 81 98 111 76C127 64 131 53 120 51"/>
+</g>
+<g id="sky" fill="#fff1cc"><circle cx="123.4" cy="62" r="2"/><circle cx="116" cy="83" r=".89"/><path d="M55 54Q58 53 58.5 49Q59 53 62 54Q59 55 58.5 59Q58 55 55 54"/></g>
+<g id="crystal" transform="translate(86 51)">
+  <path id="star" d="M0 -12Q7 -12 38 -38Q12 -7 12 0Q12 6 24 24Q6 12 0 12Q-7 12 -30 30Q-12 7 -12 0Q-12 -6 -24 -24Q-6 -12 0 -12Z" fill="var(--flash,#fff6de)" stroke="var(--rim,none)" stroke-width="var(--key,1.35)" stroke-linejoin="round"/>
+  <path d="M0 0 38 -38Q12 -7 12 0Z" fill="var(--amber,#ffc184)"/>
+  <path d="M0 0 12 0Q12 6 24 24Z" fill="var(--dust,#ffe7b3)"/>
+  <path d="M0 0 24 24Q6 12 0 12Z" fill="var(--fire,#f0809e)"/>
+  <path d="M0 0 0 12Q-7 12 -30 30Z" fill="var(--shell,#ffc7be)"/>
+  <path d="M0 0 -30 30Q-12 7 -12 0Z" fill="var(--tip,#ffebdc)"/>
+  <path d="M0 0 -12 0Q-12 -6 -24 -24Z" fill="var(--rose,#ed98bc)"/>
+  <path d="M0 -12V0L-24 -24Q-6 -12 0 -12Z" fill="var(--flash,#fff4da)"/>
+  <path d="M-30 30 -5 0 -24 -24 0 -5 38 -38 5 0 24 24 0 5Z" fill="var(--core,#fffdfa)"/>
+  <g class="gleam">
+    <circle r="19" fill="url(#dawn)"/>
+    <path d="M-19 0Q-1 -1 0 -13Q1 -1 19 0Q1 1 0 13Q-1 1 -19 0Z" fill="#fff"/>
+    <path d="M-14 14 0 -2 7 -7 2 0Z" fill="#fff" opacity=".84"/>
+  </g>
+</g>
+</svg>

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN" data-p="morning">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>远黛 · 同一扇窗（离线模拟）</title>
+<link rel="stylesheet" href="../../alaxee-kit/tokens/tokens.css">
+<link rel="stylesheet" href="../../alaxee-kit/fonts/fonts.css">
+<link rel="stylesheet" href="../../alaxee-kit/ui/light.css">
+<link rel="stylesheet" href="../mockups/v8/room.css">
+<link rel="stylesheet" href="sky.css">
+</head><body data-side="left">
+<svg class="symbols" aria-hidden="true"><defs>
+<path id="spark" d="M12 0C13 8 16 11 24 12Q13 13 12 24Q11 13 0 12Q11 11 12 0Z" stroke="none" fill="currentColor"/>
+<path id="cross" d="M6 6l12 12M18 6 6 18"/>
+<path id="search" d="M17.2 10a7.2 7.2 0 1 1-14.4 0 7.2 7.2 0 0 1 14.4 0ZM15.5 15.5 21 21"/>
+<g id="tune"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></g>
+<g id="eye"><path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3.2"/></g>
+<g id="sun"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+<path id="cloud" d="M6 18a4 4 0 0 1 0-8 6 6 0 0 1 11.8-.5A4.3 4.3 0 0 1 18 18Z"/>
+<g id="rain"><path d="M6 14a3.6 3.6 0 0 1 0-7 6 6 0 0 1 11.6 0 3.6 3.6 0 0 1 .4 7M8 17l-1 3m5-4-1 4m5-3-1 3"/></g>
+<path id="fog" d="M5 6h14M2 10h16M6 14h16M4 18h13"/>
+<g id="unknown"><circle cx="12" cy="12" r="9"/><path d="M9 10a3 3 0 1 1 4 2.5Q12 13 12 14M12 17v.1"/></g>
+</defs></svg>
+<div id="room"><canvas id="window" aria-label="远山试色景"></canvas></div>
+<section id="inside" hidden><div id="pulse" aria-label="点击星点，拖动平移，滚轮前后移动"></div></section>
+<div id="message" role="status">正在准备天色…</div>
+<header id="mast">
+  <div class="brand"><img id="icon" alt="" width="44" height="44" src="../../../yuandai/webui/icons/icon-morning-bare.svg"><div><b>远黛</b><span id="where">远山 · 模拟</span></div></div>
+  <div class="tools ax-light">
+    <button id="lookup" title="查找记忆" aria-label="查找记忆" hidden><svg><use href="#search"/></svg></button>
+    <button id="settings" aria-controls="controls" aria-expanded="true"><i></i><span id="status"></span><svg><use href="#tune"/></svg></button>
+    <button id="back" aria-label="回到客厅" title="回到客厅（Esc）" hidden><svg><use href="#cross"/></svg></button>
+  </div>
+</header>
+<nav id="rail" class="ax-light" aria-label="房间">
+  <button id="entrance" aria-label="记忆" title="记忆（M）"><svg><use href="#spark"/></svg><span>记忆</span></button>
+</nav>
+<aside id="controls" aria-label="天色与天气模拟">
+  <div class="head"><h1>天色</h1><span class="rule"></span><button id="close" aria-label="收起面板"><svg><use href="#cross"/></svg></button></div>
+  <div id="seasons" class="choices ax-light" role="group" aria-label="模拟时段"></div>
+  <h3>天气</h3>
+  <div id="weather" class="choices ax-light" role="group" aria-label="模拟天气"></div>
+  <div class="bottom"><button id="reel" title="自动轮播四种天色，天气保持不变"><svg><path d="M7 4.5 19 12 7 19.5Z"/></svg><span>看一天</span></button><button id="freeze" aria-label="暂停画面" title="暂停画面（空格）"><svg><path d="M9 5v14M15 5v14"/></svg><span>暂停</span></button><button id="hide" aria-label="隐藏界面" title="隐藏界面（H）"><svg><use href="#eye"/></svg></button></div>
+  <div class="plates"><button id="swap" title="换布景，不改变天色、天气和星脉">换成临时客厅</button><details id="compare"><summary>试换早晨的名字</summary><div class="choices ax-light" id="alternatives"></div></details></div>
+</aside>
+<button id="reveal" aria-label="显示界面" hidden><svg><use href="#eye"/></svg></button>
+<div id="quiet"><div class="ax-bloom" id="xi" data-motion="dawn">
+  <button class="seed" aria-label="展开对话示例" title="对话示例"><i></i></button><div class="lens"></div>
+  <svg class="rim" aria-hidden="true"><defs><linearGradient id="dawn"><stop stop-color="var(--x-wave-a)"/><stop offset=".5" stop-color="var(--x-wave-b)"/><stop offset="1" stop-color="var(--x-wave-c)"/></linearGradient></defs><path fill="none" stroke="url(#dawn)"/></svg>
+  <form class="entry" inert><span></span><button class="send" aria-label="收起示例"><svg><use href="#cross"/></svg></button></form>
+</div></div>
+<dialog id="find" aria-labelledby="find-title"><div class="head"><h1 id="find-title">查找记忆</h1><span class="rule"></span><button id="dismiss" aria-label="关闭查找"><svg><use href="#cross"/></svg></button></div>
+<input id="input" type="search" autocomplete="off" placeholder="输入关键词" aria-label="查找虚构样本"><div id="results" class="scroll"></div><small>仅含虚构样本</small></dialog>
+<script src="../../../yuandai/webui/vendor/three.min.js"></script><script src="../../alaxee-kit/ui/light.js"></script>
+<script src="../memory-imprint/sample.js"></script><script src="../memory-pulse/threads.js"></script><script src="../memory-pulse/light.js"></script><script src="../memory-pulse/pulse.js"></script><script src="../memory-pulse/study.js"></script>
+<script src="plates.js"></script><script src="temporary-room.js"></script><script src="sky.js"></script><script src="ridges.js"></script><script src="world.js"></script><script src="viewer.js"></script>
+</body></html>

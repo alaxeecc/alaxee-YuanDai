@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 391 96" width="391" height="96" role="img" aria-labelledby="title">
+  <title id="title">alaxee · 个人署名字标试稿</title>
+  <defs>
+    <path id="a" fill-rule="evenodd" d="M54 31L63 27V73Q63 83 71 86Q58 91 55 79C50 85 42 89 33 89C16 89 4 76 4 59S17 29 34 29Q47 29 54 39ZM54 59C54 46 46 37 34 37C22 37 14 46 14 59C14 72 22 81 34 81C46 81 54 72 54 59Z"/>
+    <path id="e" fill-rule="evenodd" d="M59 61H10C11 74 19 81 32 81Q45 81 53 72L57 78Q48 89 31 89C12 89 0 76 0 59C0 42 12 29 30 29C48 29 60 42 59 61ZM10 54H49C47 43 41 37 30 37Q14 37 10 54Z"/>
+  </defs>
+  <g fill="currentColor">
+    <use href="#a"/>
+    <path d="M81 9L91 4V70Q91 82 101 86C88 91 81 84 81 73Z"/>
+    <use href="#a" x="101"/>
+    <path id="x" fill="var(--spark,currentColor)" fill-rule="evenodd" d="M180 30Q190 29 194 35L205 48Q211 56 219 45L240 19Q238 31 229 43L221 53Q216 59 223 66L240 88Q229 89 224 82L215 71Q209 63 201 73L193 82Q188 88 177 88L199 62Q203 57 196 50ZM205 55Q209 58 215 52Q211 58 214 62Q210 59 204 65Q208 59 205 55Z"/>
+    <use href="#e" x="249"/>
+    <use href="#e" x="319"/>
+  </g>
+</svg>

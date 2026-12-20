@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>远黛 · 记忆 · 字纹（虚构样稿）</title>
+<link rel="stylesheet" href="../../alaxee-kit/tokens/tokens.css">
+<link rel="stylesheet" href="../../alaxee-kit/fonts/fonts.css">
+<link rel="stylesheet" href="imprint.css">
+</head><body>
+<header><img alt="远黛" width="44" height="44" src="../../../yuandai/webui/icons/icon-night-bare.svg"><h1>记忆</h1><small>虚构样稿</small>
+<button id="browse"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>查找记忆</button></header>
+<main>
+<section id="reader">
+<div id="story" aria-live="polite" aria-atomic="true">
+<div class="dateline"><span id="when"></span><span id="who"></span></div>
+<div id="words"></div>
+<div class="record"><b id="state"></b><p id="meaning"></p><button id="also" hidden><span></span></button><button id="inspect"></button></div>
+</div>
+<nav aria-label="这条记忆的来历" id="chapters"></nav>
+</section>
+<section id="art" aria-label="字纹，点选一行切换记忆，也可用查找记忆逐条阅读">
+<canvas width="880" height="880"></canvas>
+<div id="hint" hidden></div>
+</section>
+</main>
+<footer><button id="play"><svg viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z"/></svg><span>从头回看</span></button><div id="turn"><button id="prev" aria-label="上一条记忆"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button><span id="type"></span><button id="next" aria-label="下一条记忆"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button></div>
+<button id="zoom" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M6 10h8M10 6v8"/></svg>放大字纹</button></footer>
+<div id="empty" hidden>还没有生效的记忆。</div>
+<dialog aria-labelledby="heading"><div class="bar"><h2 id="heading"></h2><button id="close" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="M5 5 19 19 M5 19 19 5"/></svg></button></div>
+<div id="filters"><input id="query" type="search" placeholder="找原话、记忆或回答" aria-label="找原话、记忆或回答"><nav id="groups" aria-label="按类别筛选"></nav></div><div id="list"></div></dialog>
+<script src="records.js"></script><script src="print.js"></script><script src="sample.js"></script><script src="reader.js"></script>
+</body></html>

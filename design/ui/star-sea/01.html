@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN" data-ax-theme="dusk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>远黛 · 记忆星海 01</title>
+  <link rel="icon" href="../../../yuandai/webui/icons/icon-night-bare.svg">
+  <link rel="stylesheet" href="../../alaxee-kit/tokens/tokens.css">
+  <link rel="stylesheet" href="../../alaxee-kit/fonts/fonts.css">
+  <link rel="stylesheet" href="lab.css">
+</head>
+<body>
+  <canvas id="sea" tabindex="0" aria-label="记忆星海，拖动转向，滚轮前后穿行，按问号查看操作"></canvas>
+  <div id="notice" role="status">正在绘制星海…</div>
+  <div id="hud" hidden>
+    <header><img src="../../../yuandai/webui/icons/icon-night-bare.svg" alt=""><div><b>远黛</b><span>记忆星海 · 样片 01</span></div></header>
+    <div class="tools glass">
+      <button id="tune" title="调节画面" aria-label="调节画面" aria-controls="settings" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg></button>
+      <button id="help" title="操作说明 (?)" aria-label="操作说明" aria-controls="guide" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.35 9a2.7 2.7 0 1 1 4.3 2.2Q12 12.3 12 13.7M12 17v.1"/></svg></button>
+      <button id="full" title="全屏 (F)" aria-label="全屏"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+      <button id="hide" title="隐藏界面 (H)" aria-label="隐藏界面"><svg viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12Q12 27 2 12ZM4 3l16 18"/><circle cx="12" cy="12" r="3"/></svg></button>
+    </div>
+    <aside id="settings" class="glass" hidden>
+      <div class="row"><h2>画面</h2><button id="reset">恢复默认</button></div>
+      <div id="sliders"></div>
+      <div class="row"><small id="stats"></small><button id="save">保存参数</button></div>
+    </aside>
+    <aside id="guide" class="glass" hidden>
+      <h2>穿行</h2>
+      <dl><dt>拖动 / 方向键</dt><dd>环视</dd><dt>滚轮 / W S</dt><dd>前进、后退</dd><dt>A D / Q E</dt><dd>横移 / 下降、上升</dd><dt>按住 Shift</dt><dd>加速</dd><dt>空格 / R</dt><dd>暂停 / 回到入口</dd><dt>H / F</dt><dd>隐藏界面 / 全屏</dd></dl>
+      <p>拖动或移动会接管镜头。暂停后仍可自由探索。触屏双指开合前后穿行。</p>
+    </aside>
+    <nav class="glass" aria-label="漫游控制">
+      <button id="pause" title="暂停 (空格)" aria-label="暂停"><svg viewBox="0 0 24 24"><path id="playIcon" fill="currentColor" stroke="none" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+      <button class="mode" id="tour" aria-pressed="true">自动漫游</button>
+      <button class="mode" id="free" aria-pressed="false">自由穿行</button>
+      <button id="back" title="回到入口 (R)" aria-label="回到入口"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.2 8.2 0 1 1 .9 6"/></svg></button>
+    </nav>
+  </div>
+  <button id="restore" class="glass" hidden aria-label="显示界面" title="显示界面 (H)"><i></i></button>
+  <noscript>请在启用 JavaScript 的浏览器中打开样片。</noscript>
+  <script src="../../../yuandai/webui/vendor/three.min.js"></script>
+  <script src="field.js"></script>
+  <script src="flight.js"></script>
+  <script src="lab.js"></script>
+</body>
+</html>

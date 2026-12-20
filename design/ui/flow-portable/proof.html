@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>校对清单</title>
+<link rel="stylesheet" href="flow.css">
+<body style="margin:0">
+<main class="fp" id="proof" style="padding:24px; min-height:100dvh">
+  <h1>校对清单</h1>
+  <div class="fp-tabs" role="tablist" aria-label="任务状态">
+    <button type="button" role="tab" data-fp-tab="todo" aria-selected="true">待办</button>
+    <button type="button" role="tab" data-fp-tab="done">已完成</button>
+  </div>
+  <section role="tabpanel" data-fp-panel="todo" tabindex="0">
+    <p>核对目录页码</p><button class="fp-btn fp-primary" type="button">标为完成</button>
+  </section>
+  <section role="tabpanel" data-fp-panel="done" tabindex="0" hidden>
+    <p>暂无已完成任务。</p><button class="fp-btn fp-outline" type="button" hidden>恢复到待办</button>
+  </section>
+</main>
+<script src="flow-core.js"></script>
+<script>
+  const root = document.getElementById('proof');
+  const ui = FlowPortable.mount(root);
+  const [todo, done] = root.querySelectorAll('[role=tabpanel]');
+  function move(finished) {
+    todo.querySelector('p').textContent = finished ? '没有待办了。' : '核对目录页码';
+    done.querySelector('p').textContent = finished ? '核对目录页码' : '暂无已完成任务。';
+    todo.querySelector('button').hidden = finished;
+    done.querySelector('button').hidden = !finished;
+    ui.activate(finished ? 'done' : 'todo');
+    ui.notice(finished ? '已完成校对' : '已恢复到待办', finished ? () => move(false) : undefined);
+  }
+  todo.querySelector('button').addEventListener('click', () => move(true), {signal: ui.signal});
+  done.querySelector('button').addEventListener('click', () => move(false), {signal: ui.signal});
+</script>
+</body>
+</html>

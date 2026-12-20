@@ -1,0 +1,2095 @@
+{
+  "date": "2026-12-16",
+  "scope": "ComfyUI VAE only; synthetic inputs, no server or custom nodes. No denoiser or text/identity model.",
+  "cases": {
+    "square": "768x768 synthetic chart",
+    "ref": "843x1264 synthetic chart -> 341x512 area resize -> 336x512 center crop. Zero and normal controls bypass the encoder.",
+    "latents": "FP32 at the VAE boundary. cpu32 = CPU FP32; gpu_bf16 = GPU BF16; gpu32 = GPU FP32. Random noise is torch.randn on CPU, seed 7071216. shifted_zero = Flux.process_out(zeros) = 0.1159, not an actual KSampler output.",
+    "measurement": "mae = mean absolute RGB byte error against the cropped chart; mae_vs_cpu_decode uses the same CPU-encoded latent as input. The numbers are not ratings of image quality.",
+    "gray127": "Every saved RGB channel equals 127 after clamp(255 * output, 0, 255) and uint8 truncation.",
+    "raw": "Encoder/decoder forward hook before regularization / pixel mapping. Tensor statistics computed on CPU in float64. No raw tensor values included."
+  },
+  "script_sha256": {
+    "bench.py": "2bffd2466b9841da17f2d1bfb11de5b722b701ef5afa972dbc154b6e32d51cd0",
+    "worker.py": "491c1cb80979542281c15ea846a41d7b54b0b346a5b70e91093560a4f4dca162",
+    "whole.py": "712ecd6e9177b39eab90a7422d1d9fd54232296c47dfb281d229de64bcc80971",
+    "collate.py": "6712af938426f3bab6ecbc3f4cfdeff2af6ec5c2eef1f60df4d4995406e7c6a7",
+    "verify.py": "82156036ee3d2266458e2532a42a933ba93f9092f3f434884ab6afd16a7f5543"
+  },
+  "png_sha256": {
+    "ref_cpu32_to_cpu32.png": "53a4dca0ebbeb6835d8756843673b50eafa2ed6d91ffb9ff7eb38a608e9b3426",
+    "ref_cpu32_to_gpu32.png": "b441930afae8b7657ba3369aabe3ea5704fa26f72c8ec7908451b351cb505084",
+    "ref_cpu32_to_gpu_bf16.png": "8a9b0a71b9290e8337b8c56b137f78e22e2ff6bfa9b3be42fbad5ec7a9f1815f",
+    "ref_gpu32_to_cpu32.png": "bf503509563de8c87c679fc9ddb940207f9686ac03dbe2591437586d9a76f850",
+    "ref_gpu32_to_gpu32.png": "1a0608700b41f98341f0c960446e32310dde75ef8d637d198ae1bff5588451c2",
+    "ref_gpu_bf16_to_cpu32.png": "5d5cb591547a39d24e05087217ec78055f9547a12a36185f322bb23df1ee56a2",
+    "ref_gpu_bf16_to_gpu_bf16.png": "e596dc9d4d1132b63ffc4c9b8f7b60475eda08965e1736041edf9ee007ea13a2",
+    "ref_noise_to_cpu32.png": "280a87bb784aa6d9c934277730f6d4c068ede5b2e86b3c4e38593c8c04a8668e",
+    "ref_noise_to_gpu32.png": "aba76ddfb8de9b3ac535c29830964a96aacf29be15aacc996254790a579dcee8",
+    "ref_noise_to_gpu_bf16.png": "0f57e7f698ae2439c7577376868df6a689be61537074934bacf52a1d7f59af29",
+    "ref_target.png": "85995c8c489fbf0085d3e7e2d970a3b92503114f01a4bcc014c974743792cef1",
+    "ref_zero_to_cpu32.png": "1425446fcf3ec87fa437e45b0f4357a65854569f4186c75190c91d3dec09526f",
+    "ref_zero_to_gpu32.png": "65362834b04f3ed3e33138c1d51ea43a86cd184eb058932ca9466aeecbf74f5a",
+    "ref_zero_to_gpu_bf16.png": "991e313b1b7c05932faf87b2ce253852b0636a7a95ad83aaf832f5ce540bb520",
+    "square_cpu32_to_cpu32.png": "15f4338ac622db6bbd70bcbc45deb139ceee6a7807807aa234d7c6c228f49ecc",
+    "square_cpu32_to_gpu32.png": "788a4cb916f9ca42f0f25f44e537f83385bbd1b5b5314c2311e1a00ccc0253ea",
+    "square_cpu32_to_gpu_bf16.png": "30e89f883dff32e50a60ac63a82321d8224b35a2e851be050e29c714db13a5aa",
+    "square_gpu32_to_cpu32.png": "9426fc104a2b6a905725bd698490c5c2080fcf81ba95f3133c089de0ac56f037",
+    "square_gpu32_to_gpu32.png": "6f15a40d1a99c380000e0ccb031bc721cc52d03f5476e7c8d7e2c94735313a27",
+    "square_gpu_bf16_to_cpu32.png": "559554b064679f51ebc6ca7490cc79902ccceacbfd446d7f293868b34ecb91b7",
+    "square_gpu_bf16_to_gpu_bf16.png": "caa2a355d2368bcce42fba32fcf7779d80d03994aeb113da6a679fbac2502bf9",
+    "square_shifted_zero_to_cpu32.png": "8e989b545421edc5fe734881c129a3ddcf515ac1a3a559cdc7b493927782406d",
+    "square_shifted_zero_to_gpu32.png": "804bf53447441236fd4eac84180c29e5eeaaf9aba7e5f314be4bbf7fea8c4ed9",
+    "square_shifted_zero_to_gpu_bf16.png": "4dea93403648ccc3be2c57fa36084a36d60de99aef32f0c68c6cede6d5e8250d",
+    "square_target.png": "145b68f451789f1bf7183be228bb6c7570af488ca23f56e275d4e54f98c4f73f",
+    "square_zero_to_cpu32.png": "4535f2ddb9ef184698a2a79b995b4f17a88b9cca1508cf16719ed0049955b930",
+    "square_zero_to_gpu32.png": "b22a2629d6ae1bc1c51cfdcb1fa7877e11767d19310e243fde75a543c109fb8c",
+    "square_zero_to_gpu_bf16.png": "6315a11ef622ad8dd336f784ed2e55d9e5af6e1ec2cd1c2bc5f147a17979c34a"
+  },
+  "verified_encodes": {
+    "ref_cpu32": {
+      "bad": 0,
+      "std": 2.9881941108370906,
+      "mae_cpu": 0.0
+    },
+    "ref_gpu_bf16": {
+      "bad": 0,
+      "std": 2.987079467252188,
+      "mae_cpu": 0.07760871678069188
+    },
+    "ref_gpu32": {
+      "bad": 0,
+      "std": 2.988198096612436,
+      "mae_cpu": 4.2550682307153564e-05
+    },
+    "square_cpu32": {
+      "bad": 0,
+      "std": 3.4055409999868043,
+      "mae_cpu": 0.0
+    },
+    "square_gpu_bf16": {
+      "bad": 0,
+      "std": 3.4060022327170536,
+      "mae_cpu": 0.04722200142392355
+    },
+    "square_gpu32": {
+      "bad": 0,
+      "std": 3.405540870777999,
+      "mae_cpu": 0.00017220185349368458
+    }
+  },
+  "verified_decodes": {
+    "ref_cpu32_to_cpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.5057202894836449,
+      "colors": 14227,
+      "gray127": false,
+      "mae": 1.4933,
+      "corr": 0.999485
+    },
+    "ref_cpu32_to_gpu_bf16": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.5052489222842377,
+      "colors": 14533,
+      "gray127": false,
+      "mae": 1.4834,
+      "corr": 0.999473,
+      "mae_vs_cpu_decode": 0.1166
+    },
+    "ref_cpu32_to_gpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.5057202687088589,
+      "colors": 14227,
+      "gray127": false,
+      "mae": 1.4933,
+      "corr": 0.999485,
+      "mae_vs_cpu_decode": 0.0
+    },
+    "ref_gpu_bf16_to_cpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.5068446218869035,
+      "colors": 14486,
+      "gray127": false,
+      "mae": 1.3766,
+      "corr": 0.999474
+    },
+    "ref_gpu_bf16_to_gpu_bf16": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.5066450460718701,
+      "colors": 14809,
+      "gray127": false,
+      "mae": 1.3569,
+      "corr": 0.999459
+    },
+    "ref_gpu32_to_cpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.505718690697574,
+      "colors": 14224,
+      "gray127": false,
+      "mae": 1.4934,
+      "corr": 0.999485
+    },
+    "ref_gpu32_to_gpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.5057187011633575,
+      "colors": 14223,
+      "gray127": false,
+      "mae": 1.4934,
+      "corr": 0.999485
+    },
+    "ref_zero_to_cpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.03603804983321578,
+      "colors": 2585,
+      "gray127": false
+    },
+    "ref_zero_to_gpu_bf16": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.036161229339439244,
+      "colors": 2626,
+      "gray127": false
+    },
+    "ref_zero_to_gpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.036038029273204625,
+      "colors": 2585,
+      "gray127": false
+    },
+    "ref_noise_to_cpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.2535077445340678,
+      "colors": 139891,
+      "gray127": false
+    },
+    "ref_noise_to_gpu_bf16": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.25306167181243033,
+      "colors": 139651,
+      "gray127": false
+    },
+    "ref_noise_to_gpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.2535077544053301,
+      "colors": 139895,
+      "gray127": false
+    },
+    "square_cpu32_to_cpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.5170656043741881,
+      "colors": 17717,
+      "gray127": false,
+      "mae": 2.1462,
+      "corr": 0.999352
+    },
+    "square_cpu32_to_gpu_bf16": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.5172466311049624,
+      "colors": 18064,
+      "gray127": false,
+      "mae": 2.0532,
+      "corr": 0.99934,
+      "mae_vs_cpu_decode": 0.1565
+    },
+    "square_cpu32_to_gpu32": {
+      "calls": 60,
+      "bad": 0,
+      "raw_std": null,
+      "colors": 22485,
+      "gray127": false,
+      "mae": 2.1693,
+      "corr": 0.998752,
+      "mae_vs_cpu_decode": 2.1797
+    },
+    "square_gpu_bf16_to_cpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.5178334926193491,
+      "colors": 17884,
+      "gray127": false,
+      "mae": 2.0519,
+      "corr": 0.999349
+    },
+    "square_gpu_bf16_to_gpu_bf16": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.5179086862841236,
+      "colors": 18198,
+      "gray127": false,
+      "mae": 1.98,
+      "corr": 0.999337
+    },
+    "square_gpu32_to_cpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.5170707372119508,
+      "colors": 17722,
+      "gray127": false,
+      "mae": 2.1454,
+      "corr": 0.999352
+    },
+    "square_gpu32_to_gpu32": {
+      "calls": 60,
+      "bad": 0,
+      "raw_std": null,
+      "colors": 22482,
+      "gray127": false,
+      "mae": 2.1691,
+      "corr": 0.998752
+    },
+    "square_zero_to_cpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.03491622803246103,
+      "colors": 2689,
+      "gray127": false
+    },
+    "square_zero_to_gpu_bf16": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.035204522843814263,
+      "colors": 2652,
+      "gray127": false
+    },
+    "square_zero_to_gpu32": {
+      "calls": 60,
+      "bad": 0,
+      "raw_std": null,
+      "colors": 2876,
+      "gray127": false
+    },
+    "square_shifted_zero_to_cpu32": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.03643887017042233,
+      "colors": 1813,
+      "gray127": false
+    },
+    "square_shifted_zero_to_gpu_bf16": {
+      "calls": 1,
+      "bad": 0,
+      "raw_std": 0.03658093727717702,
+      "colors": 1772,
+      "gray127": false
+    },
+    "square_shifted_zero_to_gpu32": {
+      "calls": 60,
+      "bad": 0,
+      "raw_std": null,
+      "colors": 2053,
+      "gray127": false
+    }
+  },
+  "measurements": {
+    "engine": "comfy.sd.VAE",
+    "inputs": {
+      "ref": {
+        "original_nhwc": [
+          1,
+          512,
+          341,
+          3
+        ],
+        "cropped_nhwc": [
+          1,
+          512,
+          336,
+          3
+        ],
+        "sha256": "8f04c7c48e7099cc78e95b25ccd7ca010c811068967acf6ecbcbfcb9cccaef43"
+      },
+      "square": {
+        "original_nhwc": [
+          1,
+          768,
+          768,
+          3
+        ],
+        "cropped_nhwc": [
+          1,
+          768,
+          768,
+          3
+        ],
+        "sha256": "22a88877f5300e156e4b3ffc502f40df84fdb842af667e553df3a3c849e01e98"
+      }
+    },
+    "environment": {
+      "comfy": "0.49.0",
+      "torch": "2.9.1+rocm7.2.1",
+      "hip": "7.2.53211-158bd99533",
+      "card": "AMD Radeon RX 9060 XT",
+      "attention": true,
+      "miopen": false,
+      "dynamic_vram": false,
+      "plugins": false,
+      "threads": 4
+    },
+    "vae_sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+    "encode": {
+      "ref_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 4.125,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            32,
+            64,
+            42
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -45.27925109863281,
+          "max": 10.733663558959961,
+          "mean": -10.265630621864439,
+          "std": 10.782872719600116
+        },
+        "out": {
+          "shape": [
+            1,
+            16,
+            64,
+            42
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -11.076265335083008,
+          "max": 10.733663558959961,
+          "mean": 0.035545362099693445,
+          "std": 2.9881941108370906
+        },
+        "sha256": "404a5dbc67a49ba3d86820ab021edf09a170260b491233bef173c0e8f68e8469",
+        "run": "run01",
+        "path": "regular"
+      },
+      "square_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 23.922,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            32,
+            96,
+            96
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -39.59400939941406,
+          "max": 12.215890884399414,
+          "mean": -10.1700900490606,
+          "std": 10.732332498597906
+        },
+        "out": {
+          "shape": [
+            1,
+            16,
+            96,
+            96
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -12.673888206481934,
+          "max": 12.215890884399414,
+          "mean": -0.032544385392829236,
+          "std": 3.4055409999868043
+        },
+        "sha256": "15efebc40ec4edb5dfdc7473a821cc498c1738d89e0e6cccbc598b28f8a40b4d",
+        "run": "run01",
+        "path": "regular"
+      },
+      "ref_gpu_bf16": {
+        "device": "cuda:0",
+        "dtype": "torch.bfloat16",
+        "seconds": 1.031,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            32,
+            64,
+            42
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -45.25,
+          "max": 10.75,
+          "mean": -10.26812294858731,
+          "std": 10.782088270860493
+        },
+        "out": {
+          "shape": [
+            1,
+            16,
+            64,
+            42
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -11.0625,
+          "max": 10.75,
+          "mean": 0.03152129148795558,
+          "std": 2.987079467252188
+        },
+        "sha256": "9bc99292878e25cc5d15c85992dbd79a66a9d5a5c84f516f512fef66428c7e53",
+        "run": "repeat_gpu_bf16",
+        "path": "regular"
+      },
+      "square_gpu_bf16": {
+        "device": "cuda:0",
+        "dtype": "torch.bfloat16",
+        "seconds": 0.25,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            32,
+            96,
+            96
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -39.5,
+          "max": 12.1875,
+          "mean": -10.1564031303262,
+          "std": 10.720813621610814
+        },
+        "out": {
+          "shape": [
+            1,
+            16,
+            96,
+            96
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -12.6875,
+          "max": 12.1875,
+          "mean": -0.02904597792399323,
+          "std": 3.4060022327170536
+        },
+        "sha256": "74a98de98ac7deeddcdbca963c95c76c62272d5f8d40e98e6b22979ae44ceddc",
+        "run": "repeat_gpu_bf16",
+        "path": "regular"
+      },
+      "ref_gpu32": {
+        "device": "cuda:0",
+        "dtype": "torch.float32",
+        "seconds": 1.063,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            32,
+            64,
+            42
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -45.279380798339844,
+          "max": 10.733692169189453,
+          "mean": -10.265638239346222,
+          "std": 10.78288133590593
+        },
+        "out": {
+          "shape": [
+            1,
+            16,
+            64,
+            42
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -11.076220512390137,
+          "max": 10.733692169189453,
+          "mean": 0.035550087718291934,
+          "std": 2.988198096612436
+        },
+        "sha256": "d7cb088969efcde0a0059a0431ff038b50fa6236e43607f93585d24e5b79196f",
+        "run": "repeat_gpu32",
+        "path": "regular"
+      },
+      "square_gpu32": {
+        "device": "cuda:0",
+        "dtype": "torch.float32",
+        "seconds": 2.718,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            32,
+            96,
+            96
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -39.593929290771484,
+          "max": 12.21607780456543,
+          "mean": -10.170037089664289,
+          "std": 10.732285496446101
+        },
+        "out": {
+          "shape": [
+            1,
+            16,
+            96,
+            96
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -12.673989295959473,
+          "max": 12.21607780456543,
+          "mean": -0.032552439683805626,
+          "std": 3.405540870777999
+        },
+        "sha256": "5da9d828ce34f8f0b8b27e5c224b2a7bdd4180f65b9fab8e228c7a3e096783c7",
+        "run": "repeat_gpu32",
+        "path": "regular"
+      }
+    },
+    "decode": {
+      "ref_cpu32_to_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 7.125,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.0168286561965942,
+          "max": 1.0342200994491577,
+          "mean": -0.02245550075850784,
+          "std": 0.5057202894836449
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 3,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.48877216775884064,
+          "std": 0.2528598960297354
+        },
+        "source": "cpu32",
+        "decoder": "cpu32",
+        "case": "ref",
+        "latent_sha256": "404a5dbc67a49ba3d86820ab021edf09a170260b491233bef173c0e8f68e8469",
+        "png_std": 64.46942016928465,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            2,
+            251
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 14227,
+        "mae": 1.4933016338045635,
+        "rmse": 2.467634068788449,
+        "pixel_correlation": 0.9994852910253661,
+        "run": "run01",
+        "path": "regular"
+      },
+      "square_cpu32_to_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 35.047,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            768,
+            768
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.0523384809494019,
+          "max": 1.0784039497375488,
+          "mean": -0.008655274364350277,
+          "std": 0.5170656043741881
+        },
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 28,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.49567128369424746,
+          "std": 0.2585302873650458
+        },
+        "source": "cpu32",
+        "decoder": "cpu32",
+        "case": "square",
+        "latent_sha256": "15efebc40ec4edb5dfdc7473a821cc498c1738d89e0e6cccbc598b28f8a40b4d",
+        "png_std": 65.90927605686831,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            254
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 17717,
+        "mae": 2.146195588288484,
+        "rmse": 3.229911515937934,
+        "pixel_correlation": 0.9993520066015363,
+        "run": "run01",
+        "path": "regular"
+      },
+      "ref_zero_to_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 6.859,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -0.42480459809303284,
+          "max": 0.4047946035861969,
+          "mean": -0.0005443704842573198,
+          "std": 0.03603804983321578
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": 0.2875977158546448,
+          "max": 0.7023972868919373,
+          "mean": 0.49972781292822294,
+          "std": 0.01801902336683539
+        },
+        "source": "zero",
+        "decoder": "cpu32",
+        "case": "ref",
+        "latent_sha256": "2cbbeef1249170a43854962fa5b19fba628470c70beb9ce23e15a0f05cb891f2",
+        "png_std": 4.553475953858048,
+        "rgb_range": [
+          [
+            80,
+            179
+          ],
+          [
+            73,
+            155
+          ],
+          [
+            84,
+            158
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 2585,
+        "run": "run01",
+        "path": "regular"
+      },
+      "ref_noise_to_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 6.86,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.102593183517456,
+          "max": 1.1614646911621094,
+          "mean": -0.0007401405192854085,
+          "std": 0.2535077445340678
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 35,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.4996273242490249,
+          "std": 0.12673716022406298
+        },
+        "source": "noise",
+        "decoder": "cpu32",
+        "case": "ref",
+        "latent_sha256": "b6a61049deb47deab2cbdf274801e5d9805caaeb32aa49ec380b98cf3202dd0d",
+        "png_std": 32.319652107876976,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 139891,
+        "run": "run01",
+        "path": "regular"
+      },
+      "ref_gpu_bf16_to_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 7.39,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.0162559747695923,
+          "max": 1.0334773063659668,
+          "mean": -0.022334204865095852,
+          "std": 0.5068446218869035
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 2,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.4888328218068983,
+          "std": 0.2534220760017462
+        },
+        "source": "gpu_bf16",
+        "decoder": "cpu32",
+        "case": "ref",
+        "latent_sha256": "9bc99292878e25cc5d15c85992dbd79a66a9d5a5c84f516f512fef66428c7e53",
+        "png_std": 64.619448234977,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            2,
+            251
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 14486,
+        "mae": 1.3765733506944444,
+        "rmse": 2.4156682499875712,
+        "pixel_correlation": 0.9994735425130623,
+        "run": "run01",
+        "path": "regular"
+      },
+      "square_gpu_bf16_to_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 35.734,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            768,
+            768
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.0515637397766113,
+          "max": 1.0786126852035522,
+          "mean": -0.008698684590453214,
+          "std": 0.5178334926193491
+        },
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 30,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.49564957363611906,
+          "std": 0.2589142249003754
+        },
+        "source": "gpu_bf16",
+        "decoder": "cpu32",
+        "case": "square",
+        "latent_sha256": "74a98de98ac7deeddcdbca963c95c76c62272d5f8d40e98e6b22979ae44ceddc",
+        "png_std": 66.02357176450302,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            254
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 17884,
+        "mae": 2.0519307454427085,
+        "rmse": 3.1629431176073823,
+        "pixel_correlation": 0.9993492733162189,
+        "run": "run01",
+        "path": "regular"
+      },
+      "ref_cpu32_to_gpu_bf16": {
+        "device": "cuda:0",
+        "dtype": "torch.bfloat16",
+        "seconds": 0.14,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.015625,
+          "max": 1.03125,
+          "mean": -0.022462777095929667,
+          "std": 0.5052489222842377
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 3,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.4887685206259549,
+          "std": 0.2526242147253595
+        },
+        "source": "cpu32",
+        "decoder": "gpu_bf16",
+        "case": "ref",
+        "latent_sha256": "404a5dbc67a49ba3d86820ab021edf09a170260b491233bef173c0e8f68e8469",
+        "png_std": 64.4980271946526,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            2,
+            251
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 14533,
+        "mae": 1.4834236266121033,
+        "rmse": 2.474295481412897,
+        "pixel_correlation": 0.999473110157847,
+        "path": "regular",
+        "run": "repeat_gpu_bf16"
+      },
+      "ref_gpu_bf16_to_gpu_bf16": {
+        "device": "cuda:0",
+        "dtype": "torch.bfloat16",
+        "seconds": 0.094,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.015625,
+          "max": 1.03125,
+          "mean": -0.022396425088103685,
+          "std": 0.5066450460718701
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 3,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.4888017269052701,
+          "std": 0.25332230922703874
+        },
+        "source": "gpu_bf16",
+        "decoder": "gpu_bf16",
+        "case": "ref",
+        "latent_sha256": "9bc99292878e25cc5d15c85992dbd79a66a9d5a5c84f516f512fef66428c7e53",
+        "png_std": 64.67178474216878,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            2,
+            251
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 14809,
+        "mae": 1.3569122798859128,
+        "rmse": 2.421799393981157,
+        "pixel_correlation": 0.9994590092145105,
+        "path": "regular",
+        "run": "repeat_gpu_bf16"
+      },
+      "ref_zero_to_gpu_bf16": {
+        "device": "cuda:0",
+        "dtype": "torch.bfloat16",
+        "seconds": 0.094,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -0.427734375,
+          "max": 0.412109375,
+          "mean": -0.0005230501234860091,
+          "std": 0.036161229339439244
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": 0.2861328125,
+          "max": 0.7060546875,
+          "mean": 0.4997384749385385,
+          "std": 0.01808061466972372
+        },
+        "source": "zero",
+        "decoder": "gpu_bf16",
+        "case": "ref",
+        "latent_sha256": "2cbbeef1249170a43854962fa5b19fba628470c70beb9ce23e15a0f05cb891f2",
+        "png_std": 4.578186077836985,
+        "rgb_range": [
+          [
+            80,
+            180
+          ],
+          [
+            72,
+            154
+          ],
+          [
+            83,
+            158
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 2626,
+        "path": "regular",
+        "run": "repeat_gpu_bf16"
+      },
+      "ref_noise_to_gpu_bf16": {
+        "device": "cuda:0",
+        "dtype": "torch.bfloat16",
+        "seconds": 0.11,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.1015625,
+          "max": 1.1640625,
+          "mean": -0.0006824219900149078,
+          "std": 0.25306167181243033
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 36,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.49965607935894424,
+          "std": 0.12651408678436277
+        },
+        "source": "noise",
+        "decoder": "gpu_bf16",
+        "case": "ref",
+        "latent_sha256": "b6a61049deb47deab2cbdf274801e5d9805caaeb32aa49ec380b98cf3202dd0d",
+        "png_std": 32.29904286614414,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 139651,
+        "path": "regular",
+        "run": "repeat_gpu_bf16"
+      },
+      "square_cpu32_to_gpu_bf16": {
+        "device": "cuda:0",
+        "dtype": "torch.bfloat16",
+        "seconds": 1.672,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            768,
+            768
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.0546875,
+          "max": 1.0703125,
+          "mean": -0.008709413855475153,
+          "std": 0.5172466311049624
+        },
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 34,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.49564432173732104,
+          "std": 0.258620956016818
+        },
+        "source": "cpu32",
+        "decoder": "gpu_bf16",
+        "case": "square",
+        "latent_sha256": "15efebc40ec4edb5dfdc7473a821cc498c1738d89e0e6cccbc598b28f8a40b4d",
+        "png_std": 66.03208094924355,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            254
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 18064,
+        "mae": 2.05324469672309,
+        "rmse": 3.168791030483272,
+        "pixel_correlation": 0.9993404004193274,
+        "path": "regular",
+        "run": "full_bf16_split"
+      },
+      "square_gpu_bf16_to_gpu_bf16": {
+        "device": "cuda:0",
+        "dtype": "torch.bfloat16",
+        "seconds": 3.078,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            768,
+            768
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.046875,
+          "max": 1.078125,
+          "mean": -0.008712534024996162,
+          "std": 0.5179086862841236
+        },
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 34,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.4956426910100028,
+          "std": 0.25895190690441006
+        },
+        "source": "gpu_bf16",
+        "decoder": "gpu_bf16",
+        "case": "square",
+        "latent_sha256": "74a98de98ac7deeddcdbca963c95c76c62272d5f8d40e98e6b22979ae44ceddc",
+        "png_std": 66.12399969407093,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            254
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 18198,
+        "mae": 1.980001378942419,
+        "rmse": 3.119920549966041,
+        "pixel_correlation": 0.9993367867195337,
+        "path": "regular",
+        "run": "full_bf16_split"
+      },
+      "square_zero_to_gpu_bf16": {
+        "device": "cuda:0",
+        "dtype": "torch.bfloat16",
+        "seconds": 2.218,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            768,
+            768
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -0.388671875,
+          "max": 0.443359375,
+          "mean": -0.0008631982498699202,
+          "std": 0.035204522843814263
+        },
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": 0.3056640625,
+          "max": 0.7216796875,
+          "mean": 0.4995684008751124,
+          "std": 0.017602261421908304
+        },
+        "source": "zero",
+        "decoder": "gpu_bf16",
+        "case": "square",
+        "latent_sha256": "250480ecefa3655c774b6a4e5d4eb16675ee4f181c2285c25020fac6e3aaf3b5",
+        "png_std": 4.435765605989491,
+        "rgb_range": [
+          [
+            84,
+            184
+          ],
+          [
+            77,
+            155
+          ],
+          [
+            90,
+            165
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 2652,
+        "path": "regular",
+        "run": "full_bf16_split"
+      },
+      "square_shifted_zero_to_gpu_bf16": {
+        "device": "cuda:0",
+        "dtype": "torch.bfloat16",
+        "seconds": 1.594,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            768,
+            768
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -0.65234375,
+          "max": 0.19921875,
+          "mean": 0.006680897646198765,
+          "std": 0.03658093727717702
+        },
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": 0.173828125,
+          "max": 0.599609375,
+          "mean": 0.5033404488230425,
+          "std": 0.01829046863859888
+        },
+        "source": "shifted_zero",
+        "decoder": "gpu_bf16",
+        "case": "square",
+        "latent_sha256": "69cb0868ac2a980f84ab4652e20707360e28703e033476d0f036c48adffcde09",
+        "png_std": 4.729116286904921,
+        "rgb_range": [
+          [
+            61,
+            152
+          ],
+          [
+            44,
+            146
+          ],
+          [
+            75,
+            152
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 1772,
+        "path": "regular",
+        "run": "full_bf16_split"
+      },
+      "ref_cpu32_to_gpu32": {
+        "device": "cuda:0",
+        "dtype": "torch.float32",
+        "seconds": 1.359,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.0168287754058838,
+          "max": 1.0342198610305786,
+          "mean": -0.022455489596988325,
+          "std": 0.5057202687088589
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 3,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.4887721733591914,
+          "std": 0.25285988565857764
+        },
+        "source": "cpu32",
+        "decoder": "gpu32",
+        "case": "ref",
+        "latent_sha256": "404a5dbc67a49ba3d86820ab021edf09a170260b491233bef173c0e8f68e8469",
+        "png_std": 64.46940702411166,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            2,
+            251
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 14227,
+        "mae": 1.4933190724206349,
+        "rmse": 2.467647810017814,
+        "pixel_correlation": 0.9994852869196945,
+        "path": "regular",
+        "run": "repeat_gpu32"
+      },
+      "ref_gpu32_to_gpu32": {
+        "device": "cuda:0",
+        "dtype": "torch.float32",
+        "seconds": 1.313,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.0168272256851196,
+          "max": 1.03421950340271,
+          "mean": -0.02245506391053397,
+          "std": 0.5057187011633575
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 3,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.48877238620277946,
+          "std": 0.2528591019228717
+        },
+        "source": "gpu32",
+        "decoder": "gpu32",
+        "case": "ref",
+        "latent_sha256": "d7cb088969efcde0a0059a0431ff038b50fa6236e43607f93585d24e5b79196f",
+        "png_std": 64.46922903172766,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            2,
+            251
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 14223,
+        "mae": 1.4934295169890872,
+        "rmse": 2.4676866776522703,
+        "pixel_correlation": 0.9994853074064325,
+        "path": "regular",
+        "run": "repeat_gpu32"
+      },
+      "ref_zero_to_gpu32": {
+        "device": "cuda:0",
+        "dtype": "torch.float32",
+        "seconds": 1.328,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -0.4248028099536896,
+          "max": 0.4047940969467163,
+          "mean": -0.0005443417170553518,
+          "std": 0.036038029273204625
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": 0.2875986099243164,
+          "max": 0.7023970484733582,
+          "mean": 0.499727828729062,
+          "std": 0.01801901468359811
+        },
+        "source": "zero",
+        "decoder": "gpu32",
+        "case": "ref",
+        "latent_sha256": "2cbbeef1249170a43854962fa5b19fba628470c70beb9ce23e15a0f05cb891f2",
+        "png_std": 4.55347269534566,
+        "rgb_range": [
+          [
+            80,
+            179
+          ],
+          [
+            73,
+            155
+          ],
+          [
+            84,
+            158
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 2585,
+        "path": "regular",
+        "run": "repeat_gpu32"
+      },
+      "ref_noise_to_gpu32": {
+        "device": "cuda:0",
+        "dtype": "torch.float32",
+        "seconds": 1.297,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.1025923490524292,
+          "max": 1.1614642143249512,
+          "mean": -0.0007401329640077035,
+          "std": 0.2535077544053301
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 35,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.4996273280080964,
+          "std": 0.12673716511525834
+        },
+        "source": "noise",
+        "decoder": "gpu32",
+        "case": "ref",
+        "latent_sha256": "b6a61049deb47deab2cbdf274801e5d9805caaeb32aa49ec380b98cf3202dd0d",
+        "png_std": 32.319662299695516,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 139895,
+        "path": "regular",
+        "run": "repeat_gpu32"
+      },
+      "square_cpu32_to_gpu32": {
+        "device": "cuda:0",
+        "dtype": "torch.float32",
+        "seconds": 24.25,
+        "forward_calls": 60,
+        "raw": null,
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 10,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.49557433355834357,
+          "std": 0.2643267920544415
+        },
+        "source": "cpu32",
+        "decoder": "gpu32",
+        "case": "square",
+        "latent_sha256": "15efebc40ec4edb5dfdc7473a821cc498c1738d89e0e6cccbc598b28f8a40b4d",
+        "png_std": 67.3971031183609,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            253
+          ],
+          [
+            1,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 22485,
+        "mae": 2.16933356391059,
+        "rmse": 3.4738713802783923,
+        "pixel_correlation": 0.9987517846666195,
+        "path": "explicit tiled 32/8",
+        "run": "repeat_gpu32"
+      },
+      "square_gpu32_to_gpu32": {
+        "device": "cuda:0",
+        "dtype": "torch.float32",
+        "seconds": 23.891,
+        "forward_calls": 60,
+        "raw": null,
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 10,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.4955753353190428,
+          "std": 0.2643293169010067
+        },
+        "source": "gpu32",
+        "decoder": "gpu32",
+        "case": "square",
+        "latent_sha256": "5da9d828ce34f8f0b8b27e5c224b2a7bdd4180f65b9fab8e228c7a3e096783c7",
+        "png_std": 67.39777950011492,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            253
+          ],
+          [
+            1,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 22482,
+        "mae": 2.169136895073785,
+        "rmse": 3.4736961661081294,
+        "pixel_correlation": 0.9987518117787875,
+        "path": "explicit tiled 32/8",
+        "run": "repeat_gpu32"
+      },
+      "square_zero_to_gpu32": {
+        "device": "cuda:0",
+        "dtype": "torch.float32",
+        "seconds": 23.672,
+        "forward_calls": 60,
+        "raw": null,
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": 0.27230149507522583,
+          "max": 0.6927515864372253,
+          "mean": 0.5001765418824612,
+          "std": 0.017443742622475944
+        },
+        "source": "zero",
+        "decoder": "gpu32",
+        "case": "square",
+        "latent_sha256": "250480ecefa3655c774b6a4e5d4eb16675ee4f181c2285c25020fac6e3aaf3b5",
+        "png_std": 4.458430675965535,
+        "rgb_range": [
+          [
+            74,
+            176
+          ],
+          [
+            69,
+            153
+          ],
+          [
+            78,
+            151
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 2876,
+        "path": "explicit tiled 32/8",
+        "run": "repeat_gpu32"
+      },
+      "square_shifted_zero_to_gpu32": {
+        "device": "cuda:0",
+        "dtype": "torch.float32",
+        "seconds": 23.813,
+        "forward_calls": 60,
+        "raw": null,
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": 0.19977745413780212,
+          "max": 0.5983688235282898,
+          "mean": 0.5043334742638897,
+          "std": 0.01862281369100216
+        },
+        "source": "shifted_zero",
+        "decoder": "gpu32",
+        "case": "square",
+        "latent_sha256": "69cb0868ac2a980f84ab4652e20707360e28703e033476d0f036c48adffcde09",
+        "png_std": 4.761842217740052,
+        "rgb_range": [
+          [
+            55,
+            152
+          ],
+          [
+            50,
+            147
+          ],
+          [
+            73,
+            149
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 2053,
+        "path": "explicit tiled 32/8",
+        "run": "repeat_gpu32"
+      },
+      "ref_gpu32_to_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 7.859,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            512,
+            336
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.0168275833129883,
+          "max": 1.0342193841934204,
+          "mean": -0.022455058820733575,
+          "std": 0.505718690697574
+        },
+        "out": {
+          "shape": [
+            1,
+            512,
+            336,
+            3
+          ],
+          "bad": 0,
+          "zeros": 3,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.48877238878129803,
+          "std": 0.25285909672195034
+        },
+        "source": "gpu32",
+        "decoder": "cpu32",
+        "case": "ref",
+        "latent_sha256": "d7cb088969efcde0a0059a0431ff038b50fa6236e43607f93585d24e5b79196f",
+        "png_std": 64.4692207554315,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            2,
+            251
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 14224,
+        "mae": 1.4934314546130953,
+        "rmse": 2.4676988481998254,
+        "pixel_correlation": 0.9994853028555489,
+        "path": "regular",
+        "run": "repeat_cpu32"
+      },
+      "square_gpu32_to_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 36.031,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            768,
+            768
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -1.05234694480896,
+          "max": 1.07840895652771,
+          "mean": -0.008653263354561472,
+          "std": 0.5170707372119508
+        },
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 28,
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.4956722890315851,
+          "std": 0.2585328535458956
+        },
+        "source": "gpu32",
+        "decoder": "cpu32",
+        "case": "square",
+        "latent_sha256": "5da9d828ce34f8f0b8b27e5c224b2a7bdd4180f65b9fab8e228c7a3e096783c7",
+        "png_std": 65.91016098155781,
+        "rgb_range": [
+          [
+            0,
+            255
+          ],
+          [
+            0,
+            254
+          ],
+          [
+            0,
+            255
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 17722,
+        "mae": 2.14539874041522,
+        "rmse": 3.2292362328696163,
+        "pixel_correlation": 0.9993520527541059,
+        "path": "regular",
+        "run": "repeat_cpu32"
+      },
+      "square_zero_to_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 37.172,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            768,
+            768
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -0.3979804217815399,
+          "max": 0.4380549192428589,
+          "mean": -0.0009335344422470078,
+          "std": 0.03491622803246103
+        },
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": 0.30100977420806885,
+          "max": 0.7190274596214294,
+          "mean": 0.49953322954735524,
+          "std": 0.017458114720835822
+        },
+        "source": "zero",
+        "decoder": "cpu32",
+        "case": "square",
+        "latent_sha256": "250480ecefa3655c774b6a4e5d4eb16675ee4f181c2285c25020fac6e3aaf3b5",
+        "png_std": 4.41838178003259,
+        "rgb_range": [
+          [
+            83,
+            183
+          ],
+          [
+            76,
+            155
+          ],
+          [
+            88,
+            165
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 2689,
+        "path": "regular",
+        "run": "repeat_cpu32"
+      },
+      "square_shifted_zero_to_cpu32": {
+        "device": "cpu",
+        "dtype": "torch.float32",
+        "seconds": 37.343,
+        "forward_calls": 1,
+        "raw": {
+          "shape": [
+            1,
+            3,
+            768,
+            768
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": -0.6718165278434753,
+          "max": 0.19785641133785248,
+          "mean": 0.007741991472200839,
+          "std": 0.03643887017042233
+        },
+        "out": {
+          "shape": [
+            1,
+            768,
+            768,
+            3
+          ],
+          "bad": 0,
+          "zeros": 0,
+          "min": 0.16409173607826233,
+          "max": 0.5989282131195068,
+          "mean": 0.5038709989919679,
+          "std": 0.018219432521375287
+        },
+        "source": "shifted_zero",
+        "decoder": "cpu32",
+        "case": "square",
+        "latent_sha256": "69cb0868ac2a980f84ab4652e20707360e28703e033476d0f036c48adffcde09",
+        "png_std": 4.435247454235564,
+        "rgb_range": [
+          [
+            59,
+            152
+          ],
+          [
+            41,
+            146
+          ],
+          [
+            73,
+            152
+          ]
+        ],
+        "gray127": false,
+        "distinct_rgb": 1813,
+        "path": "regular",
+        "run": "repeat_cpu32"
+      }
+    },
+    "errors": [],
+    "runs": {
+      "run01": {
+        "gpu_bf16": {
+          "adapter_used_MiB": 10693,
+          "limit_MiB": 3456,
+          "total_MiB": 16304,
+          "peak_allocated_MiB": 1973,
+          "peak_reserved_MiB": 2852
+        },
+        "gpu32": {
+          "adapter_used_MiB": 12123,
+          "limit_MiB": 2645,
+          "total_MiB": 16304
+        }
+      },
+      "repeat_gpu_bf16": {
+        "gpu_bf16": {
+          "adapter_used_MiB": 11194,
+          "total_MiB": 16304,
+          "limit_MiB": 4214,
+          "peak_allocated_MiB": 3491,
+          "peak_reserved_MiB": 3588
+        },
+        "latent_shift": 0.1159
+      },
+      "repeat_gpu32": {
+        "gpu32": {
+          "adapter_used_MiB": 11097,
+          "total_MiB": 16304,
+          "limit_MiB": 4311,
+          "peak_allocated_MiB": 3860,
+          "peak_reserved_MiB": 3974
+        },
+        "latent_shift": 0.1159
+      },
+      "repeat_cpu32": {
+        "latent_shift": 0.1159
+      },
+      "full_bf16_split": {
+        "gpu_bf16": {
+          "adapter_used_MiB": 10949,
+          "limit_MiB": 4715,
+          "total_MiB": 16304,
+          "peak_allocated_MiB": 3563,
+          "peak_reserved_MiB": 4236
+        }
+      }
+    },
+    "initial_limit_failure": "GPU FP32 HIP out of memory under 2645 MiB cap. Retried separately. No failed output substituted.",
+    "whole_retry": "768 GPU BF16 auto-tiled at 4618 MiB limit. Regular path measured at 4715 MiB with process-only max_split_size_mb:512,garbage_collection_threshold:0.6. No persistent changes.",
+    "tiling": "768 GPU FP32 decoded via native tiles (32 latent units, overlap 8). Not a test of 768 full-frame FP32 GPU decode.",
+    "completed": true
+  }
+}

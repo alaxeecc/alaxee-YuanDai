@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>雨中黄昏 ｜ 远黛生活场景分镜</title>
+<link rel="stylesheet" href="../../alaxee-kit/tokens/tokens.css">
+<link rel="stylesheet" href="../../alaxee-kit/fonts/fonts.css">
+<link rel="stylesheet" href="board.css">
+</head><body>
+<header><div class="mark" aria-hidden="true"></div><h1>雨中黄昏</h1><span class="sub">远黛　生活场景分镜</span><div class="actions"><button id="guide" aria-pressed="false">构图线</button><button id="all" aria-pressed="false">总览</button></div></header>
+<main>
+<div id="viewer">
+  <div class="stage"><canvas id="frame" width="1920" height="1080" role="img" aria-label="画面分镜"></canvas><div id="guides" hidden><i class="panel"></i><i class="safe"></i><i class="entry"></i><b class="docktext">面板边界</b><b class="handtext">脸、手与书</b><b class="inputtext">输入区</b></div></div>
+  <aside aria-live="polite"><div class="meta"><span id="time"></span><span id="cue"></span></div><h2 id="title"></h2><p id="action"></p><div class="notes"><h3>声音</h3><p id="sound"></p><h3>交互与连续性</h3><p id="rule"></p></div>
+  <div class="turn"><button id="prev" aria-label="上一格">‹</button><span id="position"></span><button id="next" aria-label="下一格">›</button></div>
+  <button id="opposite" aria-pressed="false" hidden>比较右停靠构图</button></aside>
+</div>
+<nav id="strip" aria-label="按时间顺序选择分镜"></nav>
+</main>
+<footer><span>静态构图稿　/　45 秒　/　12 个动作节拍</span><span>示意人物与临时布景，不作定脸或场景定稿。</span></footer>
+<script src="boards.js"></script><script src="art.js"></script><script src="reader.js"></script>
+</body></html>

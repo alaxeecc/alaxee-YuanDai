@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN" data-ax-theme="dusk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>远黛 · 黛屿 05</title>
+<link rel="icon" href="../../../yuandai/webui/icons/icon-night-bare.svg">
+<link rel="stylesheet" href="../../alaxee-kit/tokens/tokens.css">
+<link rel="stylesheet" href="../../alaxee-kit/fonts/fonts.css">
+<link rel="stylesheet" href="lab.css">
+<style>
+  .glass{background:linear-gradient(117deg,#21162caa,#17152b9c);backdrop-filter:blur(24px) saturate(1.26)}
+  nav{padding:5px 9px}nav button,.tools button{padding:0 13px;white-space:nowrap}
+  button[aria-pressed=true]{color:#ffdeea;background:#ffcae52b;box-shadow:inset 0 0 0 1px #ffcae53b}
+  #play,#help{padding:0}#play svg{width:15px;height:15px}#hide svg{width:18px}
+  header{filter:drop-shadow(0 1px 4px #12062666)}header b{letter-spacing:.25em}
+  #guide{background:#20182fe8}#guide dl{margin:17px 0 5px}#guide p{margin-top:6px}
+  @media(max-width:560px){.tools button,nav button{padding:0 8px;min-width:31px}nav{padding:4px 7px}.tools{gap:0}#full{display:none}header span{font-size:10px}}
+  @media(max-width:365px){nav button{padding:0 6px}header span{display:none}}
+</style>
+</head>
+<body>
+<canvas id="sea" tabindex="0" aria-label="黛屿，拖动环视，滚轮穿行，按问号查看操作"></canvas>
+<div id="notice" role="status">正在绘制潮海…</div>
+<div id="hud" hidden>
+  <header><img src="../../../yuandai/webui/icons/icon-night-bare.svg" alt=""><div><b>远黛</b><span>黛屿 · 星海 05</span></div></header>
+  <div class="tools glass">
+    <button id="whale" aria-pressed="true" title="显示或隐藏鲸 (B)">鲸</button>
+    <button id="full" title="全屏 (F)">全屏</button>
+    <button id="hide" title="隐藏界面 (H)" aria-label="隐藏界面"><svg viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12Q12 27 2 12ZM4 3l16 18"/><circle cx="12" cy="12" r="3"/></svg></button>
+    <button id="help" title="操作说明" aria-label="操作说明" aria-controls="guide" aria-expanded="false">?</button>
+  </div>
+  <aside id="guide" class="glass" hidden>
+    <h2>黛屿</h2><p>沿潮穿过水面，或停在一处看潮水经过。拖动或滚轮可随时接管镜头。</p>
+    <dl><dt>1 / 2 / 3</dt><dd>海面 / 悬屿 / 海下</dd><dt>空格 / R</dt><dd>暂停 / 回到海面</dd><dt>拖动 / 方向键</dt><dd>转头</dd><dt>滚轮 / W S</dt><dd>前进、后退</dd><dt>A D / Q E</dt><dd>横移 / 下降、上升</dd><dt>B / G</dt><dd>鲸 / 漂浮星光</dd><dt>H / F</dt><dd>隐藏界面 / 全屏</dd></dl>
+  </aside>
+  <nav class="glass" aria-label="穿行">
+    <button id="play" aria-label="暂停" title="播放或暂停 (空格)"><svg viewBox="0 0 24 24"><path id="glyph" fill="currentColor" stroke="none"/></svg></button>
+    <button id="sail">沿潮</button><button data-view="0">海面</button><button data-view="1">悬屿</button><button data-view="2">海下</button><button id="jump">鲸跃</button>
+  </nav>
+</div>
+<button id="restore" class="glass" hidden aria-label="显示界面"><i></i></button>
+<img hidden id="vault" alt="">
+<script src="vault-five.js"></script>
+<script src="../../../yuandai/webui/vendor/three.min.js"></script>
+<script src="archipelago.js"></script>
+<script src="whale.js"></script>
+<script src="flight.js"></script>
+<script src="voyage.js"></script>
+</body></html>

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>折页 · 江岸手记</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="flow.css">
+  <link rel="stylesheet" href="reader.css">
+</head>
+<body style="margin:0">
+  <main class="fp reader" aria-label="折页手稿批阅">
+    <div class="desk">
+      <header class="bar fp-row">
+        <div class="wordmark fp-row">
+          <svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true"><path fill="currentColor" d="M3 8q0-3 3-2l10 3q3 1 3 4v22L6 31q-3-1-3-4z"/><path fill="currentColor" d="M21 13q0-3 3-4l10-3q3-1 3 2v19q0 3-3 4l-13 4z" opacity=".46"/><path fill="var(--fp-bg)" d="M25 10C26 19 27 20 35 21 27 22 26 23 25 32 24 23 23 22 15 21 23 20 24 19 25 10Z"/></svg>
+          折页
+        </div>
+        <button class="fp-btn book-btn" type="button" data-action="contents" aria-haspopup="dialog">江岸手记<svg class="fp-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        <div class="tools fp-row">
+          <button class="fp-btn fp-switch" type="button" data-fp-calm role="switch" aria-checked="false"><span>减少动效</span></button>
+          <label class="scheme fp-row" title="切换外观">
+            <svg class="fp-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/></svg>
+            <select data-fp-theme aria-label="外观"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select>
+          </label>
+          <button type="button" class="fp-btn fp-outline export" data-action="export" title="导出手稿和批注" aria-label="导出手稿和批注"><svg class="fp-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></svg><span>导出</span></button>
+        </div>
+      </header>
+      <div class="folio">
+        <article class="leaf">
+          <div class="cover">
+            <img src="ferry.webp" width="2048" height="648" alt="群山映在暮色里的江面上，一艘亮着灯的渡船从岸边驶过。">
+            <div class="caption"><span class="ordinal"></span><h1 tabindex="-1"></h1><time></time></div>
+          </div>
+          <div class="prose"></div>
+          <nav class="pages fp-row fp-spread" aria-label="翻篇">
+            <button type="button" class="fp-btn" data-action="prev"><svg class="fp-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>上一篇</button>
+            <span class="page-index"></span>
+            <button type="button" class="fp-btn" data-action="next">下一篇<svg class="fp-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+          </nav>
+        </article>
+        <aside class="margin" aria-label="手稿页边">
+          <div class="margin-head fp-row fp-spread">
+            <div class="fp-tabs" role="tablist" aria-label="审阅手稿">
+              <button type="button" role="tab" data-fp-tab="notes" aria-selected="true">批注</button>
+              <button type="button" role="tab" data-fp-tab="edits">修订</button>
+              <button type="button" role="tab" data-fp-tab="log">记录</button>
+            </div>
+            <button class="fp-btn fp-primary write" type="button" data-action="write" aria-haspopup="dialog"><svg class="fp-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 15 10-10 5 5-10 10-6 1ZM12 7l5 5M4 15l5 5"/><path fill="currentColor" stroke="none" d="M20 0c.5 3 1 3.5 4 4-3 .5-3.5 1-4 4-.5-3-1-3.5-4-4 3-.5 3.5-1 4-4"/></svg>写批注</button>
+          </div>
+          <section role="tabpanel" data-fp-panel="notes">
+            <div class="fp-row fp-spread list-head">
+              <span class="note-count fp-hint" role="status"></span>
+              <button type="button" class="filter fp-btn" data-action="filter" aria-expanded="false" aria-label="查找和筛选批注" title="查找和筛选批注"><svg class="fp-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M6 12h12M9 18h6"/></svg>筛选</button>
+            </div>
+            <div class="filters fp-row" hidden><input type="search" class="fp-field" aria-label="搜索批注和原文" placeholder="搜索批注和原文"><select class="fp-field" aria-label="批注状态"><option value="all">全部</option><option value="open">未处理</option><option value="done">已处理</option></select></div>
+            <div class="notes"></div>
+          </section>
+          <section role="tabpanel" data-fp-panel="edits" hidden><p class="fp-hint">对照原句，采纳后会直接改动手稿。</p><div class="edits"></div></section>
+          <section role="tabpanel" data-fp-panel="log" hidden><div class="fp-row fp-spread list-head"><span class="fp-hint">本篇处理记录</span><button type="button" class="fp-btn filter" data-action="reverse" hidden>撤销上一步</button></div><ol class="history"></ol></section>
+          <div class="footnote fp-row"><svg class="fp-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h12l4 4v12H4zM8 4v6h8V4M8 20v-6h8v6"/></svg>改动只在本页保留，关闭前请导出。</div>
+        </aside>
+      </div>
+    </div>
+    <dialog class="fp-dialog toc" aria-modal="true">
+      <div class="fp-row fp-spread"><h2>江岸手记</h2><button type="button" class="fp-btn fp-round" data-fp-close aria-label="关闭目录">×</button></div>
+      <nav aria-label="篇目"></nav>
+    </dialog>
+    <dialog class="fp-dialog fp-drawer detail" aria-modal="true">
+      <div class="fp-row fp-spread"><h2>批注</h2><button type="button" class="fp-btn fp-round" data-fp-close aria-label="关闭批注">×</button></div>
+      <blockquote></blockquote><p class="full-note"></p>
+      <div class="fp-row fp-spread detail-nav"><div class="fp-row"><button type="button" class="fp-btn fp-outline" data-action="before">上一条</button><button type="button" class="fp-btn fp-outline" data-action="after">下一条</button></div><span class="fp-hint position" role="status"></span></div>
+      <div class="fp-actions"><button type="button" class="fp-btn" data-action="reply">写批注</button><button type="button" class="fp-btn fp-primary" data-action="resolve">标为已处理</button></div>
+    </dialog>
+    <dialog class="fp-dialog compose" aria-modal="true">
+      <form>
+        <div class="fp-row fp-spread"><h2>写批注</h2><button type="button" class="fp-btn fp-round" data-fp-close aria-label="关闭编辑">×</button></div>
+        <label>对应原文<select name="anchor" class="fp-field"></select></label>
+        <label>批注内容<textarea name="note" class="fp-field" rows="4" required maxlength="400" placeholder="写下想改的地方" autofocus></textarea></label>
+        <details><summary>试用选项</summary><label class="fp-row"><input type="checkbox" name="fail">模拟下一次保存失败</label></details>
+        <p class="fp-alert" role="alert"></p>
+        <div class="fp-actions"><button type="button" class="fp-btn" data-fp-close>取消</button><button type="submit" class="fp-btn fp-primary">保存批注</button></div>
+      </form>
+    </dialog>
+  </main>
+  <script src="flow-core.js"></script>
+  <script src="reader.js"></script>
+</body>
+</html>
