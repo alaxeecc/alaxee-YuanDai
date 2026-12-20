@@ -63,8 +63,9 @@ node_modules/
 
 # 本机临时文件（调试导出、截图对比）：不进仓库
 /tmp_*
-# 本机临时文件（调试导出、截图对比）：不进仓库
-/tmp_*
+
+# Worker / Agent 临时工作区（隔离快照、基线副本、临时报告）：只在本机，不进仓库
+.worker-call-baseline/
 
 # 大二进制导出件按 #379 规矩走 GitHub Releases，绝不进 git
 design/home/export/*.glb

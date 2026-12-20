@@ -5,6 +5,12 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-20 · 文件整理与 GitHub 同步（整理分支）
+
+- 把 `stage1-g3-turn-memory` 里 2026-12-19 已验证但未提交的组合版工作（23 个修改 + 33 个新文件，含回合记忆、语音通话编号/挂断隔离、任务停止未确认、设置重载与界面写操作交互）整理成独立分支 `chore/organize-20261220` 的提交 `a0cda9c`，基于 `origin/main` `8e9c671`（含本地 `e4ed907`、`6f030ee`）。
+- `.gitignore` 新增 `.worker-call-baseline/`；新增 [`docs/WORKSPACE_ORGANIZATION.md`](docs/WORKSPACE_ORGANIZATION.md) 与 `scripts/check_workspace_hygiene.py`；本文件与 `docs/DEV_MAP.md`、`docs/DEV_MAP.html` 同步。
+- 整理前本地增量备份已核验（8 个工作区 Git 可见文件 + 证据 + bundle）；未合并其它工作区/分支，未改写历史。临时审计入口（`settings_write_interactions.mjs`、`status_copy.mjs`）保留，四档宽度 0 异常；是否移除待主人决定。
+
 ## 2026-12-15 · 流光界面本地验收（ui/flow-clarity，未发布）
 
 - #459 已发布 v1.7.2。本轮在 `98073f4` 基础上，按用户决定固定显示 token、时间、tok/s，缺值省略。顶部只显示简称，全名和服务商在模型菜单核对。对话不显示召回，手动更正在记忆页。[桌面和窄屏截图](design/ui/flow-v8-live/reply-clarity.webp) · [显示依据](docs/W_UI_COPY.md) · [退回记录](docs/decisions/0007-flow-v8-live.md)。
