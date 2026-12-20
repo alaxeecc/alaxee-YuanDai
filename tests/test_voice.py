@@ -443,6 +443,13 @@ def _talk(stt_texts, brain, second_at=None, total=8, local=None, second_times=1,
             return httpx.Response(200, content=b"\x01\x00" * int(24000 * sentence_secs))   # 每句 sentence_secs 秒
         return httpx.Response(404)
 
+    async def pace(deadline, seconds):
+        # 按已收发的采样数对齐单调时钟。逐帧睡满时长会把调度延迟也算进录音和播放，
+        # 让定时挂断抢在最后一个 TTSTextFrame 之前；落后时仍让出一次事件循环。
+        deadline += seconds
+        await asyncio.sleep(max(0, deadline - asyncio.get_running_loop().time()))
+        return deadline
+
     class Source(FrameProcessor):
         async def process_frame(self, frame, direction):
             await super().process_frame(frame, direction)
@@ -452,11 +459,13 @@ def _talk(stt_texts, brain, second_at=None, total=8, local=None, second_times=1,
 
         async def chunks(self, audio):
             for i in range(0, len(audio), 640):
-                await self.push_frame(InputAudioRawFrame(audio=audio[i:i + 640], sample_rate=16000, num_channels=1))
-                await asyncio.sleep(0.02)
+                chunk = audio[i:i + 640]
+                await self.push_frame(InputAudioRawFrame(audio=chunk, sample_rate=16000, num_channels=1))
+                self.next_chunk = await pace(self.next_chunk, len(chunk) / 2 / 16000)
 
         async def feed(self):
             nonlocal t0
+            self.next_chunk = asyncio.get_running_loop().time()
             # 从现在算：前面加载说话检测模型、启动管道花的时间不算进 second_at。
             # 按进程开始算的话，Windows 上启动慢一点，第二段录音就会在她还没开口时到，测出来的“听到”是空的。
             t0 = time.time()
@@ -483,11 +492,16 @@ def _talk(stt_texts, brain, second_at=None, total=8, local=None, second_times=1,
         async def process_frame(self, frame, direction):
             await super().process_frame(frame, direction)
             if isinstance(frame, TTSAudioRawFrame):
+                now = asyncio.get_running_loop().time()
                 if not self.speaking:
                     self.speaking = True
+                    self.next_frame = now
                     await self.push_frame(BotStartedSpeakingFrame())     # 和真的播放端一样：上下游各发一份
                     await self.push_frame(BotStartedSpeakingFrame(), FrameDirection.UPSTREAM)
-                await asyncio.sleep(len(frame.audio) / 2 / 24000)
+                elif now - self.last_frame_end > 0.02:  # 合成断流：空等的时间不是已经播放的音频
+                    self.next_frame = now
+                self.next_frame = await pace(self.next_frame, len(frame.audio) / 2 / frame.sample_rate)
+                self.last_frame_end = asyncio.get_running_loop().time()
             elif isinstance(frame, TTSTextFrame):
                 played.append(frame.text)
                 log.append((round(time.time() - t0, 2), frame.text))
@@ -1977,6 +1991,8 @@ def test_wake_endpoint_hears_her_name_locally(env, monkeypatch):
     assert c.get("/api/voice").json()["wake_why"] == ""                    # 不再要求先准备好本机语音识别
     _FakeKWS.said = ("阿黛", 0.2, 0.5)
     heard = []
+    # 模拟已安装且准备好的识别器；不依赖这台机器是否装了 sherpa-onnx。
+    monkeypatch.setattr(local_stt, "available", lambda: True)
     monkeypatch.setattr(local_stt, "ready", lambda d: True)
     monkeypatch.setattr(local_stt, "transcribe_pcm", lambda d, pcm, *a, **k: heard.append(len(pcm)) or "明天会下雨吗？")
     assert c.post("/api/voice/wake", content=_pcm(2)).json() == {"wake": True, "name": "阿黛", "rest": "明天会下雨吗？"}

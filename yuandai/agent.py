@@ -27,6 +27,7 @@ from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, 
                      format_knowledge, is_denied, select_episodes, select_for_prompt, select_knowledge, select_lessons,
                      superseded_ids)
 from .memory_tools import register_memory_tools
+from .turn_memory import TurnMemory, decide as decide_turn_memory
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
                      foreground_turn, inherit_foreground, new_stats, stats_brief, stats_live, with_progress,
                      with_stats)
@@ -659,6 +660,7 @@ class Agent:
         self.tools = tools or ToolRegistry(settings)
         self.tools.quiet = self._quiet_tools          # 用不了的不进收起来的工具目录（toolbox.py）
         self.memory = memory or FileMemoryService(settings.memory_file)
+        self._clear_turn_memory()
         # “现在”：系统提示里的今天、星期从这里取。记忆考试在一个假定的日子提问时换掉它。
         self.now: Callable[[], float] = time.time
         # 他的作息（rhythm.py）：按聊天记录里他每句话的时间算，“现在”跟着 self.now（记忆考试换日子时也对）
@@ -871,8 +873,17 @@ class Agent:
             got, self._added = self._added, []
         return [t for t, _ in got]
 
+    def _clear_turn_memory(self) -> None:
+        self.last_turn_memory = TurnMemory()
+        self.last_reply_limit = 0
+        self.last_memory_cap = {}
+        self._active_memory_ids, self._inactive_memory_ids = set(), set()
+        if getattr(self, "core", None) is not None:
+            self.core.last_prompt = set()
+
     def reset(self) -> None:
         """开始新对话：清空会话上下文（长期记忆不受影响）。"""
+        self._clear_turn_memory()
         self._history.clear()
         self.earlier.clear()
         self.session_id = new_task_id().replace("t", "s", 1)
@@ -914,11 +925,13 @@ class Agent:
     def memory_prompt(self, query: str) -> tuple[str, list[Memory]]:
         """系统提示里的长期记忆一节，以及放进去的记忆。
         这一次怎么样记在 last_memory_cap（运行账本 checkup.py：用了 / 跳过 / 读不出来），_chat_turn 记进任务。"""
-        self._active_memory_ids, self._inactive_memory_ids = set(), set()
+        self._clear_turn_memory()
         try:
             memories = self.memory.list_all()
         except Exception as e:  # noqa: BLE001 — 记忆文件坏了也不能影响对话，但要留下痕迹（以前悄悄当成没有记忆）
-            self.last_memory_cap = {"outcome": "failed", "why": f"读不出记忆：{type(e).__name__}: {str(e)[:200]}"}
+            self.last_turn_memory = TurnMemory(failure=type(e).__name__)
+            self.last_memory_cap = {"outcome": "failed", "why": f"读不出记忆：{type(e).__name__}: {str(e)[:200]}",
+                                    "turn": self.last_turn_memory.audit()}
             return "", []
         for m in memories:
             (self._active_memory_ids if m.status == "active" else self._inactive_memory_ids).add(m.id)
@@ -945,18 +958,21 @@ class Agent:
         total_eps = sum(1 for m in memories if m.kind == EPISODE and m.status == "active")
         asks = core_index.asks(chosen) if core_index is not None else set()
         limits = core_index.limits(chosen) if core_index is not None else {}
-        # 这一轮该写多长：记进对话日志，写超了她自己回看时能发现（evolve.observe）
-        self.last_reply_limit = min(limits.values()) if limits else 0
-        text = format_memory_prompt(chosen, denied + denied_lessons, total, lessons, episodes=episodes,
-                                    total_episodes=total_eps, superseded=superseded_ids(memories), asks=asks,
-                                    limits=limits, now=self.now())
-        # 她自己说过的喜好、看法、答应他的事（selfhood.py）：放在最前面，先是“她是谁”，再是“她记得他什么”
         from .selfhood import format_self, select_self
         mine = select_self(memories, query, meaning=self.meaning)
-        own = format_self(mine, now=self.now())
+        known = select_knowledge(memories, query)
+        history = denied + denied_lessons
+        now = self.now()
+        turn = decide_turn_memory(chosen, asks=asks, limits=limits, now=now, lessons=lessons,
+                                  episodes=episodes, mine=mine, known=known, denied=history)
+        self.last_turn_memory = turn
+        self.last_reply_limit = turn.limit
+        text = format_memory_prompt(chosen, history, total, lessons, episodes=episodes,
+                                    total_episodes=total_eps, superseded=superseded_ids(memories), now=now, turn=turn)
+        # 她自己说过的喜好、看法、答应他的事（selfhood.py）：放在最前面，先是“她是谁”，再是“她记得他什么”
+        own = format_self(mine, now=now)
         if own:
             text = own + ("\n\n" + text if text else "")
-        known = select_knowledge(memories, query)          # 她自己上网学会的（outing.py）：和这句话有关的才带
         if known:
             text += ("\n\n" if text else "") + format_knowledge(known)
         picked = chosen + lessons + episodes + mine + known
@@ -964,7 +980,7 @@ class Agent:
                                 **({} if picked else {"why": "还没有记忆" if not memories else "没有和这句话有关的"}),
                                 "total": len(self._active_memory_ids), "chosen": len(chosen),
                                 "lessons": len(lessons), "episodes": len(episodes),
-                                "own": len(mine), "knowledge": len(known), "chars": len(text)}
+                                "own": len(mine), "knowledge": len(known), "chars": len(text), "turn": turn.audit()}
         return text, picked
 
     def _in_mind(self, thing):

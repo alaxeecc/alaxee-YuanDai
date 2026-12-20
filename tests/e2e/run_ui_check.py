@@ -109,6 +109,8 @@ def app_environment(app: Path, *ports: int) -> dict[str, str]:
     env.update(YUANDAI_HOME=str(app), YUANDAI_BACKUP_DIR=str(app.parent / "backup"),
                PYTHONPATH=str(app), PIP_NO_INDEX="1", UI_TEST_PORTS=",".join(map(str, ports)))
     shutil.copy2(HERE / "fixture_network.py", app / "sitecustomize.py")
+    if env.get("YD_TEST_OFFLINE_VOICE") == "1":
+        shutil.copy2(HERE.parent / "fixture_voice.py", app / "fixture_voice.py")
     return env
 
 

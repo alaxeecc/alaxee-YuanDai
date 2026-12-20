@@ -159,6 +159,13 @@ def check_memory_used(day: Window, active_memories: int) -> dict:
         reasons = Counter(str(c.get("why") or "没写原因") for c in failed).most_common(2)
         return item("memory_used", "记忆放进对话", BAD, f"{len(failed)} 次读不出来",
                     "；".join(f"{r}（{n} 次）" for r, n in reasons), why)
+    # 旧账本没有 turn；新账本即使只带历史或没有有效记忆，也要检查判定状态。
+    broken = [c for c in caps if "turn" in c and (not isinstance(c["turn"], dict)
+              or c["turn"].get("failure") or not isinstance(c["turn"].get("uses"), dict)
+              or (c.get("chosen") and not c["turn"]["uses"]))]
+    if broken:
+        return item("memory_used", "记忆放进对话", BAD, f"{len(broken)} 次本轮判定异常",
+                    "核对记忆分区与本轮使用记录", why)
     if active_memories <= 0:
         return item("memory_used", "记忆放进对话", IDLE, "还没有记忆", "", why)
     starts = [_data(e) for t in chats for e in t["events"] if e["type"] == "task.started"]

@@ -66,6 +66,15 @@ def test_memory_never_reaching_the_prompt_turns_red(tmp_path):
     assert rep["overall"] == health.BAD
 
 
+@pytest.mark.parametrize("turn", [None, {"failure": "read", "uses": {}}, {"uses": {}}])
+def test_turn_memory_failure_is_not_hidden_by_a_successful_read(tmp_path, turn):
+    s = TaskStore(tmp_path / "tasks")
+    _task(s, ("task.started", {"memories": ["a"]}),
+          ("cap.memory", {"outcome": "used", "chosen": 1, "turn": turn}))
+    k = _by_key(health.run_checks([(s, "")], NOW, active_memories=1))
+    assert k["memory_used"]["status"] == health.BAD
+
+
 def test_memory_read_failure_is_not_silent(tmp_path):
     s = TaskStore(tmp_path / "tasks")
     _task(s, ("task.started", {"memories": []}), ("cap.memory", {"outcome": "failed", "why": "读不出记忆：OSError"}))
