@@ -5,6 +5,317 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-20 · 统筹：三窗本地同版，GitHub 已核对，验证未通过、未推送
+
+### 三窗同版起点
+
+**新窗只认提交，不认目录名。** 原仓已从 Orca 本机 `yd-b-task-control` 引入 `coord/stage1-base-77d8e1f`，固定提交 `77d8e1fc69a414a6b0f64777f43b079e62fdd835`（树 `768c5da4fbc028d4ad4fd2b6059bb663a3f2d3ed`）。它是 `8e9c671` 之后的 `e4ed907`（更正历史与验收）、`6f030ee`（独立评分表）、`77d8e1f`（停止与续办）。三窗各用原仓的独立工作树，首轮结束时提交相同、工作树干净。以下为三窗首轮只读定位；统筹另在隔离工作树做了[推送前验证](#推送前验证)。
+
+| 窗口与分支 | 接口分工 | 与候选对照 |
+|---|---|---|
+| 01 Agent 智能核心 · `claude/yd01-agent-9a8b5f` | 接 02 的候选与依据，负责 `agent.py` 和共享 `server.py` 的接入 | 基线已有召回；逐轮判定及重置时清除限长在 G3 候选。 |
+| 03 工具与任务执行 · `claude/yd03-tools-b0c09e` | 负责 `jobs.py`、`tools.py`、`later.py`，交终态样例给 01 | 基线已有停止未确认与自然结束的区分，不重复套用；G3 另有日志读取失败的回归用例。 |
+| 10 UI 功能交互 · `claude/yd10-ui-89ad56` | 接 09 视觉稿，负责正式 `webui/`，与 01 对齐通话编号 | 拨号领号及模型设置失败分流在 G3 候选，未进基线。 |
+
+**现场保留，不整树搬运。** 下面按未提交路径计，含未跟踪、排除 `.worker-call-baseline`，不是待合并项数：
+
+- 原仓 `ui/flow-171-audit`（`a332d4e`，172 项）和 `feat/independent-dev`（`6d4d351`，96 项）共用 Git 仓库；分支头和未提交工作均未整树导入。旧窗保留原计划。
+- `YuanDai-Workspace/main` 是另一仓库（`8e9c671`），其 `stage1` 工作树仍在 `8e9c671`，有 19 项；同级项目目录下的 `stage1/` 各工作树也属于该仓。G3（`stage1-g3-turn-memory`）在 `6f030ee`，56 项中按路径比对、统一换行后 11 项与 `77d8e1f` 相同、45 项不同。`yd-c-chat-ui` 7 项、`yd-d-quality` 14 项，均待逐项核对。
+
+**00 统一交接。** 本机进度只读原仓主工作区的 `PROJECT_STATE.md`（原仓公共 `.git` 所在目录下），不以各工作树的旧副本报进度。每窗开工核对基线和自己分支的提交号；交接报起点、结果提交或未提交差异、路径、通过与未验项。共享文件一次只由一窗接入；00 复核差异、按依赖串行集成和同版复验，更新本页及开发树。未经授权不提交或推送。获准后先核对 GitHub 远端与分叉，逐路径审查并验证，只推功能分支，回读远端提交号一致后才标已同步。
+
+### GitHub 核对与本地统筹分支
+
+- 12-20 只读核对：GitHub 与本地的 `main` 同为 `8e9c671`，`ui/flow-171-audit` 同为 `a332d4e`。`feat/independent-dev` 远端 `5a7c5a7`、本地 `6d4d351`，未覆盖；远端另有 `handoff/20261218`（`64d4f99`）。
+- `coord/stage1-base` 仅在本地：`77d8e1f` → `e9ac8fe`（三窗记录、全测对象）→ `74cac40`（验证结果）。两次提交只改本页、开发树和生成的 HTML，未带入主工作区未提交内容。远端未见该分支、`coord/stage1-base-77d8e1f` 或上表三个分支。**未推送，不标已同步。**
+
+### 推送前验证
+
+- `e9ac8fe` 的程序、脚本、测试和评估素材与 `77d8e1f` 一致。隔离工作树运行 `python -B scripts/verify.py`，pytest 结果 `122 failed, 2349 passed, 64 skipped, 32 warnings in 739.52s`，退出码 1，未进入界面主流程。两类各抽一项复跑，`2 failed in 8.88s`。
+- 周报盲评 121 项（快照 60、输入 60、错号 1）都在 `tests/test_weekly_blind.py:125` 读取 `Agent.last_turn_memory` 时报 `AttributeError`。基线只有测试引用该字段，需对照 01 的逐轮判定和 `cap.memory.turn`，保留完整断言。
+- 语音插话 1 项：`tests/test_voice.py:687` 之前的停止、转交和插话事件断言均通过，6.5 秒内播放记录只有第一句。第二句缺失原因未定。
+- **验证越界：** 全测与定向复跑中的语音用例使用包内录音、模拟识别及合成接口，但仍通过 `yuandai/voice_pipeline.py:1635,1661` 加载了本机 Smart Turn 和 Silero 模型。运行前漏查这两个依赖，超出禁用真实模型的范围，已停止此类测试。仅复查文档，不以文档检查代替全测。
+
+**边界：** `77d8e1f` 只作三窗开发起点，不替换[正式接入决策](#第一阶段正式接入基线)。主工作区未暂存或提交，未建正式接入分支，未开 PR、合并或部署。下条通话 80/80 仅属旧隔离副本，不计入本次版本验收。
+
+## 2026-12-18 · 第一阶段统筹：第 1 组通话交接通过隔离回归，正式程序未接入
+
+**仍为③隔离验证。** 以本地 `8e9c671` 为底，按[逐文件清单](#第一阶段逐文件接入清单)第 1 组试拼 8 份，另加 `tests/test_voice_boundary.py`。界面 `a332d4e`、核心 `6d4d351`，本次装配锁定的 26 份本地输入复核无变化。只在系统临时副本试修，未改工作区程序、未建接入分支、未联网核实远端。
+
+- **挂断与重拨：** 原先插话后立即挂断可能无人续做，重拨与后台续做竞争可能另开任务。试修后只在拿到前台时取走待续任务；这三种顺序都沿用同一任务号，只记一次完成。切换对话后原任务留在任务页。
+- **手动继续与停止：** 原先手动停止后旧通话可能又跑第 3 次，正常做完也可能误报失败。现在手动线程启动或明确停止时只撤销同一任务的自动续做；线程启动失败且未停止时仍能接回。停止无关文字轮不丢语音任务。
+
+**同版实测：** Python 选定 80/80（交接 28、通话顺序 10、设置重载 22、架构 9、语音 11），无跳过、隔离违规或未捕获线程错误。Node 替身 19/19，两通共 6 条请求与 `voice_wire.json` 逐字一致。另验 pytest 入口 1/1，确认实际启动 Node，不重复计数。未验真实浏览器快速重拨、真实媒体栈重协商、设备或模型；④至⑥未执行。
+
+**本机复现：** `yd-voice-replay-eelxvsbv/prepare.py` 只生成初拼版；`yd-voice-order-after-1986bznv/proof-v1/` 留有 `manifest.json` 和 `handoff.patch`。补丁仅相对初拼 `joint/`，不可直接套到工作区。新副本回放后 183 份逐字节相同，按下文算法整树 SHA-256 `cd6cc8329559ac1bb2bfc742d8b347ccdbe094c5ecd5d26d187bda3d18444589`。临时目录不是仓内备份。
+
+## 2026-12-18 · 第一阶段统筹：接入起点已定，正式程序未接入
+
+### 第一阶段正式接入基线
+
+**唯一接入起点：`8e9c67161a9931574df1e2205daf0903ac5f1ffb`。** 本地 `main` 与本地跟踪引用 `origin/main` 均指向该提交，未联网核实远端。拟用分支 `integration/stage1-memory`（未创建）。获准接入后从这个提交起步，不直接改 `main`，也不以届时的分支头替代。本条更新[逐文件清单](#第一阶段逐文件接入清单)第 0 步的版本决策，不改变[各窗口原计划](#模块分工与交接)。
+
+**为何不从开发分支起步：** 界面 `ui/flow-171-audit` 的 `a332d4e` 与主线前一版 `98073f4` 文件树相同。核心 `feat/independent-dev` 已从 `98073f4` 前进到 `5a7c5a7`，只新增形象归档和文档改动，记忆与设置代码仍在工作区。相比前一版，`8e9c671` 在 `yuandai/`、`tests/`、`scripts/`、`evals/` 和 `pytest.ini` 范围内有 29 个路径变化。候选以它为底；若改用开发分支再只套 28 份差异，单在候选收录范围内就会漏掉另外 17 个路径的主线变更。
+
+**接入前核对 47 个不同路径，不是要照搬 47 份文件。** 候选差异 28 份，核心选取 29 份（11 改、18 未跟踪），界面 3 份（1 改、2 未跟踪）。核心与界面合计有 19 个路径在候选差异之外；另有 13 个与候选重名，忽略换行后 4 个相同、9 个不同：
+
+- 核心逐段合入 `yuandai/server.py`、`agent.py`、`memory.py`：同时保留通话归属、任务交还与延迟重载、当轮依据和连续更正。保住主线模型标签与上下文；核心 `server.py` 现为 5,902 行，须拆分后再验 5,900 行上限。另核 `models.py` 的用量与速度统计、`evolve.py` 的原子写入。
+- 界面逐段合入 `yuandai/webui/app.js` 和 `tests/e2e/voice_hangup.mjs`：保留主线任务编号、界面挂断保护，补齐候选拨号凭据与离页请求断言。
+- `scripts/weekly_blind.py`、`scripts/weekly_score.py`、`tests/test_memory_acceptance.py`、`tests/test_weekly_blind.py` 以核心完整功能和断言为准，不能用候选精简版替换。完整验收另需 `evals/memory_acceptance.yaml`。
+
+<details>
+<summary>本地交接指纹与取样范围（2026-12-18，按来源复核，不是代码备份）</summary>
+
+每组用来源根目录下的相对路径（`/` 分隔）升序排列，逐行拼接 `路径`、一个空格、文件原始字节的 SHA-256 小写十六进制和 LF（含末行），对拼接结果的 UTF-8 字节再算 SHA-256。**指纹保留原始换行**，上面的 4 同 9 异仅在内容比较时统一换行。接入前复算；若变化，先查该组新增差异，不覆盖现场、不沿用旧验证成绩。
+
+| 来源根与范围 | 份数 | 组 SHA-256 |
+|---|---:|---|
+| `tmp_stage1_joint_01/`：`assemble.py`、`capture.mjs`、`isolated.py`、`sources.json` 及 `joint/` 下除 `.png`、`.jpg`、`.ico`、`.woff2`、`.onnx` 外的文件 | 230 | `55028f7aa18d93ee387a8e802236c0a4e4893bc2d373156c84c72a4f9e18b5db` |
+| `tmp_stage1_joint_01/joint/`：[清单](#第一阶段逐文件接入清单)三张表的 10 改、18 新 | 28 | `8f64d0cfe80d24f47519e2f9438a1883addd2f41e005b2e815f385d257c0d79b` |
+| 核心工作区（下列三组路径合计，不含其他研究文件） | 29 | `ac7e891d98a7964a6711b0ee1183def9583831eaaad3cb09033b998cd862e1ed` |
+| 界面工作区：`yuandai/webui/app.js`、`tests/e2e/voice_hangup.mjs`、`tests/test_voice_hangup_ui.py` | 3 | `d8c7eea1ab564209149b6cf9bd247cb2ee0afacacb943eb2c16c11e647eda86f` |
+| `quizzical-lichterman-4e1e46`：`yuandai/jobs.py`、`tests/test_jobs_stop.py` | 2 | `ca0d5636c9757a9625a8441154f12eeebc4773e1e69c69ea0073748d83e4adc5` |
+| `xenodochial-albattani-1900d7`：`tests/test_memory_reopen_after_restart.py` | 1 | `b0db8189ff7765b72a857846dacc4c241fc026b594aa1e84f2cdc44b6dbb25c0` |
+
+- 核心程序 12 份，按 `yuandai/<名称>.py` 展开：`agent`、`api/memory`、`checkup`、`conversation`、`dialog_focus`、`evolve`、`memory`、`models`、`selfhood`、`server`、`turn_memory`、`turn_semantics`。
+- 核心测试 11 份，按 `tests/test_<名称>.py` 展开：`dialog_focus`、`memory_acceptance`、`memory_dates`、`memory_isolation`、`memory_prompt_history`、`server`、`settings_reload`、`turn_memory`、`turn_semantics`、`weekly_blind`、`weekly_score`。
+- 核心脚本及合成样本 6 份：`scripts/memory_acceptance.py`、`scripts/weekly_blind.py`、`scripts/weekly_score.py`、`evals/memory_acceptance.yaml`、`evals/weekly_blind.json`、`evals/weekly_rubric.md`。
+- 最后两个工作区均基于 `8e9c671`，只作来源对照，不增加路径数。两份测试与候选逐字节一致；停止工作区的 `jobs.py` 是较早版本，不得覆盖候选的停止请求保留与重试保护。
+
+</details>
+
+**进度仍为③隔离验证。** 本次只核对本地版本、文件内容与清单并更新共享记录，未重跑业务验收。未改程序、未派工、未建分支、未暂存或提交。④正式接入、⑤同版集成验证、⑥实际使用验收均未执行。
+
+## 2026-12-18 · 第一阶段统筹：候选差异已核对，正式程序未接入
+
+### 第一阶段逐文件接入清单
+
+**先定目标版本，再动共享文件。** 本地对照共 28 份差异：10 改、18 新；其中程序 11 份，测试、样本和评测工具 17 份。候选只到③隔离验证，不能把成绩记到任一开发分支。下列顺序是交接条件，不是派工；[各窗口原计划与分工](#模块分工与交接)不变。
+
+**验收主线**：只说一次“周报先写结论”，重启新对话只说“写周报”；能查当轮依据。另一个对话改成先写风险，重开旧对话也用新要求；恢复后再按最初要求，撤回后不再沿用。逐步核对依据、实际输入和成稿，三者不能互相替代。
+
+**0 · 统筹核对版本。** 参考为本地 `main` 与本地 `origin/main` 的 `8e9c671`（未联网）；界面 `ui/flow-171-audit` 为 `a332d4e`，核心 `feat/independent-dev` 为 `98073f4`。候选 `tmp_stage1_joint_01/joint/` 是多处改动的组合，连同装配与复跑材料共 230 份指纹文件，SHA-256 `55028f7aa18d93ee387a8e802236c0a4e4893bc2d373156c84c72a4f9e18b5db`。只比较候选收录路径，未收录不算删除。下表“新/改”相对参考，“同/异”指与候选对照的工作区文件（忽略换行），不是分支已提交。接入前固定获准的目标提交、复核工作区和未跟踪测试；逐段核对，不整树覆盖。每个路径只计一次，跨组的 `server.py`、`agent.py` 由核心串行处理，`app.js` 由界面合入。
+
+<details><summary>1 · 核心 + 界面｜通话编号与回调归属（8 份）</summary>
+
+| 程序或验证文件 | 差异与接入要求 | 目标版通过条件 |
+|---|---|---|
+| `yuandai/voice_calls.py` | 新 · 候选通话管理；保留领号、过期、旧通话作废与释放顺序。 | 先挂后到的请求失效；旧回调不能影响新通话，合法重协商不另开通话。 |
+| `yuandai/server.py` | 改 · 两区均异。只在拨号请求发号；协商、ICE、挂断核对归属，保留任务回收、语音附件编号；第 3、4 组再核对同文件。 | 普通轮询不领号；错配连接拒绝、过期拨号失效、旧挂断不伤新通话，兼容旧入口。 |
+| `yuandai/agent.py` | 改 · 候选只补 `attach_media` 的 `task_id`，核心另有当轮判断但缺此参数。 | 两通回答文字相同也不能把语音附到另一轮；与服务端签名一起验。 |
+| `yuandai/webui/app.js` | 改 · 两区均异。保留界面 `voiceCallRevision`、异步归属和过期音轨清理；补 `X-Voice-Dial` 领号，协商、挂断、离页带 `call_id`。 | 保留 `voice.turn.taskId`；`voice_timing` 不进对话，不回退设置跳转与文案。 |
+| `tests/test_voice_order.py` | 新 · 候选服务端回放；依赖 `test_later.env` 和下行样本。 | 复跑乱序、无效回答、重协商、旧回调、重复停止及附件错挂反例。 |
+| `tests/voice_wire.json` | 新 · 候选六条请求样本，和前端实际发出的请求逐条比。 | 方法、路径、请求头和正文一致；不能只对模拟返回值。 |
+| `tests/e2e/voice_hangup.mjs` | 新 · 界面已有不同的未跟踪脚本，合并领号、请求捕获和离页信标断言，不覆盖。 | 复跑 Node 19 例并对照六条样本；不算浏览器实测。 |
+| `tests/test_voice_hangup_ui.py` | 新 · 与界面未跟踪入口相同，保留与脚本的相对路径。 | 确认实际运行 Node，缺运行时导致跳过不算通过。 |
+
+另验浏览器快速重拨、真实媒体栈合法重协商，以及停止、新建对话失败后的恢复。保留界面布局、动效、名称说明和已有交互测试，不把角色素材或视觉方案带入这组。
+
+</details>
+
+<details><summary>2 · 核心｜连续更正、重开旧对话与周报输入（9 份）</summary>
+
+| 程序或验证文件 | 差异与接入要求 | 目标版通过条件 |
+|---|---|---|
+| `yuandai/memory.py` | 改 · 候选从核心取 `_replacement_steps`，供 `describe`、`superseded_ids` 共用；保留参考版 `newer=True` 和核心另改的选取、格式化逻辑。 | A→B→C 只执行 C；A、B 是已更正历史，不是独立否定。恢复和撤回分别验。 |
+| `tests/test_memory_prompt_history.py` | 新 · 与核心相同，带入历史分区回归。 | 核对有效区、历史区、独立否定区，连续更正不挤掉独立否定。 |
+| `tests/test_memory_reopen_after_restart.py` | 新 · 与重开验证工作区相同；只读快照、同进程重建服务。 | 乙更正、重开甲、再撤回；逐次查任务事件和模型输入，不改原话、不串入乙的原话。不是桌面重启。 |
+| `tests/test_memory_acceptance.py` | 新 · 候选只取核心的 `turn` 辅助函数，不替换完整测试。 | 每轮新建 Agent，检查零历史、任务入选编号、体检计数与实际输入。 |
+| `evals/weekly_blind.json` | 新 · 与核心相同；保留 12 份合成素材。 | 每份走空白、首次、更正、恢复、撤回，素材事实不变。 |
+| `evals/weekly_rubric.md` | 新 · 与核心相同；保留独立成稿评分标准。 | 送达与遵循分开记，没有成稿不评分。 |
+| `scripts/weekly_blind.py` | 新 · 候选截取核心出题逻辑，未带命令行入口。 | 保留核心完整入口，核对五状态、匿名题号和两种相反顺序。 |
+| `scripts/weekly_score.py` | 新 · 候选只取 `delivered`，不覆盖核心评分工具。 | 对照原始事件、快照与提示正文，防止两个编号同时指错仍通过。 |
+| `tests/test_weekly_blind.py` | 新 · 候选精简了核心测试，缺 `test_weekly_input`、`decisions` 和 `cap.memory.turn` 检查。 | 保留完整断言；复跑只读 60 例与错号反例。涉及记忆写入口的用例另需授权。 |
+
+候选的 60/60 只说明合成要求送达，不证明正确写入、当轮判断已接入或真实周报遵循。保留核心完整用例与评分工具，不能反向用精简版覆盖。
+
+</details>
+
+<details><summary>3 · 核心串行，界面按需展示｜当轮依据、设置与模型（候选之外，另验）</summary>
+
+以下是核心工作区的额外依赖和正式入口缺口，不计入 28 份，也不沿用候选成绩。
+
+- **判断与上下文**：核对 `yuandai/agent.py`、`yuandai/memory.py` 与 `yuandai/dialog_focus.py`、`yuandai/turn_memory.py`、`yuandai/turn_semantics.py` 的调用；连同 `yuandai/conversation.py`、`yuandai/selfhood.py`、`yuandai/checkup.py` 验证旧背景失效、临时例外、转述、读取失败和体检。对照 `tests/test_dialog_focus.py`、`tests/test_turn_memory.py`、`tests/test_turn_semantics.py`、`tests/test_memory_dates.py`。静态未见正式入口依赖 M2 研究链，`cognitive_*`、`task_context.py`、语义连接等不随同接入。
+- **逐轮查询**：目前单条依据不等于完整逐轮入口。按任务核对当时入选、用途、来源、版本与现在状态；从“过程”等已有入口按需展开，不恢复每条回复下的常驻区。未入选、读取失败、缺证分开显示，不能拿现状倒推历史。按[远黛与 PI 契约](docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md)保留 PI 的长期记忆权威，不另建库。
+- **设置与任务交还**：候选 `server.py` 有通话编号但无核心 `claim_turn`、延迟重载和 `turn_reader`；核心有后者，缺前者。对照 `yuandai/api/memory.py` 的忙闲锁边界；用不同模拟目录验忙时改设置、旧令牌不得释放新任务、正确令牌交还后重载、失败恢复及通话收尾。对应 `tests/test_settings_reload.py`、`tests/test_server.py`。不触发真实登录、迁移或写入。
+- **模型与统计**：`yuandai/models.py` 保留主线量化文件名、上下文与用量统计，服务端保留 `model_label`；`yuandai/evolve.py` 保留原子写。分别检查可选分类与回复用量、临时限制与长期统计，不用本轮限制反推过去。候选未改这两份文件。
+- **结构限制**：静态行数为核心 `server.py` 5902、候选 5887，守卫上限 5900。先拆分职责再接入；新路由放 `yuandai/api/`，单模块不超过 400 行、不能反向导入服务端，核对挂载和重复路由。不能用候选行数替目标版放行。
+
+</details>
+
+<details><summary>4 · 核心｜停止、证据与续办（11 份，另复用第 1 组服务端）</summary>
+
+| 程序或验证文件 | 差异与接入要求 | 目标版通过条件 |
+|---|---|---|
+| `yuandai/jobs.py` | 改 · 停止验证工作区是较早实现，不能覆盖候选的 `_stop_inflight`、`_finish` 与请求标记。 | 并发只停一次，超时保留运行位、留体检记录并允许重试；迟到退出不是自然成功。 |
+| `yuandai/tools.py` | 改 · 列表和查询保留 `UNKNOWN_OUTCOME` 及状态说明。 | 区分停止未确认、主进程已退出但子进程未确认、自然退出。 |
+| `yuandai/planning.py` | 改 · 结果不明不作为环境已变化的证明。 | 不误解除失败限制，也不阻止重试停止。 |
+| `yuandai/detours.py` | 改 · 区分结果不明、出错、成功。 | 未确认不算恢复成功，也不记成明确失败。 |
+| `yuandai/honesty.py` | 改 · 停止回执只证明观察到停止结果，不改变工具执行权限。 | 不能据此声称跑过测试或完成动作。 |
+| `yuandai/tryout.py` | 改 · 查询退出码须匹配同一任务的自然结束。 | 停止或结果不明，即使退出码 0 也不能算测试通过。 |
+| `tests/test_jobs_stop.py` | 新 · 与停止验证工作区相同；保留假进程、诊断隔离和共享夹具。 | 覆盖自然退出、超时、重试、权限和观察线程先确认退出。 |
+| `tests/test_stop_race.py` | 新 · 候选并发反例，和共享夹具一起接。 | 已退出不重复停，等待中不重复发，超时后可重试。 |
+| `tests/test_stop_proof.py` | 新 · 候选停止凭证反例。 | 不明不报通过、不误判恢复；提前查询仍标不明。 |
+| `tests/test_stop_evidence_extra.py` | 新 · 候选退出证据补充。 | 只有真实自然退出可记退出码，不明既非成功也非失败。 |
+| `tests/test_stop_later.py` | 新 · 依赖 `test_jobs_stop`；与服务端续办提示同步。 | 九组对照；停止未确认不调用续办模型，确认后按实际状态提示，未读输出不被消费。 |
+
+复核 `server.py::_later_session`：保留 `job_done` 等待条件，先判 `stopped` 再解释退出码；不用会改变已读状态的 `report` 拼提示。对照现有 `later.py`、`verify.py`，二者不是候选修改项。
+
+</details>
+
+**5 · 统筹按同一版本验收。** 既有[隔离记录与验收口径](docs/architecture/STAGE1_MEMORY_ACCEPTANCE.md)不是本次业务复跑。目标版正式入口走通才记④；同版复跑上述反例、文档守卫、完整界面与依赖验证（`verify.py --ui`）才评⑤；另获授权后实测桌面重启、新旧对话、换模型、真实周报与动作才评⑥。测速沿用独立记录，不计本轮。此次只整理清单，未选接入分支、未改业务代码，未派工、暂存、提交、推送或合并。
+
+## 2026-12-18 · 开发统筹：保留各窗口原计划，先交付日常可用的记忆
+
+**第一阶段看一件事**：只说一次“周报先写结论”，重启后新对话只说“写周报”仍照做；能查当轮依据，更正后按新要求，撤回后不再沿用。当前候选只到③隔离验证，合成输入不是成稿。先核对版本和接入差异，不再靠增加模拟题推进进度。
+
+**窗口不换方向**：核心功能停在连续更正分区与只读回归；UI 体系保留原版四时无框动标，不续做「月与曦」；远黛角色资产按原计划评估肖像相似度，定版由主人决定。统筹负责版本对照、独立复核和共享进度，已撤回临时派工。空闲不等于改派，列出模块不等于开工。
+
+### 模块分工与交接
+
+<details><summary>按交付物查职责、代码入口和验收；沿用开发树 A–H，不另开一套进度板</summary>
+
+**14 个模块，沿用原窗口。** UI 体系负责界面三项；核心功能负责设置与权限、智能四项、运行三项和日常场景；远黛角色资产负责角色与素材；统筹负责跨模块验收。跨界功能由核心给出行为和样例，UI 对接控件。分工不改变[第一阶段既定任务](docs/architecture/STAGE1_MEMORY_ACCEPTANCE.md)，代码路径默认相对 `yuandai/`。
+
+| 领域 | 模块与入口 | 负责交付什么、交给谁验 |
+|---|---|---|
+| 界面 C | 视觉与动效 · 仓根 `design/ui/` | 交原稿、各状态和减动对照给界面实现；样稿不替代正式页，不决定按钮行为。 |
+| 界面 C | 按钮与设置交互 · `webui/` | 管入口、可点条件、等待、重复点击、失败恢复、保留未保存的编辑。用模拟回包验证，再对接后端；不自行判权限。 |
+| 界面 C | 名称与说明 · [文案标准](docs/W_UI_COPY.md) | 按控件标识交名称、必要说明和异常提示；功能方核实效果、费用与限制，再由界面实现统一落字。文案不改行为。 |
+| 服务 A/C | 设置与权限 · `api/permissions.py`、`config.py` | 定字段、校验、放宽权限确认和保存范围；向界面区分已保存、已生效、结果未确认，不连带改模型设置。 |
+| 智能 G | 记忆与依据 · `memory.py`、`agent.py:memory_prompt`、`api/memory.py` | 给 Agent 和记忆页同一轮的有效要求、历史版本与出处；缺证不倒推。长期检索与治理只经 [PI 契约](docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md)，不建第二套长期库。 |
+| 智能 A | Agent 决策 · `planning.py`、`tasks.py`、`verify.py`、`honesty.py` | 从目标与有效上下文生成计划，决定何时调工具、重试或停止；用执行证据验结果，无证据不报成功。 |
+| 智能 A | 工具与后台 · `tools.py`、`jobs.py`、`later.py` | 执行获准动作，返回任务编号、输出与终态。停止未确认不续办，被叫停即使退出码为零也不算成功。 |
+| 智能 D | 技能与进化 · `skills.py`、`skill_evals.py`、`evolve.py` | 依据失败样本评估改进、保留回退证据；候选方法不是已生效能力，不代替记忆治理。 |
+| 运行 A/C | 语音与通话 · `voice_pipeline.py`、`local_stt.py`、`local_tts.py` | 定通话编号和音轨生命周期；前后端共用拨号、重协商、挂断样本，旧请求不得影响新通话。 |
+| 运行 F | 模型与引擎 · `router/`、`local_brain.py`、`engine_bench.py` | 给 Agent 提供路由、加载、降级与用量结果；给界面区分检测进度和实际可用性。测速不当作任务成功率。 |
+| 运行 A/C | 桌面与会话 · `desktop.py`、`native_window.py`、`conversation.py` | 桌面管启动、窗口和恢复，交互层管展示；会话切换不能串任务、串旧对话或重复开屏。 |
+| 场景 A/B | 日常与专项 · `life.py`、`reminders.py`、`ventures.py` | 提供具体场景的触发条件和验收样例，复用 Agent、权限与工具，不另建执行循环；赚钱线暂缓。 |
+| 形象 E | 角色与素材 · 仓根 `design/yuandai/` | 交角色一致性对照与确认过的素材给视觉侧；构图归界面，肖像定版不等于场景、视频或训练获批。 |
+| 质量 H | 统筹与验收 · [开发树](docs/DEV_MAP.md)、仓根 `tests/` | 各模块自带反例和新增能力体检；统筹复核同版证据、记录未验项。复核不替代实现，不自动触发发布。 |
+
+**并行办法**：按“版本与未提交差异、输入输出样例、涉及文件、通过和未验项”交接。核对固定版本时，其他已获准工作按原计划走；只等发生冲突的文件或接口，变更后只重验受影响链路，集成门槛不减。核心与角色共用一棵工作树，UI 与统筹共用另一棵，不能把不同窗口当成文件隔离。
+
+- **先把行为说清，再各自验证。** 例如“保存权限”：服务给出四项权限与三项任务设置的提交/回读样本；交互验少字段、值不符、重复点击及提交后再编辑；文案分别描述生效、稍后生效和结果未确认。三份产物可分开准备，只有界面实现改同一处控件。此例是验收要求，不是已修复记录。
+- **同一文件同一时段只由一方接入。** `webui/app.js`、`index.html` 和公共样式由界面实现统一接；`agent.py` 由核心接。`server.py`、`models.py`、`evolve.py`、`jobs.py` 按阶段串行对接，新路由放 `api/`，不扩张 `server.py`。未提交改动不随分支名移动，也不整树覆盖。
+- **按证据推进。** [接入顺序](docs/architecture/STAGE1_MEMORY_ACCEPTANCE.md)：核对目标版 → 通话编号前后端一致 → 连续更正、撤回与当轮依据 → 共享设置与模型状态 → 停止和续办 → 同版复核。①设计、②原型、③隔离验证、④正式接入、⑤集成验证、⑥实际使用逐项记录。④以后尚未执行；真实环境另需授权。开发树 ⏸ / 🌱 项保持原状，旧分支与资料清理不作为开发前置条件。
+
+**12-18 首轮本地对照（只读，不指定接入分支）**：候选基于 `8e9c671`，下条记录的 230 份文件指纹吻合。工作区含未提交改动，不能只对分支名。
+
+- **核心 `98073f4` 工作区**与候选的 `memory.py` 中 `superseded_ids` 一致，但 `Agent.memory_prompt` 只有核心工作区调用 `cognition.decide`。连续更正和当轮判断要分别验；不能用候选周报快照证明当轮判断已接入。
+- **界面 `a332d4e` 工作区**已有 `voiceCallRevision`，尚无候选的拨号领号和 `call_id` 传递。前后端协议与挂断测试须一起核对，保留现有界面改动。此差异不阻塞视觉、名称和说明的独立工作。
+
+</details>
+
+## 2026-12-18 · 第一阶段统筹：同版候选通过隔离验证，未接入正式程序
+
+- [验收清单与接入顺序](docs/architecture/STAGE1_MEMORY_ACCEPTANCE.md)：**③ 隔离验证**。连续更正 A→B→C 只选 C，A、B 归入历史；进程内重建服务再开旧对话，更正和撤回均生效。周报五态输入 60/60 符合合成快照，未评真实成稿。
+- 候选续办九组通过：叫停后即使退出码为 0 也不报成功；主进程退出不代表子进程退出，停止未确认时继续等待。前端 Node 模拟 19/19，六条请求与服务端回放样本逐字一致；模拟旧通话请求迟到未接回旧通话或挂断新通话。
+- 同版 Python 一次运行 `255 passed, 3 deselected in 9.74s`，审计违规、线程异常均为 0。不同入口不相加。未跑全仓、测速、浏览器、真实 WebRTC、麦克风或桌面重启，未访问真实记忆、PI 服务、云端或真实模型。未进入④正式接入、⑤集成验证或⑥实际使用验收。
+
+<details>
+<summary>本地候选指纹、复跑命令与单次审计结果</summary>
+
+共同基线 `8e9c67161a9931574df1e2205daf0903ac5f1ffb`。以下命令从仓库根目录运行，依赖未提交的 `tmp_stage1_joint_01/` 现有副本。指纹包含该目录下的 `assemble.py`、`capture.mjs`、`isolated.py`、`sources.json` 及 `joint/` 内除 `.png`、`.jpg`、`.ico`、`.woff2`、`.onnx` 外的文件，共 230 份。按相对该目录的 POSIX 路径排序，每行写路径、一个空格、文件原始字节的 SHA-256 小写十六进制值和 LF；拼接后按 UTF-8 计算 SHA-256：`55028f7aa18d93ee387a8e802236c0a4e4893bc2d373156c84c72a4f9e18b5db`。
+
+```powershell
+./.venv/Scripts/python.exe -I -B -X utf8 tmp_stage1_joint_01/isolated.py voice_order architecture voice::test_voice_settings_defaults_and_shared_keys voice::test_agent_voice_prompt voice::test_voice_turn_is_tagged_and_the_next_turn_sends_the_same_prefix voice::test_voice_brain_shares_conversation_and_busy_flag memory_prompt_history weekly_blind jobs_stop memory_reopen_after_restart later stop_proof stop_evidence_extra stop_race stop_later honesty planning detours::test_find_stumbles_and_recoveries detours::test_real_task_events_are_understood
+```
+
+```json
+{"rc": 0, "passed": {"test_voice_order": 10, "test_architecture": 9, "test_voice": 4, "test_memory_prompt_history": 13, "test_weekly_blind": 62, "test_jobs_stop": 10, "test_memory_reopen_after_restart": 1, "test_later": 35, "test_stop_proof": 7, "test_stop_evidence_extra": 8, "test_stop_race": 5, "test_stop_later": 9, "test_honesty": 66, "test_planning": 14, "test_detours": 2}, "skipped": 0, "failed": 0, "audit": [], "violations": 0, "thread_errors": [], "self_pipe": 100, "main_calls": 0, "local": 149, "wrong": []}
+```
+
+`self_pipe` 是异步循环内部唤醒；`main_calls` 只统计共用的兜底模型替身，不含各用例自己的替身。另行核对前端与请求样本，`--check` 不改写样本：
+
+```powershell
+node --check tmp_stage1_joint_01/joint/yuandai/webui/app.js
+```
+
+```powershell
+node tmp_stage1_joint_01/capture.mjs --check
+```
+
+```powershell
+node tmp_stage1_joint_01/joint/tests/e2e/voice_hangup.mjs
+```
+
+</details>
+
+## 2026-12-17 · 第一阶段统筹：长期记忆与交互可靠性，分树隔离复核
+
+- [第一阶段验收清单、证据与集成顺序](docs/architecture/STAGE1_MEMORY_ACCEPTANCE.md)：**尚未同版验收。** 核心只读检查 110 项通过（新盲号与已有轮次复跑，不累加）。12 份合成周报 × 五种状态，替身模型输入 60/60 符合快照，含空白和撤回时的 24 次无有效要求；不代表真实成稿合格。
+- 进程内重建服务再开旧对话 1 项通过，另用假录音、吞掉联网异常两个反例验证测试能拦错。两版前端挂断模拟应用同一补丁后均从 4/19 到 19/19，未验服务端通话乱序。测速沿用上轮 21 项记录。
+- 后台停止 10 项通过，但已从 `later_once` 复现误报：被叫停的命令以 0 退出时，续办模型仍收到「跑完了，成功」。仅在内存中改为先判停止状态：九组对照中，四种叫停情形都改报主进程已退出、子进程状态未确认，其余五组不变。**正式服务未修。**
+- 连续更正 A→B→C 时，核心树把 A、B 都归入历史，界面树仍把 A 当作单独否定。各树改动未提交、未集成或推送；未跑全量验证，未验真实记忆写入、PI、真实模型、桌面重启或浏览器交互。
+
+## 2026-12-17 · 顶栏动标以原版为准，「月与曦」试稿已退回
+
+- 主人明确更喜欢原版的视觉效果和动效。试稿把四时各自的画面和节奏改成同一枚月星换色、同一段掠光，不采用。后续精修以原版四时无框动标为基准，保留光晕、云气和星光各自的层次与节奏。是否需要 alaxee 字标仍未定。
+- [离线对照稿](design/ui/xi-mark/index.html)与[退回原因、原版依据及复现说明](design/ui/xi-mark/README.md)仅供回看。本机 Edge 断网检查通过（四时两版、首尾与重播、9 档宽度及暂停与减动），不代表设计获采纳。原版破晓图在减动复现页仍播放，仅记录，未改正式界面、批 6 矩阵或《折页》。未跑真实后端、云端体检或全量 `verify.py --ui`，未暂存、提交或推送。
+
+## 2026-12-17 · 流光交互审查与跨软件模板
+
+- 交付[正式界面审查报告](design/ui/flow-portable/AUDIT.md)、[折页离线单文件样稿](design/ui/flow-portable/flow-portable.html)、[跨软件接入说明](design/ui/flow-portable/README.md)和[清单起步页](design/ui/flow-portable/proof.html)。Windows / Edge 断网下，折页源码、单文件与 UTF-8 起步页合计 **312 项断言通过，0 失败，0 跳过**；新增修正是短页面反馈条按实际高度占位，避免 320px 下遮住「恢复到待办」。
+- 本项只做正式流光的只读审查与隔离模板，不代表正式问题已修；正式网页、品牌套件、UE 和测试入口未改，未请求云端体检、未跑全量 `verify.py --ui`、真实读屏或真实后端，当前未暂存、未提交、未推送。
+
+## 2026-12-17 · 雨中黄昏第 01 格「雨中读书」出图准备
+
+- [构图参考与验收方法](design/ui/rain-still/README.md)和[离线验图页](design/ui/rain-still/index.html)：用沙发西端机位与小灯罩，备好无界面宽图、8:3 / 21:9 / 16:9 三版提示词。Edge 断网复测源页与单文件（4 种视图 × 5 档宽度、本机选图、原大与取景）通过；单文件两幅净画逐像素对应同一张底片。只验了示意图与合成测试图，未生成写实样片，身份、视线和手指承重待验；未动 UE、动画或正式程序。
+
+## 2026-12-17 · 雨中黄昏主镜头方案
+
+- [主镜头方案](design/ui/rain-master/README.md)与[离线审阅稿](design/ui/rain-master/index.html)：沙发西端朝东窗，40 mm，同一张 1920 × 720 底片取左右两幅，人物不翻转；对照原位、只挪灯和挪灯换小罩。Edge 断网复测源页与单文件（12 格 × 两侧、6 组灯罩边界、5 档页面宽度）通过，第 07 格单文件净画重叠区逐像素一致。机位待评审，未做写实素材、实际打光、动画或正式接入。
+
+## 2026-12-16 · 雨中黄昏 07-A 灰图排查
+
+- 07-A 实跑保存全 127 灰，退回。仅用合成色卡做[本机 VAE 对照](design/yuandai/look/comfy/rain-07/README.md)：两种尺寸、6 份编码和 26 份解码均未复现；显卡 BF16 原尺寸整图可还原，显卡 FP32 方图只测分块。测试显存限额触发的 OOM 与原任务分开记录。未重跑 FLUX / USO，故障未修复；不改变既定形象。
+
+## 2026-12-15 · 雨中黄昏静态分镜
+
+- [12 格 / 45 秒构图稿](design/ui/rain-story/README.md)：读书、发出消息才抬眼、流光对话、星脉、返回草稿与原书页。交付整版与逐格离线稿，附右停靠备选。12-16 源稿和单文件通过 Edge 断网逐格、缩略图与五档宽度检查。人物和布景仅示意；没有制作动画或接正式页面。
+
+## 2026-12-15 · 四时与天气联动试验
+
+- 主人明确当前场景未完工、只供对照。交付[同一扇窗](design/ui/shared-sky/README.md)离线版、28 秒短片和三张对照。Edge 断网试 60 种组合；移除临时客厅后，远山与星脉 40 组定帧取样区域相同。「晨曦、白昼、黄昏、守夜」为试名，未改正式程序，未接[天气实况](design/ui/SKY_WEATHER.md)。
+
+## 2026-12-15 · 记住，不必展示记住的过程
+
+- 主人退回字纹：不主动摊开原话，不把记忆机制当主角；需要流光整体性和相互牵动的生命感。新提案[流光星脉](design/ui/memory-pulse/README.md)将自然回应、无字星群和按需查找分开。交付离线 HTML 与 20 秒实拍；源稿、单文件 Edge 断网体检通过。虚构演示，未接正式页；方向待体验。
+
+## 2026-12-15 · 记忆回到人说过的话
+
+- 05 反馈：渐离记忆。01–05 留档，解除海、星和三维的设计前提。[字纹](design/ui/memory-imprint/README.md)用记忆本身排字，回看原话、更正与一次回复。交付独立 HTML 与 16 秒实拍。虚构样本，源码与单文件 Edge 离线体检通过；未接正式页，待体验。
+
+## 2026-12-15 · 05 黛屿，完整场景优先
+
+- 04 画面未获认可，海洋只作参考。交付 [05 黛屿](design/ui/star-sea/README.md)独立 HTML 与 24 秒短片。先看无鲸全景，再潜入海下；保留局部海平面、月弧、山屿和鱼群。[设计依据](design/ui/TIDE_DESIGN.md)。Edge 断网和重挂通过，待体验；未接正式记忆。
+
+## 2026-12-15 · 04 水与鲸已交付，待体验
+
+- [离线实验与复测](design/ui/star-sea/README.md)：交付独立 HTML 与 20 秒随行短片，深水、仰望、水面、海床同刻对照，鲸与星可分别关。Edge 离线与重挂检查通过。程序化水体与简化鲸形，非真实流体模拟，未接正式页面。
+
+## 2026-12-14 · 星海样片 04，先有水再有星
+
+- [反馈与参考](design/ui/TIDE_DESIGN.md)：03 仍不对。整个空间由液体填满，星随水走。允许用鲸验证水下与破水的尺度和材质；先做独立水体实验，不接正式程序。
+
+## 2026-12-14 · 星海样片 03，先辨流向
+
+- [02 反馈](design/ui/TIDE_DESIGN.md)：像雪花乱飞，轨迹和整体效果未获认可。保留两版对照，[03 定镜辨流](design/ui/star-sea/README.md)已交付离线 HTML 与 10 秒动图。G 切换高光，固定镜头先看星流。侧后方仍偏空，待主人体验；未接鲸体或正式页。
+
+## 2026-12-14 · 星海样片 02，重做水中视点
+
+- [01 体验反馈](design/ui/TIDE_DESIGN.md)：空旷星空中只有一层薄纱，视觉未通过。保留 01 对照。[02 水中视点](design/ui/star-sea/README.md)撤掉网面，试体积星流与 B 键暗涌，Edge 离线、重挂、固定视点受力与回归通过。待主人体验；无鲸体，未接正式程序。
+
+## 2026-12-14 · 星海样片 01
+
+- [独立样片 01](design/ui/star-sea/README.md)已可离线运行。沿用正式 Three.js，环境与镜头可脱离演示外壳；Edge 通过重挂、下潜回望、跨层和降级提示检查。待主人体验；未接正式页、记忆或天气，鱼鲸在环境验证后加入。
+
+## 2026-12-14 · 记忆星海重开设计，天色与天气单独梳理
+
+- [星海方案](design/ui/TIDE_DESIGN.md)：保留潮汐与鱼鲸，从记忆四角星涌出、接管全窗，能自由穿行和回望；延续流光气质，不降低视觉目标。取代 12-13 的设计搁置状态；三维聊天小样未正常显示，不能作验收证据。
+- [天色与共时天气](design/ui/SKY_WEATHER.md)：四时框架暂留；晨昼过近、黄昏缺席，旧时段与风格不作新设计基准。已确认天气默认跟随用户现实世界的可信实况，让房间与记忆星海共享天气，避免现实阴雨而程序晴天的割裂；来源、授权、缓存和失效回退待实现时定。仅记录方案，未改程序或接入天气。
+
 ## 2026-12-14 · 实际启动器隔离冷启动验证
 
 - `780468a` 解码完成后仍采到 17 帧纯色。改为主窗透明预绘制，等当前房间底图真正画出。v1.7.1 启动器副本 + 分支代码，正常、延迟 1.25 秒、延迟 7 秒三轮均可输入，换边保留草稿，82 个主窗口样本无纯色帧。[首帧对照](design/ui/flow-v8-live/cold-start-first-frames.webp) · [窗口采样回放](design/ui/flow-v8-live/cold-start-samples.webp) · [环境与边界](docs/postmortems/2026-12-14-flow-171.md)。尚未出新包。

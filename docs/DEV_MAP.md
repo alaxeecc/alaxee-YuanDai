@@ -31,13 +31,22 @@ flowchart TD
     D --> D4["✅ ⑤⑥ 考试变体 82610f5 / 评估 v12"]
     E --> E1["✅ LoRA 封闭集定版 25 张 #399"]
     E --> E2["⏸ SCENE_VIDEO 方案<br/>等主人拍板 / H3 搁置"]
+    E --> E3["🔄 雨中黄昏 · 第 7 格静帧工作流<br/>07-A 灰图排查"]
     C --> C1["✅ 批 1/2/5 + 主页面 D-1..D-6"]
     C --> C2["✅ 批 3 圆角/间距/字号 · 批 4 时长"]
     C --> C3["✅ 批 6 Logo 矩阵<br/>docs/BRAND_MATRIX.md"]
     C --> C4["🔄 流光 v8 · 启动器冷启动已测，待发版验收"]
+    C --> C5["🔄 记忆 · 流光星脉"]
+    C --> C6["🔄 四时与共时天气 · 离线联动"]
+    C --> C7["🔄 雨中黄昏 · 静态分镜"]
+    C --> C8["🔄 雨中黄昏 · 主镜头方案"]
+    C --> C9["🌱 流光 · 待远黛设计成熟再提炼模板"]
     B --> B1["🌱 赚钱线<br/>12-06 venture/flip 不做，无进展"]
     F --> F1["✅ 本机模型页改版已实现<br/>待他电脑复验"]
+    G --> G1["🔄 长期记忆 · 同版候选隔离验证通过<br/>正式接入、真实成稿待验"]
     H --> H1["✅ 12-08 第二轮梳理 66d3c0c"]
+    H --> H2["🔄 模块分工与同版交接"]
+    H --> H3["🔄 第一阶段逐文件接入清单"]
 
     classDef root fill:#2b1b2b,stroke:#e8a0c4,color:#f7e6ef,stroke-width:2px;
 ```
@@ -64,7 +73,12 @@ flowchart TD
 | 批 3 圆角 + 间距 + 字号统一 | ✅ | 12-09 主人定“做”：圆角 4 档（`--radius` 20→16）、间距 4/8/12/16/24/40（margin/padding/gap 全站机械替换，白名单 1px/≥44px 结构位/calc 22px）、字号五档 11–15；`style.css`+`world.html`；全量 2214 passed；**观感待他电脑复验** |
 | 批 4 时长收敛 + !important 清算 | ✅ | UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；`test_webui_feel.py` +2 守门；全量 2214 passed |
 | 批 6 Logo 品牌位矩阵 | ✅ | 12-09 主人定“做”并裁定：`docs/BRAND_MATRIX.md`——软件内无框 V13 / Windows 位与 README 远山 C、12 个位逐行（源文件/尺寸/状态）、6 条禁用规则；裁定项全不采用（不加“关于远黛”卡 / README 维持二态 / 开屏不改） |
-| 界面 v8 · 流光 | 🔄 | 12-14 #458 v1.7.1 实机退回：[复盘与修复](postmortems/2026-12-14-flow-171.md) · [原型](../design/ui/mockups/v8/index.html) · [换边实拍](../design/ui/flow-v8-live/repair-dock.webp) · [冷启动首帧](../design/ui/flow-v8-live/cold-start-first-frames.webp)。实际启动器搭配分支代码，正常、慢加载和超时均已验证。待新包验收；[星海潮汐与鱼](../design/ui/TIDE_DESIGN.md) 搁置。 |
+| 界面 v8 · 流光 | 🔄 | 12-14 #458 v1.7.1 实机退回：[复盘与修复](postmortems/2026-12-14-flow-171.md) · [原型](../design/ui/mockups/v8/index.html) · [换边实拍](../design/ui/flow-v8-live/repair-dock.webp) · [冷启动首帧](../design/ui/flow-v8-live/cold-start-first-frames.webp)。实际启动器搭配分支代码，正常、慢加载和超时均已验证。待新包验收。 |
+| 记忆 · 流光星脉 | 🔄 | 12-15 [01–05](../design/ui/TIDE_DESIGN.md)与[字纹](../design/ui/memory-imprint/README.md)均退回。记得体现在自然回应里，不在主画面铺陈内容。新试验[星脉](../design/ui/memory-pulse/README.md)沿用流光的入口和呼吸，星点彼此牵动，主动查找才读文字。未接正式页。 |
+| 天色与共时天气 | 🔄 | 12-15 [离线联动样稿](../design/ui/shared-sky/README.md)已交付：[四时](../design/ui/shared-sky/periods.webp)、[同刻天气](../design/ui/shared-sky/weather.webp)。当前场景未完工，仅作临时对照；拆掉客厅后远山与星脉 40 组定帧抽检通过。[实况与授权边界](../design/ui/SKY_WEATHER.md)不变；未接天气服务和正式页。 |
+| 雨中黄昏 · 静态分镜 | 🔄 | 12-16 [12 格整版](../design/ui/rain-story/sequence.webp)与[逐格稿](../design/ui/rain-story/index.html)已交付，源稿和单文件离线复测通过。[构图与连续性](../design/ui/rain-story/README.md)待体验；非最终场景，E 线视频及 UE 制作仍搁置。 |
+| 雨中黄昏 · 主镜头方案 | 🔄 | 12-17 [离线审阅稿](../design/ui/rain-master/index.html)与[制作说明](../design/ui/rain-master/README.md)待评审。40 mm 同一底片取左右两幅，三种灯罩摆法可对照。第 01 格[出图参考](../design/ui/rain-still/README.md)与[本机验图页](../design/ui/rain-still/index.html)已备，离线复测通过。未做写实静帧、动画或正式接入。 |
+| 流光 · 交互审查与跨软件样稿 | 🌱 | 12-17 [审查报告](../design/ui/flow-portable/AUDIT.md)、[折页样稿](../design/ui/flow-portable/flow-portable.html)、[接入说明](../design/ui/flow-portable/README.md)与[清单起步页](../design/ui/flow-portable/proof.html)。312 项断言通过，仅保留技术验证稿；先打磨远黛本体的视觉与动效，再提炼模板。正式流光只审查未修。 |
 
 ## D · 她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md）
 
@@ -78,6 +92,7 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
+| 雨中黄昏 · 第 7 格静帧工作流 | 🔄 | 12-16 [07-A/B/C](../design/yuandai/look/comfy/rain-07/README.md)静态检查不代表出图成功。07-A 实跑 20 步后全灰；[VAE 隔离对照](../design/yuandai/look/comfy/rain-07/vae-control.png)26 份解码未复现，含 BF16 原尺寸整图、FP32 显卡方图分块。未重跑采样，根因未定。 |
 | SCENE_VIDEO 影级预渲染方案（她在房间里生活） | ⏸ | `docs/SCENE_VIDEO_PLAN.md`（12-09 方案稿，**等他拍板方向**） |
 | 租 4090 训练 LoRA（AutoDL 实例 617） | 🔄 | 已训完待下权重验收（REPO_MAP §6，12-09） |
 
@@ -91,6 +106,7 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
+| 第一阶段 · 长期记忆与交互可靠性 | 🔄 | 12-18 [验收清单与接入顺序](architecture/STAGE1_MEMORY_ACCEPTANCE.md)：同版候选通过③隔离验证，周报输入 60/60 符合快照，重开旧对话、更正与撤回、叫停续办和通话乱序回放通过。正式程序未接入，浏览器交互和真实成稿待验。见[复跑记录](../PROJECT_STATE.md)。 |
 | 记忆与 Agent 可靠性 | 🔄 | 12-14 单次召回、推测筛选、历史追溯、对话更正和明确转述/玩笑拦截已接入。正式程序隔离重启，复验换模型、更正、[恢复与撤回](decisions/0006-memory-restore.md)；真实模型遵循、跨端同步待验证。见 [PROJECT_STATE](../PROJECT_STATE.md)；[语境复测](research/MEMORY_AGENT_BASELINE.md) `e90ac58` 留作基线。 |
 | 取出层评估 + 语义补题 | ⏸ | `47d99db`；补题需她机器验证，已排队 |
 
@@ -98,6 +114,8 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
+| 模块分工与同版交接 | 🔄 | 12-18 [PROJECT_STATE · 模块分工与交接](../PROJECT_STATE.md#模块分工与交接)：各窗口保留原计划；按样例分开验证，共享文件逐项接入。第一阶段先核对长期记忆候选与目标版本。12-20 [三窗同版起点](../PROJECT_STATE.md#三窗同版起点)：01、03、10 已从本地 `77d8e1f` 建独立工作树，完成只读定位。GitHub 已核对；[推送前验证](../PROJECT_STATE.md#推送前验证)失败 122 项（周报盲评 121、语音 1），`coord/stage1-base` 仅在本地，未推送。 |
+| 第一阶段逐文件接入清单 | 🔄 | 12-18 [PROJECT_STATE · 正式接入基线](../PROJECT_STATE.md#第一阶段正式接入基线)已定为 `8e9c671`；[28 份候选差异和验收条件](../PROJECT_STATE.md#第一阶段逐文件接入清单)另需核对 19 个路径。12-20 `77d8e1f` 仅为新窗开发起点，未提交差异另核；原仓未建正式接入分支，正式程序未接入。 |
 
 ---
 
@@ -134,6 +152,7 @@ flowchart TD
 | A · 记忆硬需求评估 + 取出层评估 | ✅ | `65eea34` / `47d99db`（12-08，纯评估） |
 | A · 能力清单对标 CAPABILITY_TOP | ✅ | `ad5ec10`（12-08，清单，落地分批） |
 | B · venture/flip 合并 | 🪓 | 12-06 主人裁定不做（`da78b1f` 对账） |
+| C · 月与曦 · 标志及字标试稿 | 🪓 | 2026-12-17 退回：主人更喜欢原版视觉和动效，四时不改成同形换色与统一节拍。保留[退回记录](../design/ui/xi-mark/README.md)；复看可打开[离线对照稿](../design/ui/xi-mark/index.html)切到「试稿」，仅在主人明确重启后再议。 |
 | C · 批 1+2：删暮粉 B 死代码、焦点环单一化、设置弹簧胶囊 | ✅ | `41929c4`（12-09） |
 | C · 批 5：空状态 + 主页面按钮压住统一 | ✅ | `d05bf92`（12-09，主人说做） |
 | C · README 顶部远山 logo（深浅色自动切换） | ✅ | `f4dc511` |

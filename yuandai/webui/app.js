@@ -6549,8 +6549,9 @@ $("#stale-reload").addEventListener("click", () => {
 // 浏览器 ⇄ 远黛 之间用 WebRTC 传声音（浏览器会对它做回声消除，外放时远黛不会被自己的声音打断），
 // 对话记录通过同一连接里的数据通道推过来，格式和打字聊天一样。
 let voiceInfo = null;
-const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false, rows: {} };
-let voiceStarting = false;   // rows：电话里说完的回答（等着换成语音条）
+const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false, rows: {} };   // rows：电话里说完的回答（等着换成语音条）
+let voiceStarting = false;
+let voiceCallRevision = 0;   // 挂断立即作废旧拨号；重拨后 voice.on 又为真，不能靠它认出上一通。
 const VOICE_STATES = {
   connecting: "正在连接…", listening: "正在听，请说话", hearing: "正在听你说…",
   thinking: "远黛在想…", speaking: "远黛在说话（你开口可以打断她）",
@@ -6765,16 +6766,21 @@ async function startVoice(first = "", how = "button", t0 = performance.now()) {
     return;
   }
   chatViewRevision++;
+  const revision = ++voiceCallRevision;
+  const isCurrent = () => revision === voiceCallRevision;
   voiceStarting = true;
-  try { await startVoiceConnection(first, how, t0); }
-  finally { voiceStarting = false; }
+  try { await startVoiceConnection(first, how, t0, isCurrent); }
+  finally { if (isCurrent()) voiceStarting = false; }
 }
-async function startVoiceConnection(first, how, t0) {
+async function startVoiceConnection(first, how, t0, isCurrent) {
   voice.timing = { how, first: !!first, t0, ms: {}, sent: false };
   stopWake();                                       // 通话时麦克风给通话用
   if (!state || !state.configured) { hintToast("先选一个模型吧"); showView("settings"); return; }
   let info;
-  try { info = voiceInfo = await api("/api/voice", undefined, undefined, 15000); } catch (e) { toast(e.message, true); return; }
+  try { info = await api("/api/voice", undefined, undefined, 15000); }
+  catch (e) { if (isCurrent()) toast(e.message, true); return; }
+  if (!isCurrent()) return;
+  voiceInfo = info;
   callMark("info");
   if (!info.installed) {
     hintToast("语音组件还没装好，请在“设置 → 声音”里安装。");
@@ -6791,58 +6797,73 @@ async function startVoiceConnection(first, how, t0) {
     return;
   }
   setVoiceUi(true);
+  let stream;
   try {
-    voice.stream = await navigator.mediaDevices.getUserMedia({
+    stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
   } catch (e) {
+    if (!isCurrent()) return;
     stopVoice(false);
     hintToast("没有拿到麦克风：请点浏览器地址栏左边的图标，把“麦克风”改成“允许”，然后再点一次“语音”。（" + e.name + "）");
     return;
   }
+  // 浏览器的授权弹窗不能由页面取消。迟到的流只停自己的音轨，不能写入新通话。
+  if (!isCurrent()) { stream.getTracks().forEach((t) => t.stop()); return; }
+  voice.stream = stream;
   callMark("mic");
   lineAudio();
   try {
     const pc = voice.pc = new (window.RTCPeerConnection || window.webkitRTCPeerConnection)();
-    pc.addTransceiver(voice.stream.getAudioTracks()[0], { direction: "sendrecv" });
+    pc.addTransceiver(stream.getAudioTracks()[0], { direction: "sendrecv" });
     const dc = voice.dc = pc.createDataChannel("chat", { ordered: true });
     dc.onopen = () => {
+      if (!isCurrent()) return;
       voice.ping = setInterval(() => { if (dc.readyState === "open") dc.send("ping: " + Date.now()); }, 1000);
     };
     dc.onmessage = (e) => {
+      if (!isCurrent()) return;
       let m; try { m = JSON.parse(e.data); } catch (_) { return; }
       if (m && m.type === "yuandai" && m.event) onVoiceEvent(m.event);
     };
     pc.ontrack = (e) => {
+      if (!isCurrent()) return;
       const audio = $("#voice-audio");
       audio.srcObject = (e.streams && e.streams[0]) || new MediaStream([e.track]);
       audio.play().catch(() => {});
       lineAudio();
     };
     pc.onconnectionstatechange = () => {
-      if (voice.pc !== pc) return;
+      if (!isCurrent()) return;
       if (pc.connectionState === "failed") {
         // 先记下浏览器这边试连的结果（关掉连接以后就拿不到了；开发者在云端看，不用他描述）
         reportIce(pc).finally(() => {
-          if (voice.pc !== pc) return;
+          if (!isCurrent()) return;
           stopVoice();
           toast("语音连接断了：浏览器和远黛之间的声音通道没连上。请再点一次“语音”；如果一直这样，请把这句话告诉开发者。", true);
         });
       }
     };
-    await pc.setLocalDescription(await pc.createOffer());
+    const offer = await pc.createOffer();
+    if (!isCurrent()) return;
+    await pc.setLocalDescription(offer);
+    if (!isCurrent()) return;
     await waitIceGathering(pc, 2000);
+    if (!isCurrent()) return;
     const answer = await api("/api/voice/offer", { sdp: pc.localDescription.sdp, type: pc.localDescription.type, first });
-    if (voice.pc !== pc) return;            // 等待期间用户已经挂断
+    if (!isCurrent()) return;
     callMark("answer");
     await pc.setRemoteDescription({ sdp: answer.sdp, type: answer.type });
   } catch (e) {
+    if (!isCurrent()) return;
     stopVoice();
     toast("开始语音对话失败：" + e.message, true);
   }
 }
 
 function stopVoice(tellServer = true, by = "") {
+  voiceCallRevision++;
+  voiceStarting = false;
   sendCallTiming();
   if (voice.ping) clearInterval(voice.ping);
   if (voice.pc) { try { voice.pc.close(); } catch (_) { /* ignore */ } }
