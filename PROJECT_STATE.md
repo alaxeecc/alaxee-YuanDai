@@ -5,6 +5,24 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-20 · 统筹：三窗同版起点与 GitHub 同步
+
+### 三窗同版起点
+
+- 新窗只认提交，不认目录名：共同本地基线 `77d8e1fc69a414a6b0f64777f43b079e62fdd835`（父链 `77d8e1f → 6f030ee → e4ed907 → 8e9c671`）。三个隔离工作树均干净停在此提交：01 Agent 智能核心 `claude/yd01-agent-9a8b5f`、03 工具与任务执行 `claude/yd03-tools-b0c09e`、10 UI 功能交互 `claude/yd10-ui-89ad56`。
+- 首轮只做只读定位；单写者，各窗只改自己模块，统筹只在共享进度文档精确追加并带回提交证据。达标后按路径接入，不整体拼接；正式程序未接入。
+- 旧工作树和他人未提交改动原样保留，不暂存、不覆盖、不清理。旧基线 80/80 只作历史，不作 `77d8e1f` 验收；本轮未验新功能。
+
+### GitHub 同步
+
+- 12-20 实查 GitHub：远端 `main` 与本地 `main` 同为 `8e9c67161a9931574df1e2205daf0903ac5f1ffb`；共同基线的三个提交（`e4ed907`、`6f030ee`、`77d8e1f`）当时不在 GitHub（API 422）。远端另有 `handoff/20261218`（`64d4f99f85d1ad4a4e4f6bc25015af9c143c7bcd`）。
+- 远端 `feat/independent-dev` 为 `5a7c5a7591e31aa6329258baf6b7667b8c8eba26`，与本地其他工作树同名分支 `6d4d351d0758bbb35f5c46b4d9d77d44e7f30686` 不同；不覆盖、不强推，本线不碰。远端 `ui/flow-171-audit` 与本地该分支同为 `a332d4e0a65d4e3bfa4d1898c775a59fea72d625`（另一条 UI 线）。
+- 本线只把 `77d8e1f` 加本次统筹文档记录推到新分支 `coord/stage1-base`（不推 `main`、不开 PR、不合并）；不动其他分支和工作树。
+
+### 第一阶段逐文件接入清单
+
+- `77d8e1f` 是 01、03、10 三窗共同开发起点；各窗产出需回传实际提交与验证。原仓未建正式接入分支；原脏工作树里的旧版 01/03/10 差异和验收条件另核，未带入本次同步，不标已完成。
+
 ## 2026-12-15 · 流光界面本地验收（ui/flow-clarity，未发布）
 
 - #459 已发布 v1.7.2。本轮在 `98073f4` 基础上，按用户决定固定显示 token、时间、tok/s，缺值省略。顶部只显示简称，全名和服务商在模型菜单核对。对话不显示召回，手动更正在记忆页。[桌面和窄屏截图](design/ui/flow-v8-live/reply-clarity.webp) · [显示依据](docs/W_UI_COPY.md) · [退回记录](docs/decisions/0007-flow-v8-live.md)。
