@@ -733,6 +733,51 @@ def test_she_starts_speaking_before_the_whole_answer_is_written():
 
 
 @needs_voice
+def test_hangup_drops_speech_helpers_without_stopping_brain(monkeypatch):
+    """The old call must release both speech tasks while its model thread keeps working."""
+    import threading
+    from yuandai import voice_pipeline as vp
+
+    started, resume, finished = threading.Event(), threading.Event(), threading.Event()
+    observed = {}
+
+    def run(text, emit):
+        started.set()
+        if resume.wait(5):
+            finished.set()
+        return '完成。'
+
+    async def exercise():
+        def create(coro, name):
+            task = observed[name] = asyncio.create_task(coro, name=name)
+            return task
+
+        async def cancel(task):
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+        processor = vp.YuanDaiBrain(vp.Brain(run=run, stop=lambda: None), lambda ev: None)
+        monkeypatch.setattr(processor, 'create_task', create)
+        monkeypatch.setattr(processor, 'cancel_task', cancel)
+        monkeypatch.setattr(vp, 'FILLER_AFTER', 30)
+        processor._loop = asyncio.get_running_loop()
+        processor._wake = asyncio.Event()
+        processor._worker_task = asyncio.create_task(processor._worker())
+        try:
+            processor.hear('继续。')
+            assert await asyncio.to_thread(started.wait, 2)
+            assert set(observed) == {'yuandai-speak', 'yuandai-filler'}
+            await asyncio.wait_for(processor._shutdown(), 2)
+            assert not finished.is_set()
+            assert not [t.get_name() for t in observed.values() if not t.done()]
+        finally:
+            resume.set()
+            assert await asyncio.to_thread(finished.wait, 2)
+
+    asyncio.run(exercise())
+
+
+@needs_voice
 def test_slow_brain_she_says_um_first_then_answers():
     """本机模型读提示、想要好几秒：他说完 1 秒她还没开口，先“嗯”一声，再说回答；网页的 ⏱ 里记下“嗯”的时刻。"""
     if _ready_wav() is None:

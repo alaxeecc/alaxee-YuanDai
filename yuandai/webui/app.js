@@ -14,7 +14,9 @@ async function api(path, body, method, timeoutMs) {
   const timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : null;
   try {
     const extra = ac ? { signal: ac.signal } : {};
-    const opts = method ? { method, ...extra } : body === undefined ? { ...extra } : {
+    // 显式请求既可传方法名，也可传带请求头的配置（拨号 GET）；超时仍由这里控制。
+    const request = typeof method === "string" ? { method } : method;
+    const opts = request ? { ...request, ...extra } : body === undefined ? { ...extra } : {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), ...extra,
     };
     const r = await fetch(path, opts);
@@ -6437,8 +6439,9 @@ $("#stale-reload").addEventListener("click", () => {
 // 浏览器 ⇄ 远黛 之间用 WebRTC 传声音（浏览器会对它做回声消除，外放时远黛不会被自己的声音打断），
 // 对话记录通过同一连接里的数据通道推过来，格式和打字聊天一样。
 let voiceInfo = null;
-const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false, rows: {} };
-let voiceStarting = false;   // rows：电话里说完的回答（等着换成语音条）
+const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false, rows: {} };   // rows：电话里说完的回答（等着换成语音条）
+let voiceStarting = false;
+let voiceCallRevision = 0;   // 挂断立即作废旧拨号；重拨后 voice.on 又为真，不能靠它认出上一通。
 const VOICE_STATES = {
   connecting: "正在连接…", listening: "正在听，请说话", hearing: "正在听你说…",
   thinking: "远黛在想…", speaking: "远黛在说话（你开口可以打断她）",
@@ -6547,8 +6550,8 @@ function onVoiceEvent(ev) {
   if (ev.type === "voice_note") {
     // 电话里她这一轮说完了，说出去的声音存成了语音条（voice_pipeline.CallRecorder）：这句回答换成一条语音（“转文字”看字），
     // 和打字时她发的语音条一样。他已经在电话里听过了，不自动放
-    const t = voice.rows[ev.task_id];
-    if (t && ev.voice && ev.voice.file) {
+    const t = typeof ev.task_id === "string" && voice.rows[ev.task_id];
+    if (t && t.callId === voice.callId && t.chatId === currentChat && ev.voice?.file) {
       const a = [...t.row.querySelectorAll(":scope > .answer:not(.err)")].pop();
       const note = voiceNote(ev.voice, t.text);
       if (a) a.replaceWith(note); else t.row.append(note);
@@ -6562,7 +6565,10 @@ function onVoiceEvent(ev) {
   setThinking(voice.turn, ev.type !== "done");
   handleEvent(voice.turn, ev);
   if (ev.type === "done") {
-    if (ev.ok && ev.task_id && ev.answer) voice.rows[ev.task_id] = { row: voice.turn.row, text: ev.answer };
+    if (ev.ok && typeof ev.task_id === "string" && ev.task_id.trim() && ev.answer &&
+        (!voice.turn.taskId || voice.turn.taskId === ev.task_id)) {
+      voice.rows[ev.task_id] = { row: voice.turn.row, text: ev.answer, callId: voice.callId, chatId: currentChat };
+    }
     voice.turn = null; loadPlatforms();
   }
 }
@@ -6632,16 +6638,22 @@ async function startVoice(first = "", how = "button", t0 = performance.now()) {
     return;
   }
   chatViewRevision++;
+  const revision = ++voiceCallRevision;
+  const isCurrent = () => revision === voiceCallRevision;
   voiceStarting = true;
-  try { await startVoiceConnection(first, how, t0); }
-  finally { voiceStarting = false; }
+  try { await startVoiceConnection(first, how, t0, isCurrent); }
+  finally { if (isCurrent()) voiceStarting = false; }
 }
-async function startVoiceConnection(first, how, t0) {
+async function startVoiceConnection(first, how, t0, isCurrent) {
   voice.timing = { how, first: !!first, t0, ms: {}, sent: false };
   stopWake();                                       // 通话时麦克风给通话用
   if (!state || !state.configured) { hintToast("请先选择模型"); showView("settings", "model"); return; }
   let info;
-  try { info = voiceInfo = await api("/api/voice", undefined, undefined, 15000); } catch (e) { toast(e.message, true); return; }
+  try { info = await api("/api/voice", undefined, { method: "GET", headers: { "X-Voice-Dial": "1" } }, 15000); }
+  catch (e) { if (isCurrent()) toast(e.message, true); return; }
+  if (!isCurrent()) return;
+  const { call_id, ...settings } = info;
+  voiceInfo = settings;
   callMark("info");
   if (!info.installed) {
     hintToast("语音组件未就绪，请在“设置 → 声音”中检查安装状态。");
@@ -6657,91 +6669,105 @@ async function startVoiceConnection(first, how, t0) {
     addAssistant(unsupported, true);
     return;
   }
+  if (typeof call_id !== "string" || !call_id.trim()) {
+    hintToast("未取得通话编号，请重新拨打。"); return;
+  }
+  // 刷新设置也会重写 voiceInfo，通话编号只跟本次拨号走。
+  voice.callId = call_id;
   setVoiceUi(true);
+  let stream;
   try {
-    voice.stream = await navigator.mediaDevices.getUserMedia({
+    stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
   } catch (e) {
+    if (!isCurrent()) return;
     stopVoice(false);
     hintToast("无法访问麦克风，请检查设备和麦克风权限（" + e.name + "）。");
     return;
   }
+  // 浏览器的授权弹窗不能由页面取消。迟到的流只停自己的音轨，不能写入新通话。
+  if (!isCurrent()) { stream.getTracks().forEach((t) => t.stop()); return; }
+  voice.stream = stream;
   callMark("mic");
   lineAudio();
   try {
     const pc = voice.pc = new (window.RTCPeerConnection || window.webkitRTCPeerConnection)();
-    pc.addTransceiver(voice.stream.getAudioTracks()[0], { direction: "sendrecv" });
+    pc.addTransceiver(stream.getAudioTracks()[0], { direction: "sendrecv" });
     const dc = voice.dc = pc.createDataChannel("chat", { ordered: true });
     dc.onopen = () => {
+      if (!isCurrent()) return;
       voice.ping = setInterval(() => { if (dc.readyState === "open") dc.send("ping: " + Date.now()); }, 1000);
     };
     dc.onmessage = (e) => {
+      if (!isCurrent()) return;
       let m; try { m = JSON.parse(e.data); } catch (_) { return; }
       if (m && m.type === "yuandai" && m.event) onVoiceEvent(m.event);
     };
     pc.ontrack = (e) => {
+      if (!isCurrent()) return;
       const audio = $("#voice-audio");
       audio.srcObject = (e.streams && e.streams[0]) || new MediaStream([e.track]);
       audio.play().catch(() => {});
       lineAudio();
     };
     pc.onconnectionstatechange = () => {
-      if (voice.pc !== pc) return;
+      if (!isCurrent()) return;
       if (pc.connectionState === "failed") {
         // 先记下浏览器这边试连的结果（关掉连接以后就拿不到了；开发者在云端看，不用他描述）
         reportIce(pc).finally(() => {
-          if (voice.pc !== pc) return;
+          if (!isCurrent()) return;
           stopVoice();
           toast("语音连接失败，请重新发起通话。", true);
         });
       }
     };
-    await pc.setLocalDescription(await pc.createOffer());
+    const offer = await pc.createOffer();
+    if (!isCurrent()) return;
+    await pc.setLocalDescription(offer);
+    if (!isCurrent()) return;
     await waitIceGathering(pc, 2000);
-    const answer = await api("/api/voice/offer", { sdp: pc.localDescription.sdp, type: pc.localDescription.type, first });
-    if (voice.pc !== pc) return;            // 等待期间用户已经挂断
+    if (!isCurrent()) return;
+    const answer = await api("/api/voice/offer", { sdp: pc.localDescription.sdp, type: pc.localDescription.type, first, call_id });
+    if (!isCurrent()) return;
     callMark("answer");
     await pc.setRemoteDescription({ sdp: answer.sdp, type: answer.type });
   } catch (e) {
+    if (!isCurrent()) return;
     stopVoice();
     toast("开始语音对话失败：" + e.message, true);
   }
 }
 
 function stopVoice(tellServer = true, by = "") {
+  voiceCallRevision++;
+  voiceStarting = false;
   sendCallTiming();
   if (voice.ping) clearInterval(voice.ping);
   if (voice.pc) { try { voice.pc.close(); } catch (_) { /* ignore */ } }
   if (voice.stream) voice.stream.getTracks().forEach((t) => t.stop());
   const kept = voice.turn;                          // 挂的时候她正在想 / 做事：挂电话不停她（12-04 他说的），做完接在这一条里
-  Object.assign(voice, { pc: null, dc: null, stream: null, ping: null, turn: null });
+  const call_id = voice.callId;
+  Object.assign(voice, { pc: null, dc: null, stream: null, ping: null, turn: null, callId: null });
   $("#voice-audio").srcObject = null;
   setVoiceUi(false);
   showHeard(null);
   if (kept) awayWatch(kept);
-  if (tellServer) api("/api/voice/hangup", { by: by || "page" }).catch(() => {});
+  if (tellServer) api("/api/voice/hangup", { by: by || "page", call_id }).catch(() => {});
   setTimeout(syncWake, 1500);                       // 挂了电话：接着听名字（开着的话）
   setTimeout(lateVoiceNotes, 4000);
 }
 
 // 挂了电话她还在做（挂电话只是不用嘴说了，不是让她停）：这一条显示“她接着在做”，隔几秒问一次她做完没有，
 // 做完从聊天记录里把回答接上（不念出来：电话已经挂了）。又打过来了：电话里接着说，这里就不等了
-const away = { turn: null, timer: 0, base: -1 };
+const away = { turn: null, timer: 0, chatId: "", revision: 0 };
 async function awayWatch(turn) {
   clearTimeout(away.timer);
-  away.turn = turn; away.base = -1;
+  away.turn = turn; away.chatId = currentChat; away.revision = chatViewRevision;
   setBusyAway(true);
   setThinking(turn, true);
   const lab = turn.thinking && turn.thinking.querySelector("span");
   if (lab) lab.textContent = "通话已结束，任务仍在进行。";
-  if (!turn.taskId) {
-    try {
-      const r = await api("/api/history");
-      if (away.turn !== turn) return;
-      away.base = r.messages.length;
-    } catch (_) { /* 尚未收到任务编号 */ }
-  }
   away.timer = setTimeout(awayPoll, 3000);
 }
 async function awayPoll() {
@@ -6758,17 +6784,20 @@ async function awayPoll() {
     if (s.busy) { away.timer = setTimeout(awayPoll, 4000); return; }
     const r = await api("/api/history");
     if (away.turn !== turn) return;
-    // 挂断后主动消息可能排在任务后面，按任务编号找回原回复和同一组统计。
-    const m = r.messages.findLast((x, i) => {
-      if (x.role !== "assistant" || x.proactive) return false;
-      if (turn.taskId) return x.task_id === turn.taskId;
-      // 刚说完就挂断，任务编号可能还没传过来。不能把上轮结果补到这里。
-      const user = r.messages[i - 1];
-      return user?.role === "user" && (user.content === turn.goal || user.heard === turn.goal) &&
-        (away.base < 0 || i >= away.base);
-    });
     away.turn = null;
     setBusyAway(false);
+    if (voice.on || currentChat !== away.chatId || r.chat_id !== away.chatId) {
+      setThinking(turn, false); return;
+    }
+    // 刚说完就挂断，可能还没收到任务号。只在原视图重绘已保存的对话，不按同文猜气泡。
+    if (!turn.taskId) {
+      setThinking(turn, false);
+      if (away.revision === chatViewRevision && !running && !voiceStarting && Array.isArray(r.messages)) {
+        clearMessages(); await loadHistory(r);
+      }
+      return;
+    }
+    const m = r.messages.findLast(x => x.role === "assistant" && !x.proactive && x.task_id === turn.taskId);
     if (m) {
       handleEvent(turn, { type: "done", ok: !m.error, answer: m.error ? "" : m.content, error: m.error ? m.content : "",
         media: m.media, stats: m.stats, resumable: !!m.resumable, task_id: m.task_id, status: m.status });
@@ -6784,7 +6813,8 @@ async function lateVoiceNotes() {
     const r = await api("/api/history");
     for (const [taskId, t] of left) {
       const m = r.messages.findLast(x => x.role === "assistant" && x.task_id === taskId);
-      if (voice.rows[taskId] !== t || !m?.media?.voice?.file) continue;
+      if (voice.rows[taskId] !== t || t.chatId !== currentChat || r.chat_id !== t.chatId ||
+          m?.error || !m?.media?.voice?.file) continue;
       const a = [...t.row.querySelectorAll(":scope > .answer:not(.err)")].pop();
       const note = voiceNote(m.media.voice, t.text);
       if (a) a.replaceWith(note); else t.row.append(note);
@@ -7143,7 +7173,12 @@ setTimeout(async () => {                            // 打开页面一会儿后�
   syncWake();
   syncAlways();
 }, 3000);
-window.addEventListener("pagehide", () => { if (voice.on) navigator.sendBeacon("/api/voice/hangup"); });
+window.addEventListener("pagehide", () => {
+  if (!voice.on && !voiceStarting) return;
+  const { on, callId: call_id } = voice;
+  stopVoice(false);
+  if (on) navigator.sendBeacon("/api/voice/hangup", new Blob([JSON.stringify({ by: "page", call_id })], { type: "application/json" }));
+});
 
 // ---------- 设置 → 语音对话 ----------
 function fillSelect(sel, items, value) {

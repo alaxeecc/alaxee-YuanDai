@@ -55,6 +55,7 @@ from . import free_pool
 from . import routing
 from . import usage
 from . import voice as vc
+from .voice_calls import VoiceCalls, VoiceHandoff
 from . import share as sh
 from . import skill_evals as se
 from . import skills_install as si
@@ -79,7 +80,7 @@ from .providers import (
     migrate_legacy_custom,
     new_custom_id,
 )
-from .tasks import INTERRUPTED, RESUMABLE, STOPPED, STATUS_TEXT, TaskStore, check_sequence, summarize
+from .tasks import INTERRUPTED, RESUMABLE, STATUS_TEXT, TaskStore, check_sequence, summarize
 from .api import brain as brain_api, checkup as checkup_api
 from .api import task_actions as task_actions_api, update_guard, remote_tts as remote_tts_api
 from .api import memory as memory_api
@@ -227,8 +228,10 @@ class AppState(TrialHooks):
         self.lock = threading.Lock()
         self.busy = False
         self.active_task_id = ""          # 只在当前前台任务报告身份后设置，由 lock 保护
+        self.resuming_task_id = ""        # 任务页已占前台但线程可能尚未启动，不能据此接受定向停止
         self.active_job = None             # 流的身份：旧连接结束时不得停掉新工作
         self.reload_pending = False      # 她回答时改的设置：已经存好，这一轮说完再换上（apply_settings）
+        self._reload_mcp_pending = False  # 云端恢复还需重连外部服务；只重试重连时不用再换 Agent
         self.after_turn: list = []       # 她回答时点的“更新”“重启”：这一轮说完再做（turn_over）
         self.taking_added = False            # 打字聊天的这一轮还收不收他补充的话（/api/chat/add）
         self.stop_event = threading.Event()
@@ -358,33 +361,72 @@ class AppState(TrialHooks):
         """用户添加的自定义接口（可以有多个）。"""
         return clean_customs(cfg.read_local_settings(self.local_path).get("custom_providers"))
 
+    def _apply_pending_locked(self) -> bool:
+        """调用方持有 self.lock，和开始对话互斥。每项成功后才清掉，失败留待下次空闲。"""
+        if self.busy:
+            return False
+        if self.reload_pending:
+            self.reload()
+            self.reload_pending = False
+        if self._reload_mcp_pending and self.extensions:
+            try:
+                # 只提交异步重连，不等网络；提交失败也不重复换掉已生效的 Agent。
+                self.extensions.mcp.reload(wait=False, force=True)
+            except Exception as e:  # noqa: BLE001
+                checkup.fell_back("settings_mcp_reload", type(e).__name__)
+            else:
+                self._reload_mcp_pending = False
+        return True
+
     def apply_settings(self) -> bool:
         """改好的设置生效（12-04 他：“体检完了回答问题时用不上，卡在这”）。
         她没在回答：马上换上。在回答：页面上马上看到新的设置（self.settings 先读进来），
         换模型等这一轮说完（turn_over）——中途换掉 Agent，这一轮的话会记到旧的那个上、丢掉，补充的话也会送错地方。
         返回 True = 已经生效；False = 存好了，她说完这句就换上。"""
         with self.lock:
-            if not self.busy:
-                self.reload_pending = False
-                self.reload()
-                return True
             self.reload_pending = True
-            with contextlib.suppress(Exception):
+            if self._apply_pending_locked():
+                return True
+            # 只有手动修改才需要回答中立即回显，云端恢复不提前替换当前设置。
+            try:
                 self.settings = self.load()
+            except Exception as e:  # noqa: BLE001
+                checkup.fell_back("settings_preview", type(e).__name__)
             return False
 
-    def turn_over(self) -> None:
-        """一轮说完（busy 已经放下）：她回答时改的设置现在换上；她回答时点的更新、重启现在做。"""
-        if self.reload_pending:
-            with self.lock:
-                if self.reload_pending and not self.busy:
-                    self.reload_pending = False
-                    try:
-                        self.reload()
-                    except Exception:  # noqa: BLE001
-                        diag.report_exc("说完后换上设置")
+    def claim_turn(self, *, taking_added=False, voice=None, away=False, retired=None, resuming=""):
+        """文字、语音和挂断续做共用一个前台位置；拒绝时不动已有任务。"""
         with self.lock:
+            if self.busy or (retired is not None and retired()):
+                return None
+            self.busy = True
+            self.active_job = object()
+            self.active_task_id = ""
+            self.resuming_task_id = resuming
+            self.taking_added = taking_added
+            self.stop_event.clear()
+            if voice is not None:
+                voice.update(owned=True, away=away, interjected=False, cancelled=False)
+            return self.active_job
+
+    def turn_over(self, token=None, *, voice=None, stream=None) -> None:
+        """先保存旧实例，再在同一把锁内交还前台并换设置。无令牌只尝试补办，不能结束别人的轮次。"""
+        with self.lock:
+            if token is not None:
+                if token is not self.active_job:
+                    return
+                self.busy = self.taking_added = False
+                self.active_job = None
+                self.active_task_id = self.resuming_task_id = ""
+                if voice is not None:
+                    voice["owned"] = False
+            try:
+                self._apply_pending_locked()
+            except Exception:  # noqa: BLE001
+                diag.report_exc("说完后换上设置")
             jobs, self.after_turn = (self.after_turn, []) if not self.busy else ([], self.after_turn)
+        if stream is not None:
+            stream.put(None)  # 重启回调前先结束旧流
         if jobs:
             for job in jobs:
                 try:
@@ -400,17 +442,15 @@ class AppState(TrialHooks):
         return not self.busy
 
     def _settings_restored(self, names: list[str]) -> None:
-        """云端的设置拉下来了（换了电脑、或者在另一台电脑上改过）：等她这一轮说完，重新读设置、重连外部服务，马上生效。"""
+        """云端设置落地后，和手动设置一样：空闲立即换，忙时登记到轮末。"""
+        reconnect = not {"mcp", "platforms", "env"}.isdisjoint(names)
+
         def apply() -> None:
-            for _ in range(1800):                       # 她在回答：最多等半小时，不在半句话中间换掉她
-                if not self.busy:
-                    break
-                time.sleep(1)
             try:
                 with self.lock:
-                    self.reload()
-                if self.extensions and ({"mcp", "platforms", "env"} & set(names)):
-                    self.extensions.mcp.reload(wait=False, force=not self.busy)
+                    self.reload_pending = True
+                    self._reload_mcp_pending |= reconnect
+                    self._apply_pending_locked()
             except Exception as e:  # noqa: BLE001  拉下来的设置有问题也不能把远黛弄挂
                 diag.report_exc("套用云端设置", e, echo=False)
         threading.Thread(target=apply, name="settings-restored", daemon=True).start()
@@ -805,7 +845,9 @@ class AppState(TrialHooks):
         self._last_turn = {"end": time.time(), "secs": secs, "kind": kind}
 
     def turn_stopped(self) -> None:
-        """他按了停止。"""
+        """他按了停止。两个入口都在前台锁内调用。"""
+        if getattr(self, "voice_handoff", None):
+            self.voice_handoff.cancel_locked()
         t = self._turn
         if t is not None and self.patience is not None and not t["judged"]:
             t["judged"] = True
@@ -2314,9 +2356,14 @@ class AppState(TrialHooks):
             return None
         ex.prune_voices(media)
         note = {"file": name, "seconds": ex.wav_seconds(wav), "call": True}
-        if self.agent.attach_media(answer, {"voice": note}):
-            self.save_session()
-        diag.event("call.voice_note", task_id=str(done.get("task_id") or ""), seconds=note["seconds"])
+        task_id = done.get("task_id")
+        if not isinstance(task_id, str):
+            task_id = ""
+        # 录音线程可能晚于挂断。匹配和写回期间不能换对话或重载 Agent。
+        with self.lock:
+            if self.agent is not None and self.agent.attach_media(answer, {"voice": note}, task_id=task_id):
+                self.save_session()
+        diag.event("call.voice_note", task_id=task_id, seconds=note["seconds"])
         return note
 
     def describe_stickers(self) -> None:
@@ -2752,6 +2799,7 @@ class VoiceIn(BaseModel):
 
 
 class HangupIn(BaseModel):
+    call_id: str | None = None
     by: str = ""          # 怎么挂的：button / word（说了口令）/ key（Esc、空格、快捷键）/ idle / page / error
 
 
@@ -2779,6 +2827,7 @@ class VoiceRemoteIn(BaseModel):
 
 
 class VoiceOfferIn(BaseModel):
+    call_id: str | None = None
     sdp: str
     type: str
     pc_id: str | None = None
@@ -2793,6 +2842,7 @@ class IceCandidateIn(BaseModel):
 
 
 class VoicePatchIn(BaseModel):
+    call_id: str | None = None
     pc_id: str
     candidates: list[IceCandidateIn] = Field(default_factory=list)
 
@@ -2836,6 +2886,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     st = state or AppState()
     st.voice_transport = voice_transport
     st.model_transport = transport
+    calls = VoiceCalls()
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -2870,16 +2921,15 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             await asyncio.to_thread(st.camera.stop)
         if st.world_hub is not None:
             await asyncio.to_thread(st.world_hub.stop)
-        handler = getattr(_app.state, "voice_handler", None)
-        if handler is not None:   # 退出时挂断语音通话
-            with contextlib.suppress(Exception):
-                await handler.close()
+        if calls.current:
+            await calls.close(calls.current)
         if st.extensions:  # 退出时关掉 MCP 服务的连接和子进程
             await asyncio.to_thread(st.extensions.close)
 
     app = FastAPI(title="远黛", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.yd = st
-    st.in_call = lambda: bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
+    app.state.voice_tasks = set()
+    st.in_call = calls.active
 
     @app.exception_handler(Exception)
     async def unexpected_error(request: Request, exc: Exception):
@@ -2953,7 +3003,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     st.restart_fn = lambda: _do_restart()
     st.can_restart = lambda: _can_restart()
-    st.voice_active = lambda: bool(getattr(app.state, "voice_tasks", None))
+    st.voice_active = lambda: calls.current is not None or bool(app.state.voice_tasks)
 
     def _do_restart() -> None:
         app.state.exit_code = RESTART_CODE
@@ -3799,27 +3849,28 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         return {"ok": True}
     @app.post("/api/stop")
     def stop():
-        st.turn_stopped()
-        st.stop_event.set()
+        with st.lock:
+            st.turn_stopped()
+            st.stop_event.set()
         return {"ok": True}
 
-    def _stream_job(job, log_input: str | None):
+    def _finish_turn(token, *, voice=None, stream=None):
+        try:
+            st.turn_end(None)  # 异常退出的轮次不计入统计
+            with st.lock:  # 与迟到的录音回调串行写入同一会话和临时文件
+                st.save_session()  # 仍然占用前台，保存的是这一轮的实例
+        except Exception:  # noqa: BLE001
+            diag.report_exc("对话收尾保存")
+        finally:
+            st.turn_over(token, voice=voice, stream=stream)
+            handoff.schedule()  # 等保存、设置切换和前台交还完成，包括文字轮抢先的情况
+
+    def _stream_job(job, log_input: str | None, *, resuming=""):
         """在后台线程里跑一个 Agent 任务（新对话或继续任务），把每一步推给网页（SSE）。"""
-        with st.lock:
-            if st.busy:
-                raise HTTPException(409, "远黛还在回答上一条")
-            st.busy = True
-            st.active_job = job_token = object()
-            st.active_task_id = ""
-            st.taking_added = log_input is not None     # 打字聊天：她做着的时候他可以补充（/api/chat/add）
-            st.stop_event.clear()
-        agent = st.agent
         q: queue.Queue = queue.Queue()
-        hub = st.world_active()
-        if log_input is not None:
-            st.note_user()                   # 你说话了：她之前主动说的都算回过了
-            st.heard(log_input)
-        st.turn_begin()
+        job_token = st.claim_turn(taking_added=log_input is not None, resuming=resuming)
+        if job_token is None:
+            raise HTTPException(409, "远黛还在回答上一条")
 
         def on_step(step: StepRecord) -> None:
             st.record_active_task(step)
@@ -3829,11 +3880,21 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         def run() -> None:
             t0 = time.time()
             answer, gesture = "", ""
-            st.face.chat_started()               # UE5 里的脸：在想
-            if hub is not None:
-                with contextlib.suppress(Exception):
-                    hub.on_chat_start()          # 屏幕小世界：她放下手上的事，走到屏幕前
+            hub = None
             try:
+                if resuming:
+                    with st.lock:
+                        handoff.manual_claim_locked()
+                agent = st.agent
+                hub = st.world_active()
+                if log_input is not None:
+                    st.note_user()
+                    st.heard(log_input)
+                st.turn_begin()
+                st.face.chat_started()           # UE5 里的脸：在想
+                if hub is not None:
+                    with contextlib.suppress(Exception):
+                        hub.on_chat_start()      # 屏幕小世界：她放下手上的事，走到屏幕前
                 result = job(agent, on_step, st.stop_event.is_set)
                 st.turn_end(result)
                 answer = result.answer if result.ok else ""
@@ -3852,21 +3913,19 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             finally:
                 with st.lock:
                     st.taking_added = False
-                st.turn_end(None)                # 出错了：这一轮不算数
                 with contextlib.suppress(Exception):
                     st.face.chat_done(answer, gesture)
                 if hub is not None:
                     with contextlib.suppress(Exception):
                         hub.on_chat_done(answer, gesture)
-                st.save_session()
-                with st.lock:
-                    st.busy = False
-                    st.active_job = None
-                    st.active_task_id = ""
-                q.put(None)
-                st.turn_over()                   # 她回答时改的设置：现在换上
+                _finish_turn(job_token, stream=q)
 
-        threading.Thread(target=run, daemon=True).start()
+        try:
+            threading.Thread(target=run, daemon=True).start()
+        except Exception:
+            st.turn_over(job_token)
+            handoff.schedule()  # 手动线程没能启动，不能吞掉此时等待接手的任务
+            raise
 
         return StreamingResponse(task_actions_api.stream_queue(st, q, job_token), media_type="text/event-stream",
                                  headers={"X-Accel-Buffering": "no"})
@@ -3967,7 +4026,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
     def _voice_info() -> dict:
         info = vc.public_info(_voice_settings(), st.env_values(), _mask, _local_stt(), st.tts)
-        info["active"] = bool(getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map)
+        info["active"] = calls.active()
         info["design"] = dict(design_job)
         from . import wake
         if (info["settings"].get("wake") and vc.installed()["installed"] and wake.available()
@@ -3977,8 +4036,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         info["wake_preparing"] = bool(wake.job().get("running"))
         return info
     @app.get("/api/voice")
-    def voice_info():
-        return {**_voice_info(), "note_why": st.voice_note_why()}
+    def voice_info(request: Request):
+        info = {**_voice_info(), "note_why": st.voice_note_why()}
+        if request.headers.get("x-voice-dial") == "1":   # 普通轮询不领号
+            info["call_id"] = calls.issue()
+        return info
 
     def _wake_why() -> str:
         """喊名字叫醒她现在为什么不能用（空 = 能用）。认名字只在这台电脑上（wake.py），一直开着的麦克风不往外传声音。"""
@@ -4010,7 +4072,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         pcm = await request.body()
         if not _voice_settings().wake or _wake_why():
             return {"wake": False, "off": True}
-        if getattr(app.state, "voice_handler", None) and app.state.voice_handler._pcs_map:
+        if calls.active():
             return {"wake": False}                     # 已经在通话了
         if not (wake.MIN_BYTES <= len(pcm) <= wake.MAX_BYTES):
             return {"wake": False}
@@ -4345,100 +4407,63 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             _save_voice_settings(s)
             return {"ok": True, "voice": _voice_info()}
 
-    # 电话里交给她的那件事：所有电话共用（挂了以后她接着做；再打过来说话，就像电话里插话一样接着同一个任务）
-    # owned = 正在做的这件是电话里交的；interjected = 被你说话打断，下一句接着这个任务（task）；away = 已经挂了电话
-    voice_talk = {"owned": False, "interjected": False, "task": "", "away": False}
-    app.state.voice_talk = voice_talk
-
-    def _voice_carry_on(task_id: str) -> None:
-        """挂电话时刚好被你一句话打断、那句话还没交给她：电话没了，她自己接着把那件事做完（不当成你让她停）。"""
-        def work() -> None:
-            with st.lock:
-                if st.busy:
-                    return
-                st.busy = True
-                st.active_job = object()
-                st.active_task_id = ""
-                st.stop_event.clear()
-                voice_talk["owned"], voice_talk["away"] = True, True
-            try:
-                agent = st.agent
-                def on_step(step):
-                    st.record_active_task(step)
-                    st.turn_step(step.kind)
-                result = agent.resume(task_id, on_step=on_step, should_stop=st.stop_event.is_set)
-                if result.answer:
-                    agent.log_turn("（挂了电话，她接着做完电话里交代的事）", result.answer, result)
-            except Exception as e:  # noqa: BLE001
-                print(f"挂了电话后接着做没成：{type(e).__name__}: {e}", flush=True)
-            finally:
-                st.save_session()
-                with st.lock:
-                    st.busy = False
-                    st.active_job = None
-                    st.active_task_id = ""
-                    voice_talk["owned"] = False
-                st.turn_over()
+    def _voice_carry_on(work) -> None:
         threading.Thread(target=work, daemon=True, name="voice-carry-on").start()
 
-    def _voice_brain():
+    # 所有电话共用：挂断不等于停止，重拨时下一句仍能接手同一个任务。
+    handoff = st.voice_handoff = VoiceHandoff(st, _voice_carry_on, _finish_turn)
+    voice_talk = app.state.voice_talk = handoff.talk
+
+    def _voice_brain(call=None):
         from .voice_pipeline import Brain, BrainBusy
 
         talk = voice_talk
+        handed_over = False
+
+        def retired():
+            return call is not None and (call.closed or handed_over)
 
         def run(text: str, emit) -> str:
-            with st.lock:
-                waiting_on_away = st.busy and talk["owned"] and talk["away"]
-                if waiting_on_away:
-                    # 挂了电话她还在做上一件事，你又打过来说话：和电话里插话一样——她先停下来听，接着同一个任务
-                    talk["interjected"] = True
-                    st.stop_event.set()
-            if waiting_on_away:
-                t_end = time.time() + 20
-                while st.busy and time.time() < t_end:
-                    time.sleep(0.1)
-            with st.lock:
-                if st.busy:
-                    raise BrainBusy("我还在忙上一件事，等我做完再说吧。")
-                st.busy = True
-                st.active_job = object()
-                st.active_task_id = ""
-                talk["owned"], talk["away"] = True, False
-                st.stop_event.clear()
-                talk["interjected"] = False
-            st.note_user()
-            agent, t0 = st.agent, time.time()
-            # 识别出来的字先按上下文听懂一遍（hearing.py）：改了就告诉网页（气泡换成听懂的，小字留原文）
-            from . import hearing
-            raw = text
-            listen = getattr(st, "voice_listen", None) or hearing.listen     # 测试换成假的（不多吃一条脚本回复）
-            got = listen(agent, raw, stopped=st.stop_event.is_set)
-            if got["changed"]:
-                text = got["text"]
-                emit({"type": "user_understood", "text": text, "raw": raw, "secs": got["secs"]})
-            st.heard(text)
-            st.turn_begin()
-
-            def on_step(step) -> None:
-                st.record_active_task(step)
-                st.turn_step(step.kind)
-                emit({"type": step.kind, **step.data})
+            token = handoff.claim(retired, BrainBusy)
+            if token is None:
+                return ""
             try:
-                task, talk["task"] = talk["task"], ""
-                result = None
+                st.note_user()
+                agent, t0 = st.agent, time.time()
+                # 识别出来的字先按上下文听懂一遍（hearing.py）：改了就告诉网页（气泡换成听懂的，小字留原文）
+                from . import hearing
+                raw = text
+                listen = getattr(st, "voice_listen", None) or hearing.listen
+                got = listen(agent, raw, stopped=st.stop_event.is_set)
+                if got["changed"]:
+                    text = got["text"]
+                    emit({"type": "user_understood", "text": text, "raw": raw, "secs": got["secs"]})
+                st.heard(text)
+                st.turn_begin()
+
+                def on_step(step) -> None:
+                    st.record_active_task(step)
+                    st.turn_step(step.kind)
+                    emit({"type": step.kind, **step.data})
+
+                task = handoff.take()
+                if task is None:
+                    emit({"type": "done", "ok": False, "status": "stopped", "answer": "", "error": "已停止。"})
+                    return ""
                 if task:
                     try:
                         result = agent.resume(task, on_step=on_step, should_stop=st.stop_event.is_set,
                                               interjection=text)
-                    except (KeyError, ValueError):   # 任务没了 / 不能继续：当成新的一句话
-                        result = None
-                if result is None:
+                    except Exception:  # 续做可能已产生实际操作，不能把插话当成新任务重做
+                        msg = "没能接着做，请在任务页确认进度。"
+                        checkup.fell_back("voice_call", msg)
+                        emit({"type": "done", "ok": False, "answer": "", "error": msg, "task_id": task})
+                        return "" if st.stop_event.is_set() else msg
+                else:
                     result = agent.chat(text, on_step=on_step, should_stop=st.stop_event.is_set, voice=True,
                                         heard=raw if got["changed"] else "")
-                st.turn_end(result, interjected=talk["interjected"])
-                if talk["interjected"] and result.status == STOPPED:
+                if handoff.complete(result):
                     # 被你的插话停下的：不算出错，下一句接着这个任务
-                    talk["task"] = result.task_id
                     emit({"type": "done", "ok": True, "answer": "", "error": "", "interjected": True,
                           "task_id": result.task_id, "status": result.status, "resumable": False,
                           "seconds": round(time.time() - t0, 1)})
@@ -4452,34 +4477,28 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                     return ""
                 return "抱歉，这次没做成，原因显示在屏幕上了。"
             finally:
-                st.turn_end(None)
-                st.save_session()
-                with st.lock:
-                    st.busy = False
-                    st.active_job = None
-                    st.active_task_id = ""
-                    talk["owned"] = False
-                st.turn_over()               # 她回答时改的设置：现在换上
+                _finish_turn(token, voice=talk)
 
         def stop() -> None:
             """电话挂了（按挂断、说口令、页面关了）：不停她手上的事——挂电话只是不想再用嘴说了（12-04 他说的）。
             她接着做，做完把回答写进聊天（log_turn），网页从聊天记录里接上。真要停，任务页 / 聊天里按“停止”。"""
+            nonlocal handed_over
             with st.lock:
-                if talk["owned"]:
-                    talk["away"] = True
+                if call is not None and handed_over:   # 管道退出、挂断和换线只交接一次
                     return
-                task, talk["task"] = talk["task"], ""
-            if task:
-                _voice_carry_on(task)
+                handed_over = True
+                talk["away"] = True
+            handoff.schedule()
 
         def interject() -> None:
-            if talk["owned"]:
-                talk["interjected"] = True
-                st.stop_event.set()
+            with st.lock:
+                if not retired():
+                    handoff.interrupt_locked()
 
         def heard(spoken: str, part: str) -> None:
-            if st.agent.mark_cut(spoken, part):
-                st.save_session()
+            with st.lock:
+                if not retired() and st.agent.mark_cut(spoken, part):
+                    st.save_session()
 
         return Brain(run=run, stop=stop, interject=interject, heard=heard)
 
@@ -4496,6 +4515,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
             diag.report("语音通话", f"{type(exc).__name__}: {exc}", tb + "\n" + vc.runtime_versions())
     @app.post("/api/voice/offer")
     async def voice_offer(body: VoiceOfferIn):
+        existing = calls.claim(body.call_id, body.pc_id, restart_pc=body.restart_pc)
         _need_voice_installed()
         st.voice_used()
         r = vc.for_call(_voice_resolved(), _voice_settings(), st.env_values(), st.tts)   # 朗读服务器太慢：这次电话用 Edge
@@ -4510,14 +4530,9 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
 
         from pipecat.transports.smallwebrtc.request_handler import SmallWebRTCRequest, SmallWebRTCRequestHandler  # noqa: I001
 
-        handler = getattr(app.state, "voice_handler", None)
-        if handler is None:
-            handler = app.state.voice_handler = SmallWebRTCRequestHandler()
-        if not body.pc_id and handler._pcs_map:
-            await handler.close()     # 同一时间只有一个通话：新开的替换旧的（比如刷新了网页）
-        brain = _voice_brain()
-
-        async def on_connection(connection):
+        def start(call, connection):
+            # 仅给协商成功且仍在前台的电话分配脑、观察器和管道。
+            call.brain = _voice_brain(call)
             hub = st.world_active()
 
             def observer(ev: dict) -> None:
@@ -4525,42 +4540,29 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 if hub is not None:
                     hub.on_voice_event(ev)
 
+            call.observer = observer
             try:
                 watch_connection(connection, lambda msg, detail: diag.report("语音通话", msg, detail))
-            except Exception:  # noqa: BLE001 — 记录用的，出错不影响通话
-                pass
-            task = asyncio.create_task(run_call(connection, r, brain, http_transport=voice_transport,
-                                                observer=observer, audio_observer=st.face.audio,
-                                                first=body.first.strip()[:200], on_note=st.call_voice_note))
-            app.state.voice_tasks = getattr(app.state, "voice_tasks", set())
+            except Exception:  # 记录用的，出错不影响通话
+                checkup.fell_back("voice_call", "语音连接诊断未启动")
+            task = asyncio.create_task(calls.serve(
+                call, run_call, connection, r, http_transport=voice_transport, audio_observer=call.guard(st.face.audio),
+                first=body.first.strip()[:200], on_note=st.call_voice_note))
             app.state.voice_tasks.add(task)
             task.add_done_callback(app.state.voice_tasks.discard)
             task.add_done_callback(_call_ended)
 
-        answer = await handler.handle_web_request(
-            SmallWebRTCRequest(sdp=body.sdp, type=body.type, pc_id=body.pc_id, restart_pc=body.restart_pc),
-            on_connection)
-        sdp = (answer or {}).get("sdp", "") if isinstance(answer, dict) else ""
-        if sdp and not vc.sdp_candidates(sdp):
-            # 远黛这边一个地址也没拿到：浏览器一对也试不了，以前要干等半分钟、什么原因都没有（2026-12-02 装好的版本）
-            diag.report("语音通话", "远黛这边一个网络地址也没有，声音通道连不上",
-                        vc.ice_summary(sdp, body.sdp) + "\n" + vc.runtime_versions())
-            try:
-                await handler.close()
-            except Exception:  # noqa: BLE001
-                pass
-            raise HTTPException(503, "语音通道开不了：" + vc.no_address_reason())
-        return answer
+        request = SmallWebRTCRequest(sdp=body.sdp, type=body.type, pc_id=body.pc_id, restart_pc=body.restart_pc)
+        return await calls.offer(body.call_id, existing, SmallWebRTCRequestHandler, request, start)
+
     @app.patch("/api/voice/offer")
     async def voice_ice(body: VoicePatchIn):
+        call = calls.peer(body.call_id, body.pc_id)
         from . import voice_pipeline  # noqa: F401  先调低 pipecat 的日志
 
         from pipecat.transports.smallwebrtc.request_handler import IceCandidate, SmallWebRTCPatchRequest  # noqa: I001
 
-        handler = getattr(app.state, "voice_handler", None)
-        if handler is None:
-            raise HTTPException(404, "没有正在进行的语音通话")
-        await handler.handle_patch_request(SmallWebRTCPatchRequest(pc_id=body.pc_id, candidates=[
+        await call.handler.handle_patch_request(SmallWebRTCPatchRequest(pc_id=body.pc_id, candidates=[
             IceCandidate(candidate=c.candidate, sdp_mid=c.sdp_mid, sdp_mline_index=c.sdp_mline_index)
             for c in body.candidates]))
         return {"ok": True}
@@ -4610,12 +4612,11 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
     async def voice_hangup(body: HangupIn | None = None):
         """挂电话 = 不想再用嘴说了，不是让她停手（12-04 他说挂了电话任务就变成“已停止”，不合理）。
         她手上的事接着做（_voice_brain 的 stop 不再停任务），做完回答写进聊天里。"""
-        handler = getattr(app.state, "voice_handler", None)
         working = bool(st.busy and voice_talk.get("owned"))
-        if handler is not None:
-            await handler.close()
-        by = (body.by if body is not None else "") or "page"
-        diag.event("call.hung", by=by[:10], working=working)    # 开发者看：怎么挂的、挂的时候她在不在做事（接着做了）
+        if not await calls.hangup(body.call_id if body else None):
+            return {"ok": True, "working": False}  # 过期挂断不能代报另一通的工作状态
+        by = (body.by if body else "") or "page"
+        diag.event("call.hung", by=by if by in {"button", "word", "key", "idle", "page", "error"} else "other", working=working)
         return {"ok": True, "working": working}
 
     # ---------- 任务：记录、继续 ----------
@@ -4678,7 +4679,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if meta.get("status") not in RESUMABLE:
             raise HTTPException(400, f"这个任务{STATUS_TEXT.get(meta.get('status'), '')}，不需要继续")
         return _stream_job(lambda agent, on_step, stop: agent.resume(task_id, on_step=on_step, should_stop=stop),
-                           None)
+                           None, resuming=task_id)
 
     # ---------- 能力评估 ----------
     @app.get("/api/evals")

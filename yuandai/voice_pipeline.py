@@ -1248,21 +1248,24 @@ class YuanDaiBrain(FrameProcessor):
             self._run = rs
             consumer = self.create_task(self._consume(rs), "yuandai-speak")
             filler = self.create_task(self._filler_later(rs), "yuandai-filler")
-            self._busy = True
             try:
-                answer = await asyncio.to_thread(self._brain.run, text, lambda ev: self._emit_from_thread(ev, rs))
-            except BrainBusy as e:
-                answer = str(e)
-                self._notify({"type": "done", "ok": False, "answer": "", "error": answer})
-            except Exception as e:  # noqa: BLE001
-                answer = "抱歉，我这边出错了。"
-                self._notify({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
+                self._busy = True
+                try:
+                    answer = await asyncio.to_thread(self._brain.run, text, lambda ev: self._emit_from_thread(ev, rs))
+                except BrainBusy as e:
+                    answer = str(e)
+                    self._notify({"type": "done", "ok": False, "answer": "", "error": answer})
+                except Exception as e:  # noqa: BLE001
+                    answer = "抱歉，我这边出错了。"
+                    self._notify({"type": "done", "ok": False, "answer": "", "error": f"{type(e).__name__}: {e}"})
+                finally:
+                    self._busy = False
+                    rs["q"].put_nowait(None)          # 线程里的事件都已经排进队列了：说完它们再往下
+                await consumer
             finally:
-                self._busy = False
-                rs["q"].put_nowait(None)          # 线程里的事件都已经排进队列了：说完它们再往下
-            await consumer
-            if not filler.done():
-                await self.cancel_task(filler)
+                for task in (filler, consumer):
+                    if not task.done():
+                        await self.cancel_task(task)
             if rs["seg"] is not None:             # 写到一半出错 / 被停下：说过的就说过了
                 await self._stream_end(rs, {"final": False})
             self._run = None

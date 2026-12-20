@@ -1405,10 +1405,13 @@ class Agent:
                 media["voice_failed"] = (why or "录音没成功")[:200]
         return answer, media
 
-    def attach_media(self, answer: str, media: dict) -> bool:
-        """给聊天记录里已经说完的那句回答补上语音条（电话里说的：说完才存好，见 server.call_voice_note）。
-        只找最近几句、文字一样的那句；找到了返回 True。"""
-        for m in reversed(self._history[-8:]):
+    def attach_media(self, answer: str, media: dict, *, task_id: str = "") -> bool:
+        """只给原任务的成功回答补语音条；没有任务号时不能凭同文猜测归属。"""
+        if not task_id.strip():
+            return False
+        for m in reversed(self._history):
+            if m.get("task_id") != task_id:
+                continue
             if m.get("role") == "assistant" and m.get("content") == answer and not m.get("error"):
                 m["media"] = {**(m.get("media") or {}), **media}
                 return True

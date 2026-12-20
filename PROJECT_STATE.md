@@ -5,6 +5,13 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-18 · 第一阶段第 1 组：通话交接已接入集成分支，未发布
+
+在 `8e9c671` 上按组接入 `integration/stage1-memory`，不是合并整个交接归档。挂断不停止任务；打断、重拨、手动继续只交接同一个检查点，明确停止后不自动重做。切换对话不把旧任务带过去。迟到的语音条按任务号挂回原回复。交还前台前保存原实例，设置换用新实例与接手互斥。未改 PI 登录、迁移、记忆读写或模型路由。
+
+- 证据：通话交接等定向测试 72 通过（含 1 个 Node 入口）；Node 20 项包含两通 6 条请求与后端样本精确对照。详见[协议与交接决定](docs/decisions/0008-voice-handoff.md)和[回归复盘](docs/postmortems/2026-12-18-voice-handoff.md)。
+- Edge + WebRTC + Pipecat 本机实测（合成音频、替身模型）：迟到授权、快速重拨、离页挂断、普通重协商、拒绝破坏性重建、挂断完成一次并回填、停止与新对话失败恢复。四通均已释放。未验物理设备、真实模型或正式用户数据；不是整个第一阶段验收。
+
 ## 2026-12-15 · 流光界面本地验收（ui/flow-clarity，未发布）
 
 - #459 已发布 v1.7.2。本轮在 `98073f4` 基础上，按用户决定固定显示 token、时间、tok/s，缺值省略。顶部只显示简称，全名和服务商在模型菜单核对。对话不显示召回，手动更正在记忆页。[桌面和窄屏截图](design/ui/flow-v8-live/reply-clarity.webp) · [显示依据](docs/W_UI_COPY.md) · [退回记录](docs/decisions/0007-flow-v8-live.md)。
