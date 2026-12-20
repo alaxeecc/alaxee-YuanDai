@@ -413,8 +413,12 @@ class Evolver:
                         "answer": str(t.get("assistant") or "")[:1500], "attempts": 0, "lessons": rec["lessons"],
                         "skills": rec["skills"], "source": "self", "evidence": "（她自己回看时发现的，用户没说什么）",
                         "problem": "说话有 AI 腔：" + "、".join(ai)})
-                limit, said = int(t.get("limit") or 0), len(str(t.get("assistant") or "").strip())
-                if limit and said > limit * OVER_LIMIT:
+                # 新日志只按回答时已核实的上限，不能从当前长期偏好反推当时要求。旧日志兼容原口径。
+                eligible = (t.get('limit_source', 'legacy') in ('legacy', 'default', 'current')
+                            and t.get('limit_reviewable', True) is True)
+                limit = int(t.get('limit') or 0) if eligible else 0
+                said = len(str(t.get('assistant') or '').strip())
+                if limit and sig not in (FAILED, STOPPED_, MODEL_ERROR) and said > limit * OVER_LIMIT:
                     rec["over_limit"] = [said, limit]
                     if not fb and sig in (OK, UNFINISHED, UNVERIFIED) and not int(t.get("tool_calls") or 0):
                         # 他要过“简短”（后台的模型换成了字数），这次却写长了：他不一定每次都说，她自己回看时能发现，

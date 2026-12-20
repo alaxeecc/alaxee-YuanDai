@@ -292,13 +292,16 @@ def build(st) -> APIRouter:
         migration = None
         started = time.time() - 30
         if not st.pi.migrated:
-            if st.busy:
+            with st.lock:
+                blocked = st.busy
+                if not blocked:
+                    svc = pc.CloudMemoryService(st.pi.root)
+                    migration = svc.migrate_from(st.settings.memory_file)
+                    st.reload()     # 换成云端记忆（Agent、自动整理记忆都跟着换）
+            if blocked:
+                # 退出登录可能触发网络请求，不能占着对话锁；busy 判断本身仍与迁移原子化。
                 st.pi.sign_out()
                 raise HTTPException(409, "远黛正在回答，等她说完再登录")
-            with st.lock:
-                svc = pc.CloudMemoryService(st.pi.root)
-                migration = svc.migrate_from(st.settings.memory_file)
-                st.reload()     # 换成云端记忆（Agent、自动整理记忆都跟着换）
         elif st.pi.sync:
             st.memory.wake.set()
         st.pi.sync_settings_now()                   # 换电脑登录：马上把他上次的设置、账本拉回来（后台同步可能已经抢先拉了）

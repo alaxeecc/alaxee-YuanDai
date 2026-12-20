@@ -41,7 +41,8 @@ def is_promise(m: Memory) -> bool:
     return m.kind == SELF and PROMISE_TAG in (m.tags or [])
 
 
-def select_self(memories: list[Memory], query: str, budget: int = SELF_BUDGET, meaning=None) -> list[Memory]:
+def select_self(memories: list[Memory], query: str, budget: int = SELF_BUDGET, meaning=None,
+                *, local_context: str = '') -> list[Memory]:
     """放进背景的“她自己”：答应他的（近的优先）先放；其余放得下全放，放不下按相关程度挑。按记下的时间排。"""
     mine = [m for m in memories if m.kind == SELF and m.status == ACTIVE]
     if not mine:
@@ -52,7 +53,7 @@ def select_self(memories: list[Memory], query: str, budget: int = SELF_BUDGET, m
     if used + sum(len(m.content) + 24 for m in rest) <= budget:
         chosen += rest
     else:
-        ranked, _ = rank_memories(rest, query, meaning)
+        ranked, _ = rank_memories(rest, query, meaning, local_context=local_context)
         seen = {m.id for m, _s in ranked}
         order = [m for m, _s in ranked] + [m for m in sorted(rest, key=lambda m: -m.created_at) if m.id not in seen]
         for m in order:

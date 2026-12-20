@@ -37,6 +37,13 @@ flowchart TD
     C --> C4["🔄 流光 v8 · 启动器冷启动已测，待发版验收"]
     B --> B1["🌱 赚钱线<br/>12-06 venture/flip 不做，无进展"]
     F --> F1["✅ 本机模型页改版已实现<br/>待他电脑复验"]
+    G --> G1["🔄 长期记忆 · 计分已测，成稿待验"]
+    G --> G2["🔄 M1 · 本轮记忆适用性与语义提议"]
+    G --> G3["🔄 M1.3 · 跨轮话题与决定"]
+    G --> G4["🔄 M2.1 · 认知候选与变化判断"]
+    G --> G5["🔄 M2.2 · 证据关联与冲突判断"]
+    G --> G6["🔄 M2.3 · 情境判断与主动澄清"]
+    G --> G7["🔄 M2 · 动态情境与原话方案对照"]
     H --> H1["✅ 12-08 第二轮梳理 66d3c0c"]
 
     classDef root fill:#2b1b2b,stroke:#e8a0c4,color:#f7e6ef,stroke-width:2px;
@@ -92,6 +99,15 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
+| M2.6 · 语义理解与认知连接 | 🔄 | 12-17 [只读原型](decisions/0021-semantic-links.md)：分开核对原句、指代和处置资格。完整合成历史受控 22/22，固定自然表达 1/6→5/6；两份提议的明确探针 8/9、7/9，不确定均退回。[验收记录](research/MEMORY_ACCEPTANCE.md)。未验泛化，不接聊天或 PI。 |
+| M2.5 · 关联取回与有效性追踪 | 🔄 | 12-17 [M2.5.3 证据依赖](decisions/0020-evidence-integrity.md)：缺行、超预算或引导错位整组退回。受控两行误荐 2→0、漏荐 0→5；四行建议与引用符合全史，末行处置 19/22，自然表达仍 1/6。[验收记录](research/MEMORY_ACCEPTANCE.md)。此前 [M2.5.2 生命周期](decisions/0019-cognitive-lifecycle.md)分开判断偏好状态与当次引用；[M2.5.1 取回对照](decisions/0018-linked-retrieval.md)旧 16 题误荐 7→0、漏荐 1→3。不接聊天或 PI。 |
+| M2 · 动态情境与原话方案对照 | 🔄 | 12-17 [M2.4 任务原型](decisions/0016-task-context.md)与[两顿饭](../scripts/m24_preview.py)；[原话对照](decisions/0017-memory-comparison.md)不变，收拢跨层规则。另 [16 题诊断](research/MEMORY_ACCEPTANCE.md)：全取漏荐 6 次，限两条误荐 7 次，均漏取末句；优先验证连带取回后续修正。0014 未放宽，M2 只读，未接聊天或 PI。另统一对话收尾，[22 项专项](../tests/test_settings_reload.py)和 [2 项进程内 HTTP](../tests/test_server.py)通过，语音只测替身。 |
+| M2.3 · 情境判断与主动澄清 | 🔄 | 12-16 [只读原型](decisions/0015-situation-clarification.md) + [12 种合成情境](../scripts/m23_preview.py)：区分当次要求、历史适用条件、可行性和打扰成本；673 项隔离通过，含 85 项专项，另 2,304 个反事实组合一致。未接正式聊天或 PI。 |
+| M2.2 · 证据关联与冲突判断 | 🔄 | 12-16 [只读原型](decisions/0014-cognitive-evidence.md) + [11 条合成演示](../scripts/m22_preview.py)：同经历不加票，冲突保留双方，撤回不复活，疑似回声不选边。[隔离复验](research/MEMORY_ACCEPTANCE.md) 588 项通过，含 84 项专项。未接正式聊天、真实 PI 或长期写入。 |
+| M2.1 · 认知候选与变化判断 | 🔄 | 12-16 [只读原型](decisions/0013-cognitive-candidates.md) + [15 句合成演示](../scripts/m2_preview.py)：依范围和原话区分例外、变化、纠错、撤回及冲突。[隔离复验](research/MEMORY_ACCEPTANCE.md) 504 项通过，含 71 项专项。未验开放域理解，不接正式聊天或长期记忆写入。 |
+| M1.3 · 跨轮话题与决定 | 🔄 | 12-16 [会话焦点](decisions/0011-dialog-focus.md) + [长对话原话回查](decisions/0012-dialog-replay.md)：同一聊天重放选择和撤回，窗口外只供文字回答；跨会话须由 PI 核实来源，当前只澄清。[隔离复验](research/MEMORY_ACCEPTANCE.md) 433 项通过。P1 付费试验暂停。 |
+| M1 · 本轮记忆适用性与语义提议 | 🔄 | 12-15 [本轮决策](decisions/0008-turn-memory.md) + [可选语义提议](decisions/0009-turn-semantic-hints.md)：仅当轮、按维度暂缓偏好；[隔离复验](research/MEMORY_ACCEPTANCE.md) 253 项通过。[P1 试验](research/M1_SEMANTIC_PILOT.md)：已准 DeepSeek 官方 Flash，[整轮上限 1 元](decisions/0010-p1-budget.md)。仅限 P1 子进程临时变量，[首段入口](../scripts/m1_pilot_run.py)与模拟账单已串联，331 项隔离通过。服务端计费上界与逐次实扣未核实，已在发前停止，0 元。12-17 代码审查修复表格否定与省月尾日日期解析，新增隔离回归；未接正式聊天。 |
+| 长期记忆 · 隔离验收 | 🔄 | 12-17 [周报五状态](research/WEEKLY_BLIND.md)正式 Agent 输入只读快照 60/60；提示和详情共用更正链回溯，旧版不占单独否定名额。原轮次与新盲号[专项体检](research/MEMORY_ACCEPTANCE.md)各 110 项通过（含更正分区 13 项）。[错号或缺证](decisions/0022-weekly-delivery.md)不计送达；未测真实成稿遵循。 |
 | 记忆与 Agent 可靠性 | 🔄 | 12-14 单次召回、推测筛选、历史追溯、对话更正和明确转述/玩笑拦截已接入。正式程序隔离重启，复验换模型、更正、[恢复与撤回](decisions/0006-memory-restore.md)；真实模型遵循、跨端同步待验证。见 [PROJECT_STATE](../PROJECT_STATE.md)；[语境复测](research/MEMORY_AGENT_BASELINE.md) `e90ac58` 留作基线。 |
 | 取出层评估 + 语义补题 | ⏸ | `47d99db`；补题需她机器验证，已排队 |
 

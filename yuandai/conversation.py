@@ -137,8 +137,13 @@ def msg_time(m: dict) -> float:
     if not t and isinstance(m.get("proactive"), dict):
         t = m["proactive"].get("t")
     try:
-        return float(t or 0)
-    except (TypeError, ValueError):
+        stamp = float(t or 0)
+        # 损坏的时间不能让 stamped/gap_note 在 localtime 处中断；取证仍能区分原始坏值。
+        if stamp > 0:
+            time.localtime(stamp)
+            return stamp
+        return 0.0
+    except (TypeError, ValueError, OverflowError, OSError):
         return 0.0
 
 
@@ -327,19 +332,30 @@ def seen_context(recent: list[dict]) -> str:
     return "\n".join(str(m.get("context") or "") for m in recent if m.get("role") == "user" and m.get("context"))
 
 
-def refresh_memory_contexts(recent: list[dict], active: set[str], inactive: set[str]) -> None:
-    """旧背景里的同一句原文可能已换了状态。只丢弃过期的附加背景，不动双方原话。"""
+def refresh_memory_contexts(recent: list[dict], active: set[str], inactive: set[str],
+                            current: str | None = None) -> None:
+    """即使编号仍有效，作用、日期或限制变了也不能沿用旧背景。不动双方原话。"""
+    # 相同原文从要求降为背景也要失效，不能只比较编号或字面。
+    lines = set() if current is not None else None
+    heading = ''
+    for line in (current or '').splitlines():
+        if line.startswith('## '):
+            heading = line
+        elif line.startswith('- ['):
+            lines.add((heading, line))
     for msg in recent:
         if msg.get("role") != "user" or not msg.get("context"):
             continue
         historical = False
+        heading = ''
         for line in msg["context"].splitlines():
             if line.startswith("## "):
+                heading = line
                 historical = False
             elif line.startswith(("以前的情况（", "他否定过下面这些", "用户否定过下面这些")):
                 historical = True
             elif match := re.match(r"^- \[([^\]]+)\] ?[（(]", line):
-                if match[1] not in (inactive if historical else active):
+                if match[1] not in (inactive if historical else active) or (lines is not None and (heading, line) not in lines):
                     msg.pop("context")
                     break
 

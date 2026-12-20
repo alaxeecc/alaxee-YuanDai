@@ -27,6 +27,7 @@ from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, 
                      format_knowledge, is_denied, select_episodes, select_for_prompt, select_knowledge, select_lessons,
                      superseded_ids)
 from .memory_tools import register_memory_tools
+from . import dialog_focus, turn_memory as cognition
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
                      foreground_turn, inherit_foreground, new_stats, stats_brief, stats_live, with_progress,
                      with_stats)
@@ -211,6 +212,7 @@ class RunResult:
     unread: list[str] = field(default_factory=list)   # 她做着的时候他补充的、她还没来得及看的话（答完接着回他）
     stats: dict = field(default_factory=dict)   # 这一句的运行数据：写多快、等多久、谁答的（models.stats_brief）
     files: list[str] = field(default_factory=list)   # 这一句她写出来 / 改过的文件（完整路径）：回答下面一张张文件卡片，点开就能看
+    turn_memory: cognition.TurnMemory | None = None  # 绑定任务，不从下一轮可变的 Agent 状态回填
 
 
 MODEL_ERROR_PREFIX = "模型调用失败："
@@ -651,6 +653,7 @@ class Agent:
     ):
         self.settings = settings
         self.llm = llm
+        self.turn_reader: cognition.Reader | None = None  # 主聊天显式绑定；后台、评估及 CLI 默认不调用
         # 按任务选模型（routing.py）：复杂任务换用的模型、检查员用的模型；None = 都用 llm（评估、测试时）
         self.strong_llm = None
         self.verify_llm = None
@@ -874,6 +877,9 @@ class Agent:
     def reset(self) -> None:
         """开始新对话：清空会话上下文（长期记忆不受影响）。"""
         self._history.clear()
+        self._window_key = self._window_start = None
+        self.last_turn_memory = cognition.TurnMemory()
+        self.last_reply_limit = 0
         self.earlier.clear()
         self.session_id = new_task_id().replace("t", "s", 1)
 
@@ -911,10 +917,19 @@ class Agent:
         t.start()
         return t
 
-    def memory_prompt(self, query: str) -> tuple[str, list[Memory]]:
+    def memory_prompt(self, query: str, *, reader: cognition.Reader | None = None,
+                      stopped: Callable[[], bool] = lambda: False,
+                      focus: dialog_focus.Focus | None = None) -> tuple[str, list[Memory]]:
         """系统提示里的长期记忆一节，以及放进去的记忆。
         这一次怎么样记在 last_memory_cap（运行账本 checkup.py：用了 / 跳过 / 读不出来），_chat_turn 记进任务。"""
         self._active_memory_ids, self._inactive_memory_ids = set(), set()
+        self.last_reply_limit = 0
+        if focus is None:
+            from .conversation import split
+            recent = split(self._history, keep=getattr(self, '_window_key', None))[1]
+            focus = (dialog_focus.Focus() if getattr(self, 'purpose', '') else
+                     dialog_focus.resolve_safe(recent, query, self.now(), transcript=self._history))
+        self.last_turn_memory = cognition.TurnMemory(failure='unavailable', focus=focus.snapshot())
         try:
             memories = self.memory.list_all()
         except Exception as e:  # noqa: BLE001 — 记忆文件坏了也不能影响对话，但要留下痕迹（以前悄悄当成没有记忆）
@@ -926,40 +941,43 @@ class Agent:
         from .memory_cues import annotate
         annotate(memories, getattr(self, "cues", None))
         facts = [m for m in memories if m.kind not in NOT_ABOUT_HIM]
-        # 接着上一句聊的（“那它呢”“后来呢”）：上一句他说的话也算进“和什么相关”
-        prev = next((str(m.get("content") or "") for m in reversed(getattr(self, "_history", []))
-                     if m.get("role") == "user" and not m.get("failed")), "")
-        query = f"{query}\n{prev[:300]}" if prev and prev != query else query
+        # 当前问题保持原样。只有承接同一话题时才用历史辅助本地排序。
+        local = focus.keywords
         active = [m for m in facts if m.status == "active"]
         core_index = getattr(self, "core", None)
         core = core_index.pick(active) if core_index is not None else []
-        chosen, denied = select_for_prompt(facts, query, meaning=self.meaning, core=core)
+        chosen, denied = select_for_prompt(facts, query, meaning=self.meaning, core=core, local_context=local)
         if core_index is not None:
             core_index.last_prompt = {m.id for m in chosen}
         # 工具经验（detours.py）写在工具说明里，每次都看得到，不占这里的字数
         from .detours import tool_of
-        lessons = select_lessons([m for m in memories if not tool_of(m)], query, meaning=self.meaning)
-        episodes = select_episodes(memories, query, meaning=self.meaning, now=self.now())
+        lessons = select_lessons([m for m in memories if not tool_of(m)], query, meaning=self.meaning, local_context=local)
+        episodes = select_episodes(memories, query, meaning=self.meaning, now=self.now(), local_context=local)
         denied_lessons = [m for m in memories if m.kind == LESSON and is_denied(m)][-3:]
         total = sum(1 for m in facts if m.status == "active")
         total_eps = sum(1 for m in memories if m.kind == EPISODE and m.status == "active")
-        asks = core_index.asks(chosen) if core_index is not None else set()
-        limits = core_index.limits(chosen) if core_index is not None else {}
-        # 这一轮该写多长：记进对话日志，写超了她自己回看时能发现（evolve.observe）
-        self.last_reply_limit = min(limits.values()) if limits else 0
+        now = self.now()
+        try:
+            asks = core_index.asks(chosen) if core_index is not None else set()
+            limits = core_index.limits(chosen) if core_index is not None else {}
+            turn = cognition.decide(query, chosen, asks, limits, now, reader=reader, stopped=stopped, focus=focus)
+        except Exception as exc:  # 分类不可用时只给背景，不沿用旧规则或生成错误复盘
+            turn = cognition.TurnMemory(tuple(cognition.Decision(m.id, 'reference', 'fallback') for m in chosen),
+                                        failure=type(exc).__name__, focus=focus.snapshot())
+        self.last_reply_limit = turn.limit
         text = format_memory_prompt(chosen, denied + denied_lessons, total, lessons, episodes=episodes,
-                                    total_episodes=total_eps, superseded=superseded_ids(memories), asks=asks,
-                                    limits=limits, now=self.now())
+                                    total_episodes=total_eps, superseded=superseded_ids(memories), turn=turn, now=now)
         # 她自己说过的喜好、看法、答应他的事（selfhood.py）：放在最前面，先是“她是谁”，再是“她记得他什么”
         from .selfhood import format_self, select_self
-        mine = select_self(memories, query, meaning=self.meaning)
+        mine = select_self(memories, query, meaning=self.meaning, local_context=local)
         own = format_self(mine, now=self.now())
         if own:
             text = own + ("\n\n" + text if text else "")
-        known = select_knowledge(memories, query)          # 她自己上网学会的（outing.py）：和这句话有关的才带
+        known = select_knowledge(memories, query + '\n' + local if local else query)  # 仅本地关键词
         if known:
             text += ("\n\n" if text else "") + format_knowledge(known)
         picked = chosen + lessons + episodes + mine + known
+        self.last_turn_memory = turn.with_context(lessons, episodes, mine, known, denied + denied_lessons)
         self.last_memory_cap = {"outcome": "used" if picked else "skipped",
                                 **({} if picked else {"why": "还没有记忆" if not memories else "没有和这句话有关的"}),
                                 "total": len(self._active_memory_ids), "chosen": len(chosen),
@@ -1171,8 +1189,39 @@ class Agent:
              images: list[str] | None = None, files: list[str] | None = None, heard: str = "") -> RunResult:
         """她在回答他：这一轮里远黛自己的本机大脑先紧着她用，后台的事等她答完（models.foreground_turn）。
         heard：电话里这句识别原样转出来的字（hearing.py 按上下文听懂后和 user_input 不一样时才给）。"""
-        self.prefetch_memory(user_input)      # 记忆向量后台先热着：RECALL 那段来了是现成的（BM25 prefetch）
         return foreground_turn(lambda: self._chat_turn(user_input, on_step, should_stop, voice, images, files, heard))
+
+    def _clarify_reference(self, user_input: str, focus: dialog_focus.Focus, emit) -> RunResult:
+        """纯指代执行请求没有唯一对象：只交付澄清问题，不把猜测交给模型或工具。"""
+        from .checkup import mark
+        from .updates import running as version
+        run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
+        run.event('task.started', actor='user', goal=user_input, model=self.settings.model, version=version(),
+                  memories=[], context_turns=0, clarification=True)
+        emit(StepRecord('task', {'task_id': run.task_id, 'resumed': False}))
+        self._turn_images = self._turn_files = None
+        self._last_route, self._grade, self.last_lessons, self.last_reply_limit = {}, '', [], 0
+        self._task_messages = []
+        self._active_run = run
+        self._active_memory_ids, self._inactive_memory_ids = set(), set()
+        self.last_turn_memory = turn = cognition.TurnMemory(focus=focus.snapshot())
+        self.last_memory_cap = {'outcome': 'skipped', 'why': '先确认指代对象', 'chosen': 0}
+        mark(run, 'memory', **self.last_memory_cap, turn=turn.audit())
+        answer = focus.question()
+        led = self._led()
+        led.note(UNDERSTAND, clarification=True)
+        for stage in (RECALL, PLAN, ACT, CHECK):
+            led.skip(stage, '指代未定，先问清楚')
+        led.note(REPORT, status=COMPLETED, status_text='已提问', chars=len(answer))
+        self._history.append({'role': 'user', 'content': user_input, 't': self._turn_started})
+        self._history.append({'role': 'assistant', 'content': answer, 't': self.now(), 'task_id': run.task_id, 'did': []})
+        emit(StepRecord('answer', {'content': answer}))
+        run.event('core.stages', **led.summary())
+        self._ledger = None
+        run.event('task.completed', answer=answer, clarification=True, tool_calls=0, model_calls=0)
+        run.update(status=COMPLETED, answer=answer, clarification=True, tool_calls=0, model_calls=0)
+        return RunResult(answer=answer, status=COMPLETED, task_id=run.task_id, turn_memory=turn,
+                         unread=self._left_unread())
 
     def _chat_turn(
         self,
@@ -1194,6 +1243,20 @@ class Agent:
         emit = on_step or (lambda _s: None)
         self._turn_context, self._added_heard = "", []
         led = self._ledger = Ledger()                 # 这个任务的分段账（core/stages.py）：理解 → 取记忆 → 计划 → 执行 → 自检 → 汇报
+        from .conversation import split
+        self._turn_started = self.now()
+        with led.time(UNDERSTAND):
+            earlier, recent = split(self._history, keep=getattr(self, '_window_key', None))
+            # 只对普通文字对话建立决定，不把语音改写、附件或后台任务当作新的确认。
+            focus = (dialog_focus.Focus() if voice or heard or files or images or getattr(self, 'purpose', '')
+                     else dialog_focus.resolve_safe(recent, user_input, self._turn_started, transcript=self._history))
+        if focus.clarify:
+            if should_stop and should_stop():
+                self._ledger = None
+                return RunResult(answer='', ok=False, error='已按你的要求停止。', status=STOPPED,
+                                 turn_memory=cognition.TurnMemory())
+            return self._clarify_reference(user_input, focus, emit)
+        self.prefetch_memory(user_input)
         with led.time(UNDERSTAND):
             self._turn_images = self.look(images or [], user_input, emit) or None
             self._turn_files = self.read_files(files or [], emit) or None
@@ -1202,30 +1265,33 @@ class Agent:
         # 长期记忆放在系统提示里（记忆不多时全部放进去，多了按和这句话的相关程度挑）
         self.last_memory_cap = {}
         with led.time(RECALL):
-            memory_block, related = self.memory_prompt(user_input)
+            reader = None if voice or heard or files or images else self.turn_reader
+            memory_block, related = self.memory_prompt(user_input, reader=reader, focus=focus,
+                                                       stopped=should_stop or (lambda: False))
+        turn = self.last_turn_memory
         memory_cap = dict(self.last_memory_cap or {"outcome": "failed", "why": "没走到挑记忆那一步"})
+        memory_cap['turn'] = turn.audit()
         self._ledger_recall(memory_cap, len(related))
         # 记录入选的方法，供练习时逐项核对；不据此推断模型实际采用了哪条。
         self.last_lessons = [m.id for m in related if m.kind == LESSON]
 
         # 会话上下文：最近的话原样带着（按字数），更早的话用她记的笔记（conversation.py）
-        from .conversation import split
         from .conversation import fresh_background, gap_note, refresh_memory_contexts, seen_context, stamped, trim_contexts
-        self._turn_started = self.now()
         self._drawn_before = self.painter.count if self.painter is not None else 0
         self._sung_before = self.singer.count if getattr(self, "singer", None) is not None else 0
         # 窗口开头尽量不动（上一句从哪开始，这句还从哪开始），长够了才一次跳一大步（conversation.split）
         from .conversation import msg_key
-        earlier, recent = split(self._history, keep=getattr(self, "_window_key", None))
-        refresh_memory_contexts(recent, self._active_memory_ids, self._inactive_memory_ids)
+        refresh_memory_contexts(recent, self._active_memory_ids, self._inactive_memory_ids, as_him(memory_block))
         # 窗口往后跳了（更早的话多了几条）：这句本来就要整个窗口重读，顺便把附过的背景减少（以后几句重读的少）
         jumped = bool(earlier) and len(earlier) != getattr(self, "_window_start", None)
         self._window_start = len(earlier)
         self._window_key = msg_key(recent[0]) if recent else None
         trim_contexts(earlier, recent, jumped=jumped)   # 滑出窗口的话不再带当时附的背景；窗口里的背景太多时拿掉最早的
         # 隔了一阵的话标上时间（同一段聊天隔了一夜也分得清）。以前附过的背景跟着那句话（和当时发的一模一样）
-        context = plain_context(stamped(recent, self._turn_started), with_context=True)
-        notes = self.earlier.block(earlier)
+        # 回查时不让摘要、原话开头或以前缓存的同一份笔记与本轮证据竞争。
+        # 不改动原始消息/笔记；当前记忆重新附全，不能按这次没发的旧背景去重。
+        context = plain_context(stamped(recent, self._turn_started), with_context=not focus.recovered)
+        notes = '' if focus.recovered else self.earlier.block(earlier)
         gap = gap_note(self._history, self._turn_started)
         odd = self.rhythm.note_now(self._turn_started) if getattr(self, "rhythm", None) is not None else ""
         gap = "\n".join(x for x in (gap, odd) if x)      # 比他平时晚 / 早很多：和“上一句是多久以前”放在一起
@@ -1245,8 +1311,10 @@ class Agent:
         mark = stamped(recent + [{"role": "user", "content": "", "t": self._turn_started}], self._turn_started)[-1]["content"]
         spoken = mark + spoken
         # 背景只附新的和变了的：前面附过、还在窗口里的不再重复（发给模型的开头每句都不变，引擎不用从头重读）
-        background = fresh_background(as_him(background), seen_context(recent)) if background else ""
-        self._turn_context = background
+        background = fresh_background(as_him(background), '' if focus.recovered else seen_context(recent)) if background else ""
+        self._turn_context = '' if focus.recovered else background
+        # 临时裁决只随当前模型输入发送，不能成为下轮缓存背景或用户原话。
+        background = '\n\n'.join(part for part in (background, turn.instruction()) if part)
         said = f"{spoken}\n\n{BACKGROUND_HEAD}\n{background}" if background else spoken
         said = did_carry(recent) + said               # 她上一句那一轮实际做了什么（下一句时 plain_context 放在同一个位置）
         messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input, dynamic=False)}] \
@@ -1271,10 +1339,17 @@ class Agent:
         from .checkup import mark
         mark(run, "memory", memory_cap.pop("outcome"), memory_cap.pop("why", ""), **memory_cap)   # 运行账本
         led.note(RECALL, turns=len(context) // 2 or None)
-        run.checkpoint(messages)
+        if focus.recovered:
+            # 重启后只保留“不得操作”，不靠检查点重放窗口外的引用或恢复操作权限。
+            run.update(reference_only=True)
+            run.checkpoint(messages, reference_only=True)
+        else:
+            run.checkpoint(messages)
         emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))
         try:
-            return self._run(run, messages, user_input, emit, should_stop or (lambda: False))
+            result = RunResult(answer='', task_id=run.task_id, turn_memory=turn)
+            return self._run(run, messages, user_input, emit, should_stop or (lambda: False), result,
+                             reference=focus.recovery_note())
         finally:
             self.source_watch.set_task(None)         # 任务收摊：源监控跟着停（source_diff.py）
             self.note_earlier()
@@ -1519,6 +1594,8 @@ class Agent:
         self.tools.reopen_from(messages)
         self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
         run = self.tasks.reopen(task_id)
+        if cp.get('reference_only') and not run.meta.get('reference_only'):
+            run.update(reference_only=True)
         self.tools.task_id = task_id                  # 接着做：还用这个任务原来的副本
         self._active_run = run
         run.event("task.resumed", actor="user", previous_status=previous)
@@ -1534,8 +1611,13 @@ class Agent:
             if m.get("role") == "assistant" and m.get("tool_calls"):
                 last_calls = m["tool_calls"]
                 break
-        result = RunResult(answer="", task_id=task_id)
+        # 旧检查点未存可靠的本轮裁决，不能借用当前 Agent 上一件事的上限。
+        self.last_reply_limit = 0
+        result = RunResult(answer='', task_id=task_id, turn_memory=cognition.TurnMemory(limit_source='resumed'))
         for tc in last_calls:
+            if run.meta.get('reference_only'):
+                run.event('dialog_focus.blocked', reason='resume')
+                break
             if tc.get("id") in done_ids:
                 continue
             fn = tc.get("function") or {}
@@ -2180,9 +2262,18 @@ class Agent:
             self.tools.open_mentioned(text)
         self._mention_scan = (id(messages), len(messages))
 
-    def _ask_model(self, llm, messages: list[dict], stopped, emit=None) -> tuple[str, Any]:
-        self._open_mentioned(messages)
-        tools = self.tools.schemas(lazy=True)
+    def _ask_model(self, llm, messages: list[dict], stopped, emit=None, *,
+                   reference: str | None = None) -> tuple[str, Any]:
+        if reference is None:
+            self._open_mentioned(messages)
+            tools = self.tools.schemas(lazy=True)
+        else:
+            tools = None
+            # 只改送模型的副本，不进检查点、任务回查或下轮缓存。重试时不重复追加。
+            if reference:
+                i = next(i for i in range(len(messages) - 1, -1, -1) if messages[i]['role'] == 'user')
+                messages = list(messages)
+                messages[i] = {**messages[i], 'content': messages[i]['content'] + '\n\n' + reference}
         # 一律边写边传：思考过程边想边显示；只要模型还在写或还在想，就一直等（不按总时长掐断）
         live = {"on": True}
         last = [time.monotonic()]
@@ -2298,8 +2389,9 @@ class Agent:
             pass
 
     def _run(self, run: TaskRun, messages: list[dict], goal: str, emit, stopped,
-             result: RunResult | None = None, history_goal: str | None = None) -> RunResult:
+             result: RunResult | None = None, history_goal: str | None = None, *, reference: str = '') -> RunResult:
         result = result or RunResult(answer="", task_id=run.task_id)
+        reference_only = bool(reference or run.meta.get('reference_only'))
         self._task_messages = messages                   # task_recall 读的是这一份（完整的），不是发给模型的那份
         self._stats, self._stats_t0 = new_stats(), time.time()   # 这一句问模型时读写各多少、多快（回答下面那行）
         self._swap = ""                                          # 这一句答的时候换过模型：第一次换的原因（回答下面出事才有的提示）
@@ -2338,13 +2430,18 @@ class Agent:
             if steps:
                 # 他刚补充的话：这一步就看到。第一步之前补充的（她还没问模型）不并进这一问——
                 # 这句本来就是回他刚才那句的，补充的话答完由网页接着发（unread），不然两句混成一个问题。
-                self._take_added(messages, run, emit)
+                if self._take_added(messages, run, emit) and result.turn_memory is not None:
+                    # 补充可能改变目标，初始上限已不足以自动判错；模型按补充原话继续。
+                    result.turn_memory = result.turn_memory.amended()
+                    self.last_reply_limit = 0
+                    reference = ''  # 旧引用失效，但不能因此开放工具。
                 self._take_source_notes(messages, run)   # 盯源线程发现的变化：这一步就看到（source_diff.py）
             t0 = time.time()
             llm = self._current_llm()
             try:
                 with led.time(ACT):
-                    how, resp = self._ask_model(llm, self._context_view(run, llm, messages), stopped, emit)
+                    how, resp = self._ask_model(llm, self._context_view(run, llm, messages), stopped, emit,
+                                                reference=reference if reference_only else None)
                 swap = self._model_notice(llm, run, emit)
                 if swap:
                     led.add(ACT, "switched")
@@ -2373,6 +2470,11 @@ class Agent:
             led.add(ACT, "calls")
             tool_calls = resp.get("tool_calls") or []
             content = resp.get("content")
+            if reference_only and (tool_calls or resp.get('function_call')):
+                # 即使供应方忽略无工具请求，也不接收参数，不落盘可重放的调用。
+                run.event('dialog_focus.blocked', reason='tool')
+                tool_calls = []
+                content = '我只核对了这段聊天里的选择，没有执行操作。请直接说明这次要做的事。'
             route = resp.pop("_route", None) or {}
             self._last_route = route
             # 记下这一步实际是哪个模型答的（12-04：她用的是一组模型，记录里分不清是模型不行还是程序的问题）。
@@ -2512,7 +2614,8 @@ class Agent:
                                   **({"heard": self._turn_heard} if getattr(self, "_turn_heard", "") else {})})
             for text, at in self._added_heard:     # 她做着的时候他补充的话（看到了的）：跟在这句后面
                 self._history.append({"role": "user", "content": text, "t": round(at, 3), "added": True})
-            answer, result.media = self._send_media(answer, wants, emit, worked=self._used_real_tools(messages))
+            if not reference_only:
+                answer, result.media = self._send_media(answer, wants, emit, worked=self._used_real_tools(messages))
             result.answer = answer
             result.checks = self._acceptance()
             if result.checks:
@@ -2678,9 +2781,20 @@ class Agent:
                        model=str(route.get("used") or route.get("model") or self.settings.model or ""),
                        # 这件事几档（router/grade.py，问模型前按任务定的，和谁答无关：按模型比成绩要分档看）
                        grade=str(getattr(self, "_grade", "") or ""),
-                       lessons=list(getattr(self, "last_lessons", []) or []), skills=list(result.skills or []))
-            if getattr(self, "last_reply_limit", 0):
-                rec["limit"] = int(self.last_reply_limit)
+                       skills=list(result.skills or []))
+            turn = result.turn_memory
+            rec['lessons'] = ([d.memory_id for d in turn.decisions if d.reason == 'lesson'] if turn is not None
+                              else list(getattr(self, 'last_lessons', []) or []))
+            if turn is not None:
+                if turn.focus.clarify:
+                    # 已交付的是澄清问题，并没有模型回答或任务执行成果。
+                    rec.update(clarification=True, model='', grade='')
+                rec['limit_source'] = turn.limit_source
+                rec['limit_reviewable'] = turn.reviewable
+                if turn.limit and turn.reviewable:
+                    rec['limit'] = turn.limit
+            elif not result.task_id and getattr(self, 'last_reply_limit', 0):  # 兼容无任务号的旧调用
+                rec['limit'] = int(self.last_reply_limit)
             if result.error:
                 rec["error"] = result.error[:300]
         try:

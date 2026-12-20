@@ -227,6 +227,11 @@ class Pacer:
             self.next_at = at + self.gap
             return at - now
 
+    def available_for_optional(self) -> bool:
+        """限流期间不让可选请求排队或占用主请求的时间点。"""
+        with self.lock:
+            return not self.gap and self.next_at <= time.monotonic()
+
     def limited(self) -> None:
         with self.lock:
             self.gap = min(self.MAX_GAP, max(2.0, self.gap * 2))
@@ -1394,6 +1399,43 @@ class OpenAICompatibleClient:
         if route:
             out = dict(out, _route=route)
         return out
+
+    def classify_once(self, messages: list[dict], timeout: float) -> str:
+        """短分类：同一客户端、无工具、不切换模型、不重试，不回显服务端错误或原文。"""
+        settings = self.settings
+        health = api_health.get_health() if not self.local else None
+        if health and health.skip_reason(settings.base_url, settings.model, len(json.dumps(messages, ensure_ascii=False)),
+                                         False, settings.api_key):
+            raise usage_mod.Blocked('unavailable')
+        if not self.pacer.available_for_optional():
+            raise usage_mod.Blocked('pacing')
+        payload = {'model': settings.model, 'messages': messages, 'temperature': 0, 'max_tokens': 384}
+        deadline = time.monotonic() + timeout
+        try:
+            with self._http.stream('POST', '/chat/completions', json=payload, timeout=timeout,
+                                   follow_redirects=False) as response:
+                if response.status_code == 429:
+                    self.pacer.limited()
+                if response.status_code != 200:
+                    raise RuntimeError('classifier unavailable')
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError
+                    if len(body) + len(chunk) > 16384:
+                        raise ValueError('oversized classifier response')
+                    body.extend(chunk)
+        except httpx.TimeoutException as exc:
+            raise TimeoutError from exc
+        data = json.loads(body)
+        self._count_usage(data.get('usage'))
+        choice, = data['choices']
+        msg = choice['message']
+        if (choice.get('finish_reason') != 'stop' or msg.get('role') != 'assistant' or msg.get('tool_calls')
+                or msg.get('function_call') or msg.get('refusal')):
+            raise ValueError('incomplete classifier response')
+        self.pacer.ok()
+        return msg['content']
 
     def _count_usage(self, usage: Any) -> None:
         usage_mod.record(self.settings.model, self.settings.base_url, self.local, usage)

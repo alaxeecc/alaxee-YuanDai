@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import time
 
-from yuandai.memory import Memory, format_memory_prompt, when_note
+from yuandai.memory import Memory, format_memory_prompt, plan_date_passed, when_note
 
 
 def at(y, m, d, h=12):
@@ -31,6 +31,18 @@ def test_chinese_dates_ranges_and_year_rollover():
     assert when_note(mem("用户1月5日考雅思", made=(2026, 12, 10)), at(2026, 12, 30)) == "（还有 6 天）"
     assert when_note(mem("用户在准备考研"), at(2026, 9, 3)) == ""
     assert when_note(mem("用户 2026-13-45 不是日子"), at(2026, 9, 3)) == ""
+
+
+def test_range_ending_in_a_bare_day_uses_the_same_month():
+    for text in ('9月12日到14日出差', '2026年9月12号 至 14号', '9月12日—14日'):
+        m = mem(text)
+        assert when_note(m, at(2026, 9, 13)) == '（就是明天）'
+        assert [plan_date_passed(m, at(2026, 9, d)) for d in (12, 13, 14, 15)] == [False, False, False, True]
+    assert when_note(mem('1月2日到5日', made=(2026, 12, 10)), at(2027, 1, 5)) == '（就是今天）'
+    assert when_note(mem('9月30日到10月2日'), at(2026, 10, 2)) == '（就是今天）'
+    assert when_note(mem('9月12日到14点'), at(2026, 9, 12)) == '（就是今天）'
+    for end in ('31日', '2日'):
+        assert not plan_date_passed(mem('9月12日到' + end), at(2026, 9, 15))
 
 
 def test_yearly_days_count_to_the_next_one():
