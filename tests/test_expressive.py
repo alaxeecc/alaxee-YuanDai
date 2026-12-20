@@ -401,15 +401,46 @@ def test_call_turn_recorder_keeps_what_she_actually_said():
 def test_call_voice_note_turns_the_answer_into_a_voice_bar(env):
     c, st, tmp = env["client"], env["state"], env["tmp"]
     pytest.importorskip("pipecat")                                      # 没装语音组件时跳过
-    st.agent._history += [{"role": "user", "content": "说句话我听听"}, {"role": "assistant", "content": "嗯，我在呢。"}]
     pcm = b"\x01\x00" * 48000
-    c.post("/api/voice/settings", json={"tts": "edge", "chat_voice": "always"})
-    note = st.call_voice_note(pcm, 24000, {"type": "done", "ok": True, "answer": "嗯，我在呢。", "task_id": "t1"})
+    assert c.post("/api/voice/settings", json={"tts": "edge", "chat_voice": "always"}).is_success
+    answer = "嗯，我在呢。"
+    st.agent.llm = MockLLM([{"role": "assistant", "content": answer} for _ in range(2)])
+    st.voice_listen = lambda *a, **kw: {"changed": False}
+
+    def call():
+        brain = c.app.state.make_voice_brain()
+        steps = []
+        assert brain.run("说句话我听听", steps.append) == answer
+        brain.stop()
+        task, = [e for e in steps if e["type"] == "task"]
+        done, = [e for e in steps if e["type"] == "done"]
+        assert done["ok"] and done["answer"] == answer and task["task_id"]
+        assert task["task_id"] == done["task_id"] == st.agent.history[-1]["task_id"]
+        return done
+
+    first, second = call(), call()
+    assert first["task_id"] != second["task_id"]
+    chat_id = st.chat_id
+    note = st.call_voice_note(pcm, 24000, second)
     assert note and note["seconds"] == 2.0 and note["call"] and (tmp / "data" / "media" / note["file"]).is_file()
-    assert st.agent._history[-1]["media"]["voice"]["file"] == note["file"]          # 重新打开聊天也是语音条
+    assert st.agent._history[-1]["media"]["voice"]["file"] == note["file"]
     events = [e for e in st.problems.store.events(st.problems.store.list(limit=1)[0]["task_id"])
               if e.get("type") == "call.voice_note"]
-    assert events and events[-1]["data"]["task_id"] == "t1"                          # 云端看得到电话里的语音条
+    assert events and events[-1]["data"]["task_id"] == second["task_id"]
+    late = st.call_voice_note(pcm, 24000, first)
+    assert late and late["file"] != note["file"]
+
+    def check_notes(messages):
+        assert [(m["task_id"], m["media"]["voice"]) for m in messages if m["role"] == "assistant"] == [
+            (first["task_id"], late), (second["task_id"], note)]
+
+    check_notes(st.chats.read(chat_id)["messages"])  # reset 会再次保存，先查回调本身是否落盘
+    reset = c.post("/api/reset", json={"expected_chat_id": chat_id})
+    assert reset.is_success and reset.json()["chat_id"] != chat_id
+    assert c.post(f"/api/chats/{chat_id}/open", json={"expected_chat_id": reset.json()["chat_id"]}).is_success
+    history = c.get("/api/history").json()
+    assert history["chat_id"] == chat_id
+    check_notes(history["messages"])
     assert st.call_voice_note(pcm, 24000, {"answer": "对不上的话"}) is not None        # 找不到那句也存（网页那边照样换）
     c.post("/api/voice/settings", json={"tts": "edge", "chat_voice": "sometimes"})
     assert st.call_voice_note(pcm, 24000, {"answer": "嗯，我在呢。"}) is None           # “偶尔”：照旧看字

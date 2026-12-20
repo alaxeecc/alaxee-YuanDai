@@ -154,7 +154,7 @@ function mdList(lines, i) {
   }
   for (const body of items) {
     let check = "";
-    const t = body[0].match(/^\[( |x|X)\]\s+(.*)$/);
+    const t = body[0] ? body[0].match(/^\[( |x|X)\]\s+(.*)$/) : null;
     if (t) {
       check = `<input type="checkbox" disabled${t[1] !== " " ? " checked" : ""}> `;
       body[0] = t[2];

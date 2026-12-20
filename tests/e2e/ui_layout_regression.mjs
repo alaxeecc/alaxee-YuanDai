@@ -135,10 +135,19 @@ try {
     assert.deepEqual(blockedProbeMethods, ['POST','PUT','PATCH','DELETE'], '未匹配的写请求没有被浏览器拦截');
     assert.equal(blockedOrigins, originsBeforeProbe + 1, '跨源请求没有被浏览器拦截');
     if (interactionAudit) {
+      const { auditWriteInteractions } = await import('./settings_write_interactions.mjs');
+      const writeIssues = await auditWriteInteractions(page, width);
+      console.log(`${width}px：写操作交互 ${writeIssues.length} 项异常`, writeIssues);
       const { auditInteractions } = await import('./ui_interactions.mjs');
       const issues = await auditInteractions(page, width);
       console.log(`${width}px：${issues.length} 项异常`, issues);
-      if (issues.length) process.exitCode = 1;
+      if (writeIssues.length || issues.length) process.exitCode = 1;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => typeof state !== 'undefined' && state && state.settings && Array.isArray(state.providers), { timeout: 20000 });
+      const { auditStatusCopy } = await import('./status_copy.mjs');
+      const copyIssues = await auditStatusCopy(page, width);
+      console.log(`${width}px：状态文案 ${copyIssues.length} 项异常`, copyIssues);
+      if (copyIssues.length) process.exitCode = 1;
       await page.close();
       continue;
     }

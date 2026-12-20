@@ -158,6 +158,8 @@ def tool_kind(name: str, read_only: bool, bookkeeping: bool) -> str:
     write 改了文件、run 真动手做了（跑命令、开浏览器点、MCP 的写操作……）。"""
     if name in _WRITE_TOOLS:
         return WRITE
+    if name == "stop_command":
+        return READ  # 作为凭证只能说明看到了停止结果，不代表跑过测试；工具本身仍不是只读的
     if bookkeeping:
         return READ if read_only else NOTE
     return READ if read_only else RUN
@@ -198,7 +200,8 @@ def _backed(kind: str, part: str, log: list[dict]) -> str:
     if kind == NOTE:
         return "" if kinds & {NOTE, WRITE} else NOTE
     if kind == RUN:
-        tried = [e for e in ok if e.get("kind") == RUN or "browser" in str(e.get("name") or "")]
+        tried = [e for e in ok if e.get("name") != "stop_command"
+                 and (e.get("kind") == RUN or "browser" in str(e.get("name") or ""))]
         if not tried:
             return RUN
         return "pass" if _PASSED.search(part) and not any(_ran_ok(e) for e in tried) else ""

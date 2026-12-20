@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .verify import UNKNOWN_OUTCOME
+
 
 def _web_mark(outcome: str, why: str = "", **data) -> None:
     """运行账本第二批：自己上网（搜索 / 读网页）什么时候成了、什么时候没成——
@@ -1467,8 +1469,10 @@ class ToolRegistry:
             jobs = JOBS.jobs()
             if not jobs:
                 return "现在没有后台命令。"
-            return "\n".join(f"- {j.id}：{j.label()}（" + ("在跑" if j.running else "被结束了" if j.stopped
-                              else f"跑完了，退出码 {j.code}") + "）" for j in jobs[-20:])
+            pending = [j.id for j in jobs[-20:] if j.running and j._stop_requested]
+            note = f"{UNKNOWN_OUTCOME}{'、'.join(pending)} 停止尚未确认，仍按运行中处理。\n" if pending else ""
+            return note + "\n".join(f"- {j.id}：{j.label()}（" + ("在跑" if j.running else "被结束了" if j.stopped
+                                     else f"跑完了，退出码 {j.code}") + "）" for j in jobs[-20:])
         job = JOBS.get(job_id)
         if job is None:
             return f"错误：没有编号是 {job_id} 的后台命令。" + _jobs_list(JOBS.jobs())
@@ -1493,8 +1497,9 @@ class ToolRegistry:
         JOBS.wait(job, secs, enough)
         report = JOBS.report(job)
         if job.running and not pulse.cancelled.is_set() and time.monotonic() - t0 < secs - 1:
-            report = (f"没等满 {secs} 秒就回来了：{pulse.describe()}。它还在跑，要不要接着等、还是结束它换个办法，你来判断。\n"
-                      + report)
+            note = f"没等满 {secs} 秒就回来了：{pulse.describe()}。它还在跑，要不要接着等、还是结束它换个办法，你来判断。"
+            # 工具记录和验收都看首行，提前返回的提示不能盖住停止未确认的标记。
+            return report + "\n" + note if report.startswith(UNKNOWN_OUTCOME) else note + "\n" + report
         return report
 
     def _stop_command(self, job_id: str = "") -> str:

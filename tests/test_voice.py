@@ -405,7 +405,7 @@ QUICK_TURN = {"pause": 0.2, "more": 2.0}
 
 
 def _talk(stt_texts, brain, second_at=None, total=8, local=None, second_times=1, turn=QUICK_TURN, gap=None,
-          after_played=None, sentence_secs=1.0):
+          after_played=None, sentence_secs=1.0, wait_for_played=None):
     """两段真实录音：第一段在开头，第二段在 second_at 秒（从开始算）。合成的每句话播放 sentence_secs 秒。
 
     after_played：不看钟，等她真的播完第 N 句、再往下一句里推 0.35 秒才说第二段（打断测试用这个：
@@ -526,7 +526,15 @@ def _talk(stt_texts, brain, second_at=None, total=8, local=None, second_times=1,
         await runner.add_workers(worker)
 
         async def stop_later():
-            await asyncio.sleep(total)
+            if wait_for_played:
+                deadline = time.time() + 15
+                while time.time() < deadline:
+                    if all(text in played for text in wait_for_played):
+                        break
+                    await asyncio.sleep(0.05)
+                await asyncio.sleep(0.1)
+            else:
+                await asyncio.sleep(total)
             await worker.cancel()
 
         asyncio.get_running_loop().create_task(stop_later())
@@ -680,7 +688,8 @@ def test_speaking_while_she_works_stops_the_work_and_hands_over_your_words():
         return ""
 
     brain, asked, heard = _brain([long_job, "好的，那就不查了。"], interject=gate.set)
-    events, played = _talk(["帮我查一下天气", "算了不用了"], brain, after_played=1, total=6.5)
+    events, played = _talk(["帮我查一下天气", "算了不用了"], brain, after_played=1, total=6.5,
+                           wait_for_played=["好，稍等，我看一下。", "好的，那就不查了。"])
     assert gate.is_set()                                  # 插话让她马上停下
     assert asked == ["帮我查一下天气", "算了不用了"]
     assert any(e.get("type") == "voice_interject" and e["text"] == "算了不用了" for e in events)

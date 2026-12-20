@@ -14,7 +14,9 @@ async function api(path, body, method, timeoutMs) {
   const timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : null;
   try {
     const extra = ac ? { signal: ac.signal } : {};
-    const opts = method ? { method, ...extra } : body === undefined ? { ...extra } : {
+    // 显式请求既可传方法名，也可传带请求头的配置（拨号 GET）；超时仍由这里控制。
+    const request = typeof method === "string" ? { method } : method;
+    const opts = request ? { ...request, ...extra } : body === undefined ? { ...extra } : {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), ...extra,
     };
     const r = await fetch(path, opts);
@@ -28,7 +30,12 @@ async function api(path, body, method, timeoutMs) {
     }
     return data;
   } catch (e) {
-    if (e && e.name === "AbortError") throw new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒），可在“设置 → 账号 → 网络”检查连接。`);
+    if (e && e.name === "AbortError") {
+      const err = new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒），可在“设置 → 账号 → 网络”检查连接。`);
+      err.unknown = true;
+      throw err;
+    }
+    if (e && typeof e === "object" && typeof e.status !== "number") e.unknown = true;
     throw e;
   } finally { if (timer) clearTimeout(timer); }
 }
@@ -1232,7 +1239,10 @@ $("#model-switch-check").addEventListener("click", async () => {
     modelSwitchUncertain = false;
     $("#model-switch-status").textContent = "已读取此刻的设置；之前的请求若仍在处理中，模型可能再次变化。";
     if (!$("#switch-panel").hidden) { renderSwitchPanel(); loadSwitchGroups(); }
-  } catch (_) { $("#model-switch-status").textContent = "读取失败，模型状态仍未确认，请稍后重试。"; }
+  } catch (e) {
+    $("#model-switch-status").textContent = `读取失败：${e.message}；模型状态仍未确认，请稍后重试。`;
+    toast(e.message, true);
+  }
   finally { modelSwitchPending = false; modelSwitchControls(); }
 });
 
@@ -1266,7 +1276,11 @@ async function testConnection() {
     else setTest("✗ " + r.error, "err");
     return r.ok;
   } catch (e) {
-    if (request === modelTestRequest) setTest("✗ " + e.message, "err");
+    if (request === modelTestRequest) {
+      const uncertain = e && (e.unknown === true || (typeof e.status === "number" && e.status >= 500));
+      if (uncertain) setTest("未确认：" + e.message, "");
+      else setTest("✗ " + e.message, "err");
+    }
     return false;
   } finally {
     if (request === modelTestRequest) $("#test-btn").disabled = false;
@@ -1388,9 +1402,16 @@ async function saveSettings(stay = false, use = true) {
     (r.warnings || []).forEach((w) => toast(w, true));
     if (!(r.warnings || []).length) toast((stay ? "已保存" : "已保存，可以开始对话了") + laterNote(r));
     if (!stay) { showView("chat"); setMode("chat"); }
-  } catch (_) {
-    modelSettingsMarkUncertain();
-    toast("模型设置结果未确认，请核对后再操作。", true);
+  } catch (e) {
+    const definite = e && typeof e.status === "number" && e.status >= 400 && e.status < 500;
+    if (definite) {
+      modelSettingsUncertain = false; modelSettingsChecked = false;
+      modelSettingsStatus(`保存失败：${e.message}；请核对后直接重试。`);
+      toast(`保存失败：${e.message}`, true);
+    } else {
+      modelSettingsMarkUncertain();
+      toast(`模型设置结果未确认：${e.message}；请核对后再操作。`, true);
+    }
   } finally {
     modelSettingsPending = false; modelSettingsControls();
   }
@@ -1453,11 +1474,12 @@ $("#perm-save").addEventListener("click", savePermissionsSettings);
 // ---------- 工作文件夹（12-06 他：“工作区是默认的改不了，所有文件都混在一起”）----------
 // 选文件夹：远黛自己的窗口里用它的选择框（pywebview），浏览器 / Edge 应用窗口里让程序弹系统的；都不行就直接填路径
 let wsNow = null, wsPathDirty = false, wsPathRevision = 0, wsTidyRevision = 0, wsTidyDirty = false;
-let wsPending = 0, wsPicking = false, wsTidying = false, wsLoadRevision = 0, wsQueue = Promise.resolve();
+let wsPending = 0, wsPicking = false, wsTidying = false, wsOpening = false, wsLoadRevision = 0, wsQueue = Promise.resolve();
 let wsUncertain = false, wsChecking = false, wsTidyUncertain = false;
 function wsTidyControls(busy) {
   const blocked = busy || wsUncertain || wsChecking;
   for (const id of ["ws-save", "ws-pick", "ws-reset", "ws-tidy", "ws-open"]) $("#" + id).disabled = blocked;
+  $("#ws-open").disabled = blocked || wsOpening;
   $("#ws-pick").disabled = blocked || wsPicking;
   $("#ws-tidy-now").disabled = blocked || wsTidyUncertain;
   $("#ws-check").hidden = !wsUncertain; $("#ws-check").disabled = wsChecking || !!wsPending || wsTidying;
@@ -1564,7 +1586,10 @@ $("#ws-check").addEventListener("click", async () => {
     wsShow(w); if (state && state.settings) state.settings.working_dir = w.path;
     wsUncertain = false;
     $("#ws-msg").textContent = `此刻使用的文件夹：${w.path}；输入和未确认的开关修改仍保留。之前的请求若仍在处理中，设置可能再次变化。`;
-  } catch (_) { $("#ws-msg").textContent = "读取失败，文件夹状态仍未确认，请稍后重试。"; }
+  } catch (e) {
+    $("#ws-msg").textContent = `读取失败：${e.message}；文件夹状态仍未确认，请稍后重试。`;
+    toast(e.message, true);
+  }
   finally { wsChecking = false; wsTidyControls(false); }
 });
 $("#ws-tidy-reviewed").addEventListener("click", () => {
@@ -1590,10 +1615,13 @@ $("#ws-tidy").addEventListener("change", (e) => {
   wsSave({ tidy: e.target.checked }, e.target.checked ? "以后每件事一个文件夹" : "关掉了");
 });
 $("#ws-open").addEventListener("click", async () => {
+  if (wsOpening || wsTidying || wsUncertain || wsChecking) return;
+  wsOpening = true; wsTidyControls(wsTidying);
   try {
     const r = await api("/api/workspace/open", {});
     if (!r.ok) toast(`打不开，位置是：${r.path}`, true);
   } catch (e) { toast(e.message, true); }
+  finally { wsOpening = false; wsTidyControls(wsTidying); }
 });
 $("#ws-tidy-now").addEventListener("click", async () => {
   if (!wsNow || wsTidying || wsUncertain || wsChecking || wsTidyUncertain) return;
@@ -3171,9 +3199,17 @@ async function memoryRecordAction(label, fn) {
     completed = true;
     if (!await loadMemories()) throw new Error("刷新失败");
     status.textContent = `“${label}”已完成，记忆列表已更新。`;
-  } catch (_) {
-    memoryActionUncertain = true;
-    status.textContent = completed ? `“${label}”已完成，但列表未能更新。请重新读取。` : `“${label}”结果未确认，可能已执行或仍在进行。请先重新读取并检查，再决定是否重试。`;
+  } catch (e) {
+    const definite = e && typeof e.status === "number" && e.status >= 400 && e.status < 500;
+    if (definite) {
+      memoryActionUncertain = false;
+      status.textContent = `“${label}”失败：${e.message}。记忆列表可能未更新，请核对后再操作。`;
+      toast(`“${label}”失败：${e.message}`, true);
+    } else {
+      memoryActionUncertain = true;
+      status.textContent = completed ? `“${label}”已完成，但列表未能更新：${e.message}。请重新读取。` : `“${label}”结果未确认：${e.message}。可能已执行或仍在进行，请先重新读取并检查，再决定是否重试。`;
+      toast(`“${label}”结果未确认：${e.message}`, true);
+    }
   } finally { memoryActionPending = false; memoryActionControls(); }
 }
 $("#memory-action-refresh").addEventListener("click", async () => {
@@ -3771,9 +3807,16 @@ $("#memory-form").addEventListener("submit", async (e) => {
     $("#memory-add-status").textContent = unchanged ? "已记住。" : "之前的内容已记住，当前编辑尚未提交。";
     loadMemories();
   } catch (err) {
-    memoryAddUncertain = true;
-    $("#memory-add-status").textContent = `结果未确认，可能已经记住。请先检查记忆列表，再决定是否重新提交。上次提交：${content}`;
-    toast("记忆提交结果未确认，请先检查列表：" + err.message, true);
+    const definite = err && typeof err.status === "number" && err.status >= 400 && err.status < 500;
+    if (definite) {
+      memoryAddUncertain = false;
+      $("#memory-add-status").textContent = `记忆提交失败：${err.message}。上次提交：${content}`;
+      toast("记忆提交失败：" + err.message, true);
+    } else {
+      memoryAddUncertain = true;
+      $("#memory-add-status").textContent = `结果未确认，可能已经记住。请先检查记忆列表，再决定是否重新提交。上次提交：${content}（${err.message}）`;
+      toast("记忆提交结果未确认，请先检查列表：" + err.message, true);
+    }
     loadMemories();
   } finally { memoryAddPending = false; memoryAddControls(); }
 });
@@ -6437,8 +6480,9 @@ $("#stale-reload").addEventListener("click", () => {
 // 浏览器 ⇄ 远黛 之间用 WebRTC 传声音（浏览器会对它做回声消除，外放时远黛不会被自己的声音打断），
 // 对话记录通过同一连接里的数据通道推过来，格式和打字聊天一样。
 let voiceInfo = null;
-const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false, rows: {} };
-let voiceStarting = false;   // rows：电话里说完的回答（等着换成语音条）
+const voice = { pc: null, dc: null, stream: null, ping: null, turn: null, on: false, rows: {} };   // rows：电话里说完的回答（等着换成语音条）
+let voiceStarting = false;
+let voiceCallRevision = 0;   // 挂断立即作废旧拨号；重拨后 voice.on 又为真，不能靠它认出上一通。
 const VOICE_STATES = {
   connecting: "正在连接…", listening: "正在听，请说话", hearing: "正在听你说…",
   thinking: "远黛在想…", speaking: "远黛在说话（你开口可以打断她）",
@@ -6547,8 +6591,8 @@ function onVoiceEvent(ev) {
   if (ev.type === "voice_note") {
     // 电话里她这一轮说完了，说出去的声音存成了语音条（voice_pipeline.CallRecorder）：这句回答换成一条语音（“转文字”看字），
     // 和打字时她发的语音条一样。他已经在电话里听过了，不自动放
-    const t = voice.rows[ev.task_id];
-    if (t && ev.voice && ev.voice.file) {
+    const t = typeof ev.task_id === "string" && voice.rows[ev.task_id];
+    if (t && t.callId === voice.callId && t.chatId === currentChat && ev.voice?.file) {
       const a = [...t.row.querySelectorAll(":scope > .answer:not(.err)")].pop();
       const note = voiceNote(ev.voice, t.text);
       if (a) a.replaceWith(note); else t.row.append(note);
@@ -6562,7 +6606,10 @@ function onVoiceEvent(ev) {
   setThinking(voice.turn, ev.type !== "done");
   handleEvent(voice.turn, ev);
   if (ev.type === "done") {
-    if (ev.ok && ev.task_id && ev.answer) voice.rows[ev.task_id] = { row: voice.turn.row, text: ev.answer };
+    if (ev.ok && typeof ev.task_id === "string" && ev.task_id.trim() && ev.answer &&
+        (!voice.turn.taskId || voice.turn.taskId === ev.task_id)) {
+      voice.rows[ev.task_id] = { row: voice.turn.row, text: ev.answer, callId: voice.callId, chatId: currentChat };
+    }
     voice.turn = null; loadPlatforms();
   }
 }
@@ -6632,16 +6679,22 @@ async function startVoice(first = "", how = "button", t0 = performance.now()) {
     return;
   }
   chatViewRevision++;
+  const revision = ++voiceCallRevision;
+  const isCurrent = () => revision === voiceCallRevision;
   voiceStarting = true;
-  try { await startVoiceConnection(first, how, t0); }
-  finally { voiceStarting = false; }
+  try { await startVoiceConnection(first, how, t0, isCurrent); }
+  finally { if (isCurrent()) voiceStarting = false; }
 }
-async function startVoiceConnection(first, how, t0) {
+async function startVoiceConnection(first, how, t0, isCurrent) {
   voice.timing = { how, first: !!first, t0, ms: {}, sent: false };
   stopWake();                                       // 通话时麦克风给通话用
   if (!state || !state.configured) { hintToast("请先选择模型"); showView("settings", "model"); return; }
   let info;
-  try { info = voiceInfo = await api("/api/voice", undefined, undefined, 15000); } catch (e) { toast(e.message, true); return; }
+  try { info = await api("/api/voice", undefined, { method: "GET", headers: { "X-Voice-Dial": "1" } }, 15000); }
+  catch (e) { if (isCurrent()) toast(e.message, true); return; }
+  if (!isCurrent()) return;
+  const { call_id, ...settings } = info;
+  voiceInfo = settings;
   callMark("info");
   if (!info.installed) {
     hintToast("语音组件未就绪，请在“设置 → 声音”中检查安装状态。");
@@ -6657,91 +6710,105 @@ async function startVoiceConnection(first, how, t0) {
     addAssistant(unsupported, true);
     return;
   }
+  if (typeof call_id !== "string" || !call_id.trim()) {
+    hintToast("未取得通话编号，请重新拨打。"); return;
+  }
+  // 刷新设置也会重写 voiceInfo，通话编号只跟本次拨号走。
+  voice.callId = call_id;
   setVoiceUi(true);
+  let stream;
   try {
-    voice.stream = await navigator.mediaDevices.getUserMedia({
+    stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
   } catch (e) {
+    if (!isCurrent()) return;
     stopVoice(false);
     hintToast("无法访问麦克风，请检查设备和麦克风权限（" + e.name + "）。");
     return;
   }
+  // 浏览器的授权弹窗不能由页面取消。迟到的流只停自己的音轨，不能写入新通话。
+  if (!isCurrent()) { stream.getTracks().forEach((t) => t.stop()); return; }
+  voice.stream = stream;
   callMark("mic");
   lineAudio();
   try {
     const pc = voice.pc = new (window.RTCPeerConnection || window.webkitRTCPeerConnection)();
-    pc.addTransceiver(voice.stream.getAudioTracks()[0], { direction: "sendrecv" });
+    pc.addTransceiver(stream.getAudioTracks()[0], { direction: "sendrecv" });
     const dc = voice.dc = pc.createDataChannel("chat", { ordered: true });
     dc.onopen = () => {
+      if (!isCurrent()) return;
       voice.ping = setInterval(() => { if (dc.readyState === "open") dc.send("ping: " + Date.now()); }, 1000);
     };
     dc.onmessage = (e) => {
+      if (!isCurrent()) return;
       let m; try { m = JSON.parse(e.data); } catch (_) { return; }
       if (m && m.type === "yuandai" && m.event) onVoiceEvent(m.event);
     };
     pc.ontrack = (e) => {
+      if (!isCurrent()) return;
       const audio = $("#voice-audio");
       audio.srcObject = (e.streams && e.streams[0]) || new MediaStream([e.track]);
       audio.play().catch(() => {});
       lineAudio();
     };
     pc.onconnectionstatechange = () => {
-      if (voice.pc !== pc) return;
+      if (!isCurrent()) return;
       if (pc.connectionState === "failed") {
         // 先记下浏览器这边试连的结果（关掉连接以后就拿不到了；开发者在云端看，不用他描述）
         reportIce(pc).finally(() => {
-          if (voice.pc !== pc) return;
+          if (!isCurrent()) return;
           stopVoice();
           toast("语音连接失败，请重新发起通话。", true);
         });
       }
     };
-    await pc.setLocalDescription(await pc.createOffer());
+    const offer = await pc.createOffer();
+    if (!isCurrent()) return;
+    await pc.setLocalDescription(offer);
+    if (!isCurrent()) return;
     await waitIceGathering(pc, 2000);
-    const answer = await api("/api/voice/offer", { sdp: pc.localDescription.sdp, type: pc.localDescription.type, first });
-    if (voice.pc !== pc) return;            // 等待期间用户已经挂断
+    if (!isCurrent()) return;
+    const answer = await api("/api/voice/offer", { sdp: pc.localDescription.sdp, type: pc.localDescription.type, first, call_id });
+    if (!isCurrent()) return;
     callMark("answer");
     await pc.setRemoteDescription({ sdp: answer.sdp, type: answer.type });
   } catch (e) {
+    if (!isCurrent()) return;
     stopVoice();
     toast("开始语音对话失败：" + e.message, true);
   }
 }
 
 function stopVoice(tellServer = true, by = "") {
+  voiceCallRevision++;
+  voiceStarting = false;
   sendCallTiming();
   if (voice.ping) clearInterval(voice.ping);
   if (voice.pc) { try { voice.pc.close(); } catch (_) { /* ignore */ } }
   if (voice.stream) voice.stream.getTracks().forEach((t) => t.stop());
   const kept = voice.turn;                          // 挂的时候她正在想 / 做事：挂电话不停她（12-04 他说的），做完接在这一条里
-  Object.assign(voice, { pc: null, dc: null, stream: null, ping: null, turn: null });
+  const call_id = voice.callId;
+  Object.assign(voice, { pc: null, dc: null, stream: null, ping: null, turn: null, callId: null });
   $("#voice-audio").srcObject = null;
   setVoiceUi(false);
   showHeard(null);
   if (kept) awayWatch(kept);
-  if (tellServer) api("/api/voice/hangup", { by: by || "page" }).catch(() => {});
+  if (tellServer) api("/api/voice/hangup", { by: by || "page", call_id }).catch(() => {});
   setTimeout(syncWake, 1500);                       // 挂了电话：接着听名字（开着的话）
   setTimeout(lateVoiceNotes, 4000);
 }
 
 // 挂了电话她还在做（挂电话只是不用嘴说了，不是让她停）：这一条显示“她接着在做”，隔几秒问一次她做完没有，
 // 做完从聊天记录里把回答接上（不念出来：电话已经挂了）。又打过来了：电话里接着说，这里就不等了
-const away = { turn: null, timer: 0, base: -1 };
+const away = { turn: null, timer: 0, chatId: "", revision: 0 };
 async function awayWatch(turn) {
   clearTimeout(away.timer);
-  away.turn = turn; away.base = -1;
+  away.turn = turn; away.chatId = currentChat; away.revision = chatViewRevision;
   setBusyAway(true);
   setThinking(turn, true);
   const lab = turn.thinking && turn.thinking.querySelector("span");
   if (lab) lab.textContent = "通话已结束，任务仍在进行。";
-  if (!turn.taskId) {
-    try {
-      const r = await api("/api/history");
-      if (away.turn !== turn) return;
-      away.base = r.messages.length;
-    } catch (_) { /* 尚未收到任务编号 */ }
-  }
   away.timer = setTimeout(awayPoll, 3000);
 }
 async function awayPoll() {
@@ -6758,17 +6825,20 @@ async function awayPoll() {
     if (s.busy) { away.timer = setTimeout(awayPoll, 4000); return; }
     const r = await api("/api/history");
     if (away.turn !== turn) return;
-    // 挂断后主动消息可能排在任务后面，按任务编号找回原回复和同一组统计。
-    const m = r.messages.findLast((x, i) => {
-      if (x.role !== "assistant" || x.proactive) return false;
-      if (turn.taskId) return x.task_id === turn.taskId;
-      // 刚说完就挂断，任务编号可能还没传过来。不能把上轮结果补到这里。
-      const user = r.messages[i - 1];
-      return user?.role === "user" && (user.content === turn.goal || user.heard === turn.goal) &&
-        (away.base < 0 || i >= away.base);
-    });
     away.turn = null;
     setBusyAway(false);
+    if (voice.on || currentChat !== away.chatId || r.chat_id !== away.chatId) {
+      setThinking(turn, false); return;
+    }
+    // 刚说完就挂断，可能还没收到任务号。只在原视图重绘已保存的对话，不按同文猜气泡。
+    if (!turn.taskId) {
+      setThinking(turn, false);
+      if (away.revision === chatViewRevision && !running && !voiceStarting && Array.isArray(r.messages)) {
+        clearMessages(); await loadHistory(r);
+      }
+      return;
+    }
+    const m = r.messages.findLast(x => x.role === "assistant" && !x.proactive && x.task_id === turn.taskId);
     if (m) {
       handleEvent(turn, { type: "done", ok: !m.error, answer: m.error ? "" : m.content, error: m.error ? m.content : "",
         media: m.media, stats: m.stats, resumable: !!m.resumable, task_id: m.task_id, status: m.status });
@@ -6784,7 +6854,8 @@ async function lateVoiceNotes() {
     const r = await api("/api/history");
     for (const [taskId, t] of left) {
       const m = r.messages.findLast(x => x.role === "assistant" && x.task_id === taskId);
-      if (voice.rows[taskId] !== t || !m?.media?.voice?.file) continue;
+      if (voice.rows[taskId] !== t || t.chatId !== currentChat || r.chat_id !== t.chatId ||
+          m?.error || !m?.media?.voice?.file) continue;
       const a = [...t.row.querySelectorAll(":scope > .answer:not(.err)")].pop();
       const note = voiceNote(m.media.voice, t.text);
       if (a) a.replaceWith(note); else t.row.append(note);
@@ -7143,7 +7214,12 @@ setTimeout(async () => {                            // 打开页面一会儿后�
   syncWake();
   syncAlways();
 }, 3000);
-window.addEventListener("pagehide", () => { if (voice.on) navigator.sendBeacon("/api/voice/hangup"); });
+window.addEventListener("pagehide", () => {
+  if (!voice.on && !voiceStarting) return;
+  const { on, callId: call_id } = voice;
+  stopVoice(false);
+  if (on) navigator.sendBeacon("/api/voice/hangup", new Blob([JSON.stringify({ by: "page", call_id })], { type: "application/json" }));
+});
 
 // ---------- 设置 → 语音对话 ----------
 function fillSelect(sel, items, value) {
@@ -8453,14 +8529,23 @@ $("#v-preview").addEventListener("click", async () => {
     if (!r.ok) {
       let msg = `试听失败（${r.status}）`;
       try { msg = (await r.json()).detail || msg; } catch (_) { /* ignore */ }
-      throw new Error(msg);
+      const err = new Error(msg); err.status = r.status; throw err;
     }
     const url = URL.createObjectURL(await r.blob());
     const a = new Audio(url);
     a.onended = () => URL.revokeObjectURL(url);
     await a.play().catch(() => {});
     setVoiceResult(hasVoiceDraft(VOICE_TTS_FIELDS) ? "正在播放试听（提交的设置已保存，新的修改尚未保存）。" : "正在播放试听（设置已保存）。", "ok");
-  } catch (e) { setVoiceResult(e.message, "neg"); }
+  } catch (e) {
+    const definite = e && typeof e.status === "number" && e.status >= 400 && e.status < 500;
+    if (definite) {
+      setVoiceResult(`试听失败：${e.message}`, "neg");
+      toast(`试听失败：${e.message}`, true);
+    } else {
+      setVoiceResult(`未确认：${e.message}`, "");
+      toast(`试听结果未确认：${e.message}`, true);
+    }
+  }
   finally { btn.disabled = false; }
 });
 let voiceInstalling = false, voiceInstallUncertain = false, voiceInstallChecked = false, voiceInstallChecking = false;
@@ -8480,7 +8565,11 @@ $("#voice-install-check").addEventListener("click", async () => {
     if (!info || typeof info.installed !== "boolean") throw new Error("状态不完整");
     voiceInstallChecked = true;
     $("#voice-install-text").textContent = `此刻${info.installed ? "能找到" : "还找不到"}语音组件；之前的安装可能仍在运行，请确认安装已结束后再决定重试。`;
-  } catch (_) { voiceInstallChecked = false; $("#voice-install-text").textContent = "读取组件状态失败，安装结果仍未确认。"; }
+  } catch (e) {
+    voiceInstallChecked = false;
+    $("#voice-install-text").textContent = `读取组件状态失败：${e.message}；安装结果仍未确认。`;
+    toast(`读取组件状态失败：${e.message}`, true);
+  }
   finally { voiceInstallChecking = false; voiceInstallControls(); }
 });
 $("#voice-install-reviewed").addEventListener("click", () => {
@@ -9575,11 +9664,28 @@ function renderPI(d) {
 async function loadPI() {
   const n = ++piReq;
   try { const d = await api("/api/pi"); if (n === piReq) renderPI(d); }
-  catch (e) { $("#pi-status").textContent = "读取云端账号状态失败：" + e.message; }
+  catch (e) {
+    const status = $("#pi-status");
+    status.className = "pi-status";
+    status.textContent = "读取云端账号状态失败：" + e.message;
+  }
 }
 async function piDo(btn, resultId, fn) {
   btn.disabled = true; piResult(resultId, "请稍候…", "");
-  try { await fn(); } catch (e) { piResult(resultId, e.message, "neg"); }
+  try { await fn(); } catch (e) {
+    const definite = e && typeof e.status === "number" && e.status >= 400 && e.status < 500;
+    const uncertain = e && (e.unknown === true || (typeof e.status === "number" && e.status >= 500));
+    if (definite) {
+      piResult(resultId, `失败：${e.message}`, "neg");
+      toast(`失败：${e.message}`, true);
+    } else if (uncertain) {
+      piResult(resultId, `未确认：${e.message}`, "");
+      toast(`未确认：${e.message}`, true);
+    } else {
+      piResult(resultId, e.message, "neg");
+      toast(e.message, true);
+    }
+  }
   finally { btn.disabled = false; }
 }
 $("#pi-save").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-save-result", async () => {
@@ -9610,7 +9716,11 @@ $("#pi-signup").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-logi
 $("#pi-sync").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-sync-result", async () => {
   const d = await api("/api/pi/sync", {});
   ++piReq; renderPI(d);
-  piResult("#pi-sync-result", d.last_error ? "" : "已同步", d.last_error ? "" : "ok");
+  if (d.last_error) piResult("#pi-sync-result", `同步失败：${d.last_error}`, "neg");
+  else if (d.pending || d.tasks_unsent) piResult("#pi-sync-result", `待同步：${d.pending || 0} 条记忆、${d.tasks_unsent || 0} 个任务尚未上传。`, "warn");
+  else piResult("#pi-sync-result", "已同步", "ok");
+  if (d.last_error) toast(`同步失败：${d.last_error}`, true);
+  else if (d.pending || d.tasks_unsent) toast(`还有 ${d.pending || 0} 条记忆和 ${d.tasks_unsent || 0} 个任务待同步。`, false);
 }));
 $("#pi-signout").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-sync-result", async () => {
   ++piReq; renderPI(await api("/api/pi/logout", {}));

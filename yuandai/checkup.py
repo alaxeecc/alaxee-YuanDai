@@ -161,7 +161,8 @@ def check_memory_used(day: Window, active_memories: int) -> dict:
                     "；".join(f"{r}（{n} 次）" for r, n in reasons), why)
     if active_memories <= 0:
         return item("memory_used", "记忆放进对话", IDLE, "还没有记忆", "", why)
-    starts = [_data(e) for t in chats for e in t["events"] if e["type"] == "task.started"]
+    starts = [_data(e) for t in chats for e in t["events"]
+              if e["type"] == "task.started" and not _data(e).get('clarification')]
     if len(starts) < 5:
         return item("memory_used", "记忆放进对话", IDLE, f"{len(starts)} 件", "不到 5 件，先不下结论", why)
     used = sum(1 for d in starts if d.get("memories"))
@@ -169,6 +170,111 @@ def check_memory_used(day: Window, active_memories: int) -> dict:
     # 11-29 ~ 12-04：每件都有，平均 45~56 条
     return rate_item("memory_used", "记忆放进对话", used, len(starts), 0.95, 0.8, 5, why,
                      lambda: f"平均每件放进 {avg:.0f} 条（一共 {active_memories} 条）", higher_is_bad=False)
+
+
+def check_turn_memory(day: Window) -> dict:
+    from .turn_semantics import FAILURES
+    from .turn_memory import may_review
+
+    why = '检查判断失败、语义退回与限制依据，不把分类成功或记忆入选当成模型遵循。'
+    rows = [_data(e)['turn'] for e in day.events('cap.memory') if 'turn' in _data(e)]
+
+    def invalid(row):
+        if not isinstance(row, dict) or row.get('failure') or type(row.get('limit')) is not int:
+            return True
+        source, limit = row.get('limit_source'), row['limit']
+        if limit < 0 or bool(limit) != (source in ('default', 'current')):
+            return True
+        return 'reviewable' in row and row['reviewable'] is not may_review(source, row.get('depth_pending', False))
+
+    bad = sum(invalid(r) for r in rows)
+    exceptions = sum(isinstance(r, dict) and r.get('limit_source') == 'exception' for r in rows)
+    semantic = Counter(r.get('semantic') for r in rows if isinstance(r, dict) and isinstance(r.get('semantic'), str))
+    degraded = sum(semantic[key] for key in FAILURES)
+    status = BAD if bad else WARN if degraded else IDLE if len(rows) < 5 else OK
+    return item('turn_memory', '本轮记忆判断', status, f'{bad}/{len(rows)} 次异常',
+                f'临时放宽 {exceptions} 次；语义采纳 {semantic["applied"]} 次、存疑 {semantic["abstained"]} 次、'
+                f'退回 {degraded} 次；少于 5 次不判正常', why)
+
+
+def _valid_replay(row: dict, focus: dict) -> bool:
+    """回查来源按全体消息定位，和原来按角色倒数的序号互相约束。"""
+    from .chats import KEEP
+    from .conversation import RECENT_HIGH_MAX
+    if not isinstance(row, dict):
+        return False
+    n, visible, proposal, choice = (row.get(k) for k in ('scanned', 'visible', 'proposal_at', 'choice_at'))
+    if (not all(type(i) is int for i in (n, visible, proposal, choice))
+            or not 0 <= visible <= min(n, RECENT_HIGH_MAX) or not 0 < n <= KEEP):
+        return False
+    outcome = row.get('outcome')
+    identified = focus.get('mode') in ('selected', 'candidate')
+    if outcome in ('miss', 'blocked'):
+        return (not identified and not (proposal or choice or focus.get('has_label'))
+                and (outcome != 'blocked' or focus.get('clarified') is True))
+    if (not identified or focus.get('clarified') or not visible or not 0 <= choice < proposal <= n
+            or outcome != ('earlier' if proposal > visible else 'window')):
+        return False
+    p, c = focus.get('proposal_back'), focus.get('choice_back')
+    return (type(p) is int and 0 < p <= proposal and type(c) is int and 0 <= c <= choice
+            and bool(c) == bool(choice))
+
+
+def check_dialog_focus(day: Window) -> dict:
+    """只检查决策证据及是否真的停下澄清，不把没有歧义当成模型答对。"""
+    counts = Counter()
+    failures = 0
+    for task in day.chats():
+        for event in task['events']:
+            if event['type'] != 'cap.memory':
+                continue
+            turn = _data(event).get('turn')
+            if not isinstance(turn, dict) or 'focus' not in turn:
+                continue
+            focus = turn['focus']
+            if not isinstance(focus, dict):
+                failures += 1
+                continue
+            mode = str(focus.get('mode'))
+            counts[mode] += 1
+            linked = turn.get('linked_facts', 0)
+            if type(linked) is not int or not 0 <= linked <= 3 or (linked and mode not in ('selected', 'candidate')):
+                failures += 1
+            if mode in ('selected', 'candidate'):
+                offset, choice = focus.get('proposal_back'), focus.get('choice_back')
+                if (not focus.get('has_label') or focus.get('proposed_by') not in ('assistant', 'user')
+                        or type(offset) is not int or offset < 1 or type(choice) is not int or choice < 0
+                        or (mode == 'selected' and not choice and focus.get('reason') != 'explicit')
+                        or (mode == 'candidate' and choice)):
+                    failures += 1
+            if focus.get('reason') == 'other_chat':
+                counts['other_chat'] += 1
+                if (mode != 'ambiguous' or focus.get('clarified') is not True or focus.get('has_label')
+                        or 'replay' in focus or linked or _data(event).get('outcome') != 'skipped'):
+                    failures += 1
+            if 'replay' in focus:  # 无这个字段的旧记录，不推断是否回查成功。
+                row = focus['replay']
+                if not _valid_replay(row, focus):
+                    failures += 1
+                elif row['outcome'] == 'earlier':
+                    counts['recovered'] += 1
+                    if _has(task, 'tool.called') or not task['meta'].get('reference_only'):
+                        failures += 1
+                elif row['outcome'] in ('miss', 'blocked'):
+                    counts['unresolved'] += 1
+            if focus.get('clarified'):
+                counts['clarified'] += 1
+                if _has(task, 'tool.called') or _has(task, 'model.responded'):
+                    failures += 1
+    counts['refused'] = len(day.events('dialog_focus.blocked'))
+    fallback = counts['failed'] + counts['refused']
+    relevant = sum(counts[m] for m in ('selected', 'candidate', 'ambiguous', 'withdrawn', 'continued', 'switch'))
+    status = BAD if failures else WARN if fallback else OK if relevant >= 5 else IDLE
+    return item('dialog_focus', '跨轮指代', status, f'识别选择 {counts["selected"]} 次，澄清 {counts["clarified"]} 次',
+                f'证据或执行异常 {failures} 次，退回 {fallback} 次；窗口外核实 {counts["recovered"]} 次，'
+                f'回查未定 {counts["unresolved"]} 次，另段聊天待核 {counts["other_chat"]} 次，'
+                f'拦下工具请求 {counts["refused"]} 次',
+                '检查来源和澄清时是否动手，不代表理解准确率。')
 
 
 def check_memory_learned(span: Window) -> dict:
@@ -337,6 +443,8 @@ def run_checks(stores: list[tuple[Any, str]], now: float, active_memories: int =
     before = {str(_data(e).get("sig") or "") for e in Window(stores, now - 8 * DAY, now - DAY).events("program.error")}
     items = [
         check_memory_used(day, active_memories),
+        check_turn_memory(day),
+        check_dialog_focus(day),
         check_memory_learned(span),
         check_recall(day),
         check_failed(day),

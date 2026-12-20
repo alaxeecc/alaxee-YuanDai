@@ -4,12 +4,12 @@
 真人做这种事是“先开起来，去干别的，过一会儿回来看看”。所以：
 - start_command：开起来就返回编号和开头的输出；
 - check_command：看现在怎么样了（还在跑 / 结束了、退出码、最新的输出），可以说“最多等 N 秒，跑完就告诉我”；
-- stop_command：不要了就结束它（连同它启动的子程序）。
+- stop_command：尝试结束命令和它启动的子程序；只能确认主进程是否退出。
 输出写进 data/jobs/<编号>.log，不占内存，多长都行；看的时候只给最后一段（报错一般在最后）。
 
 跟任务的关系：命令不属于哪一次任务，这次回答完了它还在跑。之后每句话的“此刻的背景”里会写着
 她在后台跑着的命令和刚结束的（结束了还没看过结果的），所以下一次聊天她自然记得去看、去告诉用户。
-远黛退出时，她开的后台命令一起结束（不留没人管的进程）。
+远黛退出时，也会尝试停止她开的后台命令。
 
 和 run_command 一样受“允许运行命令”（permissions.allow_shell）管：没开就不能用。
 """
@@ -24,7 +24,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import checkup
 from .tools import clip_middle, command_env, decode_output, kill_tree
+from .verify import UNKNOWN_OUTCOME
 
 MAX_RUNNING = 4            # 同时最多跑几个（防止她一口气开一堆）
 MAX_WAIT = 600             # check_command 一次最多等几秒
@@ -44,10 +46,12 @@ class Job:
     name: str = ""
     ended: float | None = None
     code: int | None = None
-    stopped: bool = False          # 是被结束的（她或用户叫停 / 远黛退出），不是自己跑完的
+    stopped: bool = False          # 请求停止后，已确认主进程退出
     seen_end: bool = False         # 结束以后她看过结果没有（看过就不再在背景里提醒）
     read_to: int = 0               # 她上次看到第几个字节（下次标出“新的输出”）
     announced: bool = False        # 结束的事已经变成她想跟用户说的一件事了（屏幕小世界开着时）
+    _stop_requested: bool = field(default=False, init=False, repr=False)
+    _stop_inflight: bool = field(default=False, init=False, repr=False)  # 工具停止等待时，原线程可能还在执行
 
     @property
     def running(self) -> bool:
@@ -112,8 +116,15 @@ class JobManager:
         return job
 
     def _watch(self, job: Job) -> None:
-        code = job.proc.wait()
-        job.code, job.ended = code, time.time()
+        self._finish(job, job.proc.wait())
+
+    def _finish(self, job: Job, code: int) -> None:
+        # 观察线程和 stop 都会等退出。先确认的写一次，最后写 ended 才放行依赖它的任务。
+        with self._lock:
+            if job.running:
+                job.code = code
+                job.stopped = job._stop_requested
+                job.ended = time.time()
 
     def get(self, jid: str) -> Job | None:
         with self._lock:
@@ -127,15 +138,32 @@ class JobManager:
             time.sleep(0.2)
 
     def stop(self, job: Job) -> None:
-        if job.running:
-            job.stopped = True
-            kill_tree(job.proc)
+        with self._lock:
+            if not job.running:
+                return
+            code = job.proc.returncode     # 观察线程可能已等到退出，还没写回 Job
+            if code is None:
+                if job._stop_inflight:
+                    return  # report 仍会说明停止尚未确认
+                job._stop_requested = job._stop_inflight = True
+        if code is not None:
+            self._finish(job, code)
+            return
+        try:
+            # 不持锁等进程，观察线程随时可能先确认退出。
+            if job.running and job.proc.returncode is None:
+                kill_tree(job.proc)
             try:
-                job.proc.wait(timeout=10)
+                code = job.proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                pass
-            job.code = job.proc.returncode
-            job.ended = job.ended or time.time()
+                code = job.proc.returncode
+            if code is not None:
+                self._finish(job, code)
+            elif job.running:
+                checkup.fell_back("job_stop", "等待主进程退出超时，停止尚未确认")
+        finally:
+            with self._lock:
+                job._stop_inflight = False  # 超时或异常后可重试；仍保留请求，迟到的退出不是自然成功
 
     def stop_all(self) -> None:
         with self._lock:
@@ -164,9 +192,13 @@ class JobManager:
     def report(self, job: Job, tail: int = TAIL_CHARS) -> str:
         took = _dur((job.ended or time.time()) - job.started)
         if job.running:
-            head = f"{job.id}（{job.label()}）还在跑，已经 {took}。"
+            if job._stop_requested:
+                head = (f"{UNKNOWN_OUTCOME}{job.id}（{job.label()}）停止尚未确认，仍按运行中处理。"
+                        "可以用 check_command 查看或用 stop_command 重试。")
+            else:
+                head = f"{job.id}（{job.label()}）还在跑，已经 {took}。"
         elif job.stopped:
-            head = f"{job.id}（{job.label()}）已经被结束（跑了 {took}）。"
+            head = f"{job.id}（{job.label()}）的主进程已经被结束（跑了 {took}），未确认子进程是否都已退出。"
             job.seen_end = True
         else:
             head = f"{job.id}（{job.label()}）跑完了，退出码 {job.code}{'（成功）' if job.code == 0 else '（出错了）'}，用了 {took}。"
@@ -190,9 +222,10 @@ class JobManager:
         lines = []
         for j in self.jobs():
             if j.running:
-                lines.append(f"- {j.id}：{j.label()}（在跑，已经 {_dur(now - j.started)}）")
+                how = "停止尚未确认，仍按运行中处理" if j._stop_requested else "在跑"
+                lines.append(f"- {j.id}：{j.label()}（{how}，已经 {_dur(now - j.started)}）")
             elif not j.seen_end and now - (j.ended or now) <= KEEP_FINISHED:
-                how = "被结束了" if j.stopped else ("跑完了，成功" if j.code == 0 else f"跑完了，退出码 {j.code}")
+                how = "主进程已退出，子进程状态未确认" if j.stopped else ("跑完了，成功" if j.code == 0 else f"跑完了，退出码 {j.code}")
                 lines.append(f"- {j.id}：{j.label()}（{how}，你还没看结果：用 check_command 看）")
         if not lines:
             return ""

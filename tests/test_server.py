@@ -272,6 +272,68 @@ def test_settings_change_while_she_answers_applies_after_the_turn(env):
     st.turn_over()                                                            # 没有待换的：什么都不做
 
 
+def test_restore_and_switch_during_chat_keep_one_agent_until_saved(env, monkeypatch):
+    """真实请求和会话存取；只替换模型、外部重连。流结束时轮末换实例可能还没做完。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from unittest.mock import Mock
+
+    c, st = env["client"], env["state"]
+    assert save(c, env["work"]).status_code == 200
+    answering = st.agent
+    chat_id, session_id = st.chat_id, answering.session_id
+    started, finish, registered, settled = Event(), Event(), Event(), Event()
+
+    class PausedModel(MockLLM):
+        def chat(self, *args, **kwargs):
+            started.set()
+            assert finish.wait(timeout=10)
+            return super().chat(*args, **kwargs)
+
+    model = answering.llm = PausedModel([{"role": "assistant", "content": "收到", "tool_calls": []}])
+    reload_agent = Mock(wraps=st.reload)
+    reconnect = Mock()
+    monkeypatch.setattr(st, "reload", reload_agent)
+    monkeypatch.setattr(st.extensions.mcp, "reload", reconnect)
+    apply_pending = st._apply_pending_locked
+
+    def observe_registration():
+        applied = apply_pending()
+        registered.set()
+        return applied
+
+    monkeypatch.setattr(st, "_apply_pending_locked", observe_registration)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        stream = pool.submit(_sse, c, "/api/chat", {"message": "第一句"})
+        try:
+            assert started.wait(timeout=5)
+            for name, target in [("env", "model-a"), ("settings", "model-b")]:
+                registered.clear()
+                st._settings_restored([name])
+                assert registered.wait(timeout=3)
+                result = c.post("/api/switch", json={"model": target}).json()
+                assert result["applied"] is False and result["state"]["settings"]["model"] == target
+            assert read_local_settings(st.local_path)["model"]["model"] == "model-b"
+            assert st.agent is answering and st.agent.llm is model and st.reload_pending
+            reload_agent.assert_not_called()
+            reconnect.assert_not_called()
+            assert c.post("/api/chat/add", json={"message": "再补一句"}).json() == {"ok": True}
+            with st.lock:
+                st.after_turn.append(settled.set)
+        finally:
+            finish.set()
+        done, = [event for event in stream.result(timeout=10) if event["type"] == "done"]
+    assert done["answer"] == "收到" and done["unread"] == ["再补一句"]
+    assert settled.wait(timeout=5) and not st.busy and not st.reload_pending
+    assert st.agent is not answering and st.settings.model == "model-b"
+    assert (st.chat_id, st.agent.session_id) == (chat_id, session_id)
+    for history in (st.agent.history, st.chats.read(chat_id)["messages"]):
+        assert [m["content"] for m in history] == ["第一句", "收到"]
+    st.turn_over()
+    reload_agent.assert_called_once_with()
+    reconnect.assert_called_once_with(wait=False, force=True)
+
+
 def test_current_models_uses_saved_key(env):
     c = env["client"]
     save(c, env["work"], base_url="https://example.test/v1")

@@ -27,6 +27,8 @@ from __future__ import annotations
 import json
 import re
 
+from .verify import UNKNOWN_OUTCOME
+
 TOOL_TAG = "tool:"
 PER_DAY = 3                  # 一天最多从弯路里学几条
 PER_RUN = 2                  # 一次整理完最多总结几次弯路（每次一个模型调用）
@@ -96,14 +98,14 @@ def _flat(events: list[dict]) -> list[dict]:
     return out
 
 
-def _failed(ev: dict) -> bool:
-    if ev.get("unknown"):
-        return False
-    if ev.get("ok") is False:
-        return True
+def _outcome(ev: dict) -> str:
     head = str(ev.get("result_preview") or "")[:20]
+    if ev.get("unknown") or head.startswith(UNKNOWN_OUTCOME):
+        return "结果不明"
     m = re.match(r"\[exit=(-?\d+)\]", head)
-    return bool(m) and m.group(1) != "0"
+    if ev.get("ok") is False or (m and m.group(1) != "0"):
+        return "出错"
+    return "成功"
 
 
 def stumbles(events: list[dict]) -> list[dict]:
@@ -115,7 +117,7 @@ def stumbles(events: list[dict]) -> list[dict]:
         if e.get("type") != "tool.finished":
             continue
         i += 1
-        if _failed(e):
+        if _outcome(e) == "出错":
             args = (calls.get(e.get("call_id")) or {}).get("arguments")
             out.append({"tool": str(e.get("name") or ""), "err": str(e.get("result_preview") or "")[:300],
                         "args": json.dumps(args, ensure_ascii=False)[:300] if args is not None else "", "i": i})
@@ -129,9 +131,10 @@ def recovered(events: list[dict]) -> list[str]:
     out: list[str] = []
     for e in (x for x in events if x.get("type") == "tool.finished"):
         name = str(e.get("name") or "")
-        if _failed(e):
+        outcome = _outcome(e)
+        if outcome == "出错":
             failed_at.setdefault(name, 1)
-        elif name in failed_at and name not in out:
+        elif outcome == "成功" and name in failed_at and name not in out:
             out.append(name)
     return out
 
@@ -142,9 +145,10 @@ def unsolved(events: list[dict]) -> list[str]:
     state: dict[str, bool] = {}           # 工具 → 最后一次是不是出错
     for e in (x for x in events if x.get("type") == "tool.finished"):
         name = str(e.get("name") or "")
-        if _failed(e):
+        outcome = _outcome(e)
+        if outcome == "出错":
             state[name] = True
-        elif name in state:
+        elif outcome == "成功" and name in state:
             state[name] = False
     return [k for k, v in state.items() if v]
 
@@ -154,7 +158,7 @@ def succeeded(events: list[dict]) -> list[str]:
     out: list[str] = []
     for e in _flat(events):
         name = str(e.get("name") or "")
-        if e.get("type") == "tool.finished" and not e.get("unknown") and not _failed(e) and name not in out:
+        if e.get("type") == "tool.finished" and _outcome(e) == "成功" and name not in out:
             out.append(name)
     return out
 
@@ -167,7 +171,7 @@ def trace_text(events: list[dict], limit: int = TRACE_CHARS) -> str:
         if e.get("type") != "tool.finished":
             continue
         args = (calls.get(e.get("call_id")) or {}).get("arguments")
-        mark = "出错" if _failed(e) else "成功"
+        mark = _outcome(e)
         lines.append(f"{len(lines) + 1}. {e.get('name')}({json.dumps(args, ensure_ascii=False)[:240] if args is not None else ''})"
                      f" → {mark}：{' '.join(str(e.get('result_preview') or '').split())[:300]}")
     text = "\n".join(lines)
