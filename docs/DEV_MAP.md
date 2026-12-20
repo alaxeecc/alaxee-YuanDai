@@ -70,7 +70,8 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
-| 进化缺口② 第 3 类信号 | ⏸ | 等信号质量验证（PLAN 内） |
+| 进化缺口② 第 3 类信号 | 🔄 | 12-21 离线接口与反例已落地：只读盘点不自动出题，仍等检查 #43 的真实信号质量 |
+| 旧/新方法同题比价 + 坏版本回滚 | 🔄 | 12-21 `yuandai/evolve.py` 成对计分、撤回先恢复再停新；[反例](../tests/test_evolve_quality_1221.py) 7 项、[决策](decisions/0009-evolution-paired-evidence.md)；离线全套 2770 passed / 65 skipped |
 | 退休/合并/防打架（方法泛滥） | 🌱 | 等 last_used 数据攒够 |
 | 方法进 PI 作为程序性记忆 | 🌱 | EVOLVE_ROADMAP ⑥末尾那个问号；未裁决 |
 

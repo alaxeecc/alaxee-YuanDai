@@ -36,14 +36,16 @@ import shutil
 import tempfile
 import threading
 import time
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable
 
 from .memory import ACTIVE, EPISODE, LESSON, NOT_ABOUT_HIM, normalize
-from . import detours
+from . import checkup, detours
 from .config import _atomic_write
 from .humanlike import tells
 from .memory_tools import looks_secret
+from .tasks import ANSWERED
 from .usage import as_purpose
 
 MAX_PER_DAY = 5               # 一天最多出几道题
@@ -893,13 +895,27 @@ class Evolver:
                    stop, skills_getter, save_skill, disable_skill) -> dict:
         task = case["task"]
         cur_l, cur_s = list(lessons_getter()), list(skills_getter() if skills_getter else [])
+        evidence = {}
+
+        def insufficient(reason):
+            checkup.mark(None, "evolve.compare", "failed", reason)
+            raise _Abort(reason)
 
         def go(fn, t, ls, ss) -> dict:
-            r = fn(t, [c for _, c in ls], [s["path"] for s in ss])
+            r = fn(deepcopy(t), [c for _, c in ls], [s["path"] for s in ss])
+            if not isinstance(r, dict):
+                insufficient("练习缺少程序判分")
             if r.get("model_error"):
                 raise _Abort("模型没接上：" + str(r.get("error") or "")[:150])
             if stop() or r.get("status") == "stopped":
                 raise _Abort("你开始和她说话了，先停下")
+            # evals.grade 首项是任务正常结束，其后每个检查各一项。不能拿空报告、错题或失败当旧版输。
+            checks = r.get("checks")
+            if (not t.get("id") or r.get("id") != t["id"] or r.get("status") not in ANSWERED
+                    or not t.get("checks") or not isinstance(checks, list) or len(checks) != 1 + len(t["checks"])
+                    or not all(isinstance(c, dict) and isinstance(c.get("ok"), bool) for c in checks)
+                    or not checks[0]["ok"] or r.get("passed") is not all(c["ok"] for c in checks)):
+                insufficient("练习的程序判分不完整或与题目不符")
             return r
 
         weak = go(runner, task, cur_l, cur_s)
@@ -907,6 +923,50 @@ class Evolver:
         if weak["passed"]:
             return {"result": "already", "note": "带着现在学到的方法，平时用的模型已经能做对",
                     "model": self._study_weak_model}
+
+        # 同一轮只选一次题，多个候选共用本轮旧版成绩。不要把留出题题面、答案传给老师或账本。
+        baseline = None
+        compare_evidence = {}
+
+        def compare(again, lessons, skills) -> tuple[dict, str]:
+            nonlocal baseline
+            nonlocal compare_evidence
+            if baseline is None:
+                baseline = []
+                seen = {task["id"]}
+                for kind, t in self._regression_tasks(case):
+                    if t.get("id") in seen or t.get("prompt") == task.get("prompt"):
+                        continue
+                    seen.add(t.get("id"))
+                    baseline.append((kind, t, go(runner, t, cur_l, cur_s)))
+            if not baseline:
+                checkup.mark(None, "evolve.compare", "skipped", "无独立回归题")
+                compare_evidence = {"checked": 0, "checked_from": {"own": 0, "human": 0},
+                                    "comparison": {"valid": 0, "inc": 0, "cand": 0, "regressed": 0}}
+                return compare_evidence, "（没有能拿来验证的题，回归不能是 0 道）"
+            pairs = [(weak, again)]
+            broke = ""
+            for kind, t, old in baseline:
+                name = (t.get("title") or t["id"]) if kind == "own" else f"一道{HUMAN_TAG}"
+                self._set_progress(f"在练：{task['title']}（验证“{name}”没变差）")
+                new = go(runner, t, lessons, skills)
+                pairs.append((old, new))
+                if old["passed"] and not new["passed"]:
+                    broke = broke or name
+            if any(a.get("model") != b.get("model") for a, b in pairs):
+                insufficient("同题两次使用的模型不同")
+            scores = {"valid": len(pairs), "inc": sum(a["passed"] for a, _ in pairs),
+                      "cand": sum(b["passed"] for _, b in pairs),
+                      "regressed": sum(a["passed"] and not b["passed"] for a, b in pairs)}
+            if broke or scores["cand"] <= scores["inc"]:
+                checkup.mark(None, "evolve.compare", "skipped", "旧题退步或未胜出", **scores)
+                compare_evidence = {"checked": len(baseline), "checked_from":
+                                    {k: sum(kind == k for kind, _, _ in baseline) for k in ("own", "human")},
+                                    "comparison": scores}
+                return compare_evidence, broke or "未证明更好"
+            checkup.mark(None, "evolve.compare", "used", **scores)
+            sources = {k: sum(kind == k for kind, _, _ in baseline) for k in ("own", "human")}
+            return {"checked": len(baseline), "checked_from": sources, "comparison": scores}, ""
 
         # 1) 同轮出现只能产生候选。一次只移除一项，否则不能归因到具体方法或技能。
         sus = [("l", x) for x in (self._suspects(case, cur_l) if retire is not None else [])] \
@@ -916,10 +976,12 @@ class Evolver:
             dl = [candidate] if category == "l" else []
             ds = [candidate] if category == "s" else []
             keep_l, keep_s = [x for x in cur_l if x not in dl], [x for x in cur_s if x not in ds]
-            if not go(runner, task, keep_l, keep_s)["passed"]:
+            removed = go(runner, task, keep_l, keep_s)
+            if not removed["passed"]:
                 continue
-            checked, broke = self._regression(case, runner, (cur_l, cur_s), (keep_l, keep_s), go)
+            evidence, broke = compare(removed, keep_l, keep_s)
             if broke:
+                evidence = compare_evidence
                 continue
             why = "它让她在“" + task["title"] + "”上做错了，拿掉以后做对了"
             for mid, _c in dl:
@@ -928,7 +990,7 @@ class Evolver:
                 disable_skill(s["name"], why)
             first = _short(dl[0][1]) if dl else "技能 " + ds[0]["name"]
             change = self._log_change("retire", case, why=why, dropped=dl, dropped_skills=[s["name"] for s in ds],
-                                      checked=checked, notice=f"我发现以前学的“{first}”不对，改掉了")
+                                      **evidence, notice=f"我发现以前学的“{first}”不对，改掉了")
             return {"result": "learned", "note": why, "change": change}
 
         # 2) 学一条新方法（可以顺带换掉带偏的旧方法）
@@ -971,9 +1033,10 @@ class Evolver:
             if not again["passed"]:
                 last_problem = "带着这条方法再做还是没通过：" + _failed_text(again)
                 continue
-            checked, broke = self._regression(case, runner, (cur_l, cur_s), (new, cur_s), go)
+            evidence, broke = compare(again, new, cur_s)
             if broke:
                 last_problem = f"这条方法让以前做对的“{broke}”变差了"
+                evidence = compare_evidence
                 continue
             mid = adopt(lesson, f"自己练习“{task['title']}”时学到的（那次的问题：{case.get('problem', '')}）")
             if not mid:
@@ -984,7 +1047,7 @@ class Evolver:
             notice = (f"我练了“{task['title']}”那道题，学会了：{lesson}" if kind == "lesson" else
                       f"我发现以前学的“{_short(drop[0][1])}”不对，换成了：{lesson}")
             change = self._log_change(kind, case, why=why, content=lesson, memory_id=mid, dropped=drop,
-                                      teacher=teacher, strong_passed=strong_ok, checked=checked, notice=notice)
+                                      teacher=teacher, strong_passed=strong_ok, **evidence, notice=notice)
             return {"result": "learned", "note": why, "lesson": lesson, "change": change}
 
         # 3) 一句话的方法不够用：把这类任务的做法写成一个技能（步骤、注意事项、验收标准），同样要验证
@@ -1006,9 +1069,10 @@ class Evolver:
                     if not again["passed"]:
                         last_problem = "带着这个技能再做还是没通过：" + _failed_text(again)
                     else:
-                        checked, broke = self._regression(case, runner, (cur_l, cur_s), (cur_l, new_s), go)
+                        evidence, broke = compare(again, cur_l, new_s)
                         if broke:
                             last_problem = f"这个技能让以前做对的“{broke}”变差了"
+                            evidence = compare_evidence
                         else:
                             covered = self._skill_smoke(siblings, draft, cur_l, new_s, runner, go)
                             name = save_skill(draft["name"], draft["description"], draft["instructions"])
@@ -1018,14 +1082,14 @@ class Evolver:
                                     notice += f"；顺带把 {len(covered)} 道同类题也做对了：{'、'.join(covered)}"
                                 change = self._log_change(
                                     "skill", case, why=why, content=draft["description"], skill=name,
-                                    teacher=teacher, strong_passed=strong_ok, checked=checked,
+                                    teacher=teacher, strong_passed=strong_ok, **evidence,
                                     related=draft.get("related") or [], covered=covered, notice=notice)
                                 return {"result": "learned", "note": why, "change": change}
                             last_problem = "技能没能保存（可能和别的技能重名）"
                 finally:
                     shutil.rmtree(tmp, ignore_errors=True)
         return {"result": "not_learned", "note": last_problem or "没总结出有用的方法", "tried": tried,
-                "strong_passed": strong_ok}
+                "strong_passed": strong_ok, **evidence}
 
     def _log_change(self, kind: str, case: dict | None, **fields) -> dict:
         with self._lock:
@@ -1033,8 +1097,6 @@ class Evolver:
 
     def _log_change_locked(self, kind: str, case: dict | None, **fields) -> dict:
         dropped = fields.pop("dropped", None) or []
-        if "checked" in fields and getattr(self, "last_checked", None):
-            fields.setdefault("checked_from", dict(self.last_checked))
         change = {"id": f"chg-{int(time.time() * 1000)}-{secrets.token_hex(8)}", "at": time.time(), "kind": kind,
                   "memory_id": fields.pop("memory_id", ""), "content": fields.pop("content", ""),
                   "case_id": case["id"] if case else "", "case_title": case["task"]["title"] if case else "",
@@ -1057,22 +1119,6 @@ class Evolver:
             start = int(hashlib.sha1(str(case.get("id") or "").encode()).hexdigest(), 16) % len(pool)
             pool = (pool[start:] + pool[:start])[:need]
         return own + [("human", t) for t in pool]
-
-    def _regression(self, case, runner, base: tuple, new: tuple, go) -> tuple[int, str]:
-        """以前做对的几道题（不够从留出题补）换成新的（方法, 技能）组合重做；没过的再用原来的组合做一次——原来的也没过，
-        说明是那道题本身不稳（或本来就不会），不怪新的。一道能验的都没有：不收（回归不能是 0 道）。"""
-        tasks = self._regression_tasks(case)
-        self.last_checked = {"own": sum(1 for k, _ in tasks if k == "own"), "human": sum(1 for k, _ in tasks if k == "human")}
-        if not tasks:
-            return 0, "（没有能拿来验证的题，回归不能是 0 道）"
-        for kind, t in tasks:
-            name = t.get("title") or t.get("id") or ""
-            self._set_progress(f"在练：{case['task']['title']}（验证“{name if kind == 'own' else HUMAN_TAG}”没变差）")
-            if go(runner, t, *new)["passed"]:
-                continue
-            if go(runner, t, *base)["passed"]:
-                return len(tasks), name if kind == "own" else f"一道{HUMAN_TAG}"
-        return len(tasks), ""
 
     def _siblings_for_skill(self, case: dict, limit: int = 5) -> list[dict]:
         """写技能时给老师归纳用的候选：她最近没做对的别的题（哪些真同类由老师判断）。"""
@@ -1234,6 +1280,38 @@ class Evolver:
     def lesson_stats(self, days: int = 30, now: float | None = None) -> dict[str, dict]:
         return self.usage_stats("lessons", days, now)
 
+    @staticmethod
+    def decide_pair_scores(pairs: list[tuple[dict, dict]]) -> dict:
+        """同题成对结果的判据：只认程序 passed。相同、更差、有退步或没有有效题都不替换。"""
+        valid = [(a, b) for a, b in pairs
+                 if not a.get("model_error") and not b.get("model_error")
+                 and isinstance(a.get("passed"), bool) and isinstance(b.get("passed"), bool)]
+        scores = {"valid": len(valid), "inc": sum(a["passed"] for a, _ in valid),
+                  "cand": sum(b["passed"] for _, b in valid),
+                  "regressed": sum(a["passed"] and not b["passed"] for a, b in valid)}
+        if not valid:
+            decision, reason = "keep", "证据不足"
+        elif scores["regressed"]:
+            decision, reason = "keep", "旧题退步"
+        elif scores["cand"] <= scores["inc"]:
+            decision, reason = "keep", "未证明更好"
+        else:
+            decision, reason = "adopt", ""
+        return {**scores, "decision": decision, "reason": reason}
+
+    def pending_evidence(self, now: float | None = None) -> dict:
+        """路线图②③和 PI 的只读盘点。次数不是归因、授权或通过凭据；不返回原文、编号或写入载荷。"""
+        counts = self.scorecard(days=14, now=now)["counts"]
+        methods = self.lesson_stats(now=now)
+        return {
+            "third_signal": {"enabled": False, "failed": counts[FAILED], "unfinished": counts[UNFINISHED],
+                             "requires": ["signal_quality_43", "replay", "verified_reference", "check_case"]},
+            "retire_merge": {"enabled": False, "observed": len(methods),
+                             "unused_30d": sum(s["uses"] == 0 and s["last_used"] > 0 for s in methods.values()),
+                             "requires": ["last_used_threshold", "conflict_review", "paired_regression"]},
+            "pi_method": {"enabled": False, "requires": ["owner_decision", "pi_contract", "write_authorization"]},
+        }
+
     def undo(self, change_id: str, negate: Callable[[str, str], Any], restore: Callable[[str], Any] | None = None,
              set_skill: Callable[[str, bool], Any] | None = None) -> dict:
         """撤回她自己的一次改动（用户可以插手加快，但不是必须的）：学到的方法在记忆里否定、写的技能停用；
@@ -1245,18 +1323,25 @@ class Evolver:
             for c in cs:
                 if c.get("id") == change_id:
                     if not c.get("undone"):
-                        if c.get("memory_id"):
-                            negate(c["memory_id"], "撤回了她自己练习时学到的这条")
-                        for d in c.get("dropped") or []:
-                            if restore is not None:
-                                restore(d["id"])
-                        if set_skill is not None:
+                        try:
+                            # 先确认所有操作都有回调，先恢复旧方法再停新方法。旧回调可能不返回值。
+                            steps = [(restore, (d["id"],)) for d in c.get("dropped") or []]
+                            if c.get("memory_id"):
+                                steps.append((negate, (c["memory_id"], "撤回了她自己练习时学到的这条")))
                             if c.get("kind") == "skill" and c.get("skill"):
-                                set_skill(c["skill"], False)
-                            for name in c.get("dropped_skills") or []:
-                                set_skill(name, True)
-                        c["undone"] = time.time()
-                        self._write_jsonl(self.changes_path, cs)
+                                steps.append((set_skill, (c["skill"], False)))
+                            steps.extend((set_skill, (n, True)) for n in c.get("dropped_skills") or [])
+                            if not steps or not all(callable(fn) for fn, _ in steps):
+                                raise ValueError("缺少撤回操作，未撤回")
+                            for fn, args in steps:
+                                if fn(*args) is False:
+                                    raise ValueError("撤回未完成，请核对方法或技能后重试")
+                            c["undone"] = time.time()
+                            self._write_jsonl(self.changes_path, cs)
+                        except Exception:
+                            checkup.mark(None, "evolve.undo", "failed", "撤回未完成")
+                            raise
+                        checkup.mark(None, "evolve.undo", "used")
                     return c
         raise KeyError(change_id)
 
@@ -1447,14 +1532,14 @@ class Evolver:
 
         def _run(who: str, c: dict) -> dict:
             try:
-                r = trial_run(who, c.get("task") or {})
+                r = trial_run(who, deepcopy(c.get("task") or {}))
             except Exception:  # noqa: BLE001 — 一道题出错不能中断整个试用
                 r = {}
             return r if isinstance(r, dict) else {}
 
         try:
             cand = [_run(model, c) for c in batch]
-            cand_n = sum(int(bool(r.get("passed"))) for r in cand)
+            cand_n = sum(r.get("passed") is True and not r.get("model_error") for r in cand)
             rec = {"model": model, "at": now, "n": len(batch), "passed": cand_n,
                    "worse": cand_n < sum(1 for c in batch if _done(c)),   # 没跑现任的旧口径：做对过的少对了 = 差
                    "cases": [str((c.get("task") or {}).get("title") or "")[:40] for c in batch],
@@ -1462,8 +1547,10 @@ class Evolver:
             if incumbent and incumbent != model:   # 他刚把日常模型换成它：和自己比没意义，退回历史基准口径
                 inc = [_run(incumbent, c) for c in batch]
                 # 两边都有效（都不是模型出错）的题才算数；只看 passed（程序判分）
-                valid = [(a, b) for a, b in zip(inc, cand)
-                         if not a.get("model_error") and not b.get("model_error")]
+                valid = [(a, b) for c, a, b in zip(batch, inc, cand)
+                         if all(not r.get("model_error") and isinstance(r.get("passed"), bool)
+                                and r.get("status", "completed") in ANSWERED
+                                and ("id" not in r or r["id"] == c["task"].get("id")) for r in (a, b))]
                 if valid:
                     inc_n = sum(int(bool(a.get("passed"))) for a, _ in valid)
                     cand_v = sum(int(bool(b.get("passed"))) for _, b in valid)

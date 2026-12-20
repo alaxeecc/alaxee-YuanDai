@@ -7,6 +7,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from yuandai import evals
@@ -254,7 +256,7 @@ def _put_case(ev, data=GOOD_CASE, item=ITEM, now=None, **extra):
 
 def _result(task, answer, tmp_path):
     checks = evals.grade(task, tmp_path, answer, [], "completed", {})
-    return {"passed": all(c["ok"] for c in checks), "answer": answer, "checks": checks, "status": "completed",
+    return {"id": task["id"], "passed": all(c["ok"] for c in checks), "answer": answer, "checks": checks, "status": "completed",
             "model_error": False, "error": ""}
 
 
@@ -305,10 +307,11 @@ def test_study_strong_model_shows_weak_one_learns_a_checked_lesson(tmp_path):
     assert strong_calls == ["推荐晚饭避开花生"]
     assert "清炒时蔬配米饭" in teacher.prompts[0] and "deepseek-v4-pro做对的回答" in teacher.prompts[0]
     assert "写进了这道题的答案：花生" in teacher.prompts[1]          # 第二次知道上一条为什么不行
-    assert calls[0] == ("推荐晚饭避开花生", []) and calls[-2] == ("推荐晚饭避开花生", [PEANUT_LESSON])
-    assert calls[-1] == ("留出：说短点", [PEANUT_LESSON])           # 自己没有别的题：拿留出题验过才收（回归不能是 0 道）
+    assert calls == [("推荐晚饭避开花生", []), ("推荐晚饭避开花生", [PEANUT_LESSON]),
+                     ("留出：说短点", []), ("留出：说短点", [PEANUT_LESSON])]
     ch = ev.changes()[0]
     assert ch["checked"] == 1 and ch["checked_from"] == {"own": 0, "human": 1}
+    assert ch["comparison"] == {"valid": 2, "inc": 1, "cand": 2, "regressed": 0}
     assert ch["teacher"] == "deepseek-v4-pro" and ch["strong_passed"] is True and ch["case_id"] == case["id"]
     assert notices == [f"我练了“推荐晚饭避开花生”那道题，学会了：{PEANUT_LESSON}"]
     assert ev.cases()[0]["study"]["result"] == "learned" and ev.to_study() == []
@@ -835,7 +838,7 @@ def test_regression_is_never_zero_tasks(tmp_path):
         calls.append(task.get("id") or task["title"])
         if task["title"] == "推荐晚饭避开花生":
             return _result(task, "番茄炒蛋。" if ls else "宫保鸡丁，多放花生。", tmp_path)
-        return {"passed": not ls, "answer": "x", "checks": [], "status": "completed", "model_error": False, "error": ""}
+        return _result(task, "太长" * 80 if ls else "简短", tmp_path)
     ev3 = Evolver(tmp_path / "c", llm_getter=lambda: None, regression_pool=lambda: POOL)
     _put_case(ev3)
     mem3, adopt3, lessons3 = _mem_store(tmp_path / "c")
