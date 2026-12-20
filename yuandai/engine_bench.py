@@ -28,7 +28,7 @@ combos.yaml 格式（list 里每项一个引擎×模型搭配）：
         model: qwen3:14b
 
 - 本机模型不一般不需要 api_key，填了也能用；两种都行。
-- 每个搭配跑 N 轮取平均（默认 3），每轮间隔 0.5 秒，避免把引擎压死。
+- 每个搭配跑 N 轮（默认 3），每轮间隔 0.5 秒。只对收到非空白正文且没报错的轮次取平均；全失败不报速度。
 - 只测速度和首字延迟：**不代替能力考题（brain_exam），换不换引擎还得看她选得准不准**——
   这个工具的用处是“让所有候选都有人压过一遍”，她再选就是有根据的选。
 - 别拿这个压云端收费接口（能烧钱），它本来是给本机引擎用的。
@@ -85,20 +85,30 @@ def _api_key(env_name: str) -> str:
 def _url(base: str) -> str:
     return base.rstrip("/") + "/chat/completions"
 
-def _count_stream_chunks(line: str) -> tuple[str, dict | None]:
+class _StreamError(Exception):
+    """引擎在 HTTP 200 的流里报错，不携带可能含敏感数据的原文。"""
+
+
+def _count_stream_chunks(line: str) -> tuple[str | None, dict | None]:
+    """只有 SSE 结束标志返回 None，正文里的字面量 [DONE] 仍是文本。"""
     line = line.strip()
-    if not line or not line.startswith("data:"):
+    if line.startswith("event:") and line[6:].strip() == "error":
+        raise _StreamError
+    if not line.startswith("data:"):
         return "", None
     data = line[5:].strip()
     if data == "[DONE]":
-        return "[DONE]", None
-    try:
-        obj = json.loads(data)
-    except ValueError:
+        return None, None
+    if not data:
         return "", None
-    delta = (obj.get("choices") or [{}])[0].get("delta") or {}
-    usage = obj.get("usage")
-    return (delta.get("content") or ""), usage
+    obj = json.loads(data)
+    if obj.get("error") is not None or obj.get("type") == "error":
+        raise _StreamError
+    choice = (obj.get("choices") or [{}])[0]
+    if choice.get("finish_reason") == "error" or choice.get("error") is not None:
+        raise _StreamError
+    content = (choice.get("delta") or {}).get("content")
+    return content if isinstance(content, str) else "", obj.get("usage")
 
 def _count_tokens(text: str) -> int:
     """只有引擎没报 usage 时用的估算：中日韩字符按 1 token，其余按 4 字符 1 token。"""
@@ -129,25 +139,26 @@ def run_one(combo: Combo, prompt: str, max_tokens: int, timeout: float = 180.0) 
     try:
         with httpx.stream("POST", _url(combo.base_url), json=body, headers=headers, timeout=timeout) as r:
             if r.status_code != 200:
-                snippet = ""
-                for chunk in r.iter_text():
-                    snippet += chunk
-                    if len(snippet) > 400:
-                        break
-                s.err = f"HTTP {r.status_code}: {snippet[:300]}"
+                s.err = f"HTTP {r.status_code}"
                 return s
             for raw in r.iter_lines():
                 text, usage = _count_stream_chunks(raw)
+                if text is None:
+                    break
                 if isinstance(usage, dict) and usage.get("completion_tokens"):
                     reported_tokens = float(usage["completion_tokens"])
-                if text == "[DONE]":
-                    break
                 if text:
-                    if ttft is None:
+                    if ttft is None and text.strip():
                         ttft = time.perf_counter() - t0
                     parts.append(text)
-    except Exception as e:  # noqa: BLE001
-        s.err = f"{type(e).__name__}: {e}"
+    except _StreamError:
+        s.err = "引擎在流内报错" if ttft is None else "引擎在流内报错，已丢弃部分输出"
+        return s
+    except Exception as e:  # noqa: BLE001 — 错误正文、异常消息可能含请求内容或密钥
+        s.err = f"请求或解析响应失败（{type(e).__name__}）"
+        return s
+    if ttft is None:  # 仅 usage 或结束标志都不能证明收到回答，不能估算 token 和速度。
+        s.err = "流结束时未收到有效文本"
         return s
     wall = time.perf_counter() - t0
     if reported_tokens:
@@ -156,7 +167,7 @@ def run_one(combo: Combo, prompt: str, max_tokens: int, timeout: float = 180.0) 
         out_tok, est = float(_count_tokens("".join(parts))), True
     s.ok = True
     s.wall = wall
-    s.ttft = ttft if ttft is not None else wall
+    s.ttft = ttft
     s.out_tokens = float(out_tok)
     s.estimated = est
     write_time = max(wall - s.ttft, 1e-6)
@@ -262,7 +273,8 @@ def main(argv=None) -> int:
         for i in range(max(1, args.runs)):
             s = run_one(combo, CHAT_PROMPT, args.max_tokens)
             if not s.ok:
-                s = run_one(combo, READ_PROMPT, args.max_tokens)   # 快测失败再用读一段试一次，别让临时故障误判
+                print(f"   第{i + 1}轮：快测失败（{s.err}），改用阅读提示重试", flush=True)
+                s = run_one(combo, READ_PROMPT, args.max_tokens)
             samples.append(s)
             if s.ok:
                 print(f"   第{i + 1}轮：首字 {s.ttft:.2f}s，写 {s.write_tok_s:.2f} tok/s（{'估算' if s.estimated else 'usage'}）", flush=True)
