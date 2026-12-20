@@ -1,4 +1,4 @@
-// 全新临时 PostgreSQL 17（只用 Unix socket，stop() 后整个目录删除）+ 模拟 Supabase 的 auth.uid()、
+// Linux x64 非 root 使用临时 PostgreSQL 17（Unix socket），其他环境用内存 PGlite + 模拟 Supabase 的 auth.uid()、
 // anon / authenticated / service_role 角色和 public 的默认授权，再按顺序应用 migrations/ 里的迁移。
 // test.mjs（SQL 规则测试）和 shim.mjs（给远黛测试用的假 Supabase）共用。
 import fs from 'node:fs';
@@ -10,12 +10,6 @@ import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const pkgRoot = path.resolve(path.dirname(createRequire(import.meta.url).resolve('@embedded-postgres/linux-x64')), '..');
-const native = path.join(pkgRoot, 'native');
-for (const {source, target} of JSON.parse(fs.readFileSync(path.join(native, 'pg-symlinks.json'), 'utf8'))) {
-  const dest = path.join(pkgRoot, target);
-  if (!fs.existsSync(dest)) fs.symlinkSync(path.relative(path.dirname(dest), path.join(pkgRoot, source)), dest);
-}
 const MIGRATIONS = fs.readdirSync(path.join(here, 'migrations')).filter((f) => f.endsWith('.sql')).sort()
   .map((f) => fs.readFileSync(path.join(here, 'migrations', f), 'utf8'));
 
@@ -36,6 +30,20 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authentic
 
 
 export async function startDatabase() {
+  // 原生环境不因缺包或启动失败静默降级；两条路径运行完全相同的迁移。
+  if (process.platform !== 'linux' || process.arch !== 'x64' || process.getuid() === 0) {
+    const {PGlite} = await import('@electric-sql/pglite');
+    const db = new PGlite();
+    await db.exec(STUB);
+    for (const sql of MIGRATIONS) await db.exec(sql);
+    return {db, stop: () => db.close()};
+  }
+  const pkgRoot = path.resolve(path.dirname(createRequire(import.meta.url).resolve('@embedded-postgres/linux-x64')), '..');
+  const native = path.join(pkgRoot, 'native');
+  for (const {source, target} of JSON.parse(fs.readFileSync(path.join(native, 'pg-symlinks.json'), 'utf8'))) {
+    const dest = path.join(pkgRoot, target);
+    if (!fs.existsSync(dest)) fs.symlinkSync(path.relative(path.dirname(dest), path.join(pkgRoot, source)), dest);
+  }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-cloud-'));
   const data = path.join(dir, 'data'), sock = path.join(dir, 'sock');
   fs.mkdirSync(sock);

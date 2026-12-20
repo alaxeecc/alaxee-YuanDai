@@ -313,6 +313,26 @@ def test_pre_merge_gate_paths_are_narrow_and_real():
         assert list(ROOT.glob(p)), f"路径限定 {p} 匹配不到任何东西"
 
 
+
+def test_pre_merge_gate_covers_offline_sync_and_console_guard():
+    """防黑框与离线同步是每次更新前的必查项；缺依赖要失败，不能静默 skip。"""
+    text = (ROOT / ".github" / "workflows" / "pre-merge-gate.yml").read_text(encoding="utf-8")
+    for needle in (
+        "tests/test_no_console_window.py",
+        "tests/test_pi_cloud.py",
+        "tests/test_cloud_settings.py",
+        "tests/test_memory_serialization_cross_device.py",
+        "memory/test_cross_runtime.py",
+        'PI_REQUIRE_SHIM: "1"',
+        "npm ci --ignore-scripts --no-audit --no-fund",
+        'node-version: "22"',
+    ):
+        assert needle in text, f"pre-merge-gate 漏了 {needle}"
+    steps = text.split("      - name: ")
+    for name in ("安装本地 shim 依赖（不联网到账号）", "快速关卡"):
+        assert any(step.startswith(name) for step in steps), f"pre-merge-gate 缺步骤 {name}"
+    assert "YUANDAI_SKIP_TESTS" not in text, "发布前检查不许在 PR 门禁里静默跳过"
+
 def test_historical_postgrest_once_workflow_is_frozen():
     text = (ROOT / ".github" / "workflows" / "memory-postgrest-once.yml").read_text(encoding="utf-8")
     for needle in (

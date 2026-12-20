@@ -49,9 +49,10 @@ class TestMemorySafety(unittest.TestCase):
         try:
             callback()
         except OSError as error:
-            if error.errno not in (errno.EPERM, errno.EACCES, errno.ENOSYS, errno.ENOTSUP):
+            windows_privilege_error = os.name == "nt" and getattr(error, "winerror", None) == 1314
+            if not windows_privilege_error and error.errno not in (errno.EPERM, errno.EACCES, errno.ENOSYS, errno.ENOTSUP):
                 raise
-            self.skipTest(f"Link creation unsupported: {error}")
+            self.skipTest(f"Link creation privilege unavailable: {error}")
 
     def test_initialization_has_no_filesystem_side_effects(self):
         missing = self.root / "not-created"

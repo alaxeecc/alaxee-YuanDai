@@ -40,7 +40,7 @@ def machine(shim, root, email="me@example.com", first=False):
 
 def write(path, text, mtime=None):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
     if mtime:
         os.utime(path, (mtime, mtime))
 
@@ -65,7 +65,8 @@ def test_new_computer_gets_everything_back(shim, tmp_path):
     got = (tmp_path / "B" / "settings.local.yaml").read_text(encoding="utf-8")
     assert "deepseek-flash" in got and "晚晴" in got and "E:/B" in got and "D:/A" not in got   # 数据放哪保留这台的
     assert (tmp_path / "B" / ".env").read_text(encoding="utf-8") == "YUANDAI_API_KEY=sk-real\nTAVILY_API_KEY=tv-1\n"
-    assert oct((tmp_path / "B" / ".env").stat().st_mode & 0o777) == "0o600"
+    if os.name != "nt":  # Windows 的 st_mode 不代表 ACL，文件私密性由 ACL 决定
+        assert oct((tmp_path / "B" / ".env").stat().st_mode & 0o777) == "0o600"
     assert json.loads((tmp_path / "B" / "ventures" / "ventures.json").read_text(encoding="utf-8"))["v1"]["ledger"][0]["amount"] == 12
     backups = list((tmp_path / "B" / "pi" / "settings_backup").glob("settings-*.bak"))
     assert len(backups) == 1 and "default" in backups[0].read_text(encoding="utf-8")       # 被盖掉的先留了一份

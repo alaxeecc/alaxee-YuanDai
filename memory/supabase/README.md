@@ -14,11 +14,14 @@
   主人身份事务回滚冒烟（加一条→清掉→列表里没了；拿真记忆、理由不对→`bad_reason`），回滚后 718 条记忆、0 条清理记录。
 - 迁移 5：`migrations/20261205140000_pi_memory_newest.sql`（12-05 他定“以新的为准”、看过方案说“继续”）：上面“以新的为准”一行和“你说的 / 她猜的”一行的规则；只改两个函数、加几个内部函数，表和已有数据不动。
   12-05 已在云端应用：应用前核对线上 `apply_memory_op` 和迁移 4 一字不差（md5 相同）、只读查过他的记忆里没有“同一条旧记忆有两个在用的说法”、经过没有时间倒序的；应用后三个函数 md5 和本文件一致、内部函数外部调不了；主人身份事务回滚冒烟（猜→否定→再猜可以→他说明→再猜 `overrides_user`→旧的否定后到 `stale`、照样在用），回滚后一条没留。
-- 本地测试（全新临时 PostgreSQL 17 + 模拟的 Supabase auth/角色，不连云端）：
+- 本地测试（Linux x64 非 root 用全新临时 PostgreSQL 17；其他平台/root 用内存 PGlite 跑同一套迁移 SQL + 模拟的 Supabase auth/角色，不连云端）：
 
   ```bash
   cd memory/supabase && npm ci --ignore-scripts && node test.mjs
   ```
+Node 22+ 才可跑；node_modules/ 不入库。PR 门禁和 Windows 打包前检查都会执行 npm ci --ignore-scripts ...，
+测试环境设 PI_REQUIRE_SHIM=1，缺依赖直接失败，不把离线同步测试静默跳过。
+
 
 - 给远黛测试用的假 Supabase：`node shim.mjs`（真实迁移 SQL + 模仿 Auth / Data API，只监听 127.0.0.1），
   `tests/test_pi_cloud.py` 和网页自检会自动启动它。

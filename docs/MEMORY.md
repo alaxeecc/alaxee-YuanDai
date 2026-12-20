@@ -101,6 +101,9 @@
 - **确认邮件**：链接确认后跳回 `http://127.0.0.1:8765/pi/confirmed`，在这台电脑上点会自动登录；在手机上点，确认照样完成，回电脑点“登录”即可。
 - **测试**：`tests/test_pi_cloud.py` 对着 `memory/supabase/shim.mjs`（真实迁移 SQL + 模仿 Supabase Auth / Data API）测登录、迁移、
   重发幂等、两台设备、非主人拒绝、凭证续期；网页自检里走一遍注册 → 点确认链接 → 搬记忆 → 同步。
+  本地 shim 只监听 127.0.0.1、只用合成账号，不连真实 Supabase 账号/公网/个人资料；Linux x64 非 root 用临时 PostgreSQL 17，
+  其他平台（含 Windows）用内存 PGlite 跑同一套迁移 SQL。依赖为 Node 22+ 与 npm ci --prefix memory/supabase --ignore-scripts，
+  node_modules/ 不入库。PR 门禁设 PI_REQUIRE_SHIM=1，缺依赖即失败；Windows 打包前 packaging/windows/ci.ps1 也先装同一份依赖再跑整个 tests/。
 
 ## 6b. 以新的为准（2026-12-05）
 
@@ -111,7 +114,7 @@
 3. **她猜的**：他只否定、没说正确的 → 她可以再猜，记下就按这次猜的；再否定还能再猜。他说明过的（亲口说的、更正成的，顺着更正、合并、更新的说法找到一条在用的、他亲口说的）→ 她猜的不能推翻：猜回旧的不行，猜一条去替代他说的也不行。学到的做事方法、她自己的事否定过的不原样再记（她自己收起来的“她自己”除外）。
 4. **换了说法的**：云端只认一字不差的；对话里 `remember` 记猜测前先拿他说过的对照（第 4 节末），自动整理看到的“用户否定过的”每条标着“他说过正确的：…”或“他只否定、没说正确的”。这一步靠模型判断，不是百分之百。
 
-实现：本机 `memory.py` 的 `settle_versions`、`stated_answer`、`stated_near`，`pi_cloud.overlay` 叠没发出去的改动时同样按时间；云端迁移 5（`memory/supabase/README.md`）。测试：`tests/test_memory_newest.py`、`memory/supabase/test.mjs`。
+实现：本机 `memory.py` 的 `settle_versions`、`stated_answer`、`stated_near`，`pi_cloud.overlay` 叠没发出去的改动时同样按时间；云端迁移 5（`memory/supabase/README.md`）。测试：`tests/test_memory_newest.py`、`tests/test_memory_serialization_cross_device.py`（合成数据跨设备序列化 → 反序列化 → 改要求仍采用新要求）、`memory/supabase/test.mjs`。
 
 ## 7. 合并重复的、按类别看（2026-11-26）
 

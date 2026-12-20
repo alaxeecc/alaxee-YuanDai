@@ -1,6 +1,6 @@
 """云端记忆（pi_cloud.py）。
 
-联网部分对着 memory/supabase/shim.mjs 测：真实的迁移 SQL 跑在临时 PostgreSQL 里，前面是模仿
+本机回环测试对着 memory/supabase/shim.mjs 测：真实的迁移 SQL 跑在临时 PostgreSQL 或内存 PGlite 里，前面是模仿
 Supabase Auth / Data API 的接口。没装 memory/supabase 的依赖（npm ci）时这部分跳过。
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ from yuandai.tasks import TaskStore
 
 ROOT = Path(__file__).resolve().parent.parent
 SHIM_DIR = ROOT / "memory" / "supabase"
-HAVE_SHIM = (SHIM_DIR / "node_modules" / "pg").exists() and shutil.which("node") and os.geteuid() != 0
+HAVE_SHIM = (SHIM_DIR / "node_modules" / "pg").exists() and shutil.which("node")
 
 
 # ---------------------------------------------------------------- 不联网的部分
@@ -96,10 +96,14 @@ def test_writes_go_to_outbox_and_show_up_locally(tmp_path):
 
 def _start_shim(**extra_env):
     if not HAVE_SHIM:
-        pytest.skip("没装 memory/supabase 的依赖（cd memory/supabase && npm ci --ignore-scripts）")
+        reason = "需要 Node 22+ 和本地 PI 依赖：npm ci --prefix memory/supabase --ignore-scripts"
+        if os.environ.get("PI_REQUIRE_SHIM") == "1":
+            pytest.fail(reason)
+        pytest.skip(reason)
+    env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "TEMP", "TMP", "HOME") if k in os.environ}
     p = subprocess.Popen(["node", str(SHIM_DIR / "shim.mjs")], cwd=SHIM_DIR, stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "/tmp"),
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), env={**env,
                               "SHIM_TOKEN_TTL": "3600", **extra_env}, encoding="utf-8")
     line = p.stdout.readline()
     if not line:
@@ -107,7 +111,7 @@ def _start_shim(**extra_env):
         pytest.fail("假 Supabase 没有启动：" + p.stderr.read()[-2000:])
     info = json.loads(line)
     url = f"http://127.0.0.1:{info['port']}"
-    return p, {"url": url, "key": info["key"], "test": lambda path, body: httpx.post(url + path, json=body).json()}
+    return p, {"url": url, "key": info["key"], "test": lambda path, body: httpx.post(url + path, json=body, trust_env=False).json()}
 
 
 def _stop_shim(p):
@@ -157,7 +161,8 @@ def test_login_claim_sync_and_second_device(shim, tmp_path):
         mgr.sign_up("owner@example.com", "secret123")
     mgr.sign_in("owner@example.com", "secret123")
     assert mgr.client.signed_in and mgr.client.email == "owner@example.com"
-    assert oct(stat.S_IMODE((tmp_path / "pi" / "pi" / "session.json").stat().st_mode)) == "0o600"
+    if os.name == "posix":  # Windows 的 st_mode 不表示 ACL
+        assert oct(stat.S_IMODE((tmp_path / "pi" / "pi" / "session.json").stat().st_mode)) == "0o600"
     assert "secret123" not in (tmp_path / "pi" / "pi" / "session.json").read_text(encoding="utf-8")
 
     # 本机原有的记忆：一条有效、一条被否定后又撤回、一条学到的做事方法
@@ -172,7 +177,8 @@ def test_login_claim_sync_and_second_device(shim, tmp_path):
     info = svc.migrate_from(tmp_path / "facts.jsonl")
     assert info["memories"] == 3 and info["ops"] == 4
     backup = Path(info["backup"])
-    assert backup.read_text(encoding="utf-8") == before and not os.access(backup, os.W_OK) or os.geteuid() == 0
+    assert backup.read_text(encoding="utf-8") == before
+    assert not (backup.stat().st_mode & stat.S_IWUSR)
     assert svc.migrate_from(tmp_path / "facts.jsonl")["at"] == info["at"]   # 只搬一次
     assert len(svc.list_all()) == 3                                        # 还没发出去也看得到
 
@@ -345,7 +351,7 @@ def test_web_api_login_migrates_and_switches_to_cloud(shim, tmp_path):
     # 确认邮件链接带回来的凭证：页面能打开，凭证交给后台后能登录
     assert "邮箱已确认" in c.get("/pi/confirmed").text
     c.post("/api/pi/logout")
-    tok = httpx.post(shim["url"] + "/auth/v1/token", params={"grant_type": "password"}, headers={"apikey": shim["key"]},
+    tok = httpx.post(shim["url"] + "/auth/v1/token", trust_env=False, params={"grant_type": "password"}, headers={"apikey": shim["key"]},
                      json={"email": "me@example.com", "password": "secret123"}).json()
     r = c.post("/api/pi/session", json={"access_token": tok["access_token"], "refresh_token": tok["refresh_token"],
                                         "expires_in": 3600})

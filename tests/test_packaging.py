@@ -263,4 +263,8 @@ def test_release_runs_the_tests_before_building():
     assert install < testing, "装测试组件时就按锁文件钉版本"
     assert "$TestsBlock = $true" in ps and 'throw "发布前测试没全过' in ps   # 没过就不出安装包
     assert "$pipCode -ne 0" in ps                                          # 组件没装上也算没过，不能当成“测试全过”
+    npm = ps.index("Get-Command npm.cmd")
+    assert install < npm < testing, "PI shim 的 npm 依赖必须在测试前装好"
+    assert "$npmCode -ne 0" in ps and "$pipCode -ne 0 -or $npmCode -ne 0" in ps  # npm/pip 装不上都要拦住
+    assert "-m pytest -q -p no:cacheprovider -W ignore tests" in ps          # 整个 tests 都跑，含防黑框检查
     assert "YUANDAI_SKIP_TESTS" in ps and "::warning title=这次没跑发布前测试" in ps   # 紧急跳过必须留痕

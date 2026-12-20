@@ -5,6 +5,11 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-21 · PI 离线同步、防黑框检查与打包前门禁（独立分支，未合 main）
+- 分支 `chore/dev-pi-sync-1221` 基于 `2774f8f`：补齐 shim 的 npm 依赖与跨平台 PGlite 后端；`PI_REQUIRE_SHIM=1` 下 3 个同步文件实测 51 通过、2 项 Windows/POSIX 环境限制跳过（基线 21 通过、32 跳过）。memory 目录 105 通过、134 子测试通过、4 项符号链接权限环境跳过。
+- `tests/test_no_console_window.py`、PI 同步与 memory 离线测试纳入 PR 门禁；`packaging/windows/ci.ps1` 在打包整个 `tests/` 前安装 npm 依赖，npm/pip 失败均阻断。隔离副本验证正常代码放行、漏 creationflags 的反例被拦。
+- `tests/test_memory_serialization_cross_device.py` 用合成数据验证序列化 → 另一设备反序列化 → 新要求覆盖旧要求后仍采用新要求。真实 Supabase 账号、公网多设备、Linux 原生 PG 分支与外部发布仓未在此分支实测；未合 main、未触发发布。
+
 ## 2026-12-20 · 文件整理与 GitHub 同步（整理分支）
 
 - 把 `stage1-g3-turn-memory` 里 2026-12-19 已验证但未提交的组合版工作（23 个修改 + 33 个新文件，含回合记忆、语音通话编号/挂断隔离、任务停止未确认、设置重载与界面写操作交互）整理成独立分支 `chore/organize-20261220` 的提交 `a0cda9c`，基于 `origin/main` `8e9c671`（含本地 `e4ed907`、`6f030ee`）。

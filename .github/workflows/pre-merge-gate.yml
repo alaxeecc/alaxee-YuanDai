@@ -58,12 +58,24 @@ jobs:
             requirements.txt
             requirements-lock-windows.txt
 
+      - name: 装测试要用的 Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: 安装本地 shim 依赖（不联网到账号）
+        run: |
+          set -euo pipefail
+          cd memory/supabase
+          npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+
       - name: 装测试要用的组件（版本照安装包的锁定文件）
         run: python -m pip install -q --disable-pip-version-check -r requirements.txt "pytest>=8" -c requirements-lock-windows.txt
 
       - name: 快速关卡
         env:
           PYTHONPATH: .
+          PI_REQUIRE_SHIM: "1"
         # 没过的测试名和第一行原因写成 annotation：PR 页面上直接看得到（不用翻完整日志）
         run: |
           set +e
@@ -73,6 +85,16 @@ jobs:
             tests/test_planning.py \
             tests/test_tools_reliable.py \
             tests/test_memory.py \
+            tests/test_memory_serialization_cross_device.py \
+            tests/test_memory_purge.py \
+            tests/test_memory_newest.py \
+            tests/test_pi_cloud.py \
+            tests/test_no_console_window.py \
+            memory/test_cross_runtime.py \
+            memory/test_memory_safety.py \
+            memory/test_memory_update.py \
+            memory/test_python_read.py \
+            memory/test_v2_python.py \
             tests/test_documents.py \
             tests/test_doc_writer.py \
             tests/test_a_stock.py \

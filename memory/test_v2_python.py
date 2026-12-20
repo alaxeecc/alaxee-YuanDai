@@ -71,9 +71,11 @@ class TestA19DuplicateScan(unittest.TestCase):
             link_dir = os.path.join(self.mem_dir, 'link_dir')
             os.symlink(external_dir, link_dir, target_is_directory=True)
         except OSError as error:
-            if error.errno not in (errno.EPERM, errno.EACCES, errno.ENOSYS):
+            windows_privilege_error = os.name == "nt" and getattr(error, "winerror", None) == 1314
+            if (not windows_privilege_error
+                    and error.errno not in (errno.EPERM, errno.EACCES, errno.ENOSYS, errno.ENOTSUP)):
                 raise
-            self.skipTest('Symbolic-link creation unavailable: ' + str(error))
+            self.skipTest('Symbolic-link creation privilege unavailable: ' + str(error))
         result = self.tools['memory_record'](
             fact_id='sym-fact', entity_id='e1', name='new', value=2,
         )

@@ -33,10 +33,22 @@ Push-Location $src
 $ErrorActionPreference = "Continue"
 $pipOut = (python -m pip install -q --disable-pip-version-check -r requirements.txt "pytest>=8" -c requirements-lock-windows.txt 2>&1 | Out-String)
 $pipCode = $LASTEXITCODE
+# PI 本地 shim 测试需要 Node 22+ 与锁定的 npm 依赖；node_modules 不入库，也不入安装包。
+$npmCode = -3
+$npmOut = "找不到 npm.cmd（需要 Node 22+）"
+$npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
+if ($npm) {
+  $npmOut = (& $npm.Source ci --prefix memory/supabase --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org 2>&1 | Out-String)
+  $npmCode = $LASTEXITCODE
+}
 # 最多 25 分钟：某个测试在 Windows 上卡住时，不能把出新版一起卡住
 $outFile = Join-Path $env:RUNNER_TEMP "pytest.txt"
-if ($pipCode -ne 0) {
-  $testCode = -2; $testOut = "测试要用的组件没装上（pip 退出码 $pipCode）：`n" + ($pipOut -split "`r?`n" | Select-Object -Last 15 | Out-String)
+if ($pipCode -ne 0 -or $npmCode -ne 0) {
+  if ($pipCode -ne 0) {
+    $testCode = -2; $testOut = "测试要用的组件没装上（pip 退出码 $pipCode）：`n" + ($pipOut -split "`r?`n" | Select-Object -Last 15 | Out-String)
+  } else {
+    $testCode = -2; $testOut = "PI shim 依赖没装上（npm 退出码 $npmCode）：`n" + ($npmOut -split "`r?`n" | Select-Object -Last 15 | Out-String)
+  }
   $ErrorActionPreference = "Stop"; Pop-Location
 } else {
 $p = Start-Process python -ArgumentList "-m pytest -q -p no:cacheprovider -W ignore tests" -NoNewWindow -PassThru -WorkingDirectory $src `
