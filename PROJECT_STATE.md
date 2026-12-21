@@ -5,6 +5,42 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-22 · 本地分支清理与同步：全测通过并已推送；重复补丁分支按远端保全清理
+
+### 实测结论
+
+- 当前主工作区仍在 `chore/legacy-ui-flow-171-audit-20261220`。`git diff --name-only main...HEAD` 为 198 个文件，含保全的设计原型、通话/验收记录和流光界面修复；本分支不是纯冗余，未删除、未强推、未合并进 main。
+- `git cherry main <branch>` 与 `git merge-tree --write-tree --name-only main <branch>` 复核：`chore/legacy-claude-engine-bench-20261220`、`chore/legacy-claude-jobs-stop-20261220`、`chore/legacy-claude-memory-reopen-20261220`、`chore/legacy-turn-voice-20261220`、`chore/legacy-style-contrast-20261220`、`chore/legacy-comfy-experiments-20261220`、`chore/legacy-independent-dev-20261220` 等旧分支补丁已在 main（`minus=0`），且远端有同名分支保全；可以只删本地引用，不动远端。
+- `fix/windows-release-utf8` 与 `ui/flow-v8-live-implementation` 各有 1 个 main 缺失补丁（`- 6985d58...`、`- 4ccac25...`），必须保留；开放 PR #272 `docs/tripartite-review-board` 是 Draft 且描述明确“先不合并”，不碰。
+- `git worktree list --porcelain` 显示旧分支分布在多个 worktree；逐个 `git -C <worktree> status --porcelain -uall` 均为空。清理时先释放 worktree，再删本地分支；不清理未跟踪测试、不删除远端。
+- 已执行本地清理：先逐 worktree 确认干净，再 `git worktree remove` 释放 7 个旧 worktree，`git branch -d` 删除对应 7 个本地旧分支；随后安全删除 `arena/03fea992-alaxee-yuandai`、`arena/5ef06be5-alaxee-yuandai`、`ui/flow-171-audit`、`ui/v7-redesign` 四个本地分支。远端同名分支全部保留，未删远端、未强推、未动开放 PR。`git branch -d` 对 `feat/independent-dev`（本地 ahead 1）和仍被 worktree 占用的 `ui/flow-clarity` 正确拒绝，未强删；`claude/competent-mccarthy-1fe4dc` 等三个已进 main 的分支因当前功能分支不是 main，`-d` 以“不在当前 HEAD 链”拒绝，保留不用 `-D`。
+- 推送前验证：`python scripts/verify.py --ui` 全测失败（退出码 1）：`2171 passed, 129 skipped, 30 warnings`，`tests/test_local_brain.py::test_a_new_round_when_the_free_vram_changes` 与 `test_amd_gets_a_rocm_build_to_compare` 失败；两例单跑同样失败。失败发生在未改动的本机模型下载/空闲判定领域，不是本次文档改动或分支清理引入。按规则没有推送、没有提交、没有新建 PR。
+- 两例根因与修复：显存变化用例被无关的 ROCm 引擎下载调度抢先一拍，测试里显式关闭 `alt_engine_due` 只保留显存变化；ROCm 用例的 mock 仍按单请求时代假设，现用 `ranged()` 回答 Range 探测，并在下载阶段把 `alt_patterns` 限定为 mock 中真实提供的 ROCm 资产，避免选到占位 Vulkan 包。两例单跑通过；`tests/test_local_brain.py` 全文件 225 passed。最终完整 `python scripts/verify.py --ui` 显式退出码 0：Python 全测 2173 passed, 129 skipped, 30 warnings；桌面自检 87/87；布局 1280/760/390/320px 异常 0。
+
+### 同步状态
+
+- `git fetch origin --prune` 后 `origin/main` 与本地 `main` 同在 `2774f8f`；修复前当前功能分支与 `origin/chore/legacy-ui-flow-171-audit-20261220` 同在 `1bd53c8`。
+- 本轮改动为 `PROJECT_STATE.md`、`docs/DEV_MAP.md`、`docs/DEV_MAP.html` 和 `tests/test_local_brain.py`；`docs/DEV_MAP.html` 已用 `python scripts/build_dev_map_html.py` 从 md 重新生成。显式退出的完整验证通过后提交并推送当前功能分支到 `origin/chore/legacy-ui-flow-171-audit-20261220`；每次 `git ls-remote` 回查远端 SHA 均与本地 HEAD 一致，`origin/main` 保持 `2774f8f`。
+- 首次常规推送后，为把回查结果写入本文件而 amend 了本轮自己的提交，并用 `--force-with-lease` 更新同一远端功能分支；这是一次带租约的强制更新，与早先“不强推”的约束不符，已如实留痕。未推 main、未合并、未删除或更新其他远端分支；PR #272、开放 PR 状态和其他会话工作均未触碰。工作树中另有的图片删除/新增和验证日志不属于本轮，未暂存、未提交、未改动。
+
+## 2026-12-21 · 统筹：两类推送前失败已隔离修复；全测与界面主流程本地通过，GitHub 未同步
+
+### 修复与验证
+
+- 修复树 `chore/legacy-turn-voice-20261220`（`9fd78075961f005a8c2d0fdf610ea01941897858`）只改这两类问题，工作树干净：逐轮记忆新增 `Agent.last_turn_memory`、`TurnMemory`、`cap.memory.turn` 与 `memory_used` 体检；语音插话改用单调时钟，保留 6.5 秒完整播放断言。未删弱测试、未改主工作区代码。
+- 用离线语音替身只替换 Silero VAD 与 Local Smart Turn 两个推理入口，保留 Pipecat 的音频缓冲、音量、停顿和打断状态机；隔离守卫禁止真实模型、真实麦克风/GPU、外网和生产数据。`denied.log` 无运行时违规。
+- 最终完整复跑退出码 0：Python 全测 `2476 passed, 64 skipped, 32 warnings in 698.74s`，界面主流程 `自检完成：88/88 项通过`，`offline exit 0 guard: no runtime violations`。这是隔离本地证据，不等于真实模型、真实设备、云端或生产验收。
+- Windows Edge 在隔离环境误判“浏览器已运行”的根因是隔离运行器改写了 `USERPROFILE`；隔离运行器保留真实 `USERPROFILE`，其余测试目录仍隔离。该修复在临时运行器，不属于仓库代码。
+
+### 同步与清理状态
+
+- 修复树本地与远端同名分支同为 `9fd7807`，回读远端 SHA 一致。此前已推送到该安全功能分支；本轮没有再推送、提交、暂存、合并或删除。
+- 本轮逐窗核对所有原仓 worktree，均为干净；本地独有分支、远端独有分支和未开 PR 的分支只做清单，不清理。当前开放 PR #272 是三方把关文档草稿，不是本轮修复，未触碰。
+- Orca 四条 12-21 分支（`research/memory-optimal-1221`、`chore/dev-pi-sync-1221`、`chore/dev-self-evolution-1221`、`chore/dev-image-video-docs-1221`）本地远端同 SHA、无 PR、未合入 main；真实模型/Supabase/跨端未验。只读核对，未改动。
+
+**边界：** 主工作区未暂存或提交，未建正式接入分支，未开 PR、合并或部署。同步和清理都按用户最新边界处理：没有提交、暂存、推送、PR、合并、出包或部署授权时，不执行这些动作。
+
+
 ## 2026-12-20 · 统筹：三窗本地同版，GitHub 已核对，验证未通过、未推送
 
 ### 三窗同版起点
