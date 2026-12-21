@@ -5,6 +5,22 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-22 · 三模块分支同步到 b5785d1 并推送 GitHub；本地离线全测与界面自检通过
+
+### 同步与验证
+
+- 三个模块分支 `claude/yd01-agent-9a8b5f`、`claude/yd03-tools-b0c09e`、`claude/yd10-ui-89ad56` 原共同指向 `77d8e1f`。在 `yd01` 工作树完整运行 `python scripts/verify.py --ui` 失败：`VERIFY_EXIT=1`，`123 failed, 2287 passed, 129 skipped, 30 warnings`；主要失败为 `tests/test_local_brain.py` 两例、`tests/test_weekly_blind.py` 读取 `Agent.last_turn_memory` 报 `AttributeError`，以及语音插话一例。
+- 直接合当前功能分支 `f64547f` 预检有 12 个冲突，且不能补齐 `last_turn_memory`；改选同基线修复提交 `9fd7807`（turn-memory 与语音离线夹具），三个模块工作树以 `git merge --ff-only 9fd7807` 同步。
+- 同步后复验仍失败两例（`VERIFY_EXIT=1`，`2 failed, 2413 passed, 129 skipped, 30 warnings`）：`tests/test_local_brain.py::test_a_new_round_when_the_free_vram_changes` 与 `test_amd_gets_a_rocm_build_to_compare`，原因是 `9fd7807` 早于 `dc01720`，未带测试修复。只把 `dc01720` 中 `tests/test_local_brain.py` 的两处 hunk 应用到 `9fd7807`，保留基线已有的模型统计测试，形成提交 `b5785d1a1bd69b9015e5f82db667cb37b03ab3cf`（只改测试替身/隔离，不改生产代码）。
+- 最终在 `yd01` 工作树运行 `YD_TEST_OFFLINE_VOICE=1 python scripts/verify.py --ui`：`VERIFY_EXIT=0`；Python 全测 `2415 passed, 129 skipped, 30 warnings in 424.87s`；桌面自检 `88/88 项通过`；布局 1280/760/390/320px 均 `0 项异常`；界面审计 `错 0，提醒 1`（桌面「设置-能力-已安装」的 `nav#skill-pages > button.ghost.small 「上一页」` 对比度 4.4，低于 4.5）。离线语音只替换 Silero VAD 与 Local Smart Turn 两个推理入口，不加载真实语音模型。
+
+### 推送与现场
+
+- 三个分支均用普通 `git push origin refs/heads/<branch>:refs/heads/<branch>` 新建远端分支，退出码 0，未使用 `-f`、`--force` 或 `--force-with-lease`。`git ls-remote origin` 回查三个远端 SHA 均为 `b5785d1a1bd69b9015e5f82db667cb37b03ab3cf`，与本地三个模块分支一致。
+- `main` 保持 `2774f8f99e2753e584ec8b396d16a1ca1f776655`；当前主工作区分支 `chore/legacy-ui-flow-171-audit-20261220` 保持 `f64547f`；开放 PR #272（Draft，`MERGEABLE`）未触碰；主工作区原有 7 个未提交路径（设计图片删除/新增与验证日志）未暂存、未提交、未改动。
+- `yd01` 工作树有 4 个未跟踪验证日志 `verify_ui_module_final.log`、`verify_ui_module_synced.log`、`verify_ui_module_synced2.log`、`verify_ui_module_synced3.log`，以及被忽略的本地目录联接 `.venv`、`tests/e2e/node_modules`；均未提交。`yd03`、`yd10` 工作树干净。
+- 以上为本地离线隔离验证，不等于真实模型、GPU、PI、云端或生产环境验收。
+
 ## 2026-12-22 · 本地分支清理与同步：全测通过并已推送；重复补丁分支按远端保全清理
 
 ### 实测结论
