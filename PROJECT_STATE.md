@@ -9,7 +9,7 @@
 
 ### 实测结论
 
-- 当前主工作区仍在 `chore/legacy-ui-flow-171-audit-20261220`。`git diff --name-only main...HEAD` 为 198 个文件，含保全的设计原型、通话/验收记录和流光界面修复；本分支不是纯冗余，未删除、未强推、未合并进 main。
+- 当前主工作区仍在 `chore/legacy-ui-flow-171-audit-20261220`。`git diff --name-only main...HEAD` 为 199 个文件（原记 198 是修复提交前 `main...1bd53c8` 的口径；修复提交相对 `1bd53c8` 新增 `tests/test_local_brain.py` 这一路径，其余三文件原就在 198 内），含保全的设计原型、通话/验收记录和流光界面修复；本分支不是纯冗余，未删除、未强推、未合并进 main。
 - `git cherry main <branch>` 与 `git merge-tree --write-tree --name-only main <branch>` 复核：`chore/legacy-claude-engine-bench-20261220`、`chore/legacy-claude-jobs-stop-20261220`、`chore/legacy-claude-memory-reopen-20261220`、`chore/legacy-turn-voice-20261220`、`chore/legacy-style-contrast-20261220`、`chore/legacy-comfy-experiments-20261220`、`chore/legacy-independent-dev-20261220` 等旧分支补丁已在 main（`minus=0`），且远端有同名分支保全；可以只删本地引用，不动远端。
 - `fix/windows-release-utf8` 与 `ui/flow-v8-live-implementation` 各有 1 个 main 缺失补丁（`- 6985d58...`、`- 4ccac25...`），必须保留；开放 PR #272 `docs/tripartite-review-board` 是 Draft 且描述明确“先不合并”，不碰。
 - `git worktree list --porcelain` 显示旧分支分布在多个 worktree；逐个 `git -C <worktree> status --porcelain -uall` 均为空。清理时先释放 worktree，再删本地分支；不清理未跟踪测试、不删除远端。
