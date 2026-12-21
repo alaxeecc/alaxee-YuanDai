@@ -2036,6 +2036,7 @@ def test_she_keeps_a_stronger_model_he_can_still_wait_for(env):
 
 def test_a_new_round_when_the_free_vram_changes(env):
     b, h, popen = make(env)
+    b.alt_engine_due = lambda: False                                     # 这一轮只验显存变化，不掺引擎下载
     b.tick()
     h["idle"] = True
     b.tick()
@@ -3133,10 +3134,11 @@ def test_amd_gets_a_rocm_build_to_compare(env, monkeypatch):
                  "size": len(data)}]}])
         if req.url.host == "dl.example":
             assert req.url.path == "/r.zip"
-            return httpx.Response(200, content=data, headers={"content-length": str(len(data))})
+            return ranged(data, req)
         return server.handle_request(req)
     b, h, _ = make(env, hw={"gpu": "AMD Radeon RX 9060 XT", "vram_gb": 15.9, "ram_gb": 31.8})
     b.transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(lb, "alt_patterns", lambda gpu="", nvidia=None: [("rocm", "*bin-win-rocm-*x64.zip", "")])
     b.tick()
     assert b.alt_engine_due()
     b.download_alt_engine(wait=True)
