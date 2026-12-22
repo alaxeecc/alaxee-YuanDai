@@ -79,7 +79,7 @@
 ## 给 UE 用（`export/`）
 
 - `export/yuandai_home.glb`：整套房子（墙、地板、落地窗、家具、布料模拟过的被子枕头、玩偶、窗外白天江景），约 23 MB。
-  **不再跟踪进 git（按 #379 裁定：超大二进制走 GitHub Releases）**；本机原文件保留在原路径、已被 `.gitignore` 忽略。
+  历史版本曾从 Git 移除，本机原文件已被 `.gitignore` 忽略；这不是适用于所有场景资产的统一规定。
   Release `home-export-2026-09` 由 `.github/workflows/release-home-glb.yml`（workflow_dispatch，GITHUB_TOKEN 仅 contents: write）
   从删除提交的父亲提交的 git 历史里取回 blob 并上传（上传走 GitHub 自己的 runner，sha256 有校验：`872014e3…e6209e`）。
   新克隆的仓库取回：`gh release download home-export-2026-09 -R alaxeecc/alaxee-YuanDai -O design/home/export/yuandai_home.glb`。
@@ -107,7 +107,7 @@ python design/home/align_v5_markers.py design/home/export/yuandai_home.glb desig
 python design/home/check_export.py design/home/export/yuandai_home_v6_markers.glb
 ```
 
-脚本只接受 SHA-256 已核对的原 v5 导出件、拒绝覆盖，并验证当前世界坐标；其他 GLB 块不变。副本只是方便对位的候选文件，不是新的 UE 关卡，也不能替代在 Blender / UE 中完整重新导出和验收；GLB 按仓库规则忽略，不会随代码自动保存或发布。
+脚本只接受 SHA-256 已核对的原 v5 导出件、拒绝覆盖，并验证当前世界坐标；其他 GLB 块不变。副本只是方便对位的候选文件，不是新的 UE 关卡，也不能替代在 Blender / UE 中完整重新导出和验收；此历史候选副本被忽略，不会随代码自动保存或发布。
 
 独立离线核验：Khronos `gltf-validator` npm 版 `2.0.0-dev.3.10` 对原文件和上述标记副本均报告 **0 错误、0 警告、45 条信息**：31 条未使用 UV、13 个空节点（均为原场景光源名称）、1 张非二次幂尺寸图片（1954×1088）。Trimesh 5.2.5 独立载入标记副本，读到 999 个网格实例、约 149.3 万个实例三角面；江景背景节点范围远大于室内，不能把全场景包围盒当户型尺寸。这些检查不证明灯光、画面、碰撞、UE 导入或性能达标；面数也不是 UE 实际渲染性能。
 
@@ -115,7 +115,7 @@ python design/home/check_export.py design/home/export/yuandai_home_v6_markers.gl
 
 随后使用 PyPI `bpy==4.3.0`、NumPy 1.26.4、PyYAML 6.0.5 和同一组真实图形库，立方体与完整房屋导出均正常退出。完整导出命令为 `python design/home/blender/build_home.py --time day --export design/home/export/yuandai_home_v6_bpy43.glb`（全房间，未关闭软装模拟）；结果 SHA-256 `7fcdeb49ff3b1459b1e94c6f33d5676fd7504b60caf9b8ca8a584631a4a1c0da`，使用了当前兔子源码。标记和镜头静态检查一致；Khronos 验证器报告 0 错误、0 警告、45 条信息。另起同版本 Blender Python 进程回导，得到 1063 个对象、999 个网格和 6 个相机，进程正常退出。导出仍提示 7 个 AREA 灯不支持和 Draco 库缺失；未启用 Draco 压缩，UE 内仍须重建灯光。
 
-这组图形库是从第三方 `eXtern-OS/eXternOS-Base` 提交 `ec0e026a2b09225b5a85369c3627aedaf6dc2a5f` 提取到临时目录的预编译库，并非发行版包验证或正式系统安装；本次结果仅为隔离环境的离线验证。临时依赖和按规则忽略的 GLB 不保证跨环境保留；**后续环境重建后，上述新 GLB 已不在工作区，需要重新生成**。正式交付应在可信、完整的 Blender 环境复现。回导和标准检查不等于 UE 导入、碰撞、画面或性能通过。第三方 Blender AppImage 下载地址不在当前网络允许范围，未能取得。
+这组图形库是从第三方 `eXtern-OS/eXternOS-Base` 提交 `ec0e026a2b09225b5a85369c3627aedaf6dc2a5f` 提取到临时目录的预编译库，并非发行版包验证或正式系统安装；本次结果仅为隔离环境的离线验证。临时依赖和当时忽略的 GLB 不保证跨环境保留；**后续环境重建后，上述新 GLB 已不在工作区，需要重新生成**。正式交付应在可信、完整的 Blender 环境复现。回导和标准检查不等于 UE 导入、碰撞、画面或性能通过。第三方 Blender AppImage 下载地址不在当前网络允许范围，未能取得。
 
 离线渲染检查：同一临时 Blender 4.2 环境的 CPU Cycles **单独渲染**正常退出：白昼卧室草图（640×360、8 采样、`--no-soft`），以及傍晚卧室、客厅（800×450、8 采样、软装模拟开启）；分别保存在 `screenshots/home-review/bedroom-day-draft.png`、`dusk_bedroom_main.png` 和 `dusk_living_main.png`。这是低采样 Blender 母版快照，不是 UE 截图或完成效果，也不证明之前段错误的 GLB 可用；截图位于未跟踪目录。
 
@@ -127,7 +127,7 @@ python design/home/check_export.py design/home/export/yuandai_home_v6_markers.gl
 
 ### 本地查看当前候选
 
-源码、重构计划与审查记录随 Git 分支同步；生成的模型不进 Git。本次尝试上传预览 Release 时连接 `uploads.github.com` 失败，因此**当前候选文件尚未发布，不能通过 Release 下载**。旧 `home-export-2026-09` 是历史版本，不是当前候选。
+源码、重构计划及当前候选模型随 Git 分支同步：`export/yuandai_home_blender_preview.blend` 可直接用 Blender 4.3 打开，`export/yuandai_home_web.glb` 用于网页和 glTF 导入。其他临时导出仍被忽略。此前上传预览 Release 失败；旧 `home-export-2026-09` 是历史版本，不是当前候选。
 
 本地 AI 可以用仓库源码在 Blender 4.3 中生成可编辑场景（需先给 Blender 自带 Python 安装 PyYAML，并从仓库根目录执行；确保 `design/home/export` 存在）：
 
@@ -135,7 +135,7 @@ python design/home/check_export.py design/home/export/yuandai_home_v6_markers.gl
 blender -b -P design/home/blender/build_home.py -- --time dusk --save design/home/export/yuandai_home_blender_candidate.blend
 ```
 
-该场景保留 Blender 程序材质及软装，只预置卧室主相机，不含 GLB 地点标记；首次构建可能较慢。打开后可使用 Blender 的“文件 → 外部数据 → 打包资源”将窗景打包，再另存。沙箱中同方法生成、打包的场景已重新打开并低采样渲染，但生成结果尚未上传。以下 GLB 导出用于网页；其程序材质、面光源及毛发受 glTF 限制，网页又有额外照明和镜面逻辑，导入 Blender 不等同网页效果。这些都是重构前候选而非最终版。
+该场景保留 Blender 程序材质及软装，只预置卧室主相机，不含 GLB 地点标记；首次构建可能较慢。打开后可使用 Blender 的“文件 → 外部数据 → 打包资源”将窗景打包，再另存。仓库中的已打包场景已重新打开并低采样渲染。以下 GLB 导出用于网页；其程序材质、面光源及毛发受 glTF 限制，网页又有额外照明和镜面逻辑，导入 Blender 不等同网页效果。这些都是重构前候选而非最终版。
 
 在具备 Blender 4.3、glTF 导出插件和 PyYAML 的环境中，从仓库根目录生成当前模型并运行：
 
@@ -145,7 +145,7 @@ python design/home/check_export.py design/home/export/yuandai_home_web.glb
 python design/home/web/serve.py
 ```
 
-本机打开 `http://127.0.0.1:8794/`。GLB 按仓库规则不进 Git；缺失时页面提供本地文件选择（文件仅在浏览器读取，不允许模型引用外部网络资源）。服务只提供网页目录、字体及指定模型。测试：`python -m pytest -q tests/test_home_web_server.py`；生成模型并启动服务后，在 `tests/e2e/` 安装已有依赖，再运行 `node tests/e2e/home_viewer.cjs`。
+本机打开 `http://127.0.0.1:8794/`。当前网页 GLB 已纳入 Git；缺失时页面提供本地文件选择（文件仅在浏览器读取，不允许模型引用外部网络资源）。服务只提供网页目录、字体及指定模型。测试：`python -m pytest -q tests/test_home_web_server.py`；生成模型并启动服务后，在 `tests/e2e/` 安装已有依赖，再运行 `node tests/e2e/home_viewer.cjs`。
 
 对照卧室、客厅、浴室、衣帽间的三时段网页截图后，调低环境光、方向光和曝光，夜晚关闭方向光投影以避免日照式硬影；回到白天时恢复投影。此调整并非烘焙间接光或真实日照，仍需真机与整体视觉验收。
 
