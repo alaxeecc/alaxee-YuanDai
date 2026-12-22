@@ -300,6 +300,8 @@ def describe(reply: dict) -> str:
                      f"姿势 {w.get('pose') or '站着'}，循环播 {w.get('playing') or '没有'}")
         if w.get("fit"):
             lines.append(w["fit"])
+        if w.get("collision_sweep") is False:
+            lines.append("走动按路线直接摆放，未启用 sweep 碰撞检测；位置正常不代表没有穿模。")
         if w.get("missing"):
             lines.append(f"缺动画：{w['missing']}")
         if w.get("problem"):

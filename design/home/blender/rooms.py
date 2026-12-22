@@ -13,8 +13,11 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
+import bath_geometry
 import furniture as F
+import kitchen_geometry
 import soft
+import wardrobe_geometry
 
 K = F.K                 # 和 furniture.py 共用：box、plane、hexcol、CEIL、col、soft …
 LAMPS: list = []
@@ -35,6 +38,7 @@ def mats():
     m, fl, tile = F._mat, F._mat_fluffy, K["mat_tile"]
     M.update({
         "cab_pink": m("橱柜（豆沙粉）", "#e9bcc0", rough=0.38, coat=0.25),
+        "toe_kick": m("橱柜踢脚（暖灰）", "#bbaaa3", rough=0.7),
         "cab_cream": m("吊柜（奶油白）", "#f2e2d2", rough=0.38, coat=0.25),
         "counter": m("台面（白色石英石）", "#f8f4f0", rough=0.15, coat=0.4),
         "steel": m("不锈钢", "#cfc9c4", rough=0.22, metal=1.0),
@@ -380,10 +384,12 @@ def counter_w(it, M):
     x0, y0, x1, y1 = it["rect"]
     y1 = min(y1, 10.88 - 0.6)                                 # 和北边那排在拐角接上，不重叠
     top = it.get("h", 0.9)
-    box("地柜踢脚", x0, y0, 0, x1 - 0.06, y1, 0.1, M["black"])
-    box("地柜", x0, y0, 0.1, x1 - 0.02, y1, top - 0.04, M["cab_pink"])
-    _cab_fronts("地柜", x0, y0, x1 - 0.02, y1, 0.12, top - 0.06, "east", 0.5, M, M["cab_pink"])
-    box("台面", x0, y0, top - 0.04, x1 + 0.02, y1 + 0.6, top, M["counter"], bevel=0.004)
+    base_end = y1 + .09  # 与北侧柜体前缘接齐，避免转角露出地面。
+    box("地柜踢脚", x0, y0, 0, x1 - 0.06, base_end, 0.1, M["toe_kick"])
+    box("地柜", x0, y0, 0.1, x1 - 0.02, base_end, top - 0.04, M["cab_pink"])
+    _cab_fronts("地柜", x0, y0, x1 - 0.02, base_end, 0.12, top - 0.06, "east", 0.5, M, M["cab_pink"])
+    # 和北侧台面在 x1 处相接，不让两块同高平面重叠产生闪烁。
+    box("台面", x0, y0, top - 0.04, x1, y1 + 0.6, top, M["counter"])
     # 电磁炉 + 锅
     sy = (y0 + y1) / 2 + 0.3
     box("电磁炉", x0 + 0.06, sy - 0.3, top, x0 + 0.56, sy + 0.3, top + 0.006, M["cooktop"], bevel=0.002)
@@ -411,21 +417,69 @@ def counter_w(it, M):
         F.cylinder("调料罐盖", (x0 + 0.1, y1 - 0.25 + k * 0.08, top + 0.11), 0.031, 0.015, M["wood"], seg=16)
 
 
+def _rect_ring_boxes(name, outer, opening, z0, z1, mat):
+    for x0, y0, x1, y1 in kitchen_geometry.rect_ring(outer, opening):
+        box(name, x0, y0, z0, x1, y1, z1, mat)
+
+
+def _sink_basin(opening, top, M):
+    """开口、斜壁和底部：台面和柜体均已为水槽留出空间。"""
+    x0, y0, x1, y1 = opening
+    rim = .03
+    _rect_ring_boxes('水槽边缘', (x0 - rim, y0 - rim, x1 + rim, y1 + rim), opening,
+                     top - .002, top + .003, M['steel'])
+    inset, bottom = .035, top - .12
+    high = [(x0, y0, top), (x1, y0, top), (x1, y1, top), (x0, y1, top)]
+    low = [(x0 + inset, y0 + inset, bottom), (x1 - inset, y0 + inset, bottom),
+           (x1 - inset, y1 - inset, bottom), (x0 + inset, y1 - inset, bottom)]
+    bm = bmesh.new()
+    a, b = [bm.verts.new(p) for p in high], [bm.verts.new(p) for p in low]
+    for i in range(4):
+        j = (i + 1) % 4
+        bm.faces.new((a[i], a[j], b[j], b[i]))
+    bm.faces.new(tuple(reversed(b)))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    F._obj('水槽内壁', bm, M['steel'])
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    F.cylinder('水槽排水口', (cx, cy, bottom + .001), .025, .003, M['black'], seg=24)
+    F.torus('排水口金属圈', (cx, cy, bottom + .005), .025, .003, M['steel'])
+
+
+def _faucet(x, back_y, top, M):
+    """连续的鹅颈管与下垂出水口，取代完整圆环。"""
+    path = kitchen_geometry.faucet_path(x, back_y, top)
+    curve = bpy.data.curves.new('鹅颈龙头管', 'CURVE')
+    curve.dimensions = '3D'
+    curve.bevel_depth, curve.bevel_resolution, curve.resolution_u = .014, 3, 2
+    curve.use_fill_caps = True
+    spline = curve.splines.new('POLY')
+    spline.points.add(len(path) - 1)
+    for point, xyz in zip(spline.points, path):
+        point.co = (*xyz, 1)
+    ob = bpy.data.objects.new('鹅颈龙头', curve)
+    K['col'].objects.link(ob)
+    curve.materials.append(M['gold'])
+    F.cylinder('龙头底座', (x, back_y, top), .035, .015, M['gold'], seg=24)
+    F.cylinder('龙头开关', (x + .07, back_y, top), .016, .045, M['gold'], seg=16)
+    F.sphere('龙头开关柄', (x + .09, back_y, top + .045), .012, M['gold'], scale=(2.8, .7, .7), seg=12)
+
+
 def counter_n(it, M):
     """北墙一排地柜（水槽在这一排）+ 开放搁板。柜门朝南。"""
     x0, y0, x1, y1 = it["rect"]
     top = it.get("h", 0.9)
-    box("地柜踢脚", x0 + 0.6, y0 + 0.06, 0, x1, y1, 0.1, M["black"])
-    box("地柜", x0 + 0.6, y0 + 0.02, 0.1, x1, y1, top - 0.04, M["cab_pink"])
-    _cab_fronts("地柜", x0 + 0.6, y0 + 0.02, x1, y1, 0.12, top - 0.06, "south", 0.5, M, M["cab_pink"])
-    box("台面", x0 + 0.6, y0 - 0.02, top - 0.04, x1 + 0.02, y1, top, M["counter"], bevel=0.004)
-    # 水槽 + 鹅颈龙头
+    box("地柜踢脚", x0 + 0.6, y0 + 0.06, 0, x1, y1, 0.1, M["toe_kick"])
     sx = x0 + 1.25
-    box("水槽", sx - 0.3, y0 + 0.08, top - 0.002, sx + 0.3, y0 + 0.5, top + 0.002, M["steel"])
-    box("水槽里", sx - 0.27, y0 + 0.11, top - 0.001, sx + 0.27, y0 + 0.47, top + 0.003, M["black"])
-    F.cylinder("龙头", (sx, y1 - 0.08, top), 0.016, 0.32, M["gold"], seg=16)
-    sp = F.torus("龙头弯", (sx, y1 - 0.16, top + 0.32), 0.08, 0.014, M["gold"], rot=(0, math.pi / 2, 0))
-    sp.scale = (1, 1, 1)
+    opening = (sx - .27, y0 + .11, sx + .27, y0 + .47)
+    # 槽底低于台面，柜体上部也要留洞，否则会从槽内看到一块粉色平面。
+    box("地柜", x0 + 0.6, y0 + 0.02, 0.1, x1, y1, top - .18, M["cab_pink"])
+    _rect_ring_boxes('地柜上部', (x0 + .6, y0 + .02, x1, y1), opening,
+                     top - .18, top - .04, M['cab_pink'])
+    _cab_fronts("地柜", x0 + 0.6, y0 + 0.02, x1, y1, 0.12, top - 0.06, "south", 0.5, M, M["cab_pink"])
+    _rect_ring_boxes('台面', (x0 + .6, y0 - .02, x1 + .02, y1), opening,
+                     top - .04, top, M['counter'])
+    _sink_basin(opening, top, M)
+    _faucet(sx, y1 - .08, top, M)
     # 开放搁板：盘子、杯子、小罐子
     for z in (1.5, 1.85):
         box("开放搁板", x0 + 0.7, y1 - 0.24, z, x1, y1, z + 0.03, M["wood"], bevel=0.003)
@@ -472,9 +526,14 @@ def bar(it, M):
     # 台面上：水果盘、两个马克杯、一个小花瓶
     cy = (y0 + y1) / 2
     F.cylinder("水果盘", (x0 + 0.3, cy, h), 0.15, 0.04, M["porcelain"], seg=32, r_top=0.17)
+    F.torus('水果盘细边', (x0 + .3, cy, h + .045), .168, .004, M['porcelain'])
     for k, mat in enumerate(("fruit_a", "fruit_b", "fruit_a", "fruit_b")):
-        F.sphere("水果", (x0 + 0.3 + 0.07 * math.cos(k * 1.6), cy + 0.07 * math.sin(k * 1.6), h + 0.07), 0.045, M[mat],
-                 seg=16)
+        fx, fy = x0 + .3 + .07 * math.cos(k * 1.6), cy + .07 * math.sin(k * 1.6)
+        F.sphere('苹果' if mat == 'fruit_a' else '橙子', (fx, fy, h + .07), .045, M[mat],
+                 scale=(1, 1, .9 if mat == 'fruit_a' else 1), seg=24)
+        if mat == 'fruit_a':
+            F.cylinder('苹果梗', (fx, fy, h + .108), .003, .018, M['wood'], seg=8)
+            F.sphere('苹果叶', (fx + .012, fy, h + .12), .014, M['leaf'], scale=(1, .45, .18), seg=12)
     F.cylinder("马克杯", (x1 + 0.05, y0 + 0.5, h), 0.04, 0.095, M["pot"], seg=20)
     F.cylinder("马克杯", (x1 + 0.05, y1 - 0.5, h), 0.04, 0.095, M["porcelain"], seg=20)
     # 吊灯
@@ -598,6 +657,25 @@ def tub(it, M):
     lamp("窗台香薰烛光", ex, cy - 0.3, h + 0.15, 2)
 
 
+def _vessel_basin(cx, cy, top, M):
+    """带外壁、薄口沿与内壁的椭圆台上盆，尺寸以原家具占地为准。"""
+    bm = bmesh.new()
+    segments, rx, ry = 64, .22, .165
+    rings = []
+    for height, factor in bath_geometry.vessel_profile():
+        rings.append([bm.verts.new((cx + rx * factor * math.cos(2 * math.pi * i / segments),
+                                   cy + ry * factor * math.sin(2 * math.pi * i / segments), top + height))
+                      for i in range(segments)])
+    for a, b in zip(rings, rings[1:]):
+        for i in range(segments):
+            j = (i + 1) % segments
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    F._obj('台上盆', bm, M['porcelain'])
+    F.cylinder('台盆排水口', (cx, cy, top + .026), .015, .002, M['steel'], seg=24)
+
+
 def basin(it, M):
     """洗手台（靠南墙，朝北）：悬空的豆沙粉柜子 + 白台面 + 椭圆台上盆 + 金色壁挂龙头；上面圆镜，镜前一盏灯。"""
     x0, y0, x1, y1 = it["rect"]
@@ -612,13 +690,11 @@ def basin(it, M):
         box("抽屉把手", a + _cab_fronts_n / 2 - 0.06, y1 - 0.002, h - 0.13, a + _cab_fronts_n / 2 + 0.06, y1 + 0.01,
             h - 0.12, M["gold"])
     box("洗手台面", x0 - 0.02, y0, h - 0.04, x1 + 0.02, y1 + 0.02, h, M["counter"], bevel=0.004)
-    F.sphere("台上盆", (cx, (y0 + y1) / 2 + 0.03, h + 0.04), 0.22, M["porcelain"], scale=(1, 0.75, 0.32))
-    inner = F.cylinder("盆里", (0, 0, 0), 0.17, 0.004, M["sheet"], seg=48)
-    inner.scale = (1, 0.72, 1)
-    inner.location = (cx, (y0 + y1) / 2 + 0.03, h + 0.105)
+    _vessel_basin(cx, (y0 + y1) / 2 + .03, h, M)
     tap = F.cylinder("壁挂龙头", (0, 0, 0), 0.012, 0.18, M["gold"], seg=12)
     tap.rotation_euler = (-math.pi / 2, 0, 0)
     tap.location = (cx, y0, h + 0.28)
+    F.cylinder('台盆出水口', (cx, y0 + .18, h + .235), .012, .045, M['gold'], seg=12)
     round_mirror("浴室圆镜", (cx, y0 + 0.012, 1.55), 0.38, "north", M)
     bar_ = F.cylinder("镜前灯", (0, 0, -0.2), 0.022, 0.4, M["bulb"], seg=16)
     bar_.rotation_euler = (0, math.pi / 2, 0)
@@ -744,6 +820,56 @@ def coat_rack(it, M):
     F.sphere("帽子丝带", (cx - 0.02, cy + 0.12, h + 0.0), 0.092, M["rose"], scale=(1, 1, 0.2))
 
 
+def _garment(xx, cy, rod_z, length, angle, style, mat):
+    """侧挂衣服的立体轮廓；每件独立，便于更换材质。"""
+    profile = wardrobe_geometry.garment_profile(length, style)
+    bm = bmesh.new()
+    co, si = math.cos(angle), math.sin(angle)
+    rings = []
+    for depth in (-.022, .022):
+        ring = []
+        for y, z in profile:
+            ring.append(bm.verts.new((xx + co * depth - si * y, cy + si * depth + co * y, rod_z + z)))
+        rings.append(ring)
+    n = len(profile)
+    bm.faces.new(list(reversed(rings[0])))
+    bm.faces.new(rings[1])
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((rings[0][i], rings[0][j], rings[1][j], rings[1][i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    ob = F._obj('衣服', bm, mat)
+    bevel = ob.modifiers.new('衣物边缘', 'BEVEL')
+    bevel.width, bevel.segments = .009, 2
+    return ob
+
+
+def _shoe_upper(x, cy, base, mat):
+    """低帮鞋侧轮廓：鞋跟、浅鞋口和鞋头，不再用单个椭球代表整双鞋。"""
+    outline = [(-.105, .022), (-.105, .055), (-.078, .065), (-.055, .042),
+               (-.02, .036), (.01, .055), (.065, .052), (.10, .042), (.11, .022)]
+    bm = bmesh.new()
+    sides = [[bm.verts.new((x + dx, cy + y, base + z)) for y, z in outline] for dx in (-.034, .034)]
+    bm.faces.new(list(reversed(sides[0])))
+    bm.faces.new(sides[1])
+    for i in range(len(outline)):
+        j = (i + 1) % len(outline)
+        bm.faces.new((sides[0][i], sides[0][j], sides[1][j], sides[1][i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    ob = F._obj('鞋面', bm, mat)
+    bevel = ob.modifiers.new('鞋面圆边', 'BEVEL')
+    bevel.width, bevel.segments = .012, 3
+    return ob
+
+
+def _hanger_segment(bm, start, end):
+    a, b = Vector(start), Vector(end)
+    direction = b - a
+    transform = Matrix.Translation((a + b) * .5) @ Vector((0, 0, 1)).rotation_difference(direction.normalized()).to_matrix().to_4x4()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=8, radius1=.006, radius2=.006,
+                          depth=direction.length, matrix=transform)
+
+
 def wardrobe(it, M, plan):
     """衣柜：西边那组是关着门的（豆沙粉、金色长把手）；南边那组是开放的：挂衣杆上一排衣服，顶上帽盒，底下鞋。"""
     x0, y0, x1, y1 = it["rect"]
@@ -772,21 +898,27 @@ def wardrobe(it, M, plan):
         rod = F.cylinder("挂衣杆", (0, 0, 0), 0.012, b - a, M["gold"], seg=12)
         rod.rotation_euler = (0, math.pi / 2, 0)
         rod.location = (a, (y0 + y1) / 2, rod_z)
-        k, xx = 0, a + 0.06
-        while xx < b - 0.06:
-            ln = 0.75 + 0.35 * ((k * 7) % 5) / 4
-            F.soft_box("衣服", xx - 0.018, (y0 + y1) / 2 - 0.2, rod_z - ln, xx + 0.018, (y0 + y1) / 2 + 0.2, rod_z - 0.04,
-                       M[cols[k % len(cols)]], round_=0.012, subd=1)
-            xx += 0.07 + 0.015 * (k % 3)
-            k += 1
+        cy = (y0 + y1) / 2
+        hangers = bmesh.new()
+        for xx, angle, length, k in wardrobe_geometry.garment_placements(a, b):
+            _garment(xx, cy, rod_z, length, angle, k, M[cols[k % len(cols)]])
+            # 合并每格里的木衣架，避免每段衣架各占一个绘制对象。
+            def point(y, z):
+                return (xx - math.sin(angle) * y, cy + math.cos(angle) * y, rod_z + z)
+            top, left, right = point(0, -.045), point(-.15, -.125), point(.15, -.125)
+            for start, end in ((point(0, 0), top), (top, left), (top, right), (left, right)):
+                _hanger_segment(hangers, start, end)
+        F._obj('木衣架', hangers, M['wood'])
         # 顶上帽盒、底下鞋
         F.cylinder("帽盒", ((a + b) / 2 - 0.15, (y0 + y1) / 2, h - 0.4 + t), 0.15, 0.18, M["fur_pink"], seg=32)
         F.cylinder("帽盒", ((a + b) / 2 + 0.2, (y0 + y1) / 2, h - 0.4 + t), 0.13, 0.15, M["art_cream"], seg=32)
         for j in range(int((b - a) / 0.22)):
             sx = a + 0.12 + j * 0.22
             for dx in (-0.045, 0.045):
-                F.soft_box("鞋", sx + dx - 0.035, (y0 + y1) / 2 - 0.12, 0.32 + t, sx + dx + 0.035, (y0 + y1) / 2 + 0.12,
-                           0.32 + t + 0.08, M["rose"] if j % 2 else M["sheet"], round_=0.03)
+                xshoe, cy = sx + dx, (y0 + y1) / 2
+                z = .32 + t
+                box('鞋底', xshoe - .036, cy - .11, z, xshoe + .036, cy + .11, z + .022, M['white'], bevel=.01)
+                _shoe_upper(xshoe, cy, z, M['rose'] if j % 2 else M['sheet'])
 
 
 def closet_ottoman(it, M):
@@ -796,6 +928,27 @@ def closet_ottoman(it, M):
     for k in range(4):
         a = k * math.pi / 2 + math.pi / 4
         F.cylinder("凳脚", (cx + r * 0.7 * math.cos(a), cy + r * 0.7 * math.sin(a), 0), 0.015, 0.06, M["gold"], seg=10)
+
+
+def mirror_arch_frame(x, y, z, radius, tube, mat):
+    """只做上半拱，避免完整圆环横穿全身镜。"""
+    bm = bmesh.new()
+    rows, segments, rings = [], 32, 12
+    for i in range(segments + 1):
+        a = math.pi * i / segments
+        row = []
+        for j in range(rings):
+            b = 2 * math.pi * j / rings
+            r = radius + tube * math.cos(b)
+            row.append(bm.verts.new((x + tube * math.sin(b), y + r * math.cos(a), z + r * math.sin(a))))
+        rows.append(row)
+    for i in range(segments):
+        for j in range(rings):
+            bm.faces.new((rows[i][j], rows[i + 1][j], rows[i + 1][(j + 1) % rings], rows[i][(j + 1) % rings]))
+    bm.faces.new(tuple(reversed(rows[0])))
+    bm.faces.new(tuple(rows[-1]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return F._obj('全身镜拱框', bm, mat)
 
 
 def full_mirror(it, M):
@@ -812,7 +965,7 @@ def full_mirror(it, M):
     for sy in (-1, 1):
         box("全身镜框", xm - 0.02, cy + sy * w / 2 - 0.02, 0.06, xm + 0.005, cy + sy * w / 2 + 0.02, h - w / 2, M["gold"])
     box("全身镜框", xm - 0.02, cy - w / 2 - 0.02, 0.04, xm + 0.005, cy + w / 2 + 0.02, 0.08, M["gold"])
-    F.torus("全身镜拱框", (xm - 0.008, cy, h - w / 2), w / 2 + 0.005, 0.018, M["gold"], rot=(0, math.pi / 2, 0))
+    mirror_arch_frame(xm - 0.008, cy, h - w / 2, w / 2 + 0.005, 0.018, M["gold"])
 
 
 BUILDERS = {

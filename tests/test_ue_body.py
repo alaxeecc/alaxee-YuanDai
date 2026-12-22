@@ -579,6 +579,7 @@ def test_body_walks_her_and_cuts_to_the_room_camera(monkeypatch):
 
         def set_actor_location_and_rotation(self, loc, rot, sweep, teleport):
             self.loc, self.rot = loc, rot
+            self.last_move_flags = (sweep, teleport)
 
     class CameraActor(Actor):
         def __init__(self, *a):
@@ -633,6 +634,10 @@ def test_body_walks_her_and_cuts_to_the_room_camera(monkeypatch):
     assert (b.actor.loc.x, b.actor.loc.y) == pytest.approx((655, -385)) and b.y_sign == -1
     assert b.actor.rot.yaw == pytest.approx(0.0 - 90.0)          # 面朝东（户型图 90° = UE +X）
     assert views == ["CAM_bedroom_main"] and b.walk_info["room"] == "bedroom" and not b.walk_info["problem"]
+    assert b.actor.last_move_flags == (False, True)
+    assert b.walk_info['collision_sweep'] is False
+    assert '未启用 sweep 碰撞检测' in ue_body.describe({'actor': True, 'walk': b.walk_info})
+    assert '未启用 sweep 碰撞检测' not in ue_body.describe({'actor': True, 'walk': {'home': True}})
     assert cams[0].comp.filmback.sensor_width == 36.0 and cams[0].comp.filmback.sensor_height == 20.25
     b._walk(None, 0.1)
     assert views == ["CAM_bedroom_main"]                          # 同一个房间不重复切

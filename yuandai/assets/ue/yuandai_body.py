@@ -763,6 +763,8 @@ class Body:
                 turn_toward(self.walk_yaw, want_yaw, float(self.cfg["turn_speed"]) * dt)
         yaw = (self.walk_yaw if self.walk_yaw is not None else self.actor.get_actor_rotation().yaw - self._yaw_offset())
         self._ensure_movable()
+        # 这是按时间摆放，不做 sweep 碰撞检测；坐卧端点可能位于家具内。
+        # 不应在未设计上下床/入座过渡前盲目开启 sweep，以免卡住或与时间线脱节。
         self.actor.set_actor_location_and_rotation(unreal.Vector(x, y, self.walk_z),
                                                    unreal.Rotator(roll=0.0, pitch=0.0, yaw=yaw + self._yaw_offset()),
                                                    False, True)
@@ -786,7 +788,7 @@ class Body:
         self.walk_info = {"home": True, "room": w["room"], "camera": CAM_PREFIX + self.view_name if self.view_name else "",
                           "spot": w["spot"], "walking": w["walking"], "pose": w["pose"], "playing": self.loop_name,
                           "missing": missing, "at": [round(got.x), round(got.y)], "y_sign": self.y_sign, "fit": self.fit_note,
-                          "problem": "；".join(problems)}
+                          "collision_sweep": False, "problem": "；".join(problems)}
 
     mobility_note = ""
 

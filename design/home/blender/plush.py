@@ -1,7 +1,7 @@
 """玩偶第二版：照着用户挑的设计图（design/home/plush/*_concept.png）做的“真的可爱”的兔子和小熊。
 
 可爱靠的是造型和比例，不是毛：
-- 大头小身子（头宽 ≈ 身子宽的 1.6 倍），头稍微扁圆；
+- 大头、矮胖的坐姿（兔子头宽约为身子宽的 1.28 倍），头稍微扁圆；
 - 豆豆眼放得低、分得开（在头的中线以下），小鼻子，“ω”小嘴，两团腮红；
 - 兔子：长长的垂耳贴着脸两边垂下来，两只小手在胸前合着，头上一个缎带蝴蝶结，脖子上一个小领结；
 - 小熊：圆耳朵，脚底粉色肉垫，脖子上一条粉色针织围巾。
@@ -21,8 +21,11 @@ from mathutils import Matrix, Vector
 
 import furniture as F
 import soft
+import plush_colors
 
 K = F.K
+# 保存程序色块的原始参数，导出时转换为 glTF 顶点色；普通 Blender 渲染仍使用原节点。
+_EXPORT_PALETTES = {}
 
 # 坐着时（屁股到头顶）的设计高度：兔子 / 小熊。摆放时按 height / DESIGN_H 缩放
 BUNNY_H = 1.43
@@ -115,6 +118,7 @@ def _mat_plush(name, base, blobs, bump=0.5, scale=220.0):
     if m:
         return m
     m = F._mat(name, base, rough=0.95, sheen=0.45, sheen_tint="#fff4f2")      # 光泽太白会把颜色冲淡
+    _EXPORT_PALETTES[m.name] = plush_colors.prepare_palette(base, blobs)
     nt = m.node_tree
     N, L = nt.nodes, nt.links
     bsdf = N["Principled BSDF"]
@@ -199,7 +203,7 @@ def _bunny_ears():
     out = []
     for sx in (-1, 1):
         top = Vector((sx * 0.42, -0.02, 1.3))
-        bot = Vector((sx * 0.7, -0.06, 0.36))
+        bot = Vector((sx * 0.7, -0.06, 0.24))
         c = (top + bot) / 2
         d = top - bot
         rot = math.atan2(d.x, d.z)              # 绕 y 转多少，让耳朵的长轴对准 top-bot
@@ -226,13 +230,13 @@ def bunny(c, height, M=None, facing=0.0, color="pink", name="兔子"):
     mm = _mats()
     parts = [
         _ellipsoid("兔子头", hc, hr, fur, seg=48),
-        _ellipsoid("兔子身体", (0, 0.03, 0.4), (0.33, 0.3, 0.34), fur),
+        _ellipsoid("兔子身体", (0, 0.03, 0.36), (0.39, 0.32, 0.30), fur),
     ]
     for (ec, er, rot) in ears:
         parts.append(_ellipsoid("兔子耳朵", ec, er, fur, rot_y=rot, taper=0.3))
     for sx in (-1, 1):
-        parts.append(_capsule("兔子手", (sx * 0.27, -0.04, 0.6), (sx * 0.08, -0.29, 0.46), 0.1, fur))
-        parts.append(_ellipsoid("兔子脚", (sx * 0.2, -0.25, 0.12), (0.14, 0.19, 0.12), fur))
+        parts.append(_capsule("兔子手", (sx * 0.27, -0.04, 0.6), (sx * 0.08, -0.29, 0.43), 0.135, fur))
+        parts.append(_ellipsoid("兔子脚", (sx * 0.25, -0.27, 0.18), (0.20, 0.23, 0.18), fur))
     details = []
     for sx in (-1, 1):
         x, z = sx * 0.21, 0.94
@@ -291,23 +295,23 @@ def bear(c, height, M=None, facing=0.0, color="cream", name="小熊"):
     blobs = [
         (pink, (ear_c[0] - 0.01, ear_c[1] - 0.06, ear_c[2] - 0.02), (0.13, 0.05, 0.125), ear_rot, 0.2),   # 内耳
         ("#ee95a0", (0.31, _face_y(hc, hr, 0.31, 0.87), 0.87), (0.1, 0.08, 0.075), 0.0, 0.6),            # 腮红
-        (pink, (0.2, -0.36, 0.1), (0.08, 0.05, 0.068), 0.0, 0.15),                                          # 脚底大肉垫
-        (pink, (0.2, -0.35, 0.215), (0.028, 0.05, 0.026), 0.0, 0.2),                                         # 三个小肉垫
-        (pink, (0.137, -0.345, 0.19), (0.026, 0.05, 0.024), 0.0, 0.2),
-        (pink, (0.263, -0.345, 0.19), (0.026, 0.05, 0.024), 0.0, 0.2),
+        (pink, (0.24, -0.46, 0.14), (0.095, 0.06, 0.08), 0.0, 0.15),                                        # 脚底大肉垫
+        (pink, (0.24, -0.45, 0.265), (0.03, 0.06, 0.03), 0.0, 0.2),                                         # 三个小肉垫
+        (pink, (0.17, -0.445, 0.24), (0.028, 0.06, 0.027), 0.0, 0.2),
+        (pink, (0.31, -0.445, 0.24), (0.028, 0.06, 0.027), 0.0, 0.2),
     ]
     fur = _mat_plush(f"{name}绒毛（{color}）", base, blobs)
     mm = _mats()
     parts = [
         _ellipsoid("小熊头", hc, hr, fur, seg=48),
-        _ellipsoid("小熊身体", (0, 0.02, 0.4), (0.35, 0.3, 0.34), fur),
+        _ellipsoid("小熊身体", (0, 0.02, 0.37), (0.39, 0.32, 0.31), fur),
     ]
     for sx in (-1, 1):
         parts.append(_ellipsoid("小熊耳朵", (sx * ear_c[0], ear_c[1], ear_c[2]), (0.21, 0.08, 0.2), fur,
                                 rot_y=sx * ear_rot))
-        parts.append(_capsule("小熊手", (sx * 0.3, -0.02, 0.6), (sx * 0.37, -0.13, 0.32), 0.1, fur))
-        # 脚：往前伸的圆柱形短腿，脚底朝前
-        parts.append(_ellipsoid("小熊脚", (sx * 0.2, -0.2, 0.15), (0.15, 0.17, 0.15), fur))
+        parts.append(_capsule("小熊手", (sx * 0.31, -0.015, 0.57), (sx * 0.40, -0.12, 0.35), 0.14, fur))
+        # 双脚略向外展开，脚底朝前；肉垫坐标与前表面一起调整。
+        parts.append(_ellipsoid("小熊脚", (sx * 0.24, -0.23, 0.19), (0.205, 0.23, 0.19), fur))
     details = []
     for sx in (-1, 1):
         x, z = sx * 0.22, 0.96
@@ -325,10 +329,10 @@ def _scarf(mm):
     """粉色针织围巾：脖子上一圈 + 前面右边垂下来一截（下面一排流苏）。"""
     obs = []
     bm = bmesh.new()
-    bmesh.ops.create_cone(bm, cap_ends=False, segments=48, radius1=0.33, radius2=0.31, depth=0.16)
+    bmesh.ops.create_cone(bm, cap_ends=False, segments=48, radius1=0.33, radius2=0.31, depth=0.12)
     ring = F._obj("围巾", bm, mm["scarf"])
     so = ring.modifiers.new("厚度", "SOLIDIFY")
-    so.thickness = 0.085
+    so.thickness = 0.055
     so.offset = 1
     sd = ring.modifiers.new("圆润", "SUBSURF")
     sd.levels = sd.render_levels = 2
@@ -341,6 +345,35 @@ def _scarf(mm):
         x = 0.09 + i * 0.024
         obs.append(F.cylinder("流苏", (x, -0.36, 0.22), 0.007, 0.085, mm["scarf"], seg=8))
     return obs
+
+
+# ───────────────────────── 导出色块 ─────────────────────────
+
+def prepare_export_colors():
+    """将绒毛的程序色块采样到网格顶点，避免 glTF 导出时把整只玩偶平均成粉色。"""
+    for ob in bpy.data.objects:
+        if ob.type != 'MESH' or len(ob.data.materials) != 1:
+            continue
+        material = ob.data.materials[0]
+        palette = _EXPORT_PALETTES.get(material.name) if material else None
+        if not palette:
+            continue
+        mesh = ob.data
+        colors = mesh.color_attributes.get('PlushColor') or mesh.color_attributes.new(
+            name='PlushColor', type='FLOAT_COLOR', domain='POINT')
+        for vertex in mesh.vertices:
+            colors.data[vertex.index].color = plush_colors.sample_color(vertex.co, palette)
+    for name in _EXPORT_PALETTES:
+        material = bpy.data.materials.get(name)
+        if not material:
+            continue
+        nodes, links = material.node_tree.nodes, material.node_tree.links
+        base = nodes['Principled BSDF'].inputs['Base Color']
+        for link in list(base.links):
+            links.remove(link)
+        attribute = nodes.new('ShaderNodeVertexColor')
+        attribute.layer_name = 'PlushColor'
+        links.new(attribute.outputs['Color'], base)
 
 
 # ───────────────────────── 组装 ─────────────────────────

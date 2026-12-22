@@ -173,7 +173,10 @@ class NavGrid:
             return None
         start = a if self.is_free(a) else self.center(*s)
         end = b if self.is_free(b) else self.center(*e)
-        raw = [start] + [self.center(*c) for c in cells[1:-1]] + [end]
+        # 输出会保留三位小数；必须用同样的坐标做可见性检查，否则浮点舍入
+        # 可能让拉直后的线跨进相邻的障碍格（例如书架到浴缸的第一段）。
+        raw = [tuple(round(v, 3) for v in p)
+               for p in [start] + [self.center(*c) for c in cells[1:-1]] + [end]]
         pts = [raw[0]]
         k = 0
         while k < len(raw) - 1:          # 拉直：从当前点往后找最远的、看得见的点

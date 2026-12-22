@@ -573,7 +573,9 @@ def build_room_shell(rid, col, mats):
     r = room(rid)
     x0, y0, x1, y1 = r["rect"]
     floor = mats.get(f"floor_{rid}", mats["floor"])
-    plane(f"{r['name']}_地板", [(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0)], floor, col)
+    # 浴室地砖需要按米数映射，供 glTF 导出时使用可重复的图片纹理。
+    uv = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] if rid == 'bath' else None
+    plane(f"{r['name']}_地板", [(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0)], floor, col, uv=uv)
     plane(f"{r['name']}_天花板", [(x0, y0, CEIL), (x0, y1, CEIL), (x1, y1, CEIL), (x1, y0, CEIL)], mats["ceiling"], col)
     cm = 0.06
     W, H = PLAN["outline"]
@@ -740,6 +742,38 @@ def _upstream_colors(sock, seen=None) -> list:
     return out
 
 
+def _prepare_bath_tile_for_gltf() -> None:
+    """仅在导出流程中把浴室程序砖替换成可嵌入 glTF 的重复图片。"""
+    sys.path.insert(0, str(HERE))
+    import bath_geometry
+    variants = (
+        ('浴室墙砖（樱花粉）', '浴室墙砖_导出', 512, 256, (3.125, 6.25, 1),
+         lambda: bath_geometry.brick_pixels(hexcol('#f5dada'), hexcol('#dbc2c0'))),
+        ('浴室地砖（暖白）', '浴室地砖_导出', 256, 256, (3, 3, 1),
+         lambda: bath_geometry.floor_pixels(hexcol('#efe4dc'), hexcol('#d9c8bd'))),
+    )
+    for material_name, image_name, width, height, scale, pixels in variants:
+        material = bpy.data.materials.get(material_name)
+        if not material or not material.use_nodes:
+            continue
+        image = bpy.data.images.new(image_name, width=width, height=height, alpha=True)
+        image.pixels.foreach_set(pixels())
+        image.pack()
+        nodes, links = material.node_tree.nodes, material.node_tree.links
+        base = nodes['Principled BSDF'].inputs['Base Color']
+        for link in list(base.links):
+            links.remove(link)
+        uv = nodes.new('ShaderNodeUVMap')
+        uv.uv_map = 'UVMap'
+        mapping = nodes.new('ShaderNodeMapping')
+        mapping.inputs['Scale'].default_value = scale
+        texture = nodes.new('ShaderNodeTexImage')
+        texture.image, texture.extension = image, 'REPEAT'
+        links.new(uv.outputs['UV'], mapping.inputs['Vector'])
+        links.new(mapping.outputs['Vector'], texture.inputs['Vector'])
+        links.new(texture.outputs['Color'], base)
+
+
 def _flatten_for_gltf() -> None:
     """glTF 只认图片纹理：程序化的底色（木地板、玩偶的混色……）导出去会变成白的。导出前把它们换成平均的纯色；
     玻璃换成简单的半透明（原来的玻璃是自己拼的节点，导出去是不透明的白板，会挡住窗外）。只影响导出，不影响渲染。"""
@@ -747,7 +781,8 @@ def _flatten_for_gltf() -> None:
         if not m.use_nodes:
             continue
         nt = m.node_tree
-        if "玻璃" in m.name:
+        # 只有透明隔断需要简化；电磁炉的黑玻璃必须保留不透明材质。
+        if m.name in {"窗玻璃", "淋浴玻璃"}:
             nt.nodes.clear()
             bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
             bsdf.inputs["Base Color"].default_value = (0.95, 0.97, 1.0, 1.0)
@@ -761,7 +796,7 @@ def _flatten_for_gltf() -> None:
             if n.type != "BSDF_PRINCIPLED":
                 continue
             bc = n.inputs["Base Color"]
-            if bc.is_linked and bc.links[0].from_node.type != "TEX_IMAGE":
+            if bc.is_linked and bc.links[0].from_node.type not in {"TEX_IMAGE", "VERTEX_COLOR"}:
                 cols = [c for c in _upstream_colors(bc) if len(c) >= 3]
                 if cols:
                     avg = [sum(c[i] for c in cols) / len(cols) for i in range(3)]
@@ -804,6 +839,10 @@ def export_home(path: str) -> None:
         e["room"] = sp["room"]
         e["poses"] = ",".join(sp.get("poses") or [])
         col.objects.link(e)
+    # 程序化色块不是“平均色”：先保留玩偶的内耳、腮红和肉垫，再处理其他材质。
+    if 'plush' in sys.modules:
+        sys.modules['plush'].prepare_export_colors()
+    _prepare_bath_tile_for_gltf()
     _flatten_for_gltf()
     out = Path(path).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)

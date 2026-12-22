@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#eae2de">
+  <title>远黛的家 · 家居场景</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head>
+<body>
+  <main class="home">
+    <header class="masthead">
+      <div class="identity"><span class="identity-mark" aria-hidden="true">远</span><span>远黛的家<small>HOUSE BY THE RIVER</small></span></div>
+      <span class="edition">家居场景 <span aria-hidden="true">/</span> 浏览器预览</span>
+    </header>
+    <section class="experience" aria-labelledby="room-name">
+      <div class="scene-head">
+        <div class="heading"><p class="eyebrow">THE BUND · SHANGHAI</p><h1 id="room-name">卧室</h1><p id="room-description">推开门，江景就在窗前。</p></div>
+        <nav class="room-nav" aria-label="选择房间">
+          <button class="room-button active" type="button" data-room="bedroom" aria-pressed="true"><span>01</span> 卧室</button>
+          <button class="room-button" type="button" data-room="living" aria-pressed="false"><span>02</span> 客厅</button>
+          <button class="room-button" type="button" data-room="kitchen" aria-pressed="false"><span>03</span> 厨房</button>
+          <button class="room-button" type="button" data-room="bath" aria-pressed="false"><span>04</span> 浴室</button>
+          <button class="room-button" type="button" data-room="hall" aria-pressed="false"><span>05</span> 玄关</button>
+          <button class="room-button" type="button" data-room="closet" aria-pressed="false"><span>06</span> 衣帽间</button>
+        </nav>
+      </div>
+      <div class="view-line"><span>视角</span><div class="view-nav" id="view-nav" aria-label="选择当前房间视角"></div><div class="time-nav" aria-label="选择时间"><button type="button" data-time="day" aria-pressed="false">白天</button><button type="button" data-time="dusk" class="active" aria-pressed="true">傍晚</button><button type="button" data-time="night" aria-pressed="false">夜晚</button></div></div>
+      <div class="viewport" id="viewport">
+        <canvas id="scene" tabindex="0" aria-label="远黛家居三维场景。拖动或使用方向键环顾，滚轮或加减键缩放，按 R 还原视角"></canvas>
+        <div class="loading" id="loading" role="status" aria-live="polite"><span class="loading-mark" aria-hidden="true"></span><span id="loading-text">正在打开房间…</span></div>
+        <div class="scene-caption" id="caption" hidden><span class="caption-dot"></span><span id="time-caption">傍晚 · 远黛的家</span></div>
+        <div class="scene-tools" id="scene-tools" hidden><button type="button" id="reset" title="回到初始视角">还原视角 <span aria-hidden="true">↗</span></button></div>
+      </div>
+      <div class="scene-foot"><p id="status" aria-live="polite">正在准备三维场景</p><p>拖动环顾 <span aria-hidden="true">·</span> 滚轮或双指缩放 <span aria-hidden="true">·</span> 支持方向键</p></div>
+      <div class="asset-panel" id="asset-panel" hidden><p id="asset-message">无法加载家居模型。</p><label for="asset-file">选择本地 GLB 文件</label><input type="file" id="asset-file" accept=".glb,model/gltf-binary"><p class="asset-note">文件只在当前浏览器中读取，不会上传。推荐使用本项目导出的完整家居 GLB。</p></div>
+    </section>
+    <footer><span>远黛的家</span><span>三维家居模型 · 渲染效果仍在调整</span></footer>
+  </main>
+  <script type="module" src="./viewer.js"></script>
+</body>
+</html>
