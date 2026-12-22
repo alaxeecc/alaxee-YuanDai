@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="642" height="880" viewBox="0 0 642 880">
+<rect width="100%" height="100%" fill="#faf7f2"/><g font-family="sans-serif" font-size="10">
+<rect x="279.0" y="55.0" width="308.0" height="280.0" fill="#f4ece8" stroke="#a99288"/>
+<text x="401.5" y="275.5" fill="#785d58">客厅</text>
+<rect x="279.0" y="335.0" width="308.0" height="308.0" fill="#f4ece8" stroke="#a99288"/>
+<text x="366.5" y="576.5" fill="#785d58">卧室</text>
+<rect x="279.0" y="643.0" width="308.0" height="182.0" fill="#f4ece8" stroke="#a99288"/>
+<text x="412.0" y="716.5" fill="#785d58">景观浴室</text>
+<rect x="55.0" y="55.0" width="224.0" height="350.0" fill="#f4ece8" stroke="#a99288"/>
+<text x="114.5" y="380.5" fill="#785d58">开放式厨房</text>
+<rect x="55.0" y="405.0" width="224.0" height="224.0" fill="#f4ece8" stroke="#a99288"/>
+<text x="97.0" y="429.5" fill="#785d58">玄关 / 走廊</text>
+<rect x="55.0" y="629.0" width="224.0" height="196.0" fill="#f4ece8" stroke="#a99288"/>
+<text x="107.5" y="692.0" fill="#785d58">衣帽间</text>
+<rect x="412.0" y="338.5" width="126.0" height="147.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="413.4" y="345.5" fill="#4d3f3b" font-size="8">bed</text>
+<rect x="370.0" y="338.5" width="38.5" height="38.5" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="371.4" y="345.5" fill="#4d3f3b" font-size="8">nightstand_l</text>
+<rect x="541.5" y="338.5" width="24.5" height="35.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="542.9" y="345.5" fill="#4d3f3b" font-size="8">nightstand_r</text>
+<rect x="358.1" y="484.1" width="128.8" height="128.8" fill="#f9f2ee" stroke="#bc9f96"/>
+<text x="359.5" y="491.1" fill="#4d3f3b" font-size="8">rug_bed</text>
+<rect x="538.0" y="513.5" width="42.0" height="126.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="539.4" y="520.5" fill="#4d3f3b" font-size="8">desk</text>
+<rect x="503.0" y="538.0" width="28.0" height="35.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="504.4" y="545.0" fill="#4d3f3b" font-size="8">desk_chair</text>
+<rect x="426.0" y="604.5" width="112.0" height="35.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="427.4" y="611.5" fill="#4d3f3b" font-size="8">vanity</text>
+<rect x="286.0" y="387.5" width="56.0" height="98.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="287.4" y="394.5" fill="#4d3f3b" font-size="8">loveseat</text>
+<rect x="302.1" y="347.6" width="30.8" height="30.8" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="303.5" y="354.6" fill="#4d3f3b" font-size="8">side_table</text>
+<rect x="282.5" y="573.0" width="28.0" height="63.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="283.9" y="580.0" fill="#4d3f3b" font-size="8">shelf</text>
+<rect x="524.0" y="643.0" width="56.0" height="182.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="525.4" y="650.0" fill="#4d3f3b" font-size="8">tub</text>
+<rect x="384.0" y="783.0" width="91.0" height="38.5" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="385.4" y="790.0" fill="#4d3f3b" font-size="8">basin</text>
+<rect x="282.5" y="737.5" width="84.0" height="84.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="283.9" y="744.5" fill="#4d3f3b" font-size="8">shower</text>
+<rect x="286.0" y="674.5" width="45.5" height="45.5" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="287.4" y="681.5" fill="#4d3f3b" font-size="8">toilet</text>
+<rect x="370.0" y="55.0" width="154.0" height="66.5" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="371.4" y="62.0" fill="#4d3f3b" font-size="8">sofa</text>
+<rect x="370.0" y="128.5" width="154.0" height="133.0" fill="#f9f2ee" stroke="#bc9f96"/>
+<text x="371.4" y="135.5" fill="#4d3f3b" font-size="8">rug_living</text>
+<rect x="415.5" y="156.5" width="63.0" height="63.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="416.9" y="163.5" fill="#4d3f3b" font-size="8">coffee_table</text>
+<rect x="524.0" y="202.0" width="42.0" height="42.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="525.4" y="209.0" fill="#4d3f3b" font-size="8">pouf</text>
+<rect x="377.0" y="300.0" width="140.0" height="31.5" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="378.4" y="307.0" fill="#4d3f3b" font-size="8">tv</text>
+<rect x="303.5" y="69.0" width="42.0" height="42.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="304.9" y="76.0" fill="#4d3f3b" font-size="8">plush_bunny</text>
+<rect x="534.5" y="72.5" width="28.0" height="28.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="535.9" y="79.5" fill="#4d3f3b" font-size="8">floor_lamp</text>
+<rect x="541.5" y="288.1" width="35.0" height="35.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="542.9" y="295.1" fill="#4d3f3b" font-size="8">plant</text>
+<rect x="58.5" y="97.0" width="42.0" height="266.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="59.9" y="104.0" fill="#4d3f3b" font-size="8">counter_w</text>
+<rect x="58.5" y="58.5" width="164.5" height="42.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="59.9" y="65.5" fill="#4d3f3b" font-size="8">counter_n</text>
+<rect x="58.5" y="363.0" width="49.0" height="42.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="59.9" y="370.0" fill="#4d3f3b" font-size="8">fridge</text>
+<rect x="181.0" y="153.0" width="42.0" height="140.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="182.4" y="160.0" fill="#4d3f3b" font-size="8">bar</text>
+<rect x="58.5" y="569.5" width="28.0" height="56.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="59.9" y="576.5" fill="#4d3f3b" font-size="8">shoe_cabinet</text>
+<rect x="69.0" y="475.0" width="70.0" height="84.0" fill="#f9f2ee" stroke="#bc9f96"/>
+<text x="70.4" y="482.0" fill="#4d3f3b" font-size="8">entry_rug</text>
+<rect x="67.6" y="421.1" width="30.8" height="30.8" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="69.0" y="428.1" fill="#4d3f3b" font-size="8">coat_rack</text>
+<rect x="58.5" y="632.5" width="42.0" height="143.5" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="59.9" y="639.5" fill="#4d3f3b" font-size="8">wardrobe_w</text>
+<rect x="58.5" y="779.5" width="178.5" height="42.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="59.9" y="786.5" fill="#4d3f3b" font-size="8">wardrobe_s</text>
+<rect x="157.9" y="731.9" width="39.2" height="39.2" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="159.3" y="738.9" fill="#4d3f3b" font-size="8">closet_ottoman</text>
+<rect x="261.5" y="699.0" width="14.0" height="84.0" fill="#e8d3cd" stroke="#bc9f96"/>
+<text x="262.9" y="706.0" fill="#4d3f3b" font-size="8">mirror</text>
+<line x1="55.0" y1="482.0" x2="55.0" y2="552.0" stroke="#a65354" stroke-width="3"/>
+<polyline fill="none" stroke="#a65354" stroke-dasharray="3 2" points="55.0,552.0 60.5,551.8 66.0,551.1 71.3,550.1 76.6,548.6 81.8,546.7 86.8,544.4 91.6,541.7 96.1,538.6 100.5,535.2 104.5,531.5 108.2,527.5 111.6,523.1 114.7,518.6 117.4,513.8 119.7,508.8 121.6,503.6 123.1,498.3 124.1,493.0 124.8,487.5 125.0,482.0"/>
+<line x1="279.0" y1="503.0" x2="279.0" y2="566.0" stroke="#a65354" stroke-width="3"/>
+<polyline fill="none" stroke="#a65354" stroke-dasharray="3 2" points="279.0,566.0 283.9,565.8 288.9,565.2 293.7,564.3 298.5,562.9 303.1,561.2 307.6,559.1 311.9,556.7 316.0,554.0 319.9,550.9 323.5,547.5 326.9,543.9 330.0,540.0 332.7,535.9 335.1,531.6 337.2,527.1 338.9,522.5 340.3,517.7 341.2,512.9 341.8,507.9 342.0,503.0"/>
+<line x1="363.0" y1="643.0" x2="419.0" y2="643.0" stroke="#a65354" stroke-width="3"/>
+<polyline fill="none" stroke="#a65354" stroke-dasharray="3 2" points="419.0,643.0 418.8,647.4 418.3,651.8 417.5,656.1 416.3,660.3 414.7,664.4 412.9,668.4 410.7,672.3 408.3,675.9 405.6,679.4 402.6,682.6 399.4,685.6 395.9,688.3 392.3,690.7 388.4,692.9 384.4,694.7 380.3,696.3 376.1,697.5 371.8,698.3 367.4,698.8 363.0,699.0"/>
+<line x1="153.0" y1="629.0" x2="209.0" y2="629.0" stroke="#a65354" stroke-width="3"/>
+<polyline fill="none" stroke="#a65354" stroke-dasharray="3 2" points="209.0,629.0 208.8,633.4 208.3,637.8 207.5,642.1 206.3,646.3 204.7,650.4 202.9,654.4 200.7,658.3 198.3,661.9 195.6,665.4 192.6,668.6 189.4,671.6 185.9,674.3 182.3,676.7 178.4,678.9 174.4,680.7 170.3,682.3 166.1,683.5 161.8,684.3 157.4,684.8 153.0,685.0"/>
+<circle cx="296.5" cy="534.5" r="3" fill="#345b8b"/><line x1="296.5" y1="534.5" x2="354.6" y2="526.1" stroke="#345b8b" stroke-width="2"/>
+<circle cx="268.5" cy="314.0" r="3" fill="#345b8b"/><line x1="268.5" y1="314.0" x2="332.2" y2="277.6" stroke="#345b8b" stroke-width="2"/>
+<circle cx="303.5" cy="314.0" r="3" fill="#345b8b"/><line x1="303.5" y1="314.0" x2="258.0" y2="280.4" stroke="#345b8b" stroke-width="2"/>
+<circle cx="387.5" cy="660.5" r="3" fill="#345b8b"/><line x1="387.5" y1="660.5" x2="427.4" y2="680.1" stroke="#345b8b" stroke-width="2"/>
+<circle cx="79.5" cy="545.0" r="3" fill="#345b8b"/><line x1="79.5" y1="545.0" x2="111.0" y2="480.6" stroke="#345b8b" stroke-width="2"/>
+<circle cx="247.5" cy="646.5" r="3" fill="#345b8b"/><line x1="247.5" y1="646.5" x2="213.2" y2="673.8" stroke="#345b8b" stroke-width="2"/>
+</g></svg>
