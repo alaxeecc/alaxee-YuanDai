@@ -127,19 +127,15 @@ python design/home/check_export.py design/home/export/yuandai_home_v6_markers.gl
 
 ### 本地查看当前候选
 
-源码、重构计划与审查记录随 Git 分支同步；大模型不进 Git。预览用 Release `home-web-preview-fec2e5eb` 包含两个不同用途的候选：
+源码、重构计划与审查记录随 Git 分支同步；生成的模型不进 Git。本次尝试上传预览 Release 时连接 `uploads.github.com` 失败，因此**当前候选文件尚未发布，不能通过 Release 下载**。旧 `home-export-2026-09` 是历史版本，不是当前候选。
 
-- `yuandai_home_blender_preview.blend`：由 Blender 4.3 母版生成，保留 Blender 程序材质及软装，傍晚江景图已打包，可直接在 Blender 4.3 或更高兼容版本打开。只预置卧室主相机；没有 GLB 里的地点标记。完整场景比较重，首次加载与渲染可能较慢。SHA-256 `436c67158f9b2953297816f11006126173625285d9bfd8922ff586430a27fabf`。
-- `yuandai_home_web.glb`：网页样机使用的精简导出，可在 Blender 用“文件 → 导入 → glTF 2.0”导入，也可用于本仓库网页。程序材质、面光源和毛发受 glTF 限制，且网页额外的照明、织物、地板与镜面逻辑不随 GLB 进入 Blender；不要把导入结果当作网页或 UE 最终画质。SHA-256 `fec2e5ebeca81683448172d4e148e30ca8174afbe4b7315abefa5cc935274808`。
-
-在已安装并登录 GitHub CLI 的本机仓库根目录运行：
+本地 AI 可以用仓库源码在 Blender 4.3 中生成可编辑场景（需先给 Blender 自带 Python 安装 PyYAML，并从仓库根目录执行；确保 `design/home/export` 存在）：
 
 ```bash
-gh release download home-web-preview-fec2e5eb -R alaxeecc/alaxee-YuanDai --pattern 'yuandai_home_blender_preview.blend' --dir design/home/export --clobber
-gh release download home-web-preview-fec2e5eb -R alaxeecc/alaxee-YuanDai --pattern 'yuandai_home_web.glb' --dir design/home/export --clobber
+blender -b -P design/home/blender/build_home.py -- --time dusk --save design/home/export/yuandai_home_blender_candidate.blend
 ```
 
-也可在该仓库 Releases 页下载；这是当前阶段的**候选样机**，不是整体重构完工版本。Blender 和网页在不同光照与材质系统中效果不同；本机 AI 修改后应保留原文件并回传改动，以便同步母版，避免只修改本地导入副本。
+该场景保留 Blender 程序材质及软装，只预置卧室主相机，不含 GLB 地点标记；首次构建可能较慢。打开后可使用 Blender 的“文件 → 外部数据 → 打包资源”将窗景打包，再另存。沙箱中同方法生成、打包的场景已重新打开并低采样渲染，但生成结果尚未上传。以下 GLB 导出用于网页；其程序材质、面光源及毛发受 glTF 限制，网页又有额外照明和镜面逻辑，导入 Blender 不等同网页效果。这些都是重构前候选而非最终版。
 
 在具备 Blender 4.3、glTF 导出插件和 PyYAML 的环境中，从仓库根目录生成当前模型并运行：
 
