@@ -5,6 +5,32 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-22 · 远黛 KR1 校色稿写入候选、选片对照图与复核
+
+### 完成
+
+- 把 `grade_kr1.py` 的第二轮非生成式校色结果（8 张 Qwen 修复稿）从 `tmp_dataset_audit/graded/` 采纳写入 `lora_dataset/candidates/yd_cand_retouch_*.jpg`；SHA-256 与 `graded/results.json` 的 `graded_jpeg` 逐一一致。字幕、根目录封闭集与旧 ZIP 均未改。
+- `build_material_set.py` 改为从校色稿读取，校色前 JPEG 仅作为唯一允许的旧字节；连续运行 `writes 8 moves 0` → `writes 0 moves 0`，根 25 对 / 候选 11 对不变，11 张候选 JPEG 哈希互不相同。
+- 生成 `tmp_dataset_audit/proof_kr1/` 的 6 张选片图：正面/侧脸锚点对照、角度/场景分组、8 组校色前后、固定取样指标。量化结果：脸颊/颈部平均 ΔE76 从 `6.30/2.78` 降到 `1.69/1.17`，掩膜外 RGB 改动为 0，单通道最大改动 ≤9；近重复关系已标出。
+
+### 边界
+
+- 这些是待审候选，不构成身份拍板；最终入选集仍由主人决定。身材标准未定，未生成或纳入身材照；未重打包 ZIP、未训练、未 commit、未 push。
+
+## 2026-12-22 · 远黛 KR1 素材审计、修瑕与分层整理（候选待拍板）
+
+### 完成
+
+- 全量检查 `design/yuandai/look/lora_dataset/` 当前素材、原始 WebP/PNG、旧 ZIP、字幕配对与相关建模底图。根目录保持 25 对封闭集；3 张既有根图（`cand_03`、`cand_36`、`t_kr1_side`）做确定性痣位修复，5 张已定稿但工作区缺失的图（`cand_27/29/41/57/60`）从旧 ZIP 恢复并修复。
+- 8 张修复前原片保存在 `lora_dataset/_attic/retouch_originals/`；8 张 Meta WebP 原片在 `lora_dataset/reference/originals_meta_webp/`；2 张 Qwen PNG、1 张新 3/4 PNG与两张锚点放大图分层保存在 `reference/`。原始文件字节已核对，未把废案重新混入根目录。
+- 8 张 Qwen 局部脸/肤色编辑结果、1 张新 3/4 图和 2 张 Qwen PNG 转换图整理为 `lora_dataset/candidates/` 的 11 对 JPG/TXT，全部待主人拍板，未自动升级为封闭集。
+
+### 验证与边界
+
+- 根 25 对与候选 11 对均完整解码、同名配对；根字幕内容按行与 HEAD/旧 ZIP 相同，仅工作区 CRLF 与 ZIP/HEAD LF 不同。8 组脸颊/颈部手工 Lab 抽样显示 8/8 修复稿脸颊红度下降且脸颈红度差收窄，但修复稿仍较亮、偏黄、少粉，不能称完全匹配；粉色背景污染自动肤色统计的局限已记录在 [`design/yuandai/look/lora_dataset_audit_2026-12-22.md`](design/yuandai/look/lora_dataset_audit_2026-12-22.md)。
+- `lora_dataset.zip` 未改，SHA-256 仍为 `09f8c85fc5ab07e7359adcb7b56eab90251fca4b71ef5e15f50f86e21f5fea70`；它含完整 25 对但仍是修复前旧快照。没有重打包 ZIP、没有训练、没有 commit/push。
+- 目录内没有可接受的身材照；因身材标准尚未确定，没有采用旧 PROFILE/PREFERENCES 标准，也没有继续生成身材照。既有 `model/body_b.jpg` 删除状态未动。
+
 ## 2026-12-22 · 三模块分支同步到 b5785d1 并推送 GitHub；本地离线全测与界面自检通过
 
 ### 同步与验证

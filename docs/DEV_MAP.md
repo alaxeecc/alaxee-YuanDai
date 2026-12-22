@@ -32,6 +32,7 @@ flowchart TD
     E --> E1["✅ LoRA 封闭集定版 25 张 #399"]
     E --> E2["⏸ SCENE_VIDEO 方案<br/>等主人拍板 / H3 搁置"]
     E --> E3["🔄 雨中黄昏 · 第 7 格静帧工作流<br/>07-A 灰图排查"]
+    E --> E4["⏸ KR1 素材审计与修复<br/>候选待拍板 / 身材标准未定"]
     C --> C1["✅ 批 1/2/5 + 主页面 D-1..D-6"]
     C --> C2["✅ 批 3 圆角/间距/字号 · 批 4 时长"]
     C --> C3["✅ 批 6 Logo 矩阵<br/>docs/BRAND_MATRIX.md"]
@@ -95,6 +96,7 @@ flowchart TD
 | 雨中黄昏 · 第 7 格静帧工作流 | 🔄 | 12-16 [07-A/B/C](../design/yuandai/look/comfy/rain-07/README.md)静态检查不代表出图成功。07-A 实跑 20 步后全灰；[VAE 隔离对照](../design/yuandai/look/comfy/rain-07/vae-control.png)26 份解码未复现，含 BF16 原尺寸整图、FP32 显卡方图分块。未重跑采样，根因未定。 |
 | SCENE_VIDEO 影级预渲染方案（她在房间里生活） | ⏸ | `docs/SCENE_VIDEO_PLAN.md`（12-09 方案稿，**等他拍板方向**） |
 | 租 4090 训练 LoRA（AutoDL 实例 617） | 🔄 | 已训完待下权重验收（REPO_MAP §6，12-09） |
+| KR1 素材审计与修复整理（候选待拍板） | ⏸ | [审计报告](../design/yuandai/look/lora_dataset_audit_2026-12-22.md)；[选片对照图](../tmp_dataset_audit/proof_kr1/)；[PROJECT_STATE](../PROJECT_STATE.md)；根目录 25 对已校验，8 张校色稿已写入候选，候选 11 对待决定，身材标准未定 |
 
 ## F · 本机模型（docs/PLAN_BRAIN_PAGE.md）
 
