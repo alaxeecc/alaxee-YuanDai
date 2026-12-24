@@ -75,3 +75,5 @@ design/home/export/*.blend[0-9]*
 !design/home/export/yuandai_home_blender_preview.blend
 !design/home/export/yuandai_home_review.blend
 !design/home/export/yuandai_home_rework_candidate.blend
+
+!design/home/export/yuandai_home_cloth_lab.blend

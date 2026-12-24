@@ -72,3 +72,13 @@ blender -b -P design/home/blender/review_home.py -- --source design/home/export/
 ```
 
 `native_study.py` 拒绝覆盖源文件或既有输出。检查程序确认关键候选网格的保守范围、六台相机、打包背景、材质预览和粒子系统，并不检查人体碰撞或视觉质量。要按旧卧室机位渲染候选以作对照，可给最后一条命令增加 `--baseline-bedroom-camera`；这个选项只影响本轮渲染，不改变保存文件。
+
+## 床品物理模拟样板（未采用）
+
+在上述候选的副本中，使用 Blender 布料模拟依次落下被子和床尾盖毯，再冻结成可编辑网格，另存 `export/yuandai_home_cloth_lab.blend`；原候选没有被覆盖。[卧室全景](../../screenshots/home-review/blender-cloth-study/day/bedroom_main.png) / [床品近景](../../screenshots/home-review/blender-cloth-study/day/bedroom_bed_close.png)为 800×450、8 样本、降噪、关闭毛发的白天草图。布面有自然的垂落与折痕，但画面中床头仍显空，靠枕和玩偶关系还需重做；不能据此判定比原候选更好。
+
+模拟只将床垫、床架和已冻结被子设为碰撞体，**没有对玩偶、纱帐、床头和其他物件做完整碰撞测试**，也没有验证真实人体或所有角度的穿插；自碰撞未启用。该样板并非全屋最终版本，不替换网页或 UE 资产。可在 Blender 4.3 和 PyYAML 环境中复现（输出必须不存在）：
+
+```bash
+blender -b -P design/home/blender/cloth_study.py -- --output design/home/export/my_cloth_study.blend
+```
