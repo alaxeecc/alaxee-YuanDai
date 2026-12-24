@@ -44,3 +44,31 @@ blender -b -P design/home/blender/check_review.py -- design/home/export/yuandai_
 `review_home.py` 每次重开原始傍晚基线，并检查吸顶灯功率以避免将日夜乘数反复叠加。`--draft-no-fur` 仅影响本次渲染，不影响先行保存的 `.blend`。脚本拒绝覆盖输入文件；检查程序验证六机位位置与朝向、打包窗景和粒子系统，不验证审美、人体碰撞、真实显存、网页或 UE 效果。
 
 本环境同时进行两次完整粒子毛发渲染时，夜间进程退出 137、白天进程被停止，没有产出完整毛发结果；改为顺序运行无毛草图后两组各六张均成功。这是该沙箱的限制，不能推断用户机器的表现。
+
+## 卧室＋客厅原生重构候选（进行中）
+
+`export/yuandai_home_rework_candidate.blend` 是从上面的复核场景另存的**独立候选**，不是最终版本，也没有替换原始复核文件。它保留六房、可编辑 Blender 材质、打包的傍晚窗景和粒子毛发；默认打开卧室候选机位和材质预览，如果加载慢可切回实体视图。F12 仍使用场景的傍晚灯光、低采样和完整毛发，可能很慢；默认材质预览并不等于最终 Cycles 渲染。
+
+- **卧室**：保留床头北墙和原纱帐，重做一张有轻微褶皱、向两侧和床尾垂落的连续床品曲面与盖毯；这是参数化形体，不是布料模拟结果。候选主机位在门边附近，试图同时展示床和江景；它不同于旧机位，尚未同步网页/世界镜头。
+- **客厅**：将沙发主体试作连续环抱轮廓、两块坐垫和靠垫；围绕原始沙发占地并给北墙预留墙厚。软垫和靠背仍偏规则，尚未完成精细建模。
+- **共享空间/材质**：卧室和客厅窗两端增加一层暖白侧帘，保留原白纱和主要窗面；共享墙色及木地板尝试低饱和暖色。共享材质会影响其他房间，因此也输出六房图检查，不代表四房已经重构。
+- **分区照明试验**：候选内新建三盏日间补光，保存在傍晚文件中时能量为零。`review_home.py --time day` 才在衣帽间、玄关和厨房分别开启；夜间不加这三盏。它们只是离线草图方案，并不是文件中已实现的交互昼夜切换或真实照度验收。日间衣帽间不再全黑，但仍较暗，玄关视线仍被衣帽物件遮挡。
+
+对照与图像均为 640×360、Cycles CPU、6 样本、降噪、临时关闭粒子毛发：
+
+- [卧室候选主视角（白天）](../../screenshots/home-review/blender-candidate/day/bedroom_main.png) / [夜晚](../../screenshots/home-review/blender-candidate/night/bedroom_main.png)。候选卧室机位与基线不同，不能把画面差异全部归因于设计。
+- 同一原始卧室机位：[旧场景](../../screenshots/home-review/blender-baseline/day/bedroom_main.png) / [候选](../../screenshots/home-review/blender-candidate/day-detail/bedroom_main.png)。
+- [客厅主视角（白天）](../../screenshots/home-review/blender-candidate/day/living_main.png) / [夜晚](../../screenshots/home-review/blender-candidate/night/living_main.png) / [沙发正面](../../screenshots/home-review/blender-candidate/day-detail/living_sofa.png)。
+- 其他房间的日夜图在 `screenshots/home-review/blender-candidate/day/` 和 `night/`；低采样与无毛影响细节和质感，不能当作最终画质。
+
+**尚未解决**：新床品仍过于规则、细节不足，玩偶、纱帐、床头和床边真实净空仍需一起检查；沙发及客厅空间仍简化，白天硬直射阴影明显；厨房与玄关仍暗、衣帽间还需重做，浴室白天有亮部损失。四房主体、完整灯光、人体/真实碰撞、真机性能、网页和 UE 同步都未完成，候选不是阶段 B 验收结果。
+
+复现（需要 Blender 4.3 与 PyYAML，在仓库根目录；输出路径必须不存在）：
+
+```bash
+blender -b -P design/home/blender/native_study.py -- --output design/home/export/my_home_candidate.blend
+blender -b -P design/home/blender/check_native_study.py -- design/home/export/my_home_candidate.blend
+blender -b -P design/home/blender/review_home.py -- --source design/home/export/my_home_candidate.blend --time day --samples 6 --draft-no-fur --render-dir my_home_day
+```
+
+`native_study.py` 拒绝覆盖源文件或既有输出。检查程序确认关键候选网格的保守范围、六台相机、打包背景、材质预览和粒子系统，并不检查人体碰撞或视觉质量。要按旧卧室机位渲染候选以作对照，可给最后一条命令增加 `--baseline-bedroom-camera`；这个选项只影响本轮渲染，不改变保存文件。

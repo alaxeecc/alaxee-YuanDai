@@ -127,7 +127,7 @@ python design/home/check_export.py design/home/export/yuandai_home_v6_markers.gl
 
 ### 本地查看当前候选
 
-[Blender 全屋走查](Blender全屋走查.md)：`export/yuandai_home_review.blend` 是保留原生材质、粒子毛发和打包傍晚窗景的旧场景复核副本，预置六房相机；同机位白天/夜晚无毛低采样草图及操作说明见走查文档。它不是完成的全屋重构。用户现希望由本地 AI 导入 UE5 查看，隔离工程脚本和操作说明见 [UE5 本地 AI 导入](UE5_本地AI导入.md)；脚本尚未在真实 UE 中验证。网页保留为后续实际交付验证。
+[Blender 全屋走查](Blender全屋走查.md)：`export/yuandai_home_review.blend` 是旧场景复核副本；`export/yuandai_home_rework_candidate.blend` 是正在推进的卧室、客厅联合候选，含可编辑主家具、材质及六房相机，默认材质预览，保留傍晚窗景与粒子毛发。两者均非完成的全屋重构；候选内容、昼夜截图、复现和局限见走查文档。用户希望由本地 AI 导入 UE5 查看，隔离工程脚本和操作说明见 [UE5 本地 AI 导入](UE5_本地AI导入.md)；该脚本导入的是旧网页 GLB、尚未在真实 UE 中验证，不包含 Blender 新候选。网页保留为后续实际交付验证。
 
 源码、重构计划及当前候选模型随 Git 分支同步：`export/yuandai_home_blender_preview.blend` 是原始 Blender 4.3 傍晚预览，`export/yuandai_home_web.glb` 用于网页和 glTF 导入。其他临时导出仍被忽略。此前上传预览 Release 失败；旧 `home-export-2026-09` 是历史版本，不是当前候选。
 

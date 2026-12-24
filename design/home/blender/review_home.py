@@ -20,6 +20,7 @@ sys.path.insert(0, str(HERE))
 import build_home as home
 
 CAMERAS = ('bedroom_main', 'living_main', 'kitchen_main', 'bath_main', 'hall_entry', 'closet_main')
+DETAIL_CAMERAS = ('bedroom_bed_close', 'living_sofa')
 DEFAULT_SOURCE = home.HOME / 'export' / 'yuandai_home_blender_preview.blend'
 
 
@@ -61,6 +62,12 @@ def set_time(time):
     scene.world.node_tree.nodes['Background'].inputs['Strength'].default_value = info['world_strength']
     if time != 'dusk':
         home.apply_time(time, home.collection('时间光照'))
+    # Optional, explicitly tagged study lights. The original baseline has none.
+    # They stay off at dusk/night and only fill deep windowless spaces by day.
+    if time == 'day':
+        for obj in bpy.data.objects:
+            if obj.type == 'LIGHT' and 'yuandai_study_day_energy' in obj:
+                obj.data.energy = float(obj['yuandai_study_day_energy'])
     scene.view_settings.exposure = info['exposure']
 
 
@@ -74,7 +81,9 @@ def main(argv):
     parser.add_argument('--samples', type=int, default=8)
     parser.add_argument('--draft-no-fur', action='store_true',
                         help='render a faster draft without particle fur; saved scene is unchanged')
-    parser.add_argument('--cameras', default=','.join(CAMERAS))
+    parser.add_argument('--cameras', default=','.join(CAMERAS), help='main or supported detail camera names')
+    parser.add_argument('--baseline-bedroom-camera', action='store_true',
+                        help='render the original bedroom_main camera for same-view comparison; does not alter saved files')
     args = parser.parse_args(argv)
     if not args.save and not args.render_dir:
         parser.error('specify --save and/or --render-dir')
@@ -87,8 +96,10 @@ def main(argv):
     except ValueError:
         parser.error('--size must be WIDTHxHEIGHT')
     cameras = args.cameras.split(',')
-    if any(c not in CAMERAS for c in cameras):
-        parser.error('--cameras must contain only the six main review cameras')
+    if any(c not in CAMERAS + DETAIL_CAMERAS for c in cameras):
+        parser.error('--cameras contains an unsupported camera')
+    if args.baseline_bedroom_camera and not args.render_dir:
+        parser.error('--baseline-bedroom-camera requires --render-dir')
     if args.save and args.save.resolve() == args.source.resolve():
         parser.error('refusing to overwrite the source baseline')
     bpy.ops.wm.open_mainfile(filepath=str(args.source.resolve()))
@@ -106,6 +117,16 @@ def main(argv):
         bpy.ops.wm.save_as_mainfile(filepath=str(args.save.resolve()))
         print('SAVED', args.save, flush=True)
     if args.render_dir:
+        for name in cameras:
+            if bpy.data.objects.get(name) is None:
+                home.setup_camera(name)
+        if args.baseline_bedroom_camera:
+            from mathutils import Vector
+            camera = bpy.data.objects['bedroom_main']
+            reference = home.CAMERAS['bedroom_main']
+            camera.location = reference['loc']
+            camera.rotation_euler = (Vector(reference['look']) - camera.location).to_track_quat('-Z', 'Y').to_euler()
+            camera.data.lens = reference['lens']
         if args.draft_no_fur:
             for ob in bpy.data.objects:
                 for modifier in ob.modifiers:
