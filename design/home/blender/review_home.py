@@ -1,0 +1,123 @@
+"""Prepare and render review views from the packed *dusk* Blender baseline.
+
+Blender 4.3, from the repository root (requires PyYAML in Blender's Python):
+    blender -b -P design/home/blender/review_home.py -- --save design/home/export/yuandai_home_review.blend
+    blender -b -P design/home/blender/review_home.py -- --time day --render-dir screenshots/home-review/blender-baseline/day
+
+Each invocation reopens the dusk baseline, so light multipliers do not accumulate.
+The result is a review of the existing design, not a redesigned or UE scene.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import bpy
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import build_home as home
+
+CAMERAS = ('bedroom_main', 'living_main', 'kitchen_main', 'bath_main', 'hall_entry', 'closet_main')
+DEFAULT_SOURCE = home.HOME / 'export' / 'yuandai_home_blender_preview.blend'
+
+
+def prepare_cameras():
+    """Preserve the existing camera; add the other five with source transforms."""
+    for name in CAMERAS:
+        ob = bpy.data.objects.get(name)
+        if ob is None:
+            home.setup_camera(name)
+        elif ob.type != 'CAMERA':
+            raise ValueError(f'{name} exists but is not a camera')
+    bpy.context.scene.camera = bpy.data.objects['bedroom_main']
+
+
+def set_time(time):
+    """Change a freshly loaded dusk baseline. Do not call twice on one scene."""
+    # Reject previously relit files: otherwise multiplying light energy would
+    # silently produce invalid comparison images.
+    for rid, energy in home.CEILING_W.items():
+        light = bpy.data.lights.get(f'吸顶暖光_{rid}')
+        if light is None or abs(light.energy - energy) > 0.01:
+            raise ValueError('source is not the unmodified dusk-light baseline')
+    if any(o.name.startswith(('太阳', '窗口天光_')) for o in bpy.data.objects):
+        raise ValueError('baseline already has day lights')
+    scene = bpy.context.scene
+    info = home.VIEWS[time]
+    sky = bpy.data.materials.get('窗外江景')
+    if not sky or not sky.use_nodes:
+        raise ValueError('dusk baseline is missing the sky material')
+    images = [n for n in sky.node_tree.nodes if n.type == 'TEX_IMAGE']
+    emissions = [n for n in sky.node_tree.nodes if n.type == 'EMISSION']
+    if len(images) != 1 or len(emissions) != 1:
+        raise ValueError('unexpected sky material nodes')
+    image = bpy.data.images.load(str(info['image']), check_existing=True)
+    image.pack()
+    images[0].image = image
+    emissions[0].inputs['Strength'].default_value = info['strength']
+    scene.world.node_tree.nodes['Background'].inputs['Color'].default_value = (*info['world'], 1)
+    scene.world.node_tree.nodes['Background'].inputs['Strength'].default_value = info['world_strength']
+    if time != 'dusk':
+        home.apply_time(time, home.collection('时间光照'))
+    scene.view_settings.exposure = info['exposure']
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', type=Path, default=DEFAULT_SOURCE)
+    parser.add_argument('--save', type=Path)
+    parser.add_argument('--render-dir', type=Path)
+    parser.add_argument('--time', choices=('day', 'dusk', 'night'), default='dusk')
+    parser.add_argument('--size', default='640x360')
+    parser.add_argument('--samples', type=int, default=8)
+    parser.add_argument('--draft-no-fur', action='store_true',
+                        help='render a faster draft without particle fur; saved scene is unchanged')
+    parser.add_argument('--cameras', default=','.join(CAMERAS))
+    args = parser.parse_args(argv)
+    if not args.save and not args.render_dir:
+        parser.error('specify --save and/or --render-dir')
+    if args.samples < 1:
+        parser.error('--samples must be positive')
+    try:
+        width, height = (int(x) for x in args.size.lower().split('x'))
+        if width < 1 or height < 1:
+            raise ValueError()
+    except ValueError:
+        parser.error('--size must be WIDTHxHEIGHT')
+    cameras = args.cameras.split(',')
+    if any(c not in CAMERAS for c in cameras):
+        parser.error('--cameras must contain only the six main review cameras')
+    if args.save and args.save.resolve() == args.source.resolve():
+        parser.error('refusing to overwrite the source baseline')
+    bpy.ops.wm.open_mainfile(filepath=str(args.source.resolve()))
+    prepare_cameras()
+    set_time(args.time)
+    scene = bpy.context.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.cycles.samples = args.samples
+    scene.cycles.use_denoising = True
+    scene.render.resolution_x, scene.render.resolution_y = width, height
+    scene.render.resolution_percentage = 100
+    if args.save:
+        args.save.parent.mkdir(parents=True, exist_ok=True)
+        bpy.ops.wm.save_as_mainfile(filepath=str(args.save.resolve()))
+        print('SAVED', args.save, flush=True)
+    if args.render_dir:
+        if args.draft_no_fur:
+            for ob in bpy.data.objects:
+                for modifier in ob.modifiers:
+                    if modifier.type == 'PARTICLE_SYSTEM':
+                        modifier.show_render = False
+        args.render_dir.mkdir(parents=True, exist_ok=True)
+        for name in cameras:
+            scene.camera = bpy.data.objects[name]
+            scene.render.filepath = str((args.render_dir / f'{name}.png').resolve())
+            bpy.ops.render.render(write_still=True)
+            print('RENDERED', name, flush=True)
+
+
+if __name__ == '__main__':
+    main(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else sys.argv[1:])

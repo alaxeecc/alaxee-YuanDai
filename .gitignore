@@ -73,3 +73,4 @@ design/home/export/*.blend
 design/home/export/*.blend[0-9]*
 !design/home/export/yuandai_home_web.glb
 !design/home/export/yuandai_home_blender_preview.blend
+!design/home/export/yuandai_home_review.blend
