@@ -82,3 +82,19 @@ blender -b -P design/home/blender/review_home.py -- --source design/home/export/
 ```bash
 blender -b -P design/home/blender/cloth_study.py -- --output design/home/export/my_cloth_study.blend
 ```
+
+## 卧室与客厅组合样板（未完成）
+
+`export/yuandai_home_composition_study.blend` 从床品物理样板另存，不覆盖先前候选。它试着把两只床枕竖起，保留三个玩偶并将原本高出床垫约 8 厘米的玩偶主体整体下移 7.5 厘米；把客厅沙发上属于旧朝向的抱枕和块状毯移除，换成两只与现沙发朝向一致的柔软抱枕。原来的客厅心形抱枕网格实际在房间外，也从这份样板移除；正式生成器尚未修复它。
+
+六房的白天和夜间草图分别在 `screenshots/home-review/blender-composition/day/`、`night/`，白天另有床与沙发近景；均为 640×360、6 样本、降噪、关闭毛发。目测玩偶落座关系比之前明确，但大枕头仍过于规整，玩偶与枕头/纱帐、被子与床架可能相交；沙发抱枕也仍偏几何化，白天墙上硬阴影仍明显。玄关被大件遮挡且偏暗、衣帽间仍偏暗，厨房偏暗、浴室亮部损失仍在。本轮没有重新设计这四间房，也没有解决照明或完成整体大修。
+
+复现和有限结构检查（Blender 4.3 与 PyYAML，输出文件须不存在）：
+
+```bash
+blender -b -P design/home/blender/composition_study.py -- --output design/home/export/my_composition.blend
+blender -b -P design/home/blender/check_composition_study.py -- design/home/export/my_composition.blend
+blender -b -P design/home/blender/review_home.py -- --source design/home/export/my_composition.blend --time day --samples 6 --draft-no-fur --render-dir my_composition_day
+```
+
+检查只涵盖两组抱枕的平面范围、玩偶主体高度、六台相机、打包图片和可渲染粒子系统；并非网格穿插、人体净空、完整毛发或视觉质量验收。物理床品仍沿用上节实验的碰撞局限，网页和 UE 均未同步或实测。
