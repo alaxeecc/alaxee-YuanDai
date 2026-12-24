@@ -119,3 +119,20 @@ blender -b -P design/home/blender/review_home.py -- --source design/home/export/
 ```
 
 结构检查只验证壁挂物大致范围、四盏局部灯、日光参数、六相机、打包背景及可渲染毛发；不验证门扇、人体净空、网格穿插、真实照度或视觉品质。
+
+## 玄关—厨房动线样板（待进一步验证）
+
+`export/yuandai_home_layout_study.blend` 是上节内区样板的独立副本。它将冰箱从玄关尽头的厨房西侧移到厨房北墙东端，并转为朝南；岛台长度由 2.00 米调整为 1.65 米，重建柜体、台面、两张凳子、台面物件和相应吊灯，两张凳子的中心间距试调为约 0.67 米。原六个主机位保留，另加 `kitchen_layout` 观察厨房全貌。对照[原玄关白天](../../screenshots/home-review/blender-interior/day/hall_entry.png)与[动线样板](../../screenshots/home-review/blender-layout/day/hall_entry.png)，前景冰箱不再挡住入口视线；左侧壁挂和厨房柜体仍在画面中。另见[厨房补充机位](../../screenshots/home-review/blender-layout/day/kitchen_layout.png)、[同机位厨房](../../screenshots/home-review/blender-layout/day/kitchen_main.png)和[六房昼夜草图](../../screenshots/home-review/blender-layout/)。所有图片均为 640×360、Cycles 8 样本、降噪、无毛草图。
+
+计划矩形近似检查：候选位置的平面包围盒重叠、已有房门采样接触及房间越界均为 0；冰箱前缘与岛台端部的 **y 方向投影差约 0.92 米**，不能当作人体可通行净宽。另按冰箱左侧铰链、门向南开启的假设，对岛台台面、两个凳面、北侧台面及客厅玩偶身体的选定包围盒做 1 厘米采样，未发现接触；这不是完整模型的碰撞测试。冰箱本身目前只是带门缝的固定模型，并没有可开启的门；实际铰链方向、抽屉、开门后取物、座椅拉出、人体行走、家电散热和靠墙安装间距都未验证，特别是冰箱靠北墙很近，须按实际产品要求重新核实。不能据此认定方案已经可施工或完全可用。
+
+此样板尚未写回 `floorplan.yaml`、正式生成器、导航、网页或 UE，不与原方案混作同一版本；其余房间没有在本轮重做。复现需要 Blender 4.3 与 PyYAML，输出不能已存在：
+
+```bash
+python design/home/kitchen_layout_audit.py
+blender -b -P design/home/blender/kitchen_layout_study.py -- --output design/home/export/my_layout_study.blend
+blender -b -P design/home/blender/check_kitchen_layout.py -- design/home/export/my_layout_study.blend
+blender -b -P design/home/blender/review_home.py -- --source design/home/export/my_layout_study.blend --time day --samples 8 --draft-no-fur --cameras hall_entry,kitchen_main,kitchen_layout --render-dir my_layout_day
+```
+
+生成脚本只适配当前户型，改变原冰箱或岛台占地时拒绝直接套用；检查范围和上述局限相同。完整毛发、真实照度及其他房间最终品质尚未验收。

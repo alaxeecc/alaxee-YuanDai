@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE))
 import build_home as home
 
 CAMERAS = ('bedroom_main', 'living_main', 'kitchen_main', 'bath_main', 'hall_entry', 'closet_main')
-DETAIL_CAMERAS = ('bedroom_bed_close', 'living_sofa')
+DETAIL_CAMERAS = ('bedroom_bed_close', 'living_sofa', 'kitchen_layout')
 DEFAULT_SOURCE = home.HOME / 'export' / 'yuandai_home_blender_preview.blend'
 
 
@@ -134,6 +134,8 @@ def main(argv):
     if args.render_dir:
         for name in cameras:
             if bpy.data.objects.get(name) is None:
+                if name not in home.CAMERAS:
+                    raise ValueError(f'{name} is available only in a study scene')
                 home.setup_camera(name)
         if args.baseline_bedroom_camera:
             from mathutils import Vector
