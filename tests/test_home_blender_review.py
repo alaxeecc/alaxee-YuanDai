@@ -9,6 +9,12 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[1] / 'design/home/blender/review_home.py'
 
 
+class Scene(dict):
+    def __init__(self, **attributes):
+        super().__init__()
+        self.__dict__.update(attributes)
+
+
 class TaggedLight(dict):
     def __init__(self, energy, **properties):
         super().__init__(properties)
@@ -26,7 +32,7 @@ def load_review(monkeypatch, tmp_path):
     background = NS(inputs={'Color': NS(default_value=None), 'Strength': NS(default_value=None)})
     light = NS(energy=10.0)
     tagged = TaggedLight(0, yuandai_study_day_energy=8.0)
-    scene = NS(world=NS(node_tree=NS(nodes={'Background': background})), view_settings=NS(exposure=0))
+    scene = Scene(world=NS(node_tree=NS(nodes={'Background': background})), view_settings=NS(exposure=0))
     image = NS(pack=lambda: None)
     bpy = NS(data=NS(materials={'窗外江景': sky}, lights={'吸顶暖光_x': light},
                      objects=[tagged], images=NS(load=lambda *a, **kw: image)),
@@ -54,4 +60,25 @@ def test_review_rejects_already_relit_source(monkeypatch, tmp_path):
     review, _, ceiling, _ = load_review(monkeypatch, tmp_path)
     ceiling.energy = 0
     with pytest.raises(ValueError, match='unmodified dusk-light baseline'):
+        review.set_time('day')
+
+
+def test_study_sun_is_day_only_and_validated(monkeypatch, tmp_path):
+    review, _, _, scene = load_review(monkeypatch, tmp_path)
+    sun = NS(type='SUN', energy=25.0, angle=0)
+    review.home.apply_time = lambda *args: review.bpy.data.lights.update({'太阳': sun})
+    scene.update(yuandai_study_sun_energy_factor=.4, yuandai_study_sun_angle_degrees=8)
+    review.set_time('night')
+    assert sun.energy == 25
+    # In Blender apply_time creates the sun only for the day setup.
+    review.bpy.data.lights.pop('太阳')
+    review.set_time('day')
+    assert sun.energy == 10
+    assert sun.angle == pytest.approx(0.13962634)
+
+
+def test_study_sun_rejects_partial_setting(monkeypatch, tmp_path):
+    review, _, _, scene = load_review(monkeypatch, tmp_path)
+    scene['yuandai_study_sun_energy_factor'] = .4
+    with pytest.raises(ValueError, match='incomplete study sun'):
         review.set_time('day')

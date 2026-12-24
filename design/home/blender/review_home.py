@@ -10,6 +10,7 @@ The result is a review of the existing design, not a redesigned or UE scene.
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -62,6 +63,20 @@ def set_time(time):
     scene.world.node_tree.nodes['Background'].inputs['Strength'].default_value = info['world_strength']
     if time != 'dusk':
         home.apply_time(time, home.collection('时间光照'))
+    # Optional art-directed sunlight for a study, applied only to the generated
+    # day setup. The saved dusk scene and untagged baselines are unchanged.
+    sun_keys = ('yuandai_study_sun_energy_factor', 'yuandai_study_sun_angle_degrees')
+    if time == 'day' and any(key in scene for key in sun_keys):
+        if not all(key in scene for key in sun_keys):
+            raise ValueError('incomplete study sun settings')
+        factor, angle = (float(scene[key]) for key in sun_keys)
+        if not (math.isfinite(factor) and 0 < factor <= 2 and math.isfinite(angle) and 0 < angle <= 15):
+            raise ValueError('invalid study sun settings')
+        sun = bpy.data.lights.get('太阳')
+        if sun is None or sun.type != 'SUN':
+            raise ValueError('study needs a generated day sun')
+        sun.energy *= factor
+        sun.angle = math.radians(angle)
     # Optional, explicitly tagged study lights. The original baseline has none.
     # They stay off at dusk/night and only fill deep windowless spaces by day.
     if time == 'day':

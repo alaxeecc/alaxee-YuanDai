@@ -98,3 +98,24 @@ blender -b -P design/home/blender/review_home.py -- --source design/home/export/
 ```
 
 检查只涵盖两组抱枕的平面范围、玩偶主体高度、六台相机、打包图片和可渲染粒子系统；并非网格穿插、人体净空、完整毛发或视觉质量验收。物理床品仍沿用上节实验的碰撞局限，网页和 UE 均未同步或实测。
+
+## 内区与共享日光样板（进行中）
+
+`export/yuandai_home_interior_study.blend` 从卧室客厅组合样板另存，不覆盖已有文件。本轮在原占地附近试作：
+
+- 玄关原落地衣帽架改为较浅的壁挂背板、搁板、挂钩和外套，释放原衣帽架底座位置；**入口视角仍被前方冰箱大面积遮挡**，不能说玄关布局问题已解决。尚未实测门扇和人体通行。
+- 衣帽间开放柜上层下方增加两段灯带及面光，改善衣物可读性；衣柜主体、开放柜角部关系及真实照度仍需设计和检查。
+- 厨房两组吊柜下用连续面光替代原来的点光，增加暖瓷挡水板；未改厨房总体布局。灯带是样板模型，需复核与吊柜、墙面的接缝。
+- 浴缸及窗景未替换。共享的白天太阳试验在 `review_home.py` 输出时将能量改为原来的 40%、角度从 1.5° 改为 8°；目测客厅硬影减弱，浴缸亮部略缓和但仍偏白。8° 是美术化软影而非物理太阳角度，不能当真实日照或照度计算。未修改默认昼夜参数，样板属性只在复核脚本生成白天光照时生效；直接打开文件 F12 仍是傍晚场景。衣帽间和厨房的发光材质不会随时间切换，面光在白天复核时使用各自标记值，夜间随原场景灯光系数变化，不是完整的交互昼夜系统。
+
+同机位六房草图：[`day`](../../screenshots/home-review/blender-interior/day/) / [`night`](../../screenshots/home-review/blender-interior/night/)，640×360、Cycles 8 样本、降噪、关闭粒子毛发。可与上一节同机位图对照，但采样数不同，且共享日光会影响所有房间，不能把变化归因于单一改动。卧室、客厅主家具未在本轮重新建模；衣物、外套和空间细节仍简化。它仍是候选，不是全屋最终验收，也未同步网页或 UE。
+
+复现及有限结构检查（Blender 4.3 和 PyYAML；输出不得已存在，脚本仅适配当前户型）：
+
+```bash
+blender -b -P design/home/blender/interior_study.py -- --output design/home/export/my_interior_study.blend
+blender -b -P design/home/blender/check_interior_study.py -- design/home/export/my_interior_study.blend
+blender -b -P design/home/blender/review_home.py -- --source design/home/export/my_interior_study.blend --time day --samples 8 --draft-no-fur --render-dir my_interior_day
+```
+
+结构检查只验证壁挂物大致范围、四盏局部灯、日光参数、六相机、打包背景及可渲染毛发；不验证门扇、人体净空、网格穿插、真实照度或视觉品质。
