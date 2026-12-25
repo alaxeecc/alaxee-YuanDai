@@ -175,3 +175,21 @@ blender -b -P design/home/blender/review_home.py -- --source design/home/export/
 ```
 
 这是基于既有候选的公共空间方向试验，不是六房整体重构完成，也未写回正式户型、网页或 UE；渲染结果不能代替网页或 UE 实测。
+
+## 卧室床组与穿地修正样板（进行中）
+
+`export/yuandai_home_bedroom_study.blend` 在公共空间样板基础上独立另存，保留北墙床头、原纱帐与窗边位置。重新模拟床品时为床垫、床架和卧室地板临时设置碰撞体，调整下落高度与范围；再以压力模拟生成两只独立可编辑枕头、微调三只玩偶的前后位置并移除原来重叠风险较高的小靠枕。模拟完成后移除了临时碰撞修改器、冻结布料并恢复场景帧和粒子视图设置。
+
+在复核中发现：上一份 `yuandai_home_shared_space_study.blend` 中的 `被子_物理` **评估包围盒最低约 -0.173 米，穿过地面**；这是先前样板未发现的问题。新样板中被子与盖毯评估包围盒最低分别约 0.316 米和 0.284 米，检查不再发现它们低于地面。枕头、三个玩偶的网格包围盒两两及相互之间也未报告重叠；这里不包含粒子毛发，且仅是包围盒检查，不能证明布料、玩偶、纱帐和床架之间所有真实网格都不穿插。床头仍在床垫北侧，床垫至窗线的 x 向包围盒投影约 0.76 米，**不是**实际人行净宽；纱帐比床垫更靠近窗。
+
+[白天卧室](../../screenshots/home-review/blender-bedroom/day/bedroom_main.png) / [夜间卧室](../../screenshots/home-review/blender-bedroom/night/bedroom_main.png) / [无毛近景](../../screenshots/home-review/blender-bedroom/day/bedroom_bed_close.png) / [完整粒子毛发近景](../../screenshots/home-review/blender-bedroom/day-fur/bedroom_bed_close.png)。六房昼夜图与无毛近景为 640×360、Cycles CPU、8 样本、降噪、关闭粒子毛发；毛发近景为相同分辨率与采样、保留粒子毛发的单张草图，本沙箱顺序渲染成功约 2 分钟，低采样仍不能当最终画质或用户设备性能。此轮没有完成六房完整毛发检查。
+
+复现（Blender 4.3 与 PyYAML，输出路径必须不存在）：
+
+```bash
+blender -b -P design/home/blender/bedroom_study.py -- --output design/home/export/my_bedroom_study.blend
+blender -b -P design/home/blender/check_bedroom_study.py -- design/home/export/my_bedroom_study.blend
+blender -b -P design/home/blender/review_home.py -- --source design/home/export/my_bedroom_study.blend --time day --samples 8 --cameras bedroom_bed_close --render-dir my_bedroom_fur
+```
+
+本机另一次复现的被子、毯子及第一只枕头网格顶点哈希与交付文件一致；这不保证不同版本或硬件的模拟完全一致。检查仅覆盖床品与地面高度、枕头及玩偶网格包围盒、床头方向、纱帐和六房相机；人体、毛发、毯子自碰撞和真实可达性仍未验收。被子视觉上仍较平、枕角偏尖，玄关仍暗，四房与客厅也没有随本轮重做。正式生成器、户型、网页和 UE 尚未同步，不能把该样板视为全屋最终版。
