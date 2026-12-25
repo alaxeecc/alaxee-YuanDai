@@ -156,3 +156,22 @@ blender -b -P design/home/blender/review_home.py -- --source design/home/export/
 ```
 
 复核脚本的开门参数仅在渲染时临时摆姿势，不改变源文件；文件仍是关闭状态。正式户型、导航、网页与 UE 尚未同步，也未验证完整毛发和真实使用。
+
+## 公共空间墙面与座区联合样板（未完成）
+
+`export/yuandai_home_shared_space_study.blend` 从上节冰箱样板另存，在不改窗、床或冰箱位置的前提下，把客厅北墙和玄关走廊局部做成同一暖色薄面层；原客厅画的位置在北墙表面之后，图像几乎被墙遮住，本样板移除旧画，重新在墙面前方放置一幅可替换的江色水彩试验画。图像 `textures/living_river_art.png` 为本轮 AI 生成素材，已打包进 Blender 文件，并非实拍或最终选定作品。客厅茶几从原先圆形金色喇叭底座改为椭圆浅色台面与木腿，保留原有台面物件；沙发、厨房岛台和江景窗没有重新摆位。
+
+[客厅白天](../../screenshots/home-review/blender-shared-space/day/living_main.png) / [夜间](../../screenshots/home-review/blender-shared-space/night/living_main.png) / [沙发与厨房连接](../../screenshots/home-review/blender-shared-space/day/living_sofa.png) / [玄关](../../screenshots/home-review/blender-shared-space/day/hall_entry.png)；[其余六房昼夜图](../../screenshots/home-review/blender-shared-space/)同为 640×360、Cycles 8 样本、降噪、关闭粒子毛发的草图。旧画被遮挡的问题在这份样板中修复，但这不代表正式生成器已经修复；玄关仍偏暗，沙发与床品形体仍偏规则，画作与薄墙面是否合适也尚待审美验收。
+
+有限检查确认画布位于墙面前、画面纹理已打包、茶几台面物件的包围盒落在椭圆平面内，以及墙面与沙发包围盒分离。新茶几后缘与沙发底座前缘的 y 向投影差约 **0.64 米**，不等于人体净空。冰箱门在新场景下重复上节所述的 5° 步长、上下门单独/同时开启的包围盒检查：427 个选定静态网格包围盒中未报告大于 1 毫米的重叠；仍不是连续碰撞、活动座椅、毛发或真人检查。局部墙面、台面和客厅家具尚需全角度网格检查，完整毛发、可通行性与真实照度均未验证。
+
+复现（Blender 4.3 与 PyYAML，输出不得已存在；脚本只适配当前床品/家具及户型）：
+
+```bash
+blender -b -P design/home/blender/shared_space_study.py -- --output design/home/export/my_shared_space.blend
+blender -b -P design/home/blender/check_shared_space.py -- design/home/export/my_shared_space.blend
+blender -b -P design/home/blender/check_fridge_study.py -- design/home/export/my_shared_space.blend
+blender -b -P design/home/blender/review_home.py -- --source design/home/export/my_shared_space.blend --time day --samples 8 --draft-no-fur --cameras living_main,living_sofa,hall_entry,kitchen_layout --render-dir my_shared_day
+```
+
+这是基于既有候选的公共空间方向试验，不是六房整体重构完成，也未写回正式户型、网页或 UE；渲染结果不能代替网页或 UE 实测。
