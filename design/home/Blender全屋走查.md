@@ -209,3 +209,19 @@ blender -b -P design/home/blender/review_home.py -- --source /tmp/closet-study.b
 昼夜六房与镜前图在 `screenshots/home-review/blender-closet/{day,night}/`，开门在 `day-open/`；均为 640×360、8 样本、关闭毛发的草图，不代表最终毛发/性能。玄关和衣帽间夜图仍有整体偏暖、平的问题，不能认为照明设计已完成。
 
 有限检查：衣柜门 0 至 90 度（每 5 度，四门同时）、入室门 0 至 90 度（每 5 度，衣柜关闭）分别测试门板相对选定柜体、镜、凳及另一组门的评估 AABB；四衣柜门也彼此比较，未报超过 1mm 的正体积重叠。把手、墙、全部内容物、两个门组同时打开、采样间连续角度及人体均不在此检查范围，AABB 也不是精确碰撞。原西柜与南柜外包围盒 y 范围分别约 0.70–2.74m 和 0.12–0.65m，转角表观留缝约 0.05m；南柜内靠西物品并非因柜体 AABB 相交而被判穿插，但是否可伸手取用未验证。镜前位置、凳子和开启门扇占用不构成人体净空或施工尺度验收。
+
+## 衣帽间门扇细化样板（2026-12）
+
+`export/yuandai_home_closet_doors_study.blend` 在上一衣帽间样板上修正门扇。新检查在旧样板上报告 31 条采样包围体重叠记录：最末衣柜门与踢脚线、入室门板与门套/墙/踢脚线，以及两组相邻衣柜门和把手的某些不同角度组合。这里是保守包围体结果，不等于 31 处独立的精确网格穿模。
+
+本版将入室门板略缩窄、向走廊侧调整并移动铰链；最末衣柜门缩短以避开踢脚线；两只位于铰链侧的衣柜把手移至门扇另一侧。新增 `closet_entry_detail` 视角。铰链目前是控制门旋转的 Empty，不是已验证的具体合页/门框节点。四扇衣柜门仍各自以同一方向开启，审美、五金和施工细节待定。
+
+```sh
+blender -b -P design/home/blender/closet_door_study.py -- --output /tmp/closet-doors.blend
+blender -b -P design/home/blender/check_closet_doors.py -- /tmp/closet-doors.blend
+blender -b -P design/home/blender/review_home.py -- --source /tmp/closet-doors.blend --time day --draft-no-fur --closet-open-degrees 75 --closet-entry-open-degrees 90 --cameras closet_main,closet_entry_detail --render-dir /tmp/closet-doors-open
+```
+
+检查将四个衣柜门组（门板与把手）及入室门组（门板与两面把手）每组 0°–90°每 5°采样，与筛选的 92 个静态网格（含附近墙、门套、踢脚线、柜体及凳子）的评估包围体比较；每对门组分别检查 19×19 个独立角度组合。利用评估局部包围盒变换后的水平凸包与垂直范围作保守棱柱相交测试，穿入深度不超过 2mm 不计；本版未报重叠。零厚度镜面 `全身镜连续镜面_试验` 的水平投影退化而跳过，镜框有单独检查；其他场景集合、五金细节及隐藏真实结构不在范围。采样之间、超过 90°、人体、家具取用、动态行为及精确网格均未验证，不能当作施工或通行验收。
+
+开关门草图见 `screenshots/home-review/blender-closet-doors/{day-open,day-closed}/`；均为 640×360、8 样本、关闭毛发的白天草图。六房昼夜对照仍参照上一衣帽间样板；本轮不声称重新完成六房夜景或照明验收。
