@@ -82,3 +82,15 @@ def test_study_sun_rejects_partial_setting(monkeypatch, tmp_path):
     scene['yuandai_study_sun_energy_factor'] = .4
     with pytest.raises(ValueError, match='incomplete study sun'):
         review.set_time('day')
+
+
+@pytest.mark.parametrize('args', [
+    ['--render-dir', 'draft', '--fridge-open-degrees', '-1'],
+    ['--render-dir', 'draft', '--fridge-open-degrees', '91'],
+    ['--render-dir', 'draft', '--fridge-open-degrees', 'nan'],
+    ['--save', 'draft.blend', '--fridge-open-degrees', '30'],
+])
+def test_fridge_pose_rejects_invalid_arguments_before_loading(monkeypatch, tmp_path, args):
+    review, _, _, _ = load_review(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit):
+        review.main(args)

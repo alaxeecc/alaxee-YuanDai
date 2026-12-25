@@ -136,3 +136,23 @@ blender -b -P design/home/blender/review_home.py -- --source design/home/export/
 ```
 
 生成脚本只适配当前户型，改变原冰箱或岛台占地时拒绝直接套用；检查范围和上述局限相同。完整毛发、真实照度及其他房间最终品质尚未验收。
+
+## 冰箱双门与开门范围试验（未验收）
+
+`export/yuandai_home_fridge_study.blend` 从厨房动线样板另存，替换静态冰箱：上下门、门内衬、把手分别归到各自的铰链空物体，柜体内部有简化内衬、层架和随各自门角度变化的演示照明。模型默认关门；在 Blender 中可分别选择 `冰箱上门_铰链_试验`、`冰箱下门_铰链_试验`，绕 Z 轴由 0° 旋至 -90° 检查。**这是手动几何旋转，没有物理碰撞约束，超过范围或拖动凳子都可能穿插。**
+
+为给背后多留空间，冰箱整体相对上个样板向南移动 5 厘米：主体背面到北墙内表面的名义差值约 8 厘米；把手前缘与岛台台面北端的 y 向投影差约 0.86 米。门旋到 90° 时，门前缘与岛台端部的 y 向投影差约 0.33 米。这些都不是人体操作净宽，也不是产品要求的散热或维修间隙；上节旧冰箱的 0.92 米数值不再适用于本样板。实际门上储物、食材、密封条、制冷部件及家电产品铰链均未建模。
+
+[关门厨房](../../screenshots/home-review/blender-fridge/day-closed/kitchen_layout.png) / [两门各打开 90°](../../screenshots/home-review/blender-fridge/day-open/kitchen_layout.png) / [开启近景](../../screenshots/home-review/blender-fridge/day-open/kitchen_fridge.png)；[六房昼夜图](../../screenshots/home-review/blender-fridge/)为 640×360、Cycles 8 样本、降噪、无毛草图。开放柜体和灯光为视觉实验，不代表最终材质或功能。
+
+本轮 Blender 结构检查实际旋转上下门：每 5° 采样 0°–90°，分别检查上门单开、下门单开和两门同开；门板、内衬和把手的世界轴对齐包围盒与 426 个选定静态网格包围盒及另一扇门比较，忽略小于 1 毫米的接触，未报正体积重叠；两盏演示内灯的独立开关也做了检查。该方法并非连续碰撞检测，不包括毛发、人体、活动座椅、门内储物和真实家电规格，无法保证所有位置或所有角度安全。厨房净空、动线和冰箱实用性仍需要进一步验收。
+
+复现和渲染开门对照（Blender 4.3 与 PyYAML，输出路径必须不存在）：
+
+```bash
+blender -b -P design/home/blender/fridge_study.py -- --output design/home/export/my_fridge_study.blend
+blender -b -P design/home/blender/check_fridge_study.py -- design/home/export/my_fridge_study.blend
+blender -b -P design/home/blender/review_home.py -- --source design/home/export/my_fridge_study.blend --time day --samples 8 --draft-no-fur --fridge-open-degrees 90 --cameras kitchen_layout,kitchen_fridge --render-dir my_fridge_open
+```
+
+复核脚本的开门参数仅在渲染时临时摆姿势，不改变源文件；文件仍是关闭状态。正式户型、导航、网页与 UE 尚未同步，也未验证完整毛发和真实使用。

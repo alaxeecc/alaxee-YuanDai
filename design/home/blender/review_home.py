@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE))
 import build_home as home
 
 CAMERAS = ('bedroom_main', 'living_main', 'kitchen_main', 'bath_main', 'hall_entry', 'closet_main')
-DETAIL_CAMERAS = ('bedroom_bed_close', 'living_sofa', 'kitchen_layout')
+DETAIL_CAMERAS = ('bedroom_bed_close', 'living_sofa', 'kitchen_layout', 'kitchen_fridge')
 DEFAULT_SOURCE = home.HOME / 'export' / 'yuandai_home_blender_preview.blend'
 
 
@@ -94,6 +94,8 @@ def main(argv):
     parser.add_argument('--time', choices=('day', 'dusk', 'night'), default='dusk')
     parser.add_argument('--size', default='640x360')
     parser.add_argument('--samples', type=int, default=8)
+    parser.add_argument('--fridge-open-degrees', type=float, default=None,
+                        help='temporary pose of both study fridge doors for rendering (0–90 degrees)')
     parser.add_argument('--draft-no-fur', action='store_true',
                         help='render a faster draft without particle fur; saved scene is unchanged')
     parser.add_argument('--cameras', default=','.join(CAMERAS), help='main or supported detail camera names')
@@ -115,6 +117,8 @@ def main(argv):
         parser.error('--cameras contains an unsupported camera')
     if args.baseline_bedroom_camera and not args.render_dir:
         parser.error('--baseline-bedroom-camera requires --render-dir')
+    if args.fridge_open_degrees is not None and (not args.render_dir or not math.isfinite(args.fridge_open_degrees) or not 0 <= args.fridge_open_degrees <= 90):
+        parser.error('--fridge-open-degrees needs --render-dir and a value between 0 and 90')
     if args.save and args.save.resolve() == args.source.resolve():
         parser.error('refusing to overwrite the source baseline')
     bpy.ops.wm.open_mainfile(filepath=str(args.source.resolve()))
@@ -132,6 +136,13 @@ def main(argv):
         bpy.ops.wm.save_as_mainfile(filepath=str(args.save.resolve()))
         print('SAVED', args.save, flush=True)
     if args.render_dir:
+        if args.fridge_open_degrees is not None:
+            for label in ('上', '下'):
+                hinge = bpy.data.objects.get(f'冰箱{label}门_铰链_试验')
+                if hinge is None or hinge.type != 'EMPTY':
+                    raise ValueError('source does not contain the study fridge hinges')
+                hinge.rotation_euler.z = -math.radians(args.fridge_open_degrees)
+            bpy.context.view_layer.update()
         for name in cameras:
             if bpy.data.objects.get(name) is None:
                 if name not in home.CAMERAS:
