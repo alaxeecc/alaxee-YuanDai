@@ -22,3 +22,11 @@ def _check(event, args):
 
 
 sys.addaudithook(_check)
+
+if os.environ.get("YD_TEST_OFFLINE_VOICE") == "1":
+    # sitecustomize 普通异常会被解释器忽略；隔离没装好时不能退回真实模型。
+    try:
+        from fixture_voice import install
+        install()
+    except Exception as exc:
+        raise SystemExit(f"离线语音夹具初始化失败：{exc}") from exc

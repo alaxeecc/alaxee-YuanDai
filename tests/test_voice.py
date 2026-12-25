@@ -451,12 +451,18 @@ def _talk(stt_texts, brain, second_at=None, total=8, local=None, second_times=1,
                 self.create_task(self.feed())
 
         async def chunks(self, audio):
+            # 录音按采样数走单调时钟。逐帧睡足 20ms 会把调度延迟累积到语句间隔里，
+            # 让「就是…」之后的第二段意外越过续听期限。落后时仍让出事件循环。
+            loop = asyncio.get_running_loop()
             for i in range(0, len(audio), 640):
-                await self.push_frame(InputAudioRawFrame(audio=audio[i:i + 640], sample_rate=16000, num_channels=1))
-                await asyncio.sleep(0.02)
+                chunk = audio[i:i + 640]
+                await self.push_frame(InputAudioRawFrame(audio=chunk, sample_rate=16000, num_channels=1))
+                self.next_chunk += len(chunk) / (2 * 16000)
+                await asyncio.sleep(max(0, self.next_chunk - loop.time()))
 
         async def feed(self):
             nonlocal t0
+            self.next_chunk = asyncio.get_running_loop().time()
             # 从现在算：前面加载说话检测模型、启动管道花的时间不算进 second_at。
             # 按进程开始算的话，Windows 上启动慢一点，第二段录音就会在她还没开口时到，测出来的“听到”是空的。
             t0 = time.time()

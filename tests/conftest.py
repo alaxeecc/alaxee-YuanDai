@@ -15,6 +15,10 @@ os.environ["YUANDAI_NO_PY_HOOK"] = "1"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+if os.environ.get("YD_TEST_OFFLINE_VOICE") == "1":
+    from fixture_voice import install
+    install()
+
 from yuandai import skills  # noqa: E402
 from yuandai.server import AppState  # noqa: E402
 
