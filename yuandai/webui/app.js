@@ -230,7 +230,10 @@ function showView(name, tab) {
   if (name === "evals" || name === "improve") { tab = "evals"; name = "settings"; }   // 以前的“自我改进”页：现在她自己做，看结果在能力评估
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
-  if (name !== "memory" && document.body.dataset.view === "memory") skyOpen(false);
+  if (name !== "memory" && document.body.dataset.view === "memory") { closeMemoryUsage(); skyOpen(false); }
+  if (name !== "tasks" && document.body.dataset.view === "tasks") {
+    document.querySelectorAll("#view-tasks details.turn-evidence[open]").forEach(fold => { fold.open = false; });
+  }
   document.body.dataset.view = name;
   $("#flow-head h1").textContent = $(`.nav[data-view="${name}"] span`)?.textContent || "";
   const slot = name === "tasks" ? $("#decision-slot") : document.body;
@@ -3026,6 +3029,7 @@ async function loadHistory(snapshot = null) {
     if (revision !== chatViewRevision || chatTransitionPending || chatTransitionUncertain || running || voice.on || voiceStarting) return false;
     clearMessages();
   }
+  if (currentChat !== r.chat_id) closeMemoryUsage();
   chatViewRevision++; chatListRevision++;
   currentChat = r.chat_id || "";
   r.messages.forEach((m, i) => {
@@ -3073,6 +3077,191 @@ async function pollFeed() {
 }
 setInterval(pollFeed, 15000);
 document.addEventListener("visibilitychange", pollFeed);
+
+// 当轮依据只读任务账本。记忆卡的 evidence 是那条记忆的来历，不是当轮正文快照。
+const TURN_STATES = { active: "在用", corrected: "已更正", denied: "已否定", merged: "已合并", missing: "找不到原编号" };
+const TURN_SOURCES = { user_stated: "你说的", agent_inferred: "远黛推测", system: "系统" };
+const TURN_USES = {
+  requirement: "要求", preference: "偏好", reference: "参考", history: "历史记录", background: "背景",
+  exception: "本轮例外", verify: "待核实",
+};
+const TURN_REASONS = {
+  inactive: "当时已失效", episode: "对话摘要", event: "过去的经历", past_plan: "过去的计划", lesson: "经验",
+  knowledge: "资料", self: "关于远黛", stated: "你说过的事", default: "默认偏好", indexed: "相关要求",
+  inferred: "推测", other_source: "其他来源", unverified: "未经核实", other_person: "关于他人", plan: "计划",
+  proposal: "建议", conflict: "要求有冲突", scope_unknown: "适用范围不明", format_override: "本轮格式不同",
+  scope_temporary: "原话只限当次", scope_excluded: "本轮明确排除",
+  semantic_depth: "本轮可能需要展开", semantic_layout: "本轮排版可能不同", soft_length: "篇幅偏好",
+  current: "本轮另有要求", exception: "本轮另有要求",
+};
+function evidenceTaskId(id) {
+  // /api/tasks/overview 是另一条路由，不能拿它查询旧消息。
+  return typeof id === "string" && id !== "overview" && /^[A-Za-z0-9_-][A-Za-z0-9_.:-]*$/.test(id);
+}
+function evidenceButton(text, click) {
+  const b = el("button", "ghost small", text);
+  b.type = "button"; b.addEventListener("click", click);
+  return b;
+}
+function renderTurnEvidence(box, detail, inMemory) {
+  const {status, items} = detail.turn_memory;
+  const notice = {
+    empty: "这一轮没有选入记忆。", missing: "没有可核对的当轮依据记录。",
+    failed: "这一轮读取记忆失败。", unavailable: "当轮记录还在，暂时无法核对现在的状态。",
+    recorded: "当轮选入的记忆不一定影响了回答。",
+  };
+  const hasRefs = status === "recorded" || status === "unavailable";
+  if (!Object.hasOwn(notice, status) || !Array.isArray(items) || hasRefs !== !!items.length ||
+      items.some(r => !r || typeof r.id !== "string" || !r.id || !["state", "version", "source", "use"].every(k => Object.hasOwn(r, k)) ||
+        (status === "recorded" && !Object.hasOwn(r, "now")))) throw new Error("当轮依据不完整");
+  box.replaceChildren(el("p", "hint", notice[status]));
+  if (status !== "missing" && detail.events.some(e => e.type === "task.resumed")) {
+    box.append(el("p", "hint", "这是原轮的记录。继续任务时没有重新挑选记忆。"));
+  }
+  if (!hasRefs) return;
+  const label = (map, key, fallback) => typeof key === "string" && Object.hasOwn(map, key) ? map[key] : fallback;
+  const version = t => Number.isFinite(t) && t > 0 ? ` · 版本时间 ${fmtTime(t)}` : "";
+  const list = el("ol");
+  for (const r of items) {
+    const row = el("li"), historical = r.use === "history" || r.reason === "inactive" || ["corrected", "denied"].includes(r.state);
+    const use = historical ? "仅作历史记录，不是指令" : label(TURN_USES, r.use, "用途未注明");
+    const reason = label(TURN_REASONS, r.reason, "");
+    row.append(el("b", "", `记忆 ${r.id}`),
+      el("div", "", `当时：${label(TURN_STATES, r.state, "状态不明")} · ${label(TURN_SOURCES, r.source, "来源不明")}${version(r.version)}`),
+      el("div", "hint", reason ? `${use} · ${reason}` : use));
+    if (status === "unavailable") row.append(el("div", "", "现在：暂时无法核对"));
+    else if (r.now === "missing") row.append(el("div", "", "现在：找不到原编号。从最近删除找回会生成新编号，不能据此关联。"));
+    else {
+      row.append(el("div", "", `现在：${label(TURN_STATES, r.now, "状态不明")}${version(r.now_version)}`));
+      if (inMemory && Object.hasOwn(TURN_STATES, r.now)) {
+        const note = el("div", "hint"); note.setAttribute("role", "status");
+        row.append(evidenceButton("在记忆列表中定位", () => locateEvidenceMemory(r.id, note)), note);
+      }
+    }
+    list.append(row);
+  }
+  box.append(list, el("p", "hint", "记录不含当时的原话。可在记忆列表搜索编号，已更正、否定或合并的条目在“已更正与已否定”中。"));
+}
+
+// 每次选择、重读都换一个结果节点；关页或换轮后，旧请求连错误提示也不能写回。
+async function readTurnEvidence(host, id, isCurrent, inMemory = false) {
+  const result = el("div", "turn-evidence"); result.setAttribute("role", "status");
+  host.replaceChildren(result);
+  if (!evidenceTaskId(id)) { result.textContent = "这条记录没有可用的任务编号，无法核对。"; return; }
+  result.setAttribute("aria-busy", "true"); result.textContent = "正在读取当轮依据…";
+  const current = () => result.isConnected && isCurrent();
+  let retry = false;
+  try {
+    const detail = await api(`/api/tasks/${encodeURIComponent(id)}?evidence=true`, undefined, "GET", 15000);
+    if (!current()) return;
+    if (detail?.task?.task_id !== id || !Array.isArray(detail.events)) throw new Error("任务记录不匹配");
+    renderTurnEvidence(result, detail, inMemory);
+    retry = detail.turn_memory.status === "unavailable";
+  } catch (e) {
+    if (!current()) return;
+    retry = true;
+    result.textContent = e?.status === 404 ? "找不到这个任务，无法核对当轮依据。" : "当轮依据读取失败，请重新读取。";
+  } finally { result.removeAttribute("aria-busy"); }
+  host.append(evidenceButton(retry ? "重新读取依据" : "刷新依据", () => {
+    if (!current()) return;
+    host.focus({preventScroll: true});
+    readTurnEvidence(host, id, isCurrent, inMemory);
+  }));
+}
+function taskEvidenceFold(card, detail, id) {
+  const fold = el("details", "turn-evidence"), host = el("div");
+  host.tabIndex = -1;
+  fold.append(el("summary", "", "当轮依据"), host);
+  const current = () => fold.isConnected && detail.open && fold.open && card.dataset.taskId === id;
+  fold.addEventListener("toggle", () => {
+    if (fold.isConnected && current()) readTurnEvidence(host, id, current);
+    else host.replaceChildren();
+  });
+  return fold;
+}
+
+function locateEvidenceMemory(id, note) {
+  // 只在已读列表中按原编号定位，不追随更正链、不以相同正文猜测找回后的编号。
+  const m = memAll.find(item => item.id === id);
+  if (!m || memoryActionPending || memoryActionUncertain || !$("#memory-read-feedback").hidden) {
+    note.textContent = "当前列表暂时无法核对原编号，请在记忆读取成功后重试。"; return;
+  }
+  clearTimeout(memSearchTimer);
+  const active = memState_(m) === "active";
+  memState.targetId = active ? id : null; memState.guesses = false; memState.shown = 0;
+  memState.query = id; $("#mem-search").value = id;
+  $("#mem-listview").open = true;
+  if (!active) { $("#mem-history").open = true; oldMemoryQuery = id; oldMemoryPage = 0; }
+  renderMemoryPage();
+  if (!active) {
+    const page = Math.floor(oldMemoryItems.findIndex(item => item.id === id) / MEMORY_ARCHIVE_PAGE);
+    if (page > 0) { oldMemoryPage = page; renderMemoryPage(); }
+  }
+  const root = $(active ? "#memory-list" : "#memory-old");
+  const card = [...root.querySelectorAll(".memory")].find(node => node.dataset.id === id);
+  const target = card?.querySelector(".m-content");
+  if (target) target.focus();
+  else note.textContent = "当前列表无法定位原编号，请重新读取记忆后核对。";
+}
+
+const usageFold = $("#mem-usage"), usageBody = $("#mem-usage-body");
+function closeMemoryUsage() {
+  usageFold.open = false; usageBody.replaceChildren();
+}
+async function readMemoryUsage() {
+  const chat = currentChat, revision = chatViewRevision;
+  const panel = el("div"), status = el("p", "hint", "正在读取当前对话…");
+  status.setAttribute("role", "status"); panel.append(status); usageBody.replaceChildren(panel);
+  const reload = evidenceButton("重新读取对话记录", () => {
+    usageFold.querySelector("summary").focus({preventScroll: true}); readMemoryUsage();
+  });
+  usageBody.append(reload); reload.disabled = true;
+  const current = () => {
+    if (!panel.isConnected || !usageFold.open) return false;
+    if (chat === currentChat && revision === chatViewRevision && !chatTransitionPending && !chatTransitionUncertain) return true;
+    panel.replaceChildren(status); status.textContent = "当前对话已变化或尚未确认，请重新读取。";
+    return false;
+  };
+  if (!current()) { reload.disabled = false; return; }
+  try {
+    const history = await api("/api/history", undefined, "GET", 15000);
+    if (!current()) return;
+    if (!history?.chat_id || history.chat_id !== chat || !Array.isArray(history.messages)) throw new Error("对话记录不匹配");
+    const replies = history.messages.filter(m => m?.role === "assistant" && !m.proactive && !m.error);
+    if (!replies.length) { status.textContent = "当前对话还没有可核对的回复。"; return; }
+    const select = el("select"), host = el("div"); host.tabIndex = -1;
+    select.setAttribute("aria-label", "选择当前对话中的回复");
+    const placeholder = el("option", "", "请选择一条回复"); placeholder.value = "";
+    select.append(placeholder);
+    const ids = [];
+    for (let i = replies.length - 1; i >= 0; --i) {
+      const m = replies[i], id = evidenceTaskId(m.task_id) ? m.task_id : "";
+      const preview = typeof m.content === "string" ? m.content.replace(/\s+/g, " ").trim().slice(0, 48) : "";
+      const option = el("option", "", `第 ${i + 1} 条${id ? "" : "（无任务编号）"} · ${preview || fmtTime(m.t) || "回复"}`);
+      option.value = String(i); select.append(option); ids[i] = id;
+    }
+    const view = evidenceButton("查看当轮依据", () => {
+      if (!current() || !view.isConnected || host.querySelector('[aria-busy="true"]')) return;
+      const id = ids[select.value];
+      readTurnEvidence(host, id, () => current() && ids[select.value] === id, true);
+    });
+    view.disabled = true;
+    select.addEventListener("change", () => {
+      if (!current()) return;
+      host.replaceChildren(); view.disabled = !ids[select.value];
+      if (select.selectedIndex > 0 && view.disabled) host.textContent = "旧记录没有可用的任务编号，无法核对。";
+    });
+    status.textContent = "只列出当前对话的回复。选择后查看这一轮选入的记忆。";
+    host.className = "usage-result";
+    panel.append(select, view, host);
+  } catch (_) {
+    if (current()) status.textContent = "当前对话记录读取失败，请重新读取。";
+  } finally { reload.disabled = false; }
+}
+usageFold.addEventListener("toggle", () => {
+  if (usageFold.open) readMemoryUsage();
+  else usageBody.replaceChildren();
+});
 
 // ================================================================ 记忆
 let memoryReq = 0, deletedReq = 0;
@@ -3125,6 +3314,9 @@ function memoryReadStatus(part, text, retry) {
   $(`#memory-${part}-retry`).hidden = !retry;
 }
 async function loadMemories() {
+  // 恢复、撤回、找回等都会重读列表。不要把前一次核对的现状留在新列表旁边。
+  const previous = usageBody.querySelector(".usage-result");
+  if (previous?.childElementCount) previous.replaceChildren(el("p", "hint", "记忆列表正在更新，请重新查看当轮依据。"));
   const my = ++memoryReq, autoRevision = memoryAutoRevision; // 忽略旧列表及旧开关状态
   ++deletedReq; // 主列表刷新开始后，之前的最近删除请求也不能覆盖新状态
   memoryReadStatus("read", memoryReadKnown ? "正在读取记忆，当前显示的是上次结果。" : "正在读取记忆…", false);
@@ -4934,7 +5126,7 @@ const EVENT_LABELS = {
   "stepback.done": "复核完成", "stepback.failed": "复核失败", "task.stepback_stop": "复核后停止",
   "workbench.copy": "创建副本", "workbench.check": "运行检查", "workbench.merged": "合并回项目",
   "workbench.merge_failed": "合并失败", "workbench.discarded": "丢弃副本", "workbench.unmerged": "副本未合并",
-  "workbench.undone": "已撤回改动",
+  "workbench.undone": "已撤回改动", "cap.memory": "挑选记忆",
 };
 // 时间说人话：今天 11:23、昨天 09:10、11 月 2 日 10:00（不是今年再带上年份），不写到秒
 function fmtTime(t) {
@@ -5027,6 +5219,7 @@ function renderTask(t) {
       if (!card.isConnected) return;
       if (!Array.isArray(d.events) || !Array.isArray(d.sequence_problems)) throw new Error("过程记录不完整");
       events.replaceChildren();
+      events.append(taskEvidenceFold(card, detail, t.task_id));
       if (d.sequence_problems.length) {
         const warning = el("div", "hint err task-event-warning", "记录不完整：" + d.sequence_problems.join("；"));
         warning.setAttribute("role", "status"); events.append(warning);
@@ -5082,7 +5275,11 @@ function renderTask(t) {
     if (detail.open) {
       if (!taskOpenDetails.has(t.task_id)) taskOpenDetails.set(t.task_id, detailPage);
       if (detailState === "idle") readTaskEvents();
-    } else taskOpenDetails.delete(t.task_id);
+    } else {
+      taskOpenDetails.delete(t.task_id);
+      const fold = events.querySelector("details.turn-evidence");
+      if (fold) fold.open = false;
+    }
   });
   if (taskOpenDetails.has(t.task_id)) detail.open = true;
   card.append(body);
@@ -9188,6 +9385,7 @@ function chatTransitionBegin() {
   if (!currentChat) { chatTransitionFailed("当前对话尚未读取。"); chatTransitionControls(); return false; }
   if (voice.on || voiceStarting || away.turn) { hintToast("请先结束语音通话，并等通话里的任务完成，再切换或删除对话。"); return false; }
   if (taskResumePending) { hintToast("正在继续任务，请等操作结束后再切换对话。"); return false; }
+  closeMemoryUsage();
   chatViewRevision++; chatListRevision++;
   chatTransitionPending = true; chatTransitionControls(); return true;
 }
@@ -9239,6 +9437,7 @@ async function loadChats() {
   let r;
   try { r = await api("/api/chats"); } catch (_) { return; }
   if (revision !== chatListRevision || chatTransitionUncertain || !r || !Array.isArray(r.chats)) return;
+  if (r.current && currentChat !== r.current) closeMemoryUsage();
   currentChat = r.current || currentChat;
   const box = $("#history-list");
   box.innerHTML = "";
@@ -9610,13 +9809,24 @@ function piAgo(t) {
   const s = Math.max(0, Math.round(Date.now() / 1000 - t));
   return s < 60 ? "刚刚" : s < 3600 ? `${Math.round(s / 60)} 分钟前` : fmtTime(t);
 }
+// 负数表示记忆队列不可读，不能抵消任务数，也不能当作同步成功。
+function piQueueWarning(d) {
+  const tasks = Number.isInteger(d.tasks_unsent) && d.tasks_unsent >= 0 ? `${d.tasks_unsent} 个任务待同步。` : "待同步任务数未知。";
+  return `记忆队列暂时无法读取，待同步的记忆数量未知。${tasks}` +
+    (d.syncing ? "正在同步…" : "") + (d.last_error ? `同步失败：${d.last_error}` : "");
+}
 let piSetupInitialized = false;
 function renderPI(d) {
+  // 刷新时不要在新告警旁保留旧的“已同步”，恢复后也不继续显示旧告警。
+  if ((d.pending < 0 || piInfo?.pending < 0) && !$("#pi-sync").disabled) piResult("#pi-sync-result", "", "");
   piInfo = d;
   const status = $("#pi-status");
   let text, cls;
-  if (d.signed_in) {
-    const waiting = d.pending + d.tasks_unsent;
+  if (d.pending < 0) {
+    text = (d.signed_in ? `已登录 ${d.email || ""}。` : "未登录。") + piQueueWarning(d);
+    cls = d.last_error ? "neg" : "warn";
+  } else if (d.signed_in) {
+    const waiting = d.pending > 0 || d.tasks_unsent > 0;
     text = `已登录 ${d.email || ""}。` + (d.last_error ? `同步没成功：${d.last_error}` :
       d.syncing ? "正在同步…" : waiting ? `待同步：${d.pending} 条记忆，${d.tasks_unsent} 个任务` :
       `记忆和任务暂无待同步${d.last_sync ? `（${piAgo(d.last_sync)}）` : ""}。`);
@@ -9716,6 +9926,13 @@ $("#pi-signup").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-logi
 $("#pi-sync").addEventListener("click", (e) => piDo(e.currentTarget, "#pi-sync-result", async () => {
   const d = await api("/api/pi/sync", {});
   ++piReq; renderPI(d);
+  if (d.pending < 0) {
+    const warning = piQueueWarning(d);
+    piResult("#pi-sync-result", warning, d.last_error ? "neg" : "warn");
+    if (d.last_error) toast(warning, true);
+    else hintToast(warning); // 队列状态告警不额外上报为网页程序错误
+    return;
+  }
   if (d.last_error) piResult("#pi-sync-result", `同步失败：${d.last_error}`, "neg");
   else if (d.pending || d.tasks_unsent) piResult("#pi-sync-result", `待同步：${d.pending || 0} 条记忆、${d.tasks_unsent || 0} 个任务尚未上传。`, "warn");
   else piResult("#pi-sync-result", "已同步", "ok");
