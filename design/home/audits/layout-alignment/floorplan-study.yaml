@@ -1,0 +1,454 @@
+# Independent study overlay; NOT the production floorplan. See candidate_metadata.
+version: 7-study-candidate
+name: 远黛的家
+floor_height_m: 120
+ceiling_m: 2.8
+outline:
+- 7.6
+- 11.0
+rooms:
+- id: living
+  name: 客厅
+  rect:
+  - 3.2
+  - 7.0
+  - 7.6
+  - 11.0
+  label_at:
+  - 4.95
+  - 7.85
+- id: bedroom
+  name: 卧室
+  rect:
+  - 3.2
+  - 2.6
+  - 7.6
+  - 7.0
+  label_at:
+  - 4.45
+  - 3.55
+- id: bath
+  name: 景观浴室
+  rect:
+  - 3.2
+  - 0.0
+  - 7.6
+  - 2.6
+  label_at:
+  - 5.1
+  - 1.55
+- id: kitchen
+  name: 开放式厨房
+  rect:
+  - 0.0
+  - 6.0
+  - 3.2
+  - 11.0
+  label_at:
+  - 0.85
+  - 6.35
+- id: hall
+  name: 玄关 / 走廊
+  rect:
+  - 0.0
+  - 2.8
+  - 3.2
+  - 6.0
+  label_at:
+  - 0.6
+  - 5.65
+- id: closet
+  name: 衣帽间
+  rect:
+  - 0.0
+  - 0.0
+  - 3.2
+  - 2.8
+  label_at:
+  - 0.75
+  - 1.9
+walls:
+- - 0.0
+  - 11.0
+  - 7.6
+  - 11.0
+- - 0.0
+  - 0.0
+  - 7.6
+  - 0.0
+- - 0.0
+  - 11.0
+  - 0.0
+  - 0.0
+- - 3.2
+  - 0.0
+  - 3.2
+  - 7.0
+- - 3.2
+  - 7.0
+  - 7.6
+  - 7.0
+- - 3.2
+  - 2.6
+  - 7.6
+  - 2.6
+- - 0.0
+  - 2.8
+  - 3.2
+  - 2.8
+windows:
+- id: east_glass
+  name: 落地窗（整面）
+  line:
+  - 7.6
+  - 0.0
+  - 7.6
+  - 11.0
+  sill_m: 0.0
+  mullion_every_m: 1.45
+  openable:
+  - room: bedroom
+    y:
+    - 5.6
+    - 6.3
+    name: 可推开的窗扇（床边）
+  - room: living
+    y:
+    - 9.0
+    - 9.7
+    name: 可推开的窗扇
+  note: 候选：浴室固定玻璃，添加概念遮挡帘与两侧纱帘；安装及隐私尚未验证。
+doors:
+- id: entry
+  name: 入户门
+  at:
+  - 0.0
+  - 4.9
+  - 0.0
+  - 3.9
+  swing: east
+- id: bedroom_door
+  name: 卧室门
+  at:
+  - 3.2
+  - 4.6
+  - 3.2
+  - 3.7
+  swing: east
+- id: bath_door
+  name: 浴室门（从卧室进）
+  at:
+  - 5.2
+  - 2.6
+  - 4.4
+  - 2.6
+  swing: south
+- id: closet_door
+  name: 衣帽间门
+  at:
+  - 1.4
+  - 2.8
+  - 2.2
+  - 2.8
+  swing: north
+furniture:
+  bedroom:
+  - id: bed
+    name: 公主床（1.8 米双人床，带纱帐）
+    rect:
+    - 5.1
+    - 4.85
+    - 6.9
+    - 6.95
+    h: 0.55
+    note: 床头靠北墙，右边离落地窗约 0.6 米（不贴着玻璃）；躺着就能看江，旁边那扇落地推窗能推开
+  - id: nightstand_l
+    name: 床头柜
+    rect:
+    - 4.5
+    - 6.4
+    - 5.05
+    - 6.95
+    h: 0.55
+  - id: nightstand_r
+    name: 小床头柜
+    rect:
+    - 6.95
+    - 6.45
+    - 7.3
+    - 6.95
+    h: 0.55
+  - id: rug_bed
+    name: 毛绒圆地毯
+    circle:
+    - 5.25
+    - 3.95
+    - 0.92
+  - id: desk
+    name: 书桌（小电脑）
+    rect:
+    - 6.9
+    - 2.65
+    - 7.5
+    - 4.45
+    h: 0.75
+    note: 面朝落地窗；南头是带抽屉的柜子，和梳妆台连成 L 形
+  - id: desk_chair
+    name: 毛绒椅子
+    rect:
+    - 6.4
+    - 3.6
+    - 6.8
+    - 4.1
+    h: 0.85
+  - id: vanity
+    name: 梳妆台（灯泡圆镜）
+    rect:
+    - 5.3
+    - 2.65
+    - 6.9
+    - 3.15
+    h: 0.75
+    note: 两边是抽屉柜，中间放腿；镜子两边各一块小搁板
+  - id: loveseat
+    name: 粉色小沙发
+    rect:
+    - 3.3
+    - 4.85
+    - 4.1
+    - 6.25
+    h: 0.8
+  - id: side_table
+    name: 小圆边几
+    circle:
+    - 3.75
+    - 6.6
+    - 0.22
+    h: 0.55
+  - id: shelf
+    name: 书架（放玩偶）
+    rect:
+    - 3.25
+    - 2.7
+    - 3.65
+    - 3.6
+    h: 1.8
+    front: east
+  bath:
+  - id: tub
+    name: 嵌入式大浴缸（落地窗前）
+    rect:
+    - 6.7
+    - 0.0
+    - 7.5
+    - 2.6
+    h: 0.56
+    note: 占满落地窗前南墙到北墙那一整段；泡澡时侧头就是江景和东方明珠
+  - id: basin
+    name: 洗手台（镜子）
+    rect:
+    - 4.7
+    - 0.05
+    - 6.0
+    - 0.6
+    h: 0.85
+  - id: shower
+    name: 淋浴间
+    rect:
+    - 3.25
+    - 0.05
+    - 4.45
+    - 1.25
+    h: 2.0
+    note: 候选淋浴门向内开启；此处仅记录原有托盘占地，不包含活动门扇。
+  - id: toilet
+    name: 马桶
+    rect:
+    - 3.3
+    - 1.5
+    - 3.95
+    - 2.15
+    h: 0.4
+  living:
+  - id: sofa
+    name: 粉色圆润沙发
+    rect:
+    - 4.5
+    - 10.05
+    - 6.7
+    - 11.0
+    h: 0.8
+    front: south
+    note: 靠北墙，面朝南边的电视；侧头就是落地窗
+  - id: rug_living
+    name: 长毛地毯
+    rect:
+    - 4.5
+    - 8.05
+    - 6.7
+    - 9.95
+  - id: coffee_table
+    name: 客厅椭圆茶几样板
+    rect:
+    - 5.05
+    - 8.75
+    - 6.15
+    - 9.45
+    note: 椭圆台面外接矩形的保守投影。
+  - id: pouf
+    name: 软凳
+    circle:
+    - 7.0
+    - 8.6
+    - 0.3
+  - id: tv
+    name: 电视柜（小电视）
+    rect:
+    - 4.6
+    - 7.05
+    - 6.6
+    - 7.5
+    h: 0.5
+  - id: plush_bunny
+    name: 大兔子玩偶
+    circle:
+    - 3.85
+    - 10.5
+    - 0.3
+  - id: floor_lamp
+    name: 落地灯
+    circle:
+    - 7.05
+    - 10.55
+    - 0.2
+  - id: plant
+    name: 大盆栽（龟背竹）
+    circle:
+    - 7.2
+    - 7.42
+    - 0.25
+    h: 1.5
+  kitchen:
+  - id: counter_w
+    name: 橱柜（灶台、水槽）
+    rect:
+    - 0.05
+    - 6.6
+    - 0.65
+    - 10.4
+    h: 0.9
+  - id: counter_n
+    name: 橱柜
+    rect:
+    - 0.05
+    - 10.35
+    - 2.4
+    - 10.95
+    h: 0.9
+  - id: fridge
+    name: 冰箱
+    rect:
+    - 2.48
+    - 10.14
+    - 3.04
+    - 10.8
+    h: 1.8
+    note: 候选：关门包围投影，开门、通风、产品要求不包含。
+  - id: bar
+    name: 早餐吧台 + 两把高脚凳
+    rect:
+    - 1.77
+    - 7.57
+    - 2.58
+    - 9.28
+    h: 1.0
+    note: 候选：台面包围投影；高脚凳另列，不代表真实通行截面。
+  - id: bar_stool_0
+    name: 吧台凳样板1
+    circle:
+    - 2.78
+    - 8.03
+    - 0.19
+    h: 0.78
+    note: 坐垫包围投影，非坐人姿态或移动后的空间。
+  - id: bar_stool_1
+    name: 吧台凳样板2
+    circle:
+    - 2.78
+    - 8.7
+    - 0.19
+    h: 0.78
+    note: 坐垫包围投影，非坐人姿态或移动后的空间。
+  hall:
+  - id: shoe_cabinet
+    name: 鞋柜（上面挂圆镜）
+    rect:
+    - 0.05
+    - 2.85
+    - 0.45
+    - 3.65
+    h: 1.0
+  - id: entry_rug
+    name: 门口小地毯
+    rect:
+    - 0.2
+    - 3.8
+    - 1.2
+    - 5.0
+  - id: coat_rack
+    name: 玄关壁挂与衣物样板
+    h: 1.91
+    rect:
+    - 0.122
+    - 5.12
+    - 0.32
+    - 5.82
+    note: 悬挂物最大范围投影到地面，非落地柜。
+  closet:
+  - id: wardrobe_w
+    name: 衣柜
+    rect:
+    - 0.05
+    - 0.7
+    - 0.65
+    - 2.75
+    h: 2.4
+  - id: wardrobe_s
+    name: 衣柜
+    rect:
+    - 0.05
+    - 0.05
+    - 2.6
+    - 0.65
+    h: 2.4
+  - id: closet_ottoman
+    name: 换鞋软凳
+    circle:
+    - 2.2
+    - 1.75
+    - 0.23
+  - id: mirror
+    name: 全身镜
+    rect:
+    - 2.95
+    - 0.6
+    - 3.15
+    - 1.8
+    h: 1.8
+view:
+  direction_deg: 90
+  landmarks: 正前方偏左：东方明珠；右边往后：金茂大厦、环球金融中心、上海中心；楼下：外滩、黄浦江、对岸陆家嘴滨江步道
+candidate_metadata:
+  status: isolated_partial_overlay_not_production
+  source_scene: yuandai_home_bathroom_study.blend
+  baseline_plan_version: 7
+  door_at_semantics: wall opening centreline and approximate hinge side, not model
+    door size or physical pivot
+  excluded:
+  - dynamic doors and windows
+  - shower door and moving shade
+  - fabrics and particle fur
+  - real person or products
+  - unlisted geometric differences
+  - vertical clearance
+  source_sha256: ca06fef8881d810f31edf0bcd221868105d0798ce93123d3189072a9bded684d
