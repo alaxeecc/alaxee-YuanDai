@@ -336,23 +336,38 @@ def stated_answer(memories: list["Memory"], m: "Memory") -> "Memory | None":
     return None
 
 
-def settle_versions(memories: list["Memory"], new: "Memory") -> list["Memory"]:
-    """同一条旧记忆（replaces 一样）有了好几个在用的说法：只留最新的（按说的时间，12-05 他：“以新的为准”）。
-    旧的照样保留，只是标成“被更新的改动替代”。new 自己比别的旧就把 new 标上。返回这次被标上的。"""
-    if not new.replaces or new.status != ACTIVE:
+def settle_versions(memories: list["Memory"], new: "Memory | None" = None) -> list["Memory"]:
+    """只沿明确的更正关系分组，保留整条链上最新的有效说法，不恢复被否定项。"""
+    links = {}
+    for m in memories:
+        if m.id and m.replaces:
+            links.setdefault(m.id, set()).add(m.replaces)
+            links.setdefault(m.replaces, set()).add(m.id)
+    if not links:
         return []
-    rivals = [x for x in memories if x is not new and x.id != new.id and x.status == ACTIVE and x.replaces == new.replaces]
-    if not rivals:
-        return []
-    newest = max(rivals, key=version_time)
-    if version_time(newest) > version_time(new):
-        targets, by = [new], newest
-    else:
-        targets, by = rivals, new
-    for x in targets:
-        x.status = NEGATED
-        x.events.append({"at": version_time(by) or time.time(), "action": "negated", "reason": NEWER_MARK + by.id})
-    return targets
+    active = {m.id: m for m in memories if m.status == ACTIVE and m.id in links}
+    seen, changed = set(), []
+    for key in ([new.id] if new is not None else links):
+        if key in seen:
+            continue
+        todo, group = [key], []
+        while todo:
+            mid = todo.pop()
+            if mid in seen:
+                continue
+            seen.add(mid)
+            todo.extend(links.get(mid, ()))
+            if mid in active:
+                group.append(active[mid])
+        if len(group) < 2:
+            continue
+        winner = max(group, key=lambda m: (version_time(m), m.created_at, m.id))
+        for x in group:
+            if x is not winner:
+                x.status = NEGATED
+                x.events.append({"at": version_time(winner), "action": "negated", "reason": NEWER_MARK + winner.id})
+                changed.append(x)
+    return changed
 
 
 def restore_rivals(memories: list[Memory], memory_id: str) -> list[Memory]:
@@ -509,6 +524,8 @@ class FileMemoryService:
                         out.append(Memory.from_json(line))
                     except (json.JSONDecodeError, TypeError):
                         continue
+        # 兼容已写入的旧镜像。只校正内存视图，不因查询而重写文件。
+        settle_versions(out)
         return out
 
     def _save(self, memories: list[Memory]) -> None:
@@ -641,6 +658,7 @@ class FileMemoryService:
                     raise ValueError(f"第 {number} 条记忆编号重复，无法核对依据")
                 seen.add(m.id)
                 out.append(m)
+        settle_versions(out)
         return out
 
     def purge(self, memory_id: str, reason: str) -> bool:

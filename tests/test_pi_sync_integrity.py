@@ -479,3 +479,50 @@ def test_readonly_never_consumes_damaged_or_unmatched_marker(tmp_path, marker):
     with pytest.raises(pc.PIError):
         svc.list_all_readonly()
     assert _snapshot(tmp_path) == before
+
+
+def test_chain_settles_to_one_active_version_after_overlay(tmp_path):
+    """一条更正链跨越多代、或另一台设备改自旧祖先时，只留下最新的有效说法。"""
+    a = Memory(id="a", content="周报先写结论", created_at=10, status=NEGATED, kind="preference")
+    b = Memory(id="b", content="周报先写风险", created_at=20, status=NEGATED, replaces="a", kind="preference")
+    c = Memory(id="c", content="周报先写进度", created_at=30, status=ACTIVE, replaces="b", kind="preference")
+    d = Memory(id="d", content="周报先写预算", created_at=40, status=ACTIVE, replaces="a", kind="preference")
+    out = pc.overlay([a, b, c, d], [])
+    assert [m.id for m in out if m.status == ACTIVE] == ["d"]
+    assert [m.id for m in out if m.status == ACTIVE and m.replaces == "a"] == ["d"]
+    # 撤回最新的一条之后，不能把更早的有效说法重新带回来。
+    withdrawn = pc.overlay(out, [pc.status_op("d", "negated", "撤回", at=50)])
+    assert [m.id for m in withdrawn if m.status == ACTIVE] == []
+
+
+def test_overlay_settles_chain_after_reopen_from_old_mirror(tmp_path):
+    """旧镜像里已有两条有效版本时，读取视图只保留最新的一条，不改写磁盘。"""
+    svc = pc.CloudMemoryService(tmp_path)
+    rows = [
+        Memory(id="a", content="周报先写结论", created_at=10, status=NEGATED, kind="preference"),
+        Memory(id="b", content="周报先写风险", created_at=20, status=NEGATED, replaces="a", kind="preference"),
+        Memory(id="c", content="周报先写进度", created_at=30, status=ACTIVE, replaces="b", kind="preference"),
+        Memory(id="d", content="周报先写预算", created_at=40, status=ACTIVE, replaces="a", kind="preference"),
+    ]
+    svc.path.write_text("".join(m.to_json() + "\n" for m in rows), encoding="utf-8")
+    before = svc.path.read_bytes()
+    assert [m.id for m in svc.list_all() if m.status == ACTIVE] == ["d"]
+    assert [m.id for m in svc.list_all_readonly() if m.status == ACTIVE] == ["d"]
+    assert [m.id for m in svc.search("周报")] == ["d"]
+    assert svc.path.read_bytes() == before
+
+
+@pytest.mark.parametrize("reply", [
+    {}, {"memories": None}, {"memories": [{}]},
+    {"memories": [{"key": "a", "content": "合成", "said_at": 1}]},
+    {"memories": [{"key": "a", "content": "合成", "said_at": 1, "status": ACTIVE},
+                  {"key": "a", "content": "重复", "said_at": 2, "status": ACTIVE}]},
+])
+def test_malformed_cloud_snapshot_keeps_existing_mirror(tmp_path, reply):
+    svc = pc.CloudMemoryService(tmp_path)
+    svc.cache.add(Memory(id="keep", content="保留本机镜像", created_at=1, status=ACTIVE))
+    before = _snapshot(tmp_path)
+    with pytest.raises(pc.PIError):
+        svc.refresh(SimpleNamespace(rpc=lambda _name: reply))
+    assert _snapshot(tmp_path) == before
+    assert [m.id for m in svc.list_all_readonly()] == ["keep"]

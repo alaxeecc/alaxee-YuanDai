@@ -36,7 +36,7 @@ import httpx
 
 from .net import NET
 from .memory import (ACTIVE, JUNK_REASONS, KINDS, NEGATED, NEWER_MARK, FileMemoryService,
-                     Memory, normalize, restore_rivals, settle_versions)
+                     Memory, normalize, restore_rivals, settle_versions, _evidence_row)
 from .tasks import redact
 
 DEFAULT_URL = "https://tctpvythljtfetyeyelc.supabase.co"
@@ -513,6 +513,8 @@ def overlay(memories: list[Memory], ops: list[dict]) -> list[Memory]:
     比云端那条后来的改动旧，就不盖住它（发上去云端也只记进经过）；同一条旧记忆的几个说法只留最新的。"""
     out = list(memories)
     by_key = {m.id: m for m in out}
+    # 先投影远端快照。每次重新激活都要先裁决，再套下一次撤回，避免旧版本复活。
+    settle_versions(out)
     for op in ops:
         t, key = op.get("type"), op.get("key")
         if t == "memory.purge":                  # 清掉了，只是还没发到云端：先别从云端那份里拿回来
@@ -536,11 +538,8 @@ def overlay(memories: list[Memory], ops: list[dict]) -> list[Memory]:
                 if op.get("reason"):
                     ev["reason"] = op["reason"]
                 m.events.append(ev)
-                if status == ACTIVE and m.replaces:       # 找回了旧的一个说法：它最新，别的说法让给它
-                    for x in out:
-                        if x is not m and x.status == ACTIVE and x.replaces == m.replaces:
-                            x.status = NEGATED
-                            x.events.append({"at": op.get("at"), "action": "negated", "reason": NEWER_MARK + m.id})
+                if status == ACTIVE:
+                    settle_versions(out, m)
     return out
 
 
@@ -804,9 +803,21 @@ class CloudMemoryService:
             self._recover()
             self.pending()   # 队列损坏或读不到时，不拿云端结果覆盖本地
         data = client.rpc("pi_memory_list")
-        if not isinstance(data, dict) or not isinstance(data.get("memories", []), list):
+        if not isinstance(data, dict) or not isinstance(data.get("memories"), list):
             raise PIError("rpc_error", "云端记忆列表格式不对")
-        cloud = [memory_from_cloud(x) for x in data.get("memories") or []]
+        cloud, seen = [], set()
+        try:
+            for x in data['memories']:
+                if (not isinstance(x, dict) or not {'key', 'content', 'said_at', 'status'} <= x.keys()
+                        or type(x['said_at']) not in (int, float) or x['key'] in seen
+                        or not isinstance(x.get('tags', []), list) or not isinstance(x.get('events', []), list)):
+                    raise ValueError
+                row = memory_from_cloud(x)
+                _evidence_row(row.to_json())
+                seen.add(row.id)
+                cloud.append(row)
+        except (ValueError, TypeError, AttributeError, OverflowError) as exc:
+            raise PIError('rpc_error', '云端记忆记录不完整或编号重复，保留原镜像') from exc
         with self._lock:
             mems = overlay(cloud, self.pending())
             self.cache._save(mems)
