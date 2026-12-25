@@ -35,7 +35,8 @@ from typing import Callable
 import httpx
 
 from .net import NET
-from .memory import ACTIVE, KINDS, NEGATED, NEWER_MARK, FileMemoryService, Memory, normalize, restore_rivals, settle_versions
+from .memory import (ACTIVE, JUNK_REASONS, KINDS, NEGATED, NEWER_MARK, FileMemoryService,
+                     Memory, normalize, restore_rivals, settle_versions)
 from .tasks import redact
 
 DEFAULT_URL = "https://tctpvythljtfetyeyelc.supabase.co"
@@ -45,7 +46,8 @@ DEFAULT_URL = "https://tctpvythljtfetyeyelc.supabase.co"
 DEFAULT_KEY = "sb_publishable_QOHFRr144oAPBx8rDW6iBg_XHDZ6gJV"
 KEY_ENV = "PI_SUPABASE_KEY"
 BATCH_OPS = 200          # pi_apply 一次最多 200 个改动
-TASK_LOCAL_ERRORS = {"rpc_error"}   # 只和这次发的内容有关的错误（别的任务照常发）
+TASK_GLOBAL_ERRORS = {"network", "pi_not_signed_in", "pi_session_expired", "pi_not_owner", "no_key",
+                      "denied", "not_deployed", "data_api_off"}  # 换一项任务也发不出去
 BATCH_EVENTS = 100       # pi_task_append 一次最多 100 条事件
 EVENT_LIMIT = 60000      # 单条事件 JSON 超过这么多字节，只发摘要 + 指纹
 REFRESH_EVERY = 60.0     # 多久从云端拉一次整份记忆（秒）
@@ -72,6 +74,10 @@ REJECT_TEXT = {
     "unknown_type": "不认识的改动",
     "op_id_reused": "同一个改动编号发过不同的内容",
     "bad_reason": "只有不是记忆的垃圾能清",
+    "local_queue_corrupt": "本机待发送记录损坏或读不到，已暂停收发，原件保留",
+    "task_gap": "本机任务记录缺号或编号重复，等补齐后再发",
+    "task_incomplete": "任务记录还没逐条确认完整",
+    "mirror_pending": "本机记忆镜像正在恢复，暂时无法核对依据",
 }
 
 
@@ -150,28 +156,26 @@ def _read_json(path: Path, default):
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    out = []
+    """收发文件只有还没创建才当空。碰到半行或读取错误，保留原件，整批停下。"""
     try:
-        with open(path, encoding="utf-8") as f:
+        f = path.open(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    out = []
+    with f:
+        try:
             for line in f:
-                try:
-                    item = json.loads(line)
-                except json.JSONDecodeError:
-                    continue    # 最后一行可能写到一半（断电）
-                if isinstance(item, dict):
-                    out.append(item)
-    except OSError:
-        pass
+                item = json.loads(line)
+                if not isinstance(item, dict):
+                    raise ValueError
+                out.append(item)
+        except ValueError as e:
+            raise PIError("local_queue_corrupt", f"{path.name} 第 {len(out) + 1} 条损坏，已暂停收发") from e
     return out
 
 
-def _append_jsonl(path: Path, items: list[dict]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8", errors="replace") as f:
-        for item in items:
-            f.write(json.dumps(item, ensure_ascii=False) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
+def _write_jsonl(path: Path, items: list[dict]) -> None:
+    _write_atomic(path, "".join(json.dumps(o, ensure_ascii=False, allow_nan=False) + "\n" for o in items))
 
 
 # ---------------------------------------------------------------- 登录与调用
@@ -542,6 +546,48 @@ def overlay(memories: list[Memory], ops: list[dict]) -> list[Memory]:
 
 # ---------------------------------------------------------------- 云端记忆（实现 MemoryService）
 
+class _CheckedAdd(FileMemoryService):
+    """沿用 FileMemoryService.add_checked 的全部校验；只有通过后的 add 改走先入队的路径。"""
+
+    def __init__(self, path: Path, commit: Callable):
+        super().__init__(path)
+        self._commit = commit
+
+    def add(self, memory: Memory) -> None:
+        self._commit(memory)
+
+
+def _validate_ops(ops: list[dict]) -> None:
+    ids = set()
+    for i, op in enumerate(ops, 1):
+        oid, key, kind = op.get("op_id"), op.get("key"), op.get("type")
+        valid = (isinstance(oid, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,120}", oid) and oid not in ids
+                 and isinstance(key, str) and _KEY_RE.fullmatch(key)
+                 and kind in ("memory.add", "memory.negate", "memory.restore", "memory.purge"))
+        if kind == "memory.add":
+            valid = valid and isinstance(op.get("content"), str) and isinstance(op.get("norm"), str)
+        if not valid or type(op.get("said_at" if kind == "memory.add" else "at")) not in (int, float):
+            raise PIError("local_queue_corrupt", f"待发送的第 {i} 条改动损坏或编号重复，已暂停收发")
+        ids.add(oid)
+
+
+def _match_receipts(ops: list[dict], result: dict) -> list[dict]:
+    """先整批校验，再按请求顺序配对。replayed 是标记，不是终态。"""
+    rows = result.get("receipts") if isinstance(result, dict) else None
+    if not isinstance(rows, list) or len(rows) != len(ops):
+        raise PIError("rpc_error", "云端回执数量不对")
+    expected = {o["op_id"] for o in ops}
+    by_id = {}
+    for row in rows:
+        oid = row.get("op_id") if isinstance(row, dict) else None
+        if not isinstance(oid, str) or oid not in expected or oid in by_id:
+            raise PIError("rpc_error", "云端回执编号缺失、重复或不属于这批改动")
+        if row.get("status") not in ("applied", "exists", "unchanged", "stale", "rejected", "conflict"):
+            raise PIError("rpc_error", "云端回执未确认最终结果")
+        by_id[oid] = row
+    return [by_id[o["op_id"]] for o in ops]
+
+
 class CloudMemoryService:
     """读本机镜像，写进待发送；PISync 负责发出去、拉回来。接口和 FileMemoryService 一样，Agent 不用改。"""
 
@@ -550,42 +596,96 @@ class CloudMemoryService:
         root.mkdir(parents=True, exist_ok=True)
         self.cache = FileMemoryService(root / "cache.jsonl")
         self.path = self.cache.path
+        self._checked = _CheckedAdd(self.path, self.add)
         self.outbox_path = root / "outbox.jsonl"
         self.receipts_path = root / "receipts.jsonl"
+        self._mirror_pending = root / "mirror_pending.json"
         self._lock = threading.RLock()
         self._send_lock = threading.Lock()
         self.wake = threading.Event()
         self.rejected: list[dict] = _read_json(root / "rejected.json", [])
 
-    # ----- 读：本机镜像
+    # ----- 读：本机镜像（上次写镜像中断时，先把已落盘的意图补到镜像上）
     def search(self, query: str, limit: int = 5) -> list[Memory]:
-        return self.cache.search(query, limit)
+        with self._lock:
+            self._recover()
+            return self.cache.search(query, limit)
 
     def list_all(self) -> list[Memory]:
-        return self.cache.list_all()
+        with self._lock:
+            self._recover()
+            return self.cache.list_all()
+
+    def list_all_readonly(self) -> list[Memory]:
+        """证据查询只读已完成的镜像。标记存在时连内容也不解析，留给普通读写恢复。"""
+        with self._lock:
+            try:
+                self._mirror_pending.lstat()  # 只有确实不存在才可读；权限错误不能当作无标记
+            except FileNotFoundError:
+                return self.cache.list_all_readonly()
+            raise PIError("mirror_pending", "本机记忆镜像待恢复，暂时无法核对依据")
 
     def get(self, memory_id: str) -> Memory | None:
-        return self.cache.get(memory_id)
+        with self._lock:
+            self._recover()
+            return self.cache.get(memory_id)
 
-    # ----- 写：镜像里立刻生效 + 进待发送
+    def _recover(self) -> None:
+        """只补中断的那一次写，不能把旧否定/恢复在已有镜像上反复叠加。调用时持有 _lock。"""
+        try:
+            ids = json.loads(self._mirror_pending.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except ValueError as e:
+            raise PIError("local_queue_corrupt", "镜像恢复标记损坏，已暂停写入") from e
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i for i in ids):
+            raise PIError("local_queue_corrupt", "镜像恢复编号损坏，已暂停写入")
+        by_id = {op["op_id"]: op for op in self.pending()}
+        ops = [by_id[oid] for oid in ids if oid in by_id]
+        # 标记先于入队写入：一条都没入队时镜像还没动；组内只出现一部分则不能猜。
+        if ops and len(ops) != len(ids):
+            raise PIError("local_queue_corrupt", "镜像恢复所需的改动不完整，已暂停写入")
+        if ops:
+            op = ops[0]
+            if op["type"] == "memory.purge":
+                self.cache.purge(op["key"], op["reason"])  # 只在仍存在时留一份最近删除
+            else:
+                self.cache._save(overlay(self.cache.list_all(), ops))
+        self._mirror_pending.unlink()
+
+    def _commit(self, ops: list[dict], apply: Callable) -> None:
+        """锁内依次写恢复编号、整组待发送、镜像。恢复标记不存内容，也不会发到 PI。"""
+        _write_atomic(self._mirror_pending, json.dumps([op["op_id"] for op in ops]))
+        self.enqueue(ops)
+        apply()
+        self._mirror_pending.unlink()
+
+    # ----- 写：先入待发送（写盘后才算数），再把同样的改动落到镜像
     def add(self, memory: Memory) -> None:
         with self._lock:
+            self._recover()
             memory.id = memory.id or new_key()
             memory.created_at = memory.created_at or time.time()
-            self.cache.add(memory)
-            self.enqueue([add_op(memory)])
+            op = add_op(memory)
+            existing = self.cache.get(memory.id) or self.cache.get(op["key"])
+            if existing is not None:
+                same = (existing.content in (memory.content, op["content"])
+                        and existing.source in (memory.source, op["source"]))
+                if not same:
+                    raise PIError("key_conflict", REJECT_TEXT["key_conflict"])
+                return  # 同一新增在写镜像失败后重试
+            self._commit([op], lambda: self.cache.add(memory))
 
     def add_checked(self, memory: Memory) -> Memory | None:
         with self._lock:
+            self._recover()
             memory.id = memory.id or new_key()
             memory.created_at = memory.created_at or time.time()
-            saved = self.cache.add_checked(memory)   # 同样的规则先在本机查一遍（云端会再查）
-            if saved is not None:
-                self.enqueue([add_op(saved)])
-            return saved
+            return self._checked.add_checked(memory)
 
     def _set(self, memory_id: str, action: str, reason: str = "") -> bool:
         with self._lock:
+            self._recover()
             m = self.cache.get(memory_id)
             if m is None:
                 return False
@@ -593,15 +693,13 @@ class CloudMemoryService:
                 return True
             op = status_op(memory_id, action, reason)
             ops = [op]
-            if action == "negated":
-                self.cache.negate(memory_id, reason)
-            else:
+            if action == "restored":
                 # PI 的 restore 只替换同一父项下的说法。跨代的版本经现有接口显式否定，离线重放也能保留选择。
                 for other in restore_rivals(self.cache.list_all(), memory_id):
                     if not m.replaces or other.replaces != m.replaces:
                         ops.append(status_op(other.id, "negated", NEWER_MARK + memory_id, at=op["at"]))
-                self.cache.restore(memory_id)
-            self.enqueue(ops)
+            self._commit(ops, lambda: self.cache.negate(memory_id, reason) if action == "negated"
+                         else self.cache.restore(memory_id))
             return True
 
     def negate(self, memory_id: str, reason: str = "") -> bool:
@@ -612,56 +710,102 @@ class CloudMemoryService:
 
     def purge(self, memory_id: str, reason: str) -> bool:
         with self._lock:
-            if not self.cache.purge(memory_id, reason):      # 本机先拿掉（原文留在本机 purged.jsonl）
+            if reason not in JUNK_REASONS:
+                raise ValueError(f"只有不是记忆的垃圾能清：{reason}")
+            self._recover()
+            if self.cache.get(memory_id) is None:
                 return False
-            self.enqueue([purge_op(memory_id, reason)])
+            self._commit([purge_op(memory_id, reason)], lambda: self.cache.purge(memory_id, reason))
             return True
 
     # ----- 待发送
     def enqueue(self, ops: list[dict]) -> None:
+        _validate_ops(ops)
         with self._lock:
-            _append_jsonl(self.outbox_path, ops)
+            current = self.pending()
+            by_id = {o["op_id"]: o for o in current}
+            for op in ops:
+                if op["op_id"] in by_id:
+                    if by_id[op["op_id"]] != op:
+                        raise PIError("local_queue_corrupt", "同一改动编号已有不同内容，已暂停写入")
+                    continue
+                current.append(op)
+                by_id[op["op_id"]] = op
+            if current:
+                _write_jsonl(self.outbox_path, current)
         self.wake.set()
 
     def pending(self) -> list[dict]:
-        return _read_jsonl(self.outbox_path)
+        with self._lock:
+            ops = _read_jsonl(self.outbox_path)
+            _validate_ops(ops)
+            return ops
+
+    def pending_count(self) -> int:
+        """状态页用：队列损坏或暂时读不到时，不拿 0 冒充“没有待发送”。"""
+        try:
+            return len(self.pending())
+        except (PIError, OSError):
+            return -1
 
     def flush(self, client: PIClient) -> dict:
-        """把待发送的改动发出去；拿到回执才从待发送里拿掉（回执先写盘）。"""
+        """整批核对 op_id 和终态；回执先写盘，再只拿掉已确认的编号。"""
         sent = applied = 0
+        rejected = corrected = 0
         with self._send_lock:
             while True:
-                ops = self.pending()[:BATCH_OPS]
+                with self._lock:
+                    self._recover()
+                    ops = self.pending()[:BATCH_OPS]
                 if not ops:
                     break
                 result = client.rpc("pi_apply", ops=ops)
-                receipts = result.get("receipts") or []
-                if len(receipts) != len(ops):
-                    raise PIError("rpc_error", "云端回执数量不对")
-                now = time.time()
-                _append_jsonl(self.receipts_path, [{"at": now, "op": op, "receipt": r} for op, r in zip(ops, receipts)])
-                for op, r in zip(ops, receipts):
-                    if r.get("status") in ("rejected", "conflict"):
-                        self._note_rejected(op, r, now)
-                    elif r.get("status") == "applied":
-                        applied += 1
-                done = {op["op_id"] for op in ops}
+                receipts = _match_receipts(ops, result)
+                rows = [{"at": time.time(), "op": op, "receipt": r} for op, r in zip(ops, receipts)]
                 with self._lock:
-                    rest = [op for op in self.pending() if op.get("op_id") not in done]
-                    _write_atomic(self.outbox_path, "".join(json.dumps(o, ensure_ascii=False) + "\n" for o in rest))
+                    # 同编号回执只记一次；回执与拒绝说明全部落盘后才出队。
+                    existing = _read_jsonl(self.receipts_path)
+                    known = {r["op"]["op_id"] for r in existing}
+                    new_rows = [row for row in rows if row["op"]["op_id"] not in known]
+                    if new_rows:
+                        _write_jsonl(self.receipts_path, existing + new_rows)
+                    for row in rows:
+                        op, r = row["op"], row["receipt"]
+                        status = r["status"]
+                        if status != "applied":
+                            corrected += 1
+                        if status in ("rejected", "conflict"):
+                            rejected += 1
+                            self._note_rejected(op, r, row["at"])
+                    applied += sum(1 for row in new_rows if row["receipt"]["status"] == "applied")
+                    # 入队与新批次之间可能又来了改动；只在原队列仍以本批开头时按编号出队。
+                    current = self.pending()
+                    if current[:len(ops)] != ops:
+                        raise PIError("local_queue_corrupt", "待发送队列在发送期间被改写，已暂停出队")
+                    rest = [op for op in current if op["op_id"] not in {o["op_id"] for o in ops}]
+                    _write_jsonl(self.outbox_path, rest)
                 sent += len(ops)
-        return {"sent": sent, "applied": applied}
+        return {"sent": sent, "applied": applied, "rejected": rejected, "corrected": corrected}
 
     def _note_rejected(self, op: dict, r: dict, now: float) -> None:
-        err = r.get("error") or r.get("status")
-        self.rejected = (self.rejected + [{"at": now, "type": op.get("type"), "key": op.get("key"),
-                                           "content": op.get("content", ""), "error": err,
-                                           "text": REJECT_TEXT.get(err, err)}])[-20:]
-        _write_atomic(self.root / "rejected.json", json.dumps(self.rejected, ensure_ascii=False))
+        err = r.get("error") or r["status"]
+        row = {"at": now, "op_id": op["op_id"], "status": r["status"], "type": op.get("type"),
+               "key": op.get("key"), "content": op.get("content", ""), "error": err,
+               "text": REJECT_TEXT.get(err, err)}
+        if any(x.get("op_id") == row["op_id"] for x in self.rejected):
+            return
+        rows = (self.rejected + [row])[-20:]
+        _write_atomic(self.root / "rejected.json", json.dumps(rows, ensure_ascii=False))
+        self.rejected = rows
 
     def refresh(self, client: PIClient) -> int:
         """用云端的整份记忆覆盖镜像，再叠上还没发出去的改动。"""
+        with self._lock:
+            self._recover()
+            self.pending()   # 队列损坏或读不到时，不拿云端结果覆盖本地
         data = client.rpc("pi_memory_list")
+        if not isinstance(data, dict) or not isinstance(data.get("memories", []), list):
+            raise PIError("rpc_error", "云端记忆列表格式不对")
         cloud = [memory_from_cloud(x) for x in data.get("memories") or []]
         with self._lock:
             mems = overlay(cloud, self.pending())
@@ -685,9 +829,9 @@ class CloudMemoryService:
             backup = str(dest)
         ops = migration_ops(old)
         with self._lock:
+            self._recover()
             if ops:
-                self.enqueue(ops)
-            self.cache._save(overlay(self.cache.list_all(), ops))
+                self._commit(ops, lambda: self.cache._save(overlay(self.cache.list_all(), ops)))
             info = {"at": time.time(), "memories": len(old), "ops": len(ops), "backup": backup,
                     "from": str(old_file)}
             _write_atomic(marker, json.dumps(info, ensure_ascii=False))
@@ -725,8 +869,19 @@ class TaskShipper:
     def __init__(self, root: Path, tasks_getter: Callable):
         self.path = root / "tasks_sent.json"
         self.tasks_getter = tasks_getter
-        self.problems: list[dict] = []
         self._lock = threading.Lock()
+        self.incomplete = 0
+        self.problems: list[dict] = self._problems(_read_json(self.path, {}))
+
+    @staticmethod
+    def _problems(cursor: dict) -> list[dict]:
+        rows = []
+        for tid, cur in cursor.items():
+            for p in cur.get("problems", []):
+                rows.append({"task_id": tid, **p})
+            if cur.get("retry"):
+                rows.append({"task_id": tid, **cur["retry"]})
+        return sorted(rows, key=lambda p: p["at"])[-20:]
 
     def _stores(self) -> list[tuple]:
         got = self.tasks_getter()
@@ -751,67 +906,121 @@ class TaskShipper:
         n = 0
         for store, _tag, meta in self._all():
             cur = cursor.get(meta.get("task_id"), {})
-            if cur.get("updated") != meta.get("updated") or cur.get("seq", 0) < store._last_seq(meta["task_id"]):
+            last = max(store._last_seq(meta["task_id"]), meta.get("last_seq") or 0, cur.get("through", 0))
+            if cur.get("retry") or cur.get("updated") != meta.get("updated") or cur.get("seq", 0) < last:
                 n += 1
-        return n
+        return n or self.incomplete
+
+    @staticmethod
+    def _events(store, meta: dict, through: int) -> list[dict]:
+        """tasks.jsonl 会跳过读坏的行。缺号（含 meta 已声明的尾部）等本机补齐，不猜已送达。"""
+        rows = store.events(meta["task_id"])
+        if any(not isinstance(e, dict) or type(e.get("seq")) is not int or e["seq"] < 1 for e in rows):
+            raise PIError("task_gap", "本机任务记录的序号不对")
+        events = sorted((e for e in rows if e["seq"] > through), key=lambda e: e["seq"])
+        ids = set()
+        for seq, ev in enumerate(events, through + 1):
+            eid = ev.get("event_id")
+            if ev["seq"] != seq or not isinstance(eid, str) or not eid or eid in ids:
+                raise PIError("task_gap", f"本机任务记录在第 {seq} 条缺失或编号重复")
+            ids.add(eid)
+        if through + len(events) < (meta.get("last_seq") or 0):
+            raise PIError("task_gap", "本机任务记录末尾缺失")
+        return events
+
+    @staticmethod
+    def _check_reply(batch: list[dict], reply: dict) -> dict:
+        """只有 stored + duplicate 和逐条可定位的拒收恰好覆盖整批，才知道哪些事件被确认。"""
+        invalid = PIError("rpc_error", "云端任务回执和发出的记录对不上")
+        if not isinstance(reply, dict):
+            raise invalid
+        stored, dup, problems = reply.get("stored"), reply.get("duplicate", 0), reply.get("problems", [])
+        if (type(stored) is not int or stored < 0 or type(dup) is not int or dup < 0
+                or not isinstance(problems, list) or stored + dup + len(problems) != len(batch)):
+            raise invalid
+        ids = {e["event_id"] for e in batch}
+        rejected = {}
+        for p in problems:
+            eid = p.get("event_id") if isinstance(p, dict) else None
+            if (not isinstance(eid, str) or eid not in ids or eid in rejected
+                    or p.get("error") not in ("bad_event", "conflict")):
+                raise invalid
+            rejected[eid] = p["error"]
+        last = reply.get("last_seq")
+        if "last_seq" in reply and (type(last) is not int or last < max(
+                (e["seq"] for e in batch if e["event_id"] not in rejected), default=0)):
+            raise invalid
+        return rejected
 
     def ship(self, client: PIClient) -> int:
+        # seq 是连续确认前缀；through 只表示逐条有结果（包括明确拒收），不能拿它报完成。
         stored = 0
         with self._lock:
             cursor = _read_json(self.path, {})
+            self.incomplete = 0
             for store, tag, meta in self._all():
-                tid = meta.get("task_id", "")
-                cur = cursor.get(tid, {})
-                events = [e for e in store.events(tid) if isinstance(e.get("seq"), int) and e["seq"] > cur.get("seq", 0)]
-                if not events and cur.get("updated") == meta.get("updated"):
-                    continue
-                events.sort(key=lambda e: e["seq"])
-                clean_meta = _clamp_meta({**meta, "source": tag} if tag else meta)
-                chunks = [events[i:i + BATCH_EVENTS] for i in range(0, len(events), BATCH_EVENTS)] or [[]]
+                tid, updated = meta["task_id"], meta.get("updated")
+                cur = cursor.setdefault(tid, {"seq": 0})
+                through = cur.get("through", cur.get("seq", 0))  # 兼容旧版 {seq, updated}
                 try:
-                    for chunk in chunks:
-                        r = self._send(client, tid, clean_meta, chunk)
-                        stored += int(r.get("stored") or 0)
-                        for p in r.get("problems") or []:
-                            self._problem({"task_id": tid, **p})
-                        if chunk:
-                            cur = {**cur, "seq": chunk[-1]["seq"]}
-                        cursor[tid] = cur
-                        _write_atomic(self.path, json.dumps(cursor, ensure_ascii=False))
+                    events = self._events(store, meta, through)
+                    if not events and not cur.get("retry") and cur.get("meta_sent", cur.get("updated")) == updated:
+                        self.incomplete += int(cur["seq"] < through)
+                        continue
+                    clean_meta = _clamp_meta({**meta, "source": tag} if tag else meta)
+                    for i in range(0, len(events) or 1, BATCH_EVENTS):
+                        chunk = events[i:i + BATCH_EVENTS]
+                        for batch, reply, stub in self._send(client, tid, clean_meta, chunk):
+                            rejected = self._check_reply(batch, reply)
+                            stored += reply["stored"]
+                            for ev in batch:
+                                error = rejected.get(ev["event_id"])
+                                if error or stub:
+                                    p = {"seq": ev["seq"], "event_id": ev["event_id"], "at": time.time(),
+                                         "error": error or "这条记录的内容云端不收，只存了一条说明",
+                                         "permanent": True, "retryable": False, "substituted": not error}
+                                    cur["problems"] = (cur.get("problems", []) + [p])[-20:]
+                                if not error and cur["seq"] + 1 == ev["seq"]:
+                                    cur["seq"] = ev["seq"]
+                                through = ev["seq"]
+                            cur.pop("retry", None)
+                            cur.pop("updated", None)
+                            cur.update(through=through, meta_sent=updated)
+                            if cur["seq"] == through and (not events or through == events[-1]["seq"]):
+                                cur["updated"] = updated
+                            _write_atomic(self.path, json.dumps(cursor, ensure_ascii=False))
                 except PIError as e:
-                    if e.code not in TASK_LOCAL_ERRORS:
-                        raise                       # 连不上、没登录这类：整次同步停下，过会儿再来
-                    # 只是这一个任务的内容云端不收：记下来，别的任务照常发，不让一个任务卡住全部
-                    self._problem({"task_id": tid, "error": str(e)})
-                    continue
-                cursor[tid] = {**cur, "updated": meta.get("updated")}
-                _write_atomic(self.path, json.dumps(cursor, ensure_ascii=False))
+                    if e.code in TASK_GLOBAL_ERRORS:
+                        raise  # 断网、未登录等由同步循环统一退避
+                    cur.pop("updated", None)
+                    cur["retry"] = {"at": time.time(), "code": e.code, "error": str(e)[:300],
+                                    "retryable": True, "permanent": False, "seq": through + 1}
+                    _write_atomic(self.path, json.dumps(cursor, ensure_ascii=False))
+                self.incomplete += int(bool(cur.get("retry")) or cur["seq"] < through)
+            self.problems = self._problems(cursor)
         return stored
 
-    def _problem(self, p: dict) -> None:
-        self.problems = ([x for x in self.problems if x != p] + [p])[-20:]
+    @staticmethod
+    def _send(client: PIClient, tid: str, meta: dict, chunk: list[dict]):
+        """只对明确的格式拒绝拆批；逐条交回游标落盘，后面断线也不重发已确认的说明。"""
+        def send(batch):
+            return client.rpc("pi_task_append", task_id=tid, meta=meta, events=batch)
 
-    def _send(self, client: PIClient, tid: str, meta: dict, chunk: list[dict]) -> dict:
-        """发一批；云端不收这一批时逐条发，实在发不了的那条换成一条说明（序号不断，后面的照常发）。"""
         try:
-            return client.rpc("pi_task_append", task_id=tid, meta=meta, events=[_clamp_event(e) for e in chunk])
+            yield chunk, send([_clamp_event(e) for e in chunk]), False
+            return
         except PIError as e:
-            if e.code not in TASK_LOCAL_ERRORS or not chunk:
+            if e.code != "pi_bad_request" or not chunk:
                 raise
-        out = {"stored": 0, "problems": []}
         for ev in chunk:
             try:
-                r = client.rpc("pi_task_append", task_id=tid, meta=meta, events=[_clamp_event(ev)])
+                yield [ev], send([_clamp_event(ev)]), False
             except PIError as e:
-                if e.code not in TASK_LOCAL_ERRORS:
+                if e.code != "pi_bad_request":
                     raise
                 stub = {k: ev[k] for k in ("schema", "event_id", "task_id", "session_id", "seq", "ts", "type", "actor") if k in ev}
                 stub["data"] = {"unsendable": True, "error": str(e)[:300]}
-                r = client.rpc("pi_task_append", task_id=tid, meta=meta, events=[stub])
-                out["problems"].append({"seq": ev.get("seq"), "error": "这条记录的内容云端不收，只存了一条说明"})
-            out["stored"] += int(r.get("stored") or 0)
-            out["problems"] += r.get("problems") or []
-        return out
+                yield [ev], send([stub]), True
 
 
 # ---------------------------------------------------------------- 后台同步
@@ -870,10 +1079,14 @@ class PISync:
                     # 每 15 秒醒一次的空转不进账本（check_sync 本来就盯着"上次什么时候成功过"）
                     from .checkup import mark
                     mark(None, "cloud_sync", "used", applied=applied)
-                if force_refresh or r["applied"] or time.time() - self._last_refresh > REFRESH_EVERY:
+                corrected = any(r.get(k) for k in ("corrected", "rejected", "stale", "needs_refresh"))
+                if force_refresh or applied or corrected or time.time() - self._last_refresh > REFRESH_EVERY:
                     self.memory.refresh(client)
                     self._last_refresh = time.time()
                     sync_settings(self.settings_getter(), client, force=force_refresh)   # 设置一分钟对一次就够
+                incomplete = getattr(self.shipper, "incomplete", 0)
+                if incomplete:
+                    raise PIError("task_incomplete", f"{incomplete} 件任务的记录还未确认完整，详情见任务同步问题")
                 self.status.update(last_sync=time.time(), last_error="")
                 return True
             except PIError as e:
@@ -1008,7 +1221,7 @@ class PIManager:
                 "settings_sync": self.settings.summary() if self.settings else None,
                 "key_masked": mask(self.key) if self.key else "",
                 "signed_in": bool(c and c.signed_in), "email": c.email if c else "",
-                "active": self.migrated, "pending": len(mem.pending()) if mem else 0,
+                "active": self.migrated, "pending": mem.pending_count() if mem else 0,
                 "tasks_unsent": self.sync.shipper.unsent() if self.sync else 0,
                 "last_sync": s.get("last_sync", 0.0), "last_error": s.get("last_error", ""),
                 "syncing": bool(s.get("running")), "rejected": list(reversed(mem.rejected[-5:])) if mem else [],

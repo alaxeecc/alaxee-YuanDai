@@ -65,7 +65,10 @@ class Memory:
     @classmethod
     def from_json(cls, s: str) -> "Memory":
         """兼容旧文件：缺少的字段用默认值，未知字段忽略。"""
-        data = json.loads(s)
+        return cls._from_dict(json.loads(s))
+
+    @classmethod
+    def _from_dict(cls, data: dict) -> "Memory":
         if data.get("source") == "user_confirmed":  # 旧名称
             data["source"] = "user_stated"
         known = {f.name for f in fields(cls)}
@@ -80,6 +83,7 @@ class MemoryService(Protocol):
     def negate(self, memory_id: str, reason: str = "") -> bool: ...
     def restore(self, memory_id: str) -> bool: ...
     def list_all(self) -> list[Memory]: ...
+    def list_all_readonly(self) -> list[Memory]: ...
     def get(self, memory_id: str) -> Memory | None: ...
     def add_checked(self, memory: Memory) -> Memory | None: ...
     def purge(self, memory_id: str, reason: str) -> bool: ...
@@ -446,6 +450,43 @@ def _replace_retrying(src: str, dst: Path, tries: int = 20) -> None:
             time.sleep(0.05)
 
 
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    # 同一行内的重复字段也会使证据有歧义（json.loads 默认只留最后一个）。
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("记忆字段重复")
+    return data
+
+
+def _evidence_row(line: str) -> Memory:
+    def timestamp(t) -> bool:
+        return type(t) in (int, float) and math.isfinite(t)
+
+    def reject_constant(value: str):
+        raise ValueError(f"非标准 JSON 数值：{value}")
+
+    data = json.loads(line, object_pairs_hook=_unique_fields, parse_constant=reject_constant)
+    if not isinstance(data, dict) or not {"id", "content", "source", "created_at"} <= data.keys():
+        raise ValueError("记忆缺少必要字段")
+    if "status" in data and data["status"] not in (ACTIVE, NEGATED):
+        raise ValueError("记忆状态无效")
+    if "source" in data and data["source"] not in ("user_stated", "user_confirmed", "agent_inferred", "system"):
+        raise ValueError("记忆来源无效")
+    m = Memory._from_dict(data)  # 兼容旧版 user_confirmed 及后加的可选字段
+    if (not isinstance(m.id, str) or not m.id.strip() or not isinstance(m.content, str) or not m.content.strip()
+            or m.status not in (ACTIVE, NEGATED) or m.source not in ("user_stated", "agent_inferred", "system")
+            or not timestamp(m.created_at) or not isinstance(m.kind, str) or (m.kind and m.kind not in KINDS)
+            or not isinstance(m.via, str) or not m.via.strip() or not isinstance(m.evidence, str)
+            or not isinstance(m.replaces, str) or not isinstance(m.events, list)
+            or not isinstance(m.tags, list) or not all(isinstance(tag, str) for tag in m.tags)):
+        raise ValueError("记忆字段无效")
+    for event in m.events:
+        if (not isinstance(event, dict) or event.get("action") not in ("negated", "restored")
+                or not timestamp(event.get("at")) or not isinstance(event.get("reason", ""), str)):
+            raise ValueError("记忆经过无效")
+    return m
+
+
 class FileMemoryService:
     """P1 本地实现：JSONL 存储 + 关键词重叠检索。"""
 
@@ -586,6 +627,21 @@ class FileMemoryService:
 
     def list_all(self) -> list[Memory]:
         return self._load()
+
+    def list_all_readonly(self) -> list[Memory]:
+        """证据查询必须读全，不能像普通读取那样略过可能包含更正或否定的坏行。"""
+        out, seen = [], set()
+        with self._lock, _open_retrying(self.path) as stream:
+            for number, line in enumerate(stream, 1):
+                try:
+                    m = _evidence_row(line)
+                except (ValueError, TypeError, AttributeError, OverflowError) as exc:
+                    raise ValueError(f"第 {number} 条记忆损坏，无法核对依据") from exc
+                if m.id in seen:
+                    raise ValueError(f"第 {number} 条记忆编号重复，无法核对依据")
+                seen.add(m.id)
+                out.append(m)
+        return out
 
     def purge(self, memory_id: str, reason: str) -> bool:
         """清掉一条不是记忆的垃圾（语音转错、误输入）：从记忆里拿掉。reason 必须是 JUNK_REASONS 里的。

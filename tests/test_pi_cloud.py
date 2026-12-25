@@ -412,7 +412,7 @@ def test_one_task_the_cloud_refuses_does_not_block_the_others(tmp_path):
     class Client:
         def rpc(self, fn, **args):
             if any("云端不收" in json.dumps(e, ensure_ascii=False) for e in args["events"]):
-                raise pc.PIError("rpc_error", "云端出错：坏内容")
+                raise pc.PIError("pi_bad_request", "发给云端的内容格式不对")
             sent.append((args["task_id"], [e["seq"] for e in args["events"]], [e.get("data", {}).get("unsendable") for e in args["events"]]))
             return {"stored": len(args["events"])}
 
@@ -424,7 +424,8 @@ def test_one_task_the_cloud_refuses_does_not_block_the_others(tmp_path):
             by.setdefault(tid, []).append((s, bool(f)))
     assert [s for s, _ in by[a.task_id]] == sorted(s for s, _ in by[a.task_id])     # 序号不断
     assert any(f for _, f in by[a.task_id]) and b.task_id in by
-    assert sh.unsent() == 0 and any(p["task_id"] == a.task_id for p in sh.problems)
+    assert sh.unsent() == 0 and any(p["task_id"] == a.task_id and p["substituted"] for p in sh.problems)
+    assert pc.TaskShipper(tmp_path, lambda: tasks).problems == sh.problems
 
     class Down:
         def rpc(self, fn, **args):
