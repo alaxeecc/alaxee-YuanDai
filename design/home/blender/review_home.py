@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE))
 import build_home as home
 
 CAMERAS = ('bedroom_main', 'living_main', 'kitchen_main', 'bath_main', 'hall_entry', 'closet_main')
-DETAIL_CAMERAS = ('bedroom_bed_close', 'living_sofa', 'kitchen_layout', 'kitchen_fridge', 'closet_mirror', 'closet_entry_detail')
+DETAIL_CAMERAS = ('bedroom_bed_close', 'living_sofa', 'kitchen_layout', 'kitchen_fridge', 'closet_mirror', 'closet_entry_detail', 'bath_vanity')
 DEFAULT_SOURCE = home.HOME / 'export' / 'yuandai_home_blender_preview.blend'
 
 
