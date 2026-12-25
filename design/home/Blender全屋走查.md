@@ -193,3 +193,19 @@ blender -b -P design/home/blender/review_home.py -- --source design/home/export/
 ```
 
 本机另一次复现的被子、毯子及第一只枕头网格顶点哈希与交付文件一致；这不保证不同版本或硬件的模拟完全一致。检查仅覆盖床品与地面高度、枕头及玩偶网格包围盒、床头方向、纱帐和六房相机；人体、毛发、毯子自碰撞和真实可达性仍未验收。被子视觉上仍较平、枕角偏尖，玄关仍暗，四房与客厅也没有随本轮重做。正式生成器、户型、网页和 UE 尚未同步，不能把该样板视为全屋最终版。
+
+## 衣帽间与玄关独立样板（2026-12）
+
+`export/yuandai_home_closet_study.blend` 基于卧室床组候选，不覆盖正式生成器、网页模型或 UE 场景。保留卧室、公共空间与冰箱样板；西侧原实心衣柜改为分层柜体，四扇门及入室门增加可单独旋转的 Empty 铰链；加入少量叠衣、缩小并移动换鞋凳，添加玄关顶面及镜前辅助光。镜子原先的矩形和圆盘镜面重叠导致黑色半圆，试验版替换为单一拱形面。`closet_mirror` 是额外视角，不是人物视线或空间净宽测量。模型是概念细节，门把手与铰链配置及真实五金仍需设计。
+
+复现（使用 Blender 4.3 与 PyYAML，输出文件不得存在）：
+
+```sh
+blender -b -P design/home/blender/closet_study.py -- --output /tmp/closet-study.blend
+blender -b -P design/home/blender/check_closet_study.py -- /tmp/closet-study.blend
+blender -b -P design/home/blender/review_home.py -- --source /tmp/closet-study.blend --time day --samples 8 --draft-no-fur --closet-open-degrees 75 --closet-entry-open-degrees 90 --cameras closet_main,closet_mirror --render-dir /tmp/closet-open
+```
+
+昼夜六房与镜前图在 `screenshots/home-review/blender-closet/{day,night}/`，开门在 `day-open/`；均为 640×360、8 样本、关闭毛发的草图，不代表最终毛发/性能。玄关和衣帽间夜图仍有整体偏暖、平的问题，不能认为照明设计已完成。
+
+有限检查：衣柜门 0 至 90 度（每 5 度，四门同时）、入室门 0 至 90 度（每 5 度，衣柜关闭）分别测试门板相对选定柜体、镜、凳及另一组门的评估 AABB；四衣柜门也彼此比较，未报超过 1mm 的正体积重叠。把手、墙、全部内容物、两个门组同时打开、采样间连续角度及人体均不在此检查范围，AABB 也不是精确碰撞。原西柜与南柜外包围盒 y 范围分别约 0.70–2.74m 和 0.12–0.65m，转角表观留缝约 0.05m；南柜内靠西物品并非因柜体 AABB 相交而被判穿插，但是否可伸手取用未验证。镜前位置、凳子和开启门扇占用不构成人体净空或施工尺度验收。

@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE))
 import build_home as home
 
 CAMERAS = ('bedroom_main', 'living_main', 'kitchen_main', 'bath_main', 'hall_entry', 'closet_main')
-DETAIL_CAMERAS = ('bedroom_bed_close', 'living_sofa', 'kitchen_layout', 'kitchen_fridge')
+DETAIL_CAMERAS = ('bedroom_bed_close', 'living_sofa', 'kitchen_layout', 'kitchen_fridge', 'closet_mirror')
 DEFAULT_SOURCE = home.HOME / 'export' / 'yuandai_home_blender_preview.blend'
 
 
@@ -96,6 +96,10 @@ def main(argv):
     parser.add_argument('--samples', type=int, default=8)
     parser.add_argument('--fridge-open-degrees', type=float, default=None,
                         help='temporary pose of both study fridge doors for rendering (0–90 degrees)')
+    parser.add_argument('--closet-open-degrees', type=float, default=None,
+                        help='temporarily open wardrobe doors for rendering (0–90 degrees)')
+    parser.add_argument('--closet-entry-open-degrees', type=float, default=None,
+                        help='temporarily open closet entry door for rendering (0–90 degrees)')
     parser.add_argument('--draft-no-fur', action='store_true',
                         help='render a faster draft without particle fur; saved scene is unchanged')
     parser.add_argument('--cameras', default=','.join(CAMERAS), help='main or supported detail camera names')
@@ -119,6 +123,9 @@ def main(argv):
         parser.error('--baseline-bedroom-camera requires --render-dir')
     if args.fridge_open_degrees is not None and (not args.render_dir or not math.isfinite(args.fridge_open_degrees) or not 0 <= args.fridge_open_degrees <= 90):
         parser.error('--fridge-open-degrees needs --render-dir and a value between 0 and 90')
+    for value in (args.closet_open_degrees, args.closet_entry_open_degrees):
+        if value is not None and (not args.render_dir or not math.isfinite(value) or not 0 <= value <= 90):
+            parser.error('closet door poses need --render-dir and values between 0 and 90')
     if args.save and args.save.resolve() == args.source.resolve():
         parser.error('refusing to overwrite the source baseline')
     bpy.ops.wm.open_mainfile(filepath=str(args.source.resolve()))
@@ -143,6 +150,18 @@ def main(argv):
                     raise ValueError('source does not contain the study fridge hinges')
                 hinge.rotation_euler.z = -math.radians(args.fridge_open_degrees)
             bpy.context.view_layer.update()
+        if args.closet_open_degrees is not None:
+            for index in range(4):
+                hinge = bpy.data.objects.get(f'衣柜门铰链_试验{index}')
+                if hinge is None or hinge.type != 'EMPTY':
+                    raise ValueError('source does not contain study wardrobe hinges')
+                hinge.rotation_euler.z = -math.radians(args.closet_open_degrees)
+        if args.closet_entry_open_degrees is not None:
+            hinge = bpy.data.objects.get('衣帽间入门铰链_试验')
+            if hinge is None or hinge.type != 'EMPTY':
+                raise ValueError('source does not contain study entry hinge')
+            hinge.rotation_euler.z = math.radians(args.closet_entry_open_degrees)
+        bpy.context.view_layer.update()
         for name in cameras:
             if bpy.data.objects.get(name) is None:
                 if name not in home.CAMERAS:
