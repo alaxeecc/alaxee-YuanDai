@@ -179,6 +179,12 @@ DYNAMIC_NOTE = ("## 此刻的背景\n用户的话后面可能附有一段【此�
                 "前面几句话后面附的是当时的背景，附过的记忆照样有效；时间、你在做什么这类会变的，以最后一句后面附的为准。")
 BACKGROUND_HEAD = "【此刻的背景（远黛自己附上的参考，不是用户说的话）】"
 RESUME_MARK = "【继续】"                 # progress.py 的 RESUME_NOTE / PARTIAL_NOTE 开头：点“继续”时程序写的那句
+_MEMORY_HEADS = ("## 你从用户的纠正里学到的", "## 你从他的纠正里学到的",
+                 "## 你记得的关于用户的事", "## 你记得的关于他的事", "以前的情况（",
+                 "用户否定过下面这些", "他否定过下面这些", "## 你们以前聊过的事",
+                 "## 他对你的要求（", "## 他的喜好和对你的要求", "## 用户的喜好和对你的要求",
+                 "## 你自己上网学会的", "## 你自己（你以前说过的）")
+_DEFAULT_LIMIT = '按以往默认，本轮回答上限为 '
 
 
 def prompt_template(planning: bool = True) -> str:
@@ -630,6 +636,14 @@ VOICE_HINT = """## 语音对话、语音输入：他的话很多是说出来再�
 没有这个标记的话是在聊天框里发的（打的字或者输入法语音转的），照平常聊天回。"""
 
 
+# 旧检查点没有区间。只认程序插话模板的完整开头，兼容称呼转换前后的写法。
+_LEGACY_NOTES = {
+    form: 'task.added' if template == ADDED_NOTE else 'task.interjected'
+    for template in (INTERJECTION_NOTE, CONTINUED_NOTE, ADDED_NOTE)
+    for form in (template.partition('{text}')[0], as_him(template.partition('{text}')[0]))
+}
+_LEGACY_NOTES.update({RESUME_MARK: 'task.resume_note', '【源变了】你做这件事时读过的 ': 'source.changed'})
+
 # 她看的说明里不叫他“用户”（她会跟着叫）：都换成“他”（memory.as_him；引号里的“用户”不换）
 SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE, REPAIR_PROMPT, INTERJECTION_NOTE, CUT_NOTE, \
     CUT_NOTE_NOTHING, VOICE_HINT, ADDED_NOTE, CONTINUED_NOTE = (
@@ -637,6 +651,7 @@ SYSTEM_PROMPT, WORKFLOW_BASIC, WORKFLOW_PLANNING, DYNAMIC_NOTE, REPAIR_PROMPT, I
                             CUT_NOTE, CUT_NOTE_NOTHING, VOICE_HINT, ADDED_NOTE, CONTINUED_NOTE))
 SCHEDULED_NOTE, ASIDE_TAIL = as_him(SCHEDULED_NOTE), as_him(ASIDE_TAIL)
 BACKGROUND_HEAD = as_him(BACKGROUND_HEAD)
+_BACKGROUND_SEP = f'\n\n{BACKGROUND_HEAD}\n'
 META_PROMPT = as_him(META_PROMPT)
 
 
@@ -732,7 +747,12 @@ class Agent:
         register_chat_tools(self.tools, self.ventures)
         # 她自己用工具时摸索出的经验（detours.py）：写进工具说明里
         from .detours import tool_notes
-        self.tools.notes = lambda: tool_notes(self.memory.list_all())
+        # 续办跳过召回，组装工具说明也不能绕路重读记忆；不影响工具本身。
+        def current_tool_notes():
+            ledger = getattr(self, '_ledger', None)
+            return {} if ledger and ledger.resumed else tool_notes(self.memory.list_all())
+
+        self.tools.notes = current_tool_notes
         # 任务计划与自我提醒（planning.py）；settings.planning 为 False 时是 P2 之前的做法（评估对比用）
         self.planning = bool(getattr(settings, "planning", True))
         self._plan = Plan()
@@ -743,6 +763,7 @@ class Agent:
             register_plan_tool(self.tools, lambda: self._plan, lambda: getattr(self.looker, "media_dir", None))
         # 翻原文（recall.py）：眼前剪短、收成摘要的，原文都在任务记录里，她用 task_recall 一字不差取回 / 在里面找
         self._task_messages: list[dict] = []
+        self._background_spans: list[tuple[int, int, int, int]] | None = None
         register_recall(self.tools, lambda: self._task_messages, self.tasks,
                         lambda: getattr(self.tools, "task_id", "") or "")
         # 派出去查（research.py）：要读好几个网页的，交给一个只有搜索 / 读网页的助手，用干净的上下文查，只交回报告
@@ -847,7 +868,7 @@ class Agent:
             run.event("task.added", text=text[:500])
             emit(StepRecord("added", {"text": text}))
         if got:
-            run.checkpoint(messages)
+            self._checkpoint(run, messages)
         return len(got)
 
     def _queue_source_note(self, url: str, note: str) -> None:
@@ -867,7 +888,7 @@ class Agent:
                 messages.append({"role": "user", "content": note})
             run.event("source.changed", url=url, text=note[:300])
         if got:
-            run.checkpoint(messages)
+            self._checkpoint(run, messages)
         return len(got)
 
     def _left_unread(self) -> list[str]:
@@ -1344,7 +1365,10 @@ class Agent:
         # 隔了一阵的话标上时间（同一段聊天隔了一夜也分得清）。以前附过的背景跟着那句话（和当时发的一模一样）
         # 回查时不让摘要、原话开头或以前缓存的同一份笔记与本轮证据竞争。
         # 不改动原始消息/笔记；当前记忆重新附全，不能按这次没发的旧背景去重。
-        context = plain_context(stamped(recent, self._turn_started), with_context=not focus.recovered)
+        # 只在本地检查点记下程序附加的区间，不往模型消息里塞元数据，也不从原话猜边界。
+        spans = []
+        context = plain_context(stamped(recent, self._turn_started), with_context=not focus.recovered,
+                                background_spans=spans)
         notes = '' if focus.recovered else self.earlier.block(earlier)
         gap = gap_note(self._history, self._turn_started)
         odd = self.rhythm.note_now(self._turn_started) if getattr(self, "rhythm", None) is not None else ""
@@ -1368,12 +1392,17 @@ class Agent:
         background = fresh_background(as_him(background), '' if focus.recovered else seen_context(recent)) if background else ""
         self._turn_context = '' if focus.recovered else background
         # 临时裁决只随当前模型输入发送，不能成为下轮缓存背景或用户原话。
-        background = '\n\n'.join(part for part in (background, turn.instruction()) if part)
-        said = f"{spoken}\n\n{BACKGROUND_HEAD}\n{background}" if background else spoken
-        said = did_carry(recent) + said               # 她上一句那一轮实际做了什么（下一句时 plain_context 放在同一个位置）
+        instruction = turn.instruction()
+        background = '\n\n'.join(part for part in (background, instruction) if part)
+        spoken = did_carry(recent) + spoken
+        said = spoken + _BACKGROUND_SEP + background if background else spoken
         messages = [{"role": "system", "content": self.system_prompt(voice=voice, query=user_input, dynamic=False)}] \
             + context + [{"role": "user", "content": said}]
 
+        # 历史消息在 system 之后；同一条用户消息可能合并过多段历史。
+        self._background_spans = [(i + 1, start, end, split) for i, start, end, split in spans]
+        if background:
+            self._background_spans.append((len(messages) - 1, len(spoken), len(said), len(said) - len(instruction)))
         run = self.tasks.start(goal=user_input, session_id=self.session_id, model=self.settings.model)
         self.source_watch.set_task(run.task_id)      # 这个任务读过的源开始盯（source_diff.py）
         self._plan, self._watch = Plan(), LoopWatch()
@@ -1396,9 +1425,7 @@ class Agent:
         if focus.recovered:
             # 重启后只保留“不得操作”，不靠检查点重放窗口外的引用或恢复操作权限。
             run.update(reference_only=True)
-            run.checkpoint(messages, reference_only=True)
-        else:
-            run.checkpoint(messages)
+        self._checkpoint(run, messages)
         emit(StepRecord("task", {"task_id": run.task_id, "resumed": False}))
         try:
             result = RunResult(answer='', task_id=run.task_id, turn_memory=turn)
@@ -1606,6 +1633,115 @@ class Agent:
                should_stop: Callable[[], bool] | None = None, interjection: str | None = None) -> RunResult:
         return foreground_turn(lambda: self._resume_turn(task_id, on_step, should_stop, interjection))
 
+    def _checkpoint(self, run: TaskRun, messages: list[dict]) -> None:
+        # 每次都覆盖整个检查点。区间留在本地，不改变模型消息或历史账本。
+        extra = {}
+        if self._background_spans is not None and run is self._active_run:
+            extra['background_spans'] = self._background_spans
+            if run.meta.get('reference_only'):
+                extra['reference_only'] = True
+        run.checkpoint(messages, **extra)
+
+    @staticmethod
+    def _legacy_backgrounds(messages: list[dict], goal: str, events: list[dict]) -> list[tuple[int, int, int, int]]:
+        """旧版只存平展文本。先定位任务轮，只有这一轮后面才可能拼接本任务的补充。"""
+        users = {}
+        for index, message in enumerate(messages):
+            if message.get('role') == 'tool' or message.get('tool_calls'):
+                break
+            if message.get('role') == 'user' and isinstance(message.get('content'), str):
+                users[index] = message['content']
+        if not any(_BACKGROUND_SEP in text for text in users.values()):
+            return []
+
+        # task.started 记的是 len(context) // 2；system 后有偶数或奇数条历史。
+        # 用原文核对位置，不能在记忆正文里搜索同名词，也不能让历史引文冒充补充。
+        turns = next((e['data'].get('context_turns') for e in events if isinstance(e, dict)
+                      and e.get('type') == 'task.started' and isinstance(e.get('data'), dict)), None)
+        candidates = []
+        for index, text in users.items():
+            if type(turns) is int and (index - 1) // 2 != turns:
+                continue
+            prefix = re.match(r'(?:〔程序记录：[^〕]*〕\n)?(?:〔\d\d-\d\d 周. \d\d:\d\d〕)?', text).end()
+            for pos in {0, prefix}:
+                if goal and text.startswith(goal, pos):
+                    candidates.append((index, pos + len(goal)))
+        ambiguous = '旧检查点无法区分原话和记忆背景，请重新发起任务'
+        if len(candidates) != 1:
+            raise ValueError(ambiguous)
+        (current, goal_end), = candidates
+        spans = []
+        for index, text in users.items():
+            if index > current:
+                break
+            after, end = 0, len(text)
+            if index == current:
+                after = goal_end
+                # 模板本身不是证据。按任务事件核实第一条补充，后面的引用全部原样保留。
+                notes = [(p, note) for note in _LEGACY_NOTES if (p := text.find('\n\n' + note, after)) >= 0]
+                if notes:
+                    end, note = min(notes)
+                    kind = _LEGACY_NOTES[note]
+                    data = next((e.get('data') for e in events if isinstance(e, dict) and e.get('type') == kind), None)
+                    value = data.get('note' if kind == 'task.resume_note' else 'text') if isinstance(data, dict) else None
+                    offset = end + 2 + (len(note) if kind in ('task.added', 'task.interjected') else 0)
+                    if not isinstance(value, str) or not value or not text.startswith(value, offset):
+                        raise ValueError(ambiguous)
+            start = text.rfind(_BACKGROUND_SEP, after, end)
+            if start < 0:
+                continue
+            # 多个分隔符可能来自原话引用，也可能是合并历史。前一段若已经含
+            # 记忆条目，不能只清最后一段，亦不能越过未知边界删除原话。
+            first = text.find(_BACKGROUND_SEP, after, start)
+            if first >= 0 and any(line.startswith(('- [', '- (', _DEFAULT_LIMIT))
+                                  for line in text[first:start].splitlines()):
+                raise ValueError(ambiguous)
+            if index < current:
+                # 历史消息没有单独保存的原文。只有标题、没有程序条目的引文不能当记忆删。
+                lines = text[start + len(_BACKGROUND_SEP):end].splitlines()
+                if any(line.startswith(_MEMORY_HEADS) for line in lines) and not any(
+                        line.startswith(('- [', '- (')) for line in lines):
+                    raise ValueError(ambiguous)
+            spans.append((index, start, end, end))
+        return spans
+
+    @staticmethod
+    def _resume_context(messages: list[dict], spans) -> None:
+        """只剥离程序背景里的旧记忆。空区间表示已处理，不能再猜一次原话边界。"""
+        # 先验证整个区间表，损坏时不按错误偏移删原话，也不带着旧要求继续。
+        previous = (-1, 0)
+        if not isinstance(spans, list):
+            raise ValueError('任务检查点的背景区间无效')
+        for span in spans:
+            if not isinstance(span, (tuple, list)) or len(span) != 4 or not all(type(x) is int for x in span):
+                raise ValueError('任务检查点的背景区间无效')
+            index, start, end, instruction_at = span
+            message = messages[index] if 0 <= index < len(messages) else {}
+            text = message.get('content')
+            if (message.get('role') != 'user' or not isinstance(text, str) or (index, start) < previous
+                    or not 0 <= start < instruction_at <= end <= len(text)
+                    or not text.startswith(_BACKGROUND_SEP, start, instruction_at)):
+                raise ValueError('任务检查点的背景区间无效')
+            previous = index, end
+        # 同一条消息可能合并多段历史，从后往前替换，前面的位置不变。
+        for index, start, end, instruction_at in reversed(spans):
+            message = messages[index]
+            text = message['content']
+            # dynamic_context 最后才附记忆，其正文也可能含空行、标题，不能据此重新开放。
+            # 本轮的指代、只读限制另有边界；默认字数可能单独出现（前文已缓存记忆）。
+            kept = []
+            for line in text[start + len(_BACKGROUND_SEP):instruction_at].split('\n'):
+                if line.startswith(_MEMORY_HEADS):
+                    break
+                if not line.startswith(_DEFAULT_LIMIT):
+                    kept.append(line)
+            context = '\n'.join(kept).rstrip('\n')
+            instruction = '\n'.join(line for line in text[instruction_at:end].split('\n')
+                                    if not line.startswith(_DEFAULT_LIMIT))
+            refreshed = '\n\n'.join(part for part in (context, instruction) if part)
+            replacement = _BACKGROUND_SEP + refreshed if refreshed else ''
+            messages[index] = {**message, 'content': text[:start] + replacement + text[end:]}
+
     def _resume_turn(
         self,
         task_id: str,
@@ -1620,12 +1756,27 @@ class Agent:
         从检查点恢复完整的消息列表。中断时结果没记下来的工具调用：
         只读的直接重做；可能有副作用的不重做，告诉模型“结果不明，先检查再决定”。
         """
+        # 旧版边界不可靠时，先停止，不能开启源监控、改运行状态或触发工具。
+        meta = self.tasks.meta(task_id)
+        if meta is None:
+            raise KeyError(f"找不到任务 {task_id}")
+        if meta.get("status") not in RESUMABLE:
+            raise ValueError(f"这个任务{STATUS_TEXT.get(meta.get('status'), meta.get('status'))}，不需要继续")
+        cp = self.tasks.checkpoint(task_id)
+        if not cp or not isinstance(cp.get("messages"), list) or not cp["messages"]:
+            raise ValueError("这个任务没有可用的检查点，无法继续")
+        messages: list[dict] = cp['messages']
+        spans = cp.get('background_spans')
+        if 'background_spans' not in cp:
+            spans = self._legacy_backgrounds(messages, meta.get('goal') or '', self.tasks.events(task_id))
+        self._resume_context(messages, spans)
+        self._background_spans = []
         self.last_turn_memory = cognition.TurnMemory(limit_source='resumed')
         self.last_memory_cap, self.last_reply_limit = {}, 0
         self.last_lessons = []           # 接着做的任务：这一轮没有重新挑方法
         self.source_watch.set_task(task_id)          # 接着盯这个任务读过的源（source_diff.py）
         led = self._ledger = Ledger(resumed=True)
-        led.skip(RECALL, "接着做：用的是当初挑好的记忆")
+        led.skip(RECALL, "接着做：不重新取记忆，也不沿用检查点里的旧记忆要求")
         # 接着做的：他这句话的时间用当初说的时候（没做成的那条记录里有）
         self._turn_images = None
         self._turn_files = None
@@ -1636,15 +1787,6 @@ class Agent:
                                    if self._history[i].get("task_id") == task_id), None)
         emit = on_step or (lambda _s: None)
         stopped = should_stop or (lambda: False)
-        meta = self.tasks.meta(task_id)
-        if meta is None:
-            raise KeyError(f"找不到任务 {task_id}")
-        if meta.get("status") not in RESUMABLE:
-            raise ValueError(f"这个任务{STATUS_TEXT.get(meta.get('status'), meta.get('status'))}，不需要继续")
-        cp = self.tasks.checkpoint(task_id)
-        if not cp or not isinstance(cp.get("messages"), list) or not cp["messages"]:
-            raise ValueError("这个任务没有可用的检查点，无法继续")
-        messages: list[dict] = cp["messages"]
         previous = meta.get("status")
         self._plan, self._watch = Plan.from_dict(meta.get("plan")), LoopWatch()
         self._obstacles, self._held = ObstacleLog(), set()
@@ -1695,7 +1837,7 @@ class Agent:
                 run.event("tool.unknown_outcome", name=name, call_id=tc.get("id", ""))
                 emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
                                                 "result_preview": content, "ms": 0}))
-                run.checkpoint(messages)
+                self._checkpoint(run, messages)
 
         # 告诉模型做到哪一步了，只做剩下的（部分完成：只补检查员指出的问题；插话：交给她判断）
         history_goal = None
@@ -1718,7 +1860,7 @@ class Agent:
                 messages.append({"role": "user", "content": note})
             if not interjection:
                 run.event("task.resume_note", previous_status=previous, note=note[:2000])
-            run.checkpoint(messages)
+            self._checkpoint(run, messages)
         if previous == PARTIAL and not interjection:
             history_goal = "（接着把上次没做好的部分补上）"
         try:
@@ -1999,7 +2141,7 @@ class Agent:
         bench = getattr(self.tools, "workbench", None)
         for type_, data in (bench.drain(run.task_id) if bench is not None else []):
             run.event("workbench." + type_, **data)       # 拿了副本 / 合并 / 检查没过：同步到云端，好算“怎么算成”
-        run.checkpoint(messages)
+        self._checkpoint(run, messages)
         images = re.findall(r"\[图片 (mcp-\d{8}-\d{6}-[0-9a-f]{6}\.(?:png|jpg|webp|gif))\]", tool_result)[:8]
         emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
                                         "result_preview": tool_result[:500], "ms": ms, "images": images}))
@@ -2020,7 +2162,7 @@ class Agent:
             if stuck and messages and messages[-1].get("role") == "tool":
                 messages[-1]["content"] += "\n\n" + sb.SELF_NOTE
                 run.event("stepback.self")
-                run.checkpoint(messages)
+                self._checkpoint(run, messages)
             return
         who = label_of(thinker) or "更强的模型"
         plan = self._plan.render() if self.planning and not self._plan.empty() else ""
@@ -2042,7 +2184,7 @@ class Agent:
         run.event("stepback.done", verdict=verdict, text=back.last[:1000], model=who)
         if messages and messages[-1].get("role") == "tool":
             messages[-1]["content"] += "\n\n" + back.note(who)
-            run.checkpoint(messages)
+            self._checkpoint(run, messages)
         emit(StepRecord("thought", {"content": f"（退一步看：{verdict}）"}))
 
     def _judge_llm(self):
@@ -2551,7 +2693,7 @@ class Agent:
                     # 她学着写的“〔程序记录…〕”：那是程序记的，不留在对话里（不然下一步她接着学）
                     content = resp["content"] = strip_did(content)
                 messages.append(to_wire_message(resp))
-                run.checkpoint(messages)
+                self._checkpoint(run, messages)
                 content = split_gesture(split_media(content or "")[0])[0]
                 if content:
                     emit(StepRecord("thought", {"content": content}))
@@ -2572,7 +2714,7 @@ class Agent:
                 if hint and messages[-1].get("role") == "tool":
                     messages[-1]["content"] += "\n\n" + hint
                     run.event("loop.hint", hint=hint)
-                    run.checkpoint(messages)
+                    self._checkpoint(run, messages)
                 continue
 
             # 本轮模型不再调用工具 → 候选最终回答，用过工具的先做完成检查
@@ -2595,7 +2737,7 @@ class Agent:
                 self._report_glitch(llm, answer)
                 continue
             messages.append({"role": "assistant", "content": answer})
-            run.checkpoint(messages)
+            self._checkpoint(run, messages)
             # 自检（core/check.py）：话要有凭证 → 不提“上一版” → 计划做完 → 副本合并 → 验收，第一道拦下的提醒一次、接着做
             ask = check.next_ask(check.Turn(self, run, answer, messages, stopped, at_cap=bool(cap and steps >= cap)))
             if ask is not None:
@@ -2608,7 +2750,7 @@ class Agent:
                     emit(StepRecord(kind, data))
                 for kind in ask.kinds:
                     self._led().push(CHECK, "asks", kind)
-                run.checkpoint(messages)
+                self._checkpoint(run, messages)
                 continue
             self._led().note(CHECK, gates="passed")
             criteria = self._skill_criteria(messages)
@@ -2652,7 +2794,7 @@ class Agent:
                     led.add(CHECK, "repairs")
                     led.push(CHECK, "asks", "repair")
                     self._watch.repaired = True
-                    run.checkpoint(messages)
+                    self._checkpoint(run, messages)
                     continue
                 emit(StepRecord("verify", {**v, "repairing": False}))
             # 修正过以后检查员还说有问题：照样算做完了，结论只记进任务记录（云端看得到），不再挂“✗ 检查发现问题”
@@ -2944,7 +3086,8 @@ def did_carry(history: list[dict]) -> str:
     return carry + "\n" if carry else ""
 
 
-def plain_context(history: list[dict], with_context: bool = False) -> list[dict]:
+def plain_context(history: list[dict], with_context: bool = False, *,
+                  background_spans: list[tuple[int, int, int, int]] | None = None) -> list[dict]:
     """对话记录 → 发给模型的上下文：只留 role/content（她主动说的话带着 proactive 等附加信息，不发给接口）；
     她主动说的话会让两条 assistant 挨在一起，有的接口不接受，合成一条。他发过的图：看到的跟着那句话（vision.seen_block）。
     with_context：他的话当时附的“此刻的背景”也跟着（聊天时用：发给模型的样子和当时一模一样，缓存接得上）。
@@ -2958,14 +3101,17 @@ def plain_context(history: list[dict], with_context: bool = False) -> list[dict]
             + (heard_note(m["heard"]) if m.get("heard") and m.get("voice") and m["role"] == "user" else "") \
             + ("\n\n" + seen_block(m["images"]) if m.get("images") else "") \
             + ("\n\n" + attach_block(m["files"], full=False) if m.get("files") else "")
-        if with_context and m.get("context") and m["role"] == "user":
-            content += f"\n\n{BACKGROUND_HEAD}\n{m['context']}"
+        suffix = _BACKGROUND_SEP + m['context'] if with_context and m.get('context') and m['role'] == 'user' else ''
+        content += suffix
         if note:
             content = note + "\n" + content
         if out and out[-1]["role"] == m["role"]:
             out[-1]["content"] += "\n\n" + content
         else:
             out.append({"role": m["role"], "content": content})
+        if suffix and background_spans is not None:
+            end = len(out[-1]['content'])
+            background_spans.append((len(out) - 1, end - len(suffix), end, end))  # 缓存没有本轮裁决
     return out
 
 

@@ -5,6 +5,18 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-25 · 记忆三路交付前联验（本地隔离，未合入主线）
+
+- 基于 `2774f8f` 合验 `feat/memory-turn-context`（当轮范围、旧检查点与依据）、`feat/pi-sync-integrity`（回执、队列、严格只读镜像）、`feat/memory-evidence-ui`（任务与记忆页两入口）。共 21 份模块改动和 6 份共享测试文件。此处只记组合结果，不把另外两路当成本分支已有能力。上线前须同时具备严格只读接口、依据查询和网页展示。
+- `YD_TEST_OFFLINE_VOICE=1 python scripts/verify.py --ui` 退出 0：3028 通过、66 跳过、32 警告；界面 88/88，四宽度 12 组无异常，体检 0 错、1 条既有「上一页」对比度提醒。首轮语音断句失败；模拟每帧延迟 10ms 复现，录音按采样数对齐单调时钟后通过，未改产品等待阈值。另一次重复运行超时，不计成绩。
+- 合成记忆专项 545 通过、只读 210 通过，旧任务升级及同版续办各 12/12；八组联合回归 420 通过、6 跳过（缺 pg/shim）；`node tests/e2e/memory_evidence.mjs --browser` 9/9，离线 Edge 320/390px 验键盘操作及长编号，内嵌折叠箭头不算外联。各入口有重叠。真实模型成稿、真实 PI 数据库与跨端未验。
+
+## 2026-12-23 · 记忆适用性按原话范围与本轮意图收窄（feat/memory-turn-context，阶段记录）
+
+- 新增只读 `yuandai/turn_scope.py`：同时核对记忆正文与原话，临时限定、条件任务、明确排除、范围不明都不再升为本轮要求或默认偏好；引文、转述、假设、玩笑和询问含义不作为任务证据。同一条消息里改口以最后一次明确指向该任务的表达为准，撤回句同时撤销前句的任务与篇幅/格式约束。纯续接才沿用同窗口旧话题；带新任务的续接（含已有选项时）在 `dialog_focus.py` 另起线索，旧线索仍可按点名回到原话题，防止下一轮“继续”复活旧要求。
+- `turn_memory.py` 对偏好和索引命中的非偏好记录先过范围，再定用途；提示仍按既有分区输出，范围暂缓项只进背景并附注。账本只记范围用途/原因计数；`checkup.py` 区分没有引用的最早账本、只有逐条引用的旧账本和带范围小计的新账本，对新账本逐条对账并统计范围暂缓。
+- 隔离验收（临时数据、禁网禁子进程、MockLLM）：`python -I -B -X utf8 scripts/memory_acceptance.py` 499 通过，周报只读 60/60、合成场景 60/60、周报写入回放 60/60，另 319 项检查，无越界记录；`--weekly-readonly` 164 通过。`test_prompt_reuse.py`、`test_architecture.py`、`test_guards.py`、`test_context_contracts.py` 60 通过。真实模型遵循、PI/真实记忆、跨端同步未验证；未提交、未推送。决策记录 `docs/decisions/0023-memory-scope.md`。
+
 ## 2026-12-20 · 文件整理与 GitHub 同步（整理分支）
 
 - 把 `stage1-g3-turn-memory` 里 2026-12-19 已验证但未提交的组合版工作（23 个修改 + 33 个新文件，含回合记忆、语音通话编号/挂断隔离、任务停止未确认、设置重载与界面写操作交互）整理成独立分支 `chore/organize-20261220` 的提交 `a0cda9c`，基于 `origin/main` `8e9c671`（含本地 `e4ed907`、`6f030ee`）。

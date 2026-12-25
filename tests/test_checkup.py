@@ -131,6 +131,19 @@ def test_wake_and_page_hints_are_not_program_errors(tmp_path):
     assert "喊名字叫醒" not in k["program_errors"]["detail"]
 
 
+@pytest.mark.parametrize('active,signed_in', [(True, True), (True, False), (False, False)])
+@pytest.mark.parametrize('pending', [-1, -7])
+def test_sync_unreadable_queue_keeps_independent_task_count(active, signed_in, pending):
+    sync = dict(active=active, signed_in=signed_in, last_sync=NOW - 60, tasks_unsent=7, pending=pending)
+    rep = health.run_checks([], NOW, sync=sync)
+    row = _by_key(rep)['cloud_sync']
+    assert row['status'] in (health.WARN, health.BAD) and rep['overall'] != health.OK
+    assert '记忆' in row['detail'] and '队列' in row['detail'] and '不可读' in row['detail']
+    assert '任务 7 件' in row['detail'] and str(pending) not in str(row)
+    if not signed_in:
+        assert '没登录' in row['value']
+
+
 def test_sync_stalled(tmp_path):
     rep = health.run_checks([], NOW, sync={"signed_in": True, "last_sync": NOW - 2 * health.DAY, "last_error": "403"})
     assert _by_key(rep)["cloud_sync"]["status"] == health.BAD

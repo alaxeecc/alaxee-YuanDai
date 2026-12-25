@@ -31,6 +31,11 @@ _JOKE = re.compile(r"(?:^|[，,。！!；;：:\s])(?:哈哈+[，, ]*)?(?:(?:刚�
 _RESET = re.compile(r"(?:说真的|认真地说|我(?:是)?认真的|我不是开玩笑的|不开玩笑了|[，,](?:但|不过|可是)是?)[：:，, ]*")
 
 
+def is_joke(text: str) -> bool:
+    """这句是否只撤回紧邻的原话；显式转述、假设或询问含义仍按各自规则处理。"""
+    return bool(_JOKE.fullmatch(text.strip())) and not _REPORTED.search(text)
+
+
 def evidence_issue(messages: list[str], quote: str) -> str:
     from .memory import normalize
     key = normalize(quote)
