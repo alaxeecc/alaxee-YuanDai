@@ -239,3 +239,25 @@ blender -b -P design/home/blender/review_home.py -- --source /tmp/closet-doors.b
 ```sh
 blender -b -P design/home/blender/closet_access_audit.py -- --source design/home/export/yuandai_home_closet_doors_study.blend --output-dir /tmp/closet-access-audit
 ```
+
+## 浴室门与遮挡独立样板（进行中）
+
+`export/yuandai_home_bathroom_study.blend` 从 `yuandai_home_closet_doors_study.blend` 另存，保留先前卧室、客厅、冰箱和衣帽间样板。替换原淋浴东侧完整玻璃，南端保留短固定玻璃，其余为单独门扇和把手，以 `淋浴门铰链_试验` 绕 Z 轴 0°–90°**向淋浴区内**开启；原北侧玻璃保留。关闭门扇长度约 0.82m，是模型标称尺寸而非实际有效通行宽度。实际门轴、钢化玻璃、限位、防水挡水和紧急救援等尚未设计；内开门占用淋浴空间，需验证人在里面时开关门和滑倒后救援，不应直接当成施工方案。试过门向外滑入马桶前方，发现占用如厕前区后**未采用**。
+
+浴室入门也从静态门板调整为右侧 `浴室入门铰链_试验`，向浴室内开启；为避免门套穿插，将门板缩至约 0.68m 并移至浴室侧、把手移到门扇另一端。这改变了净开口和五金几何，必须按实际门套和人体需求重新选型。
+
+增加平面 `浴室遮挡帘_试验`，形态键 `放下` 从收起到下缘 z=0.55m，上缘 z=2.69m；保留原有两侧纱帘。只是可视化的不透明遮挡概念，非防潮/阻燃、产品安装、完全遮光或实测隐私验证；窗边缘和窗下部仍需实际核对。为避免遮挡后草图过暗，增加与帘状态联动的概念补光；复核脚本在白天/傍晚/夜晚采用不同倍率，不是照度或电气设计。夜图仍偏暖、平。
+
+复现（Blender 4.3 + PyYAML，输出文件不得存在）：
+
+```sh
+blender -b -P design/home/blender/bathroom_study.py -- --output /tmp/bathroom-study.blend
+blender -b -P design/home/blender/check_bathroom_study.py -- /tmp/bathroom-study.blend
+blender -b -P design/home/blender/review_home.py -- --source /tmp/bathroom-study.blend --time day --samples 8 --draft-no-fur --shower-open-degrees 90 --bath-entry-open-degrees 90 --bath-shade-lowered --cameras bath_main,bath_vanity --render-dir /tmp/bathroom-open
+```
+
+`review_home.py` 参数只更改渲染时的临时姿态，源文件默认关门、收帘；若同时 `--save`，保存发生在临时姿态前。开/关、收/放图与夜间图见 `screenshots/home-review/blender-bathroom/`，都是 640×360、8 样本、无毛草图。
+
+有限检查：淋浴门组及浴室入门组各以 0°–90°、每 5°采样，与筛选的 165 个静态对象评估包围棱柱比较；两个门组每对 19×19 种独立角度也互相比较，1mm 以下穿入忽略，未报重叠。北玻璃等零厚度垂直面在平面投影人为增厚 2mm。另在浴室入门关闭、淋浴门固定 0°/90°两状态，对 z=0.05–1.80m 的半径 0.25m、0.30m 圆柱代理，以 2cm 网格从浴室内 `(5.10, 1.80)` 到淋浴内 `(4.10, 0.90)` 与马桶前假定点 `(4.30, 1.82)`：淋浴门开 90°时均找到路径，关门时未找到进入淋浴的路径。当两扇门均固定 90°，半径 0.25m 的代理也从卧室内 `(4.80, 3.10)` 找到通向两个目标点的路径；0.30m 代理在该预设起点与床侧地毯抱枕的保守占位有冲突，没有将其作为从卧室侧通过的验证。以上只是静态包围投影与固定点的概念测试，不包括门运动过程中的人体、坐姿、手或救援。形态键与补光驱动做了功能检查，不是隐私或实际照度验证。
+
+在新候选上重跑衣帽间门、冰箱及卧室床品原有有限检查通过；其他房间、实际产品和施工信息没有因此被验证。户型、导航、网页与 UE 尚未同步。

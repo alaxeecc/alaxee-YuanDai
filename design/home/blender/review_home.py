@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE))
 import build_home as home
 
 CAMERAS = ('bedroom_main', 'living_main', 'kitchen_main', 'bath_main', 'hall_entry', 'closet_main')
-DETAIL_CAMERAS = ('bedroom_bed_close', 'living_sofa', 'kitchen_layout', 'kitchen_fridge', 'closet_mirror', 'closet_entry_detail', 'bath_vanity')
+DETAIL_CAMERAS = ('bedroom_bed_close', 'living_sofa', 'kitchen_layout', 'kitchen_fridge', 'closet_mirror', 'closet_entry_detail', 'bath_vanity', 'bath_entry_detail')
 DEFAULT_SOURCE = home.HOME / 'export' / 'yuandai_home_blender_preview.blend'
 
 
@@ -47,6 +47,8 @@ def set_time(time):
     if any(o.name.startswith(('太阳', '窗口天光_')) for o in bpy.data.objects):
         raise ValueError('baseline already has day lights')
     scene = bpy.context.scene
+    if 'yuandai_bath_fill_factor' in scene:
+        scene['yuandai_bath_fill_factor'] = {'day': 1.0, 'dusk': .65, 'night': .40}[time]
     info = home.VIEWS[time]
     sky = bpy.data.materials.get('窗外江景')
     if not sky or not sky.use_nodes:
@@ -100,6 +102,12 @@ def main(argv):
                         help='temporarily open wardrobe doors for rendering (0–90 degrees)')
     parser.add_argument('--closet-entry-open-degrees', type=float, default=None,
                         help='temporarily open closet entry door for rendering (0–90 degrees)')
+    parser.add_argument('--shower-open-degrees', type=float, default=None,
+                        help='temporarily open the study shower door, 0 to 90 degrees')
+    parser.add_argument('--bath-entry-open-degrees', type=float, default=None,
+                        help='temporarily open the study bathroom entry, 0 to 90 degrees')
+    parser.add_argument('--bath-shade-lowered', action='store_true',
+                        help='temporarily lower the bathroom study privacy shade')
     parser.add_argument('--draft-no-fur', action='store_true',
                         help='render a faster draft without particle fur; saved scene is unchanged')
     parser.add_argument('--cameras', default=','.join(CAMERAS), help='main or supported detail camera names')
@@ -126,6 +134,12 @@ def main(argv):
     for value in (args.closet_open_degrees, args.closet_entry_open_degrees):
         if value is not None and (not args.render_dir or not math.isfinite(value) or not 0 <= value <= 90):
             parser.error('closet door poses need --render-dir and values between 0 and 90')
+    if args.shower_open_degrees is not None and (not args.render_dir or not math.isfinite(args.shower_open_degrees) or not 0 <= args.shower_open_degrees <= 90):
+        parser.error('--shower-open-degrees needs --render-dir and a value between 0 and 90')
+    if args.bath_entry_open_degrees is not None and (not args.render_dir or not math.isfinite(args.bath_entry_open_degrees) or not 0 <= args.bath_entry_open_degrees <= 90):
+        parser.error('--bath-entry-open-degrees needs --render-dir and a value between 0 and 90')
+    if args.bath_shade_lowered and not args.render_dir:
+        parser.error('--bath-shade-lowered requires --render-dir')
     if args.save and args.save.resolve() == args.source.resolve():
         parser.error('refusing to overwrite the source baseline')
     bpy.ops.wm.open_mainfile(filepath=str(args.source.resolve()))
@@ -161,6 +175,21 @@ def main(argv):
             if hinge is None or hinge.type != 'EMPTY':
                 raise ValueError('source does not contain study entry hinge')
             hinge.rotation_euler.z = math.radians(args.closet_entry_open_degrees)
+        if args.shower_open_degrees is not None:
+            control = bpy.data.objects.get('淋浴门铰链_试验')
+            if control is None or control.type != 'EMPTY':
+                raise ValueError('source does not contain the study shower door control')
+            control.rotation_euler.z = math.radians(args.shower_open_degrees)
+        if args.bath_entry_open_degrees is not None:
+            hinge = bpy.data.objects.get('浴室入门铰链_试验')
+            if hinge is None or hinge.type != 'EMPTY':
+                raise ValueError('source does not contain the study bathroom entry hinge')
+            hinge.rotation_euler.z = math.radians(args.bath_entry_open_degrees)
+        if args.bath_shade_lowered:
+            shade = bpy.data.objects.get('浴室遮挡帘_试验')
+            if shade is None or shade.type != 'MESH' or not shade.data.shape_keys:
+                raise ValueError('source does not contain the study bathroom shade')
+            shade.data.shape_keys.key_blocks['放下'].value = 1.0
         bpy.context.view_layer.update()
         for name in cameras:
             if bpy.data.objects.get(name) is None:
