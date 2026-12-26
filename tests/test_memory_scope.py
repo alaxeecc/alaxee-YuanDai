@@ -84,6 +84,16 @@ def test_unresolved_target_does_not_break_other_decisions():
     assert decisions(t) == {'broken': ('verify', 'scope_unknown'), 'usual': ('preference', 'default')}
 
 
+@pytest.mark.parametrize('evidence', [
+    '请只在写周报时，先列风险', '麻烦你仅在写周报时，先列风险', '请以后写周报时，先列风险',
+])
+def test_polite_prefix_before_a_condition_keeps_its_scope(evidence):
+    rule = pref('rule', '先列风险', evidence)
+    for query, reason in [('写周报', 'indexed'), ('写邀请函', 'scope_unknown')]:
+        t = decide(query, [rule], {'rule'}, {}, time.time())
+        assert t.decisions[0].reason == reason
+
+
 def test_retracted_sentence_leaves_neither_scope_nor_limit():
     row = pref('rule', '先列风险', '只在写周报时，先列风险')
     t = decide('请写周报。刚才那句是开玩笑的。回答最多50字。刚才那句是开玩笑的。',
@@ -141,7 +151,8 @@ def test_continuation_inherits_topic_only_without_a_new_task(query, topic, expec
 
 
 @pytest.mark.parametrize('with_options', [False, True])
-@pytest.mark.parametrize('switch', ['继续写邀请函', '继续，先别写周报，改写邀请函', '继续，先别写周报', '继续，写总结时先列风险'])
+@pytest.mark.parametrize('switch', ['继续写邀请函', '继续，先别写周报，改写邀请函', '继续，先别写周报',
+                                     '继续，写总结时先列风险', '请写周报。等等，先别写周报，改写邀请函。'])
 def test_real_focus_resolves_continuation_then_switches_without_reusing_choice(with_options, switch):
     rule = pref('rule', '先列风险', '只在写周报时，先列风险')
     history = []
@@ -169,6 +180,7 @@ def test_real_focus_resolves_continuation_then_switches_without_reusing_choice(w
     ('先别写周报，改写邀请函', 'scope_excluded'), ('继续，先别写周报，改写邀请函', 'scope_excluded'),
     ('继续，先别写周报', 'scope_excluded'), ('继续，写总结时先列风险', 'scope_unknown'),
     ('换个任务，讨论晚餐', 'scope_unknown'), ('继续用表格', 'indexed'),
+    ('继续改成邀请函', 'scope_unknown'), ('继续换成邀请函', 'scope_unknown'),
 ])
 def test_continuation_with_new_task_keeps_or_replaces_focus_consistently(follow, expected):
     rule = pref('rule', '先列风险', '只在写周报时，先列风险')
@@ -183,6 +195,19 @@ def test_continuation_with_new_task_keeps_or_replaces_focus_consistently(follow,
     assert again.decisions[0].reason == ('indexed' if expected == 'indexed' else 'scope_unknown')
     if expected != 'indexed' or follow in ('继续写一份周报吧', '继续写周报吧'):
         assert resolve(history, '回到周报，按刚才选的做', time.time()).label == 'B'
+
+
+@pytest.mark.parametrize('switch', ['继续改成邀请函', '继续换成邀请函', '请写周报。等等，先别写周报，改写邀请函。'])
+def test_switching_task_drops_old_selection_and_old_topic(switch):
+    rule = pref('rule', '先列风险', '请只在写周报时，先列风险')
+    history = [dict(role='user' if n % 2 == 0 else 'assistant', content=text)
+               for n, text in enumerate(('帮我写周报', 'A. 长版\nB. 短版', '我选B', '收到。'))]
+    focus = resolve(history, switch, time.time())
+    assert not focus.label and '写周报' not in focus.topic
+    history += [dict(role='user', content=switch), dict(role='assistant', content='好。')]
+    continued = resolve(history, '继续', time.time())
+    t = decide('继续', [rule], {'rule'}, {}, time.time(), focus=continued)
+    assert not continued.label and t.decisions[0].reason == 'scope_unknown'
 
 
 @pytest.mark.parametrize('kind', ['preference', 'fact', 'other'])
@@ -242,14 +267,16 @@ def test_same_snapshot_switch_negate_resume_and_audit(tmp_path):
 def test_checkup_distinguishes_legacy_records_from_incomplete_or_malformed_new_records():
     old = dict(limit=0, limit_source='none', reasons={'scope_unknown': 1}, uses={'verify': 1})
     refs = [dict(reason='scope_unknown', use='verify')]
+    full = [dict(id='A', source='user_stated', reason='scope_unknown', use='verify', version=1, state='active')]
     now = dict(old, scope=dict(reasons=old['reasons'], use=old['uses']))
     day = checkup.Window([], 0, 1)
     day.tasks.append({'events': [dict(type='cap.memory', data=data) for data in [
-        dict(turn=old), dict(turn=old, references=refs), dict(turn=now, references=refs),
+        dict(turn=old), dict(turn=old, references=refs), dict(turn=now, outcome='used', references=full),
     ]]})
     report = checkup.check_turn_memory(day)
     assert report['value'] == '0/3 次异常' and '范围暂缓 2 条' in report['detail']
     for bad in [dict(turn=now), dict(turn=now, references=[]), dict(turn=now, references='broken'),
+                dict(turn=now, references=refs), dict(turn=now, outcome='used', references=refs),
                 dict(turn=now, references=[dict(reason=[], use='verify')]),
                 dict(turn=dict(now, reasons={'scope_unknown': '1'}), references=[]),
                 dict(turn=dict(now, uses={'requirement': 1}), references=refs)]:

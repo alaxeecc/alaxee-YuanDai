@@ -294,7 +294,7 @@ def test_legacy_repeated_goal_preserves_real_continuation_and_readonly(tmp_path)
     assert '写周报先写结论' not in text and '[A]' not in text
 
 
-@pytest.mark.parametrize('case', ['merged', 'unknown_goal', 'unverified_note', 'quoted_only'])
+@pytest.mark.parametrize('case', ['merged', 'unknown_goal', 'unverified_note', 'quoted_only', 'quoted_items'])
 def test_legacy_ambiguous_background_stops_before_reopen(tmp_path, case):
     snapshot = ChangingSnapshot(pref('A'))
     agent = acting(tmp_path, snapshot)
@@ -307,6 +307,9 @@ def test_legacy_ambiguous_background_stops_before_reopen(tmp_path, case):
         messages[-1]['content'] = messages[-1]['content'].replace('再写一份周报。', '别的任务。')
     elif case == 'unverified_note':
         messages[-1]['content'] = '再写一份周报。\n\n' + ADDED_NOTE.format(text='不是已记录的补充') + messages[1]['content']
+    elif case == 'quoted_items':
+        messages[1]['content'] = (f'以下为原文：\n\n{BACKGROUND_HEAD}\n## 他对你的要求（摘录）\n'
+                                  '- [A] 不可删掉原话。')
     else:
         messages[1]['content'] = f'以下为原文：\n\n{BACKGROUND_HEAD}\n## 他对你的要求（摘录）\n不可删掉原话。'
     agent._active_run.checkpoint(messages)

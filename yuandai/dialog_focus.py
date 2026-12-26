@@ -151,18 +151,21 @@ _NEW_TASK = re.compile(r'(?:写|做|拟|整理|翻译|修改|起草|制作)'
                        r'(?!表格|列表|要点|简短|简洁|具体|详细|文字|一下|一点|一些|点|些|吧|了|吗|呢|啊|呀|哦|就|好|下|完|成)'
                        r'[一-鿿A-Za-z0-9]{1,24}')
 _SWITCH_FOLLOW = re.compile(r'^(?:继续|接着|然后)?[，,\s]*(?:换个(?:话题|问题|任务)|换一个(?:话题|问题|任务)|另问|另外一件事|说点别的|先不聊|不说这个|跳过这个)')
+_CHANGE_TASK = re.compile(r'(?:改成|改为|换成)')
 
 
 def _new_task(phrase: str, topic: str) -> bool:
     # “继续写周报”仍是原任务；只要换了宾语或把原任务换掉/先否掉，就不能继续带旧范围。
     if _SWITCH_FOLLOW.match(phrase):
         return True
+    if _CHANGE_TASK.search(phrase):
+        return True
     matches = list(_NEW_TASK.finditer(phrase))
     if not matches:
         return False
     names = {re.sub(r'[吧了呀啊呢哦，。！？\s]+$', '', re.sub(r'^[写做]一?[份封个篇张本]?', '', m.group()))
              for m in matches}
-    return any(name not in topic for name in names) or bool(re.search(r'(?:先别|先不|不用|不要|别|不)(?:再)?(?:写|做)|(?:改成|改为|换成)', phrase))
+    return any(name not in topic for name in names) or bool(re.search(r'(?:先别|先不|不用|不要|别|不)(?:再)?(?:写|做)', phrase))
 
 
 _CONTINUE_ONLY = re.compile(r'^(?:好的?|嗯+|行|可以|那么|那|就|先|请|麻烦|你|我们|继续|接着|然后|往下|下去|展开|详细|具体|简单|通俗|简短|简洁|精简|多|讲讲|说说|写写|做做|吧|呢|啊|呀)+$')
@@ -174,8 +177,14 @@ def _task_topic(phrase: str) -> str:
     kept = []
     for clause in re.split(r'[，,。！？!?；;\n]+', phrase):
         part = clause.strip()
-        if not part or _CONTINUE_ONLY.fullmatch(part) or _NEG_TASK.search(part):
+        if not part or _CONTINUE_ONLY.fullmatch(part):
             continue
+        # 改口后的新任务才代表本轮所在话题；之前说过的旧任务不能留到下一轮“继续”里。
+        if _NEG_TASK.search(part):
+            kept.clear()
+            continue
+        if _CHANGE_TASK.search(part):
+            kept.clear()
         kept.append(part)
     return '，'.join(kept)
 

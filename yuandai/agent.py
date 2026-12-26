@@ -185,6 +185,8 @@ _MEMORY_HEADS = ("## 你从用户的纠正里学到的", "## 你从他的纠正�
                  "## 他对你的要求（", "## 他的喜好和对你的要求", "## 用户的喜好和对你的要求",
                  "## 你自己上网学会的", "## 你自己（你以前说过的）")
 _DEFAULT_LIMIT = '按以往默认，本轮回答上限为 '
+# 旧版程序附加的背景一定有动态背景开头；只引用记忆标题和条目不算程序背景。
+_LEGACY_BACKGROUND_MARKS = ('此刻：', '（前面几句话后面附过的背景照样有效')
 
 
 def prompt_template(planning: bool = True) -> str:
@@ -1697,8 +1699,11 @@ class Agent:
                                   for line in text[first:start].splitlines()):
                 raise ValueError(ambiguous)
             if index < current:
-                # 历史消息没有单独保存的原文。只有标题、没有程序条目的引文不能当记忆删。
+                # 历史消息没有单独保存的原文，无法证明这段就是程序追加而非本人引用时，
+                # 宁可停止恢复，也不能静默删掉原话。
                 lines = text[start + len(_BACKGROUND_SEP):end].splitlines()
+                if not lines or not lines[0].startswith(_LEGACY_BACKGROUND_MARKS):
+                    raise ValueError(ambiguous)
                 if any(line.startswith(_MEMORY_HEADS) for line in lines) and not any(
                         line.startswith(('- [', '- (')) for line in lines):
                     raise ValueError(ambiguous)

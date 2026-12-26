@@ -193,7 +193,8 @@ def check_turn_memory(day: Window) -> dict:
         # 最早的账本只有判断；之后先有逐条引用（已有 scope_unknown），再新增范围小计。
         if 'scope' not in row and 'references' not in cap:
             return False
-        if 'outcome' in cap and recorded_references(cap) is None:
+        # 新账本（带 scope）必须能按完整引用复核；缺 outcome 或字段不全不能当作旧格式放过。
+        if ('outcome' in cap or 'scope' in row) and recorded_references(cap) is None:
             return True
         refs = cap.get('references')
         if not isinstance(refs, list) or any(not isinstance(ref, dict) or not isinstance(ref.get('reason', ''), str)
