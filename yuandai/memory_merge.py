@@ -120,7 +120,8 @@ def apply_group(memory, olds: list[Memory], content: str) -> Memory:
                  created_at=max(m.created_at for m in olds))
     memory.add(new)
     for m in olds:
-        memory.negate(m.id, f"{MERGE_MARK}{new.id}：{content[:60]}")
+        negate = getattr(memory, "negate_for_merge", None) or memory.negate
+        negate(m.id, f"{MERGE_MARK}{new.id}：{content[:60]}")
     return new
 
 
@@ -172,9 +173,11 @@ def split(memory, memory_id: str) -> list[str]:
     if not parts:
         raise ValueError("这条不是合并出来的")
     for m in parts:
-        memory.restore(m.id)
+        restore = getattr(memory, "restore", None)
+        restore(m.id)
     if target.status == ACTIVE:
-        memory.negate(memory_id, f"{SPLIT_MARK}，恢复成原来的几条")
+        negate = getattr(memory, "negate_for_merge", None) or memory.negate
+        negate(memory_id, f"{SPLIT_MARK}，恢复成原来的几条")
     return [m.id for m in parts]
 
 

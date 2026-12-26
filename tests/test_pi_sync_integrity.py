@@ -495,6 +495,121 @@ def test_chain_settles_to_one_active_version_after_overlay(tmp_path):
     assert [m.id for m in withdrawn if m.status == ACTIVE] == []
 
 
+def test_new_version_replaces_old_without_recording_user_withdrawal(tmp_path):
+    svc = FileMemoryService(tmp_path / "replace.jsonl")
+    svc.add(Memory(id="old", content="合成旧要求", created_at=10, kind="preference"))
+    assert svc.negate_for_replacement("old", "系统保存更正")
+    assert svc.get("old").events[-1]["intent"] == "replace"
+    svc.add(Memory(id="new", content="合成新要求", created_at=20, replaces="old", kind="preference"))
+    assert [m.id for m in svc.list_all() if m.status == ACTIVE] == ["new"]
+
+
+def test_user_withdraw_restore_and_system_supersede_have_distinct_intents(tmp_path):
+    from yuandai.memory import event_intent
+
+    svc = pc.CloudMemoryService(tmp_path)
+    svc.add(Memory(id="a", content="周报先写结论", created_at=10, kind="preference"))
+    assert svc.negate_for_replacement("a", "改成风险")
+    svc.add(Memory(id="b", content="周报先写风险", created_at=20, replaces="a", kind="preference"))
+    old = svc.get("a")
+    assert event_intent(old.events[-1]) == "replace"
+    assert "intent" not in old.events[-1] or old.events[-1]["intent"] == "replace"
+    assert svc.withdraw("b", "以后不固定顺序")
+    withdrawn = svc.get("b").events[-1]
+    assert event_intent(withdrawn) == "withdraw"
+    assert [m.id for m in svc.list_all() if m.status == ACTIVE] == []
+    assert svc.restore("a")
+    restored = svc.get("a").events[-1]
+    assert event_intent(restored) == "restore"
+    assert [m.id for m in svc.list_all() if m.status == ACTIVE] == ["a"]
+
+    ops = svc.pending()
+    assert [o["intent"] for o in ops if o.get("intent")] == ["replace", "withdraw", "restore"]
+
+
+def test_conversation_correction_without_replacement_records_withdrawal(tmp_path):
+    from yuandai.memory_tools import correct
+
+    svc = FileMemoryService(tmp_path / "facts.jsonl")
+    svc.add(Memory(id="b", content="周报先写风险", created_at=20, kind="preference"))
+    msg, new = correct(svc, "b", "这条不对")
+    assert new is None and "已否定" in msg
+    event = svc.get("b").events[-1]
+    assert event["intent"] == "withdraw"
+    assert [m for m in svc.list_all() if m.status == ACTIVE] == []
+
+
+def test_plain_negate_then_replacement_is_not_a_chain_withdrawal(tmp_path):
+    """旧写法“先否定、再补上正确的说法”不带 intent，不能把整条更正链撤掉，也不能让旧猜测回来。"""
+    from yuandai.memory import DeniedGuess
+
+    svc = pc.CloudMemoryService(tmp_path)
+    svc.add(Memory(id="a", content="用户周末爱睡懒觉", created_at=2000, kind="preference"))
+    assert svc.negate("a", "不对")
+    assert "intent" not in svc.pending()[-1]
+    svc.add(Memory(id="b", content="用户周末八点起来跑步", created_at=2100, replaces="a", kind="preference"))
+    assert [m.id for m in svc.list_all() if m.status == ACTIVE] == ["b"]
+    with pytest.raises(DeniedGuess):
+        svc.add_checked(Memory(content="用户周末爱睡懒觉", source="agent_inferred", created_at=2200))
+
+
+def test_withdraw_and_system_replace_intents_survive_flush_and_refresh(tmp_path):
+    svc = pc.CloudMemoryService(tmp_path)
+    svc.add(Memory(id="a", content="周报先写结论", created_at=10, kind="preference"))
+    assert svc.negate_for_replacement("a", "改成风险")
+    svc.add(Memory(id="b", content="周报先写风险", created_at=20, replaces="a", kind="preference"))
+    assert svc.withdraw("b", "不再固定顺序")
+    local = svc.get("a").events[-1]
+    assert local["intent"] == "replace"
+    assert svc.get("b").events[-1]["intent"] == "withdraw"
+
+    cloud = [dict(key=m.id, content=m.content, kind=m.kind, source=m.source, via=m.via, evidence=m.evidence,
+                  tags=m.tags, replaces=m.replaces, said_at=m.created_at, status=m.status, events=m.events)
+             for m in svc.list_all()]
+    result = svc.refresh(Apply(cloud=cloud))
+    assert result == 2
+    assert [m.id for m in svc.list_all() if m.status == ACTIVE] == []
+    ops = svc.pending()
+    assert [o["intent"] for o in ops if o.get("intent")] == ["replace", "withdraw"]
+
+
+@pytest.mark.parametrize("intent,reason", [
+    ("merge", "合并成了 c：合成内容"), ("retire", "做到了或不用了：已完成"),
+    ("retire", "她自己换掉的：保留新方法"), ("superseded", "被更新的改动替代：c"),
+])
+def test_system_supersede_is_not_user_withdrawal(intent, reason, tmp_path):
+    from yuandai.memory import event_intent
+
+    svc = FileMemoryService(tmp_path / f"{intent}.jsonl")
+    svc.add(Memory(id="a", content="旧说法", created_at=10, kind="preference"))
+    if intent == "superseded":
+        svc.add(Memory(id="b", content="新说法", created_at=20, replaces="a", kind="preference"))
+    if intent == "merge":
+        assert svc.negate_for_merge("a", reason)
+    elif intent == "retire":
+        assert svc.retire("a", reason)
+    else:
+        assert svc.negate("a", reason, intent="superseded")
+    event = svc.get("a").events[-1]
+    assert event_intent(event) == intent and event["intent"] == intent
+    expected = ["b"] if intent == "superseded" else []
+    assert [m.id for m in svc.list_all() if m.status == ACTIVE] == expected
+
+
+def test_sql_intent_constraint_matches_python_intent_contract():
+    import re
+    from pathlib import Path
+
+    from yuandai.memory import MEMORY_INTENTS
+
+    sql = (Path(__file__).resolve().parents[1] / "memory/supabase/migrations/20261226120000_pi_memory_intent.sql").read_text(
+        encoding="utf-8")
+    match = re.search(r"CHECK\s*\(intent\s+IN\s*\(([^)]*)\)\)", sql, re.I)
+    assert match, "missing SQL intent constraint"
+    values = set(re.findall(r"'([^']*)'", match.group(1)))
+    assert values == MEMORY_INTENTS | {""}
+
+
 def test_overlay_settles_chain_after_reopen_from_old_mirror(tmp_path):
     """旧镜像里已有两条有效版本时，读取视图只保留最新的一条，不改写磁盘。"""
     svc = pc.CloudMemoryService(tmp_path)

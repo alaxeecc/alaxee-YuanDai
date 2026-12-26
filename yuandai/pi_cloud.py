@@ -35,8 +35,8 @@ from typing import Callable
 import httpx
 
 from .net import NET
-from .memory import (ACTIVE, JUNK_REASONS, KINDS, NEGATED, NEWER_MARK, FileMemoryService,
-                     Memory, normalize, restore_rivals, settle_versions, _evidence_row)
+from .memory import (ACTIVE, JUNK_REASONS, KINDS, NEGATED, NEWER_MARK, MEMORY_INTENTS, FileMemoryService,
+                     Memory, normalize, restore_rivals, settle_versions, _evidence_row, event_intent)
 from .tasks import redact
 
 DEFAULT_URL = "https://tctpvythljtfetyeyelc.supabase.co"
@@ -448,11 +448,16 @@ def add_op(m: Memory, op_id: str = "") -> dict:
             "said_at": float(m.created_at or time.time())}
 
 
-def status_op(key: str, action: str, reason: str = "", at: float | None = None, op_id: str = "") -> dict:
+def status_op(key: str, action: str, reason: str = "", at: float | None = None, op_id: str = "", *,
+              intent: str = "") -> dict:
+    if intent and intent not in MEMORY_INTENTS:
+        raise ValueError(f"unknown memory intent: {intent}")
     op = {"op_id": op_id or uuid.uuid4().hex, "type": "memory.negate" if action == "negated" else "memory.restore",
           "key": clean_key(key), "at": float(at or time.time())}
     if reason:
         op["reason"] = reason[:1000]
+    if intent:
+        op['intent'] = intent
     return op
 
 
@@ -473,7 +478,7 @@ def migration_ops(memories: list[Memory]) -> list[dict]:
             if ev.get("action") in ("negated", "restored"):
                 at = float(ev.get("at") or m.created_at or 0)
                 timeline.append((at, 1, status_op(key, ev["action"], str(ev.get("reason") or ""), at or None,
-                                                  f"mig-{key}-e{i}")))
+                                                  f"mig-{key}-e{i}", intent=ev.get('intent') or event_intent(ev))))
     timeline.sort(key=lambda x: (x[0], x[1]))
     return [op for _, _, op in timeline]
 
@@ -482,6 +487,8 @@ def memory_from_cloud(x: dict) -> Memory:
     events = []
     for e in x.get("events") or []:
         ev = {"at": e.get("at"), "action": e.get("action")}
+        if e.get('intent') is not None:
+            ev['intent'] = e['intent']
         if e.get("reason"):
             ev["reason"] = e["reason"]
         events.append(ev)
@@ -532,14 +539,21 @@ def overlay(memories: list[Memory], ops: list[dict]) -> list[Memory]:
             status = NEGATED if t == "memory.negate" else ACTIVE
             if float(op.get("at") or 0) < _last_change(m) - STALE_SLACK:
                 continue
-            if m.status != status:
+            intent = op.get('intent')
+            if intent == 'stale':
+                continue
+            # 恢复目标可能在旧服务端仍为 active。必须重放选择，但不能重复写同一次操作。
+            if intent and any(e.get('op_id') == op['op_id'] for e in m.events):
+                continue
+            if m.status != status or intent in ('restore', 'withdraw'):
                 m.status = status
                 ev = {"at": op.get("at"), "action": "negated" if status == NEGATED else "restored"}
+                if intent:
+                    ev.update(intent=intent, op_id=op['op_id'])
                 if op.get("reason"):
                     ev["reason"] = op["reason"]
                 m.events.append(ev)
-                if status == ACTIVE:
-                    settle_versions(out, m)
+                settle_versions(out, m)
     return out
 
 
@@ -565,6 +579,11 @@ def _validate_ops(ops: list[dict]) -> None:
                  and kind in ("memory.add", "memory.negate", "memory.restore", "memory.purge"))
         if kind == "memory.add":
             valid = valid and isinstance(op.get("content"), str) and isinstance(op.get("norm"), str)
+        if kind in ("memory.negate", "memory.restore"):
+            intent = op.get("intent", "")
+            valid = valid and isinstance(intent, str) and (intent == "" or intent in MEMORY_INTENTS)
+            valid = valid and not (kind == "memory.restore" and intent not in ("", "restore", "stale"))
+            valid = valid and not (kind == "memory.negate" and intent == "restore")
         if not valid or type(op.get("said_at" if kind == "memory.add" else "at")) not in (int, float):
             raise PIError("local_queue_corrupt", f"待发送的第 {i} 条改动损坏或编号重复，已暂停收发")
         ids.add(oid)
@@ -682,30 +701,42 @@ class CloudMemoryService:
             memory.created_at = memory.created_at or time.time()
             return self._checked.add_checked(memory)
 
-    def _set(self, memory_id: str, action: str, reason: str = "") -> bool:
+    def _set(self, memory_id: str, action: str, reason: str = "", *, intent: str = "") -> bool:
         with self._lock:
             self._recover()
             m = self.cache.get(memory_id)
             if m is None:
                 return False
-            if m.status == (NEGATED if action == "negated" else ACTIVE):
+            if m.status == (NEGATED if action == "negated" else ACTIVE) and intent != "withdraw":
                 return True
-            op = status_op(memory_id, action, reason)
+            op = status_op(memory_id, action, reason, intent=intent)
             ops = [op]
             if action == "restored":
                 # PI 的 restore 只替换同一父项下的说法。跨代的版本经现有接口显式否定，离线重放也能保留选择。
                 for other in restore_rivals(self.cache.list_all(), memory_id):
                     if not m.replaces or other.replaces != m.replaces:
-                        ops.append(status_op(other.id, "negated", NEWER_MARK + memory_id, at=op["at"]))
-            self._commit(ops, lambda: self.cache.negate(memory_id, reason) if action == "negated"
-                         else self.cache.restore(memory_id))
+                        ops.append(status_op(other.id, "negated", NEWER_MARK + memory_id, at=op["at"], intent='superseded'))
+            # 镜像落盘与中断恢复共用一个投影，事件时间和编号都来自同一份待发操作。
+            self._commit(ops, lambda: self.cache._save(overlay(self.cache.list_all(), ops)))
             return True
 
-    def negate(self, memory_id: str, reason: str = "") -> bool:
-        return self._set(memory_id, "negated", reason)
+    def negate(self, memory_id: str, reason: str = "", *, intent: str = "") -> bool:
+        return self._set(memory_id, "negated", reason, intent=intent)
+
+    def withdraw(self, memory_id: str, reason: str = "") -> bool:
+        return self._set(memory_id, "negated", reason, intent='withdraw')
+
+    def negate_for_replacement(self, memory_id: str, reason: str) -> bool:
+        return self._set(memory_id, 'negated', reason, intent='replace')
+
+    def negate_for_merge(self, memory_id: str, reason: str) -> bool:
+        return self._set(memory_id, 'negated', reason, intent='merge')
+
+    def retire(self, memory_id: str, reason: str) -> bool:
+        return self._set(memory_id, 'negated', reason, intent='retire')
 
     def restore(self, memory_id: str) -> bool:
-        return self._set(memory_id, "restored")
+        return self._set(memory_id, "restored", intent='restore')
 
     def purge(self, memory_id: str, reason: str) -> bool:
         with self._lock:

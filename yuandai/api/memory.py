@@ -218,7 +218,7 @@ def build(st) -> APIRouter:
 
     @router.post("/api/memories/{memory_id}/forget")
     def forget_memory(memory_id: str, body: ForgetIn):
-        if not st.agent.forget(memory_id, body.reason.strip()):
+        if not st.agent.withdraw_memory(memory_id, body.reason.strip()):
             raise HTTPException(404, "找不到这条记忆")
         return {"ok": True}
 
