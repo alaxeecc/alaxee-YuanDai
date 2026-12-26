@@ -36,7 +36,7 @@ import httpx
 
 from .net import NET
 from .memory import (ACTIVE, JUNK_REASONS, KINDS, NEGATED, NEWER_MARK, MEMORY_INTENTS, FileMemoryService,
-                     Memory, normalize, restore_rivals, settle_versions, _evidence_row, event_intent)
+                     Memory, normalize, restore_rivals, settle_versions, _evidence_row)
 from .tasks import redact
 
 DEFAULT_URL = "https://tctpvythljtfetyeyelc.supabase.co"
@@ -477,8 +477,9 @@ def migration_ops(memories: list[Memory]) -> list[dict]:
         for i, ev in enumerate(m.events or []):
             if ev.get("action") in ("negated", "restored"):
                 at = float(ev.get("at") or m.created_at or 0)
+                # 旧事件原样重放：只有看到整条 replaces 链才能区分更正和撤回，且重试不能改变固定编号的载荷。
                 timeline.append((at, 1, status_op(key, ev["action"], str(ev.get("reason") or ""), at or None,
-                                                  f"mig-{key}-e{i}", intent=ev.get('intent') or event_intent(ev))))
+                                                  f"mig-{key}-e{i}", intent=ev.get("intent", ""))))
     timeline.sort(key=lambda x: (x[0], x[1]))
     return [op for _, _, op in timeline]
 
@@ -509,7 +510,7 @@ def memory_from_op(op: dict) -> Memory:
 
 
 def _last_change(m: Memory) -> float:
-    return max([float(m.created_at or 0)] + [float(e.get("at") or 0) for e in m.events])
+    return max([float(m.created_at or 0)] + [float(e.get("at") or 0) for e in m.events if e.get("intent") != "stale"])
 
 
 STALE_SLACK = 300           # 差不到 5 分钟的按先后（几台电脑的时钟差几分钟很常见），和云端一致

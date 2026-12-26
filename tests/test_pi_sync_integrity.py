@@ -553,6 +553,25 @@ def test_plain_negate_then_replacement_is_not_a_chain_withdrawal(tmp_path):
         svc.add_checked(Memory(content="用户周末爱睡懒觉", source="agent_inferred", created_at=2200))
 
 
+@pytest.mark.parametrize("intent,active", [(None, ["b"]), ("replace", ["b"]), ("withdraw", [])])
+def test_first_migration_preserves_legacy_correction_and_explicit_intent(tmp_path, intent, active):
+    # 旧设备上否定旧句的时间可能晚于新句的原话时间；不能单凭 reason 补写整链撤回。
+    event = {"at": 1000, "action": "negated", "reason": "不对"}
+    if intent:
+        event["intent"] = intent
+    rows = [Memory(id="a", content="旧说法", created_at=1, status=NEGATED, events=[event]),
+            Memory(id="b", content="正确说法", created_at=2, replaces="a")]
+    original = tmp_path / "old.jsonl"
+    original.write_text("".join(m.to_json() + "\n" for m in rows), encoding="utf-8")
+    assert [m.id for m in FileMemoryService(original).list_all() if m.status == ACTIVE] == active
+    svc = pc.CloudMemoryService(tmp_path / "mirror")
+    svc.migrate_from(original)
+    ops = svc.pending()
+    assert ops[-1] == pc.status_op("a", "negated", "不对", 1000, "mig-a-e0", intent=intent or "")
+    assert [m.id for m in svc.list_all() if m.status == ACTIVE] == active
+    assert [m.id for m in pc.overlay([], ops) if m.status == ACTIVE] == active
+
+
 def test_withdraw_and_system_replace_intents_survive_flush_and_refresh(tmp_path):
     svc = pc.CloudMemoryService(tmp_path)
     svc.add(Memory(id="a", content="周报先写结论", created_at=10, kind="preference"))

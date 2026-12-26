@@ -178,6 +178,13 @@ try {
     let list = (await call(A, 'pi_memory_list')).memories.filter((x) => x.key.startsWith('q'));
     assert.deepEqual(['qa', 'qb'].map((k) => list.find((x) => x.key === k).status), ['negated', 'negated']);
     assert.deepEqual(list.find((x) => x.key === 'qb').events.map((x) => x.intent), ['withdraw']);
+    // 首次迁移按时间重放历史，标成 stale 的恢复即使最后到达也只留经过。
+    const [history] = (await call(A, 'pi_apply', [
+      {op_id: 'iw-history', type: 'memory.restore', key: 'qa', intent: 'stale', at: T + 1000}])).receipts;
+    assert.equal(history.status, 'stale');
+    const old = (await call(A, 'pi_memory_list')).memories.find((x) => x.key === 'qa');
+    assert.equal(old.status, 'negated');
+    assert.equal(old.events.at(-1).intent, 'stale');
     const [restored] = (await call(A, 'pi_apply', [
       {op_id: 'iw4', type: 'memory.restore', key: 'qa', intent: 'restore', at: T + 50}])).receipts;
     assert.equal(restored.status, 'applied');

@@ -15,8 +15,12 @@ CREATE OR REPLACE FUNCTION pi.memory_json(m pi.memories) RETURNS jsonb LANGUAGE 
                         WHERE e.owner = m.owner AND e.key = m.key AND e.action <> 'created'), '[]'::jsonb))
 $$;
 
--- 设备给的时间：没有就用现在；比云端快 5 分钟以上（那台电脑时间不对）也用现在
-
+-- 委托旧函数处理新增时，它也会比较兄弟版本，不能把迟到的恢复当成选择。
+CREATE OR REPLACE FUNCTION pi.version_time(uid uuid, k text) RETURNS timestamptz LANGUAGE sql STABLE SET search_path = '' AS $$
+  SELECT GREATEST(m.said_at, (SELECT max(e.at) FROM pi.memory_events e
+                              WHERE e.owner = uid AND e.key = k AND e.action = 'restored' AND e.intent <> 'stale'))
+    FROM pi.memories m WHERE m.owner = uid AND m.key = k
+$$;
 
 CREATE OR REPLACE FUNCTION pi.settle_memory_chain(uid uuid, start text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
@@ -131,15 +135,16 @@ BEGIN
       RETURN jsonb_build_object('status', 'rejected', 'error', 'unknown_memory', 'key', k);
     END IF;
     target := CASE WHEN t = 'memory.negate' THEN 'negated' ELSE 'active' END;
-    SELECT max(e.at) INTO last_at FROM pi.memory_events e WHERE e.owner = uid AND e.key = k AND e.action <> 'created';
+    SELECT max(e.at) INTO last_at FROM pi.memory_events e
+     WHERE e.owner = uid AND e.key = k AND e.action <> 'created' AND e.intent <> 'stale';
     last_at := GREATEST(m.said_at, COALESCE(last_at, m.said_at));
-    IF at_time < last_at - interval '5 minutes' THEN
+    IF op_intent = 'stale' OR at_time < last_at - interval '5 minutes' THEN
       -- 比现在的状态旧（没联网时改的，后来才发上来）：按时间记进经过，不改现在的状态；
       -- intent 记为 stale，这条经过不参与整条更正链的裁决
       SELECT CASE WHEN e.action = 'negated' THEN 'negated' ELSE 'active' END INTO before_state
         FROM pi.memory_events e WHERE e.owner = uid AND e.key = k AND e.at <= at_time
        ORDER BY e.at DESC, e.seq DESC LIMIT 1;
-      IF COALESCE(before_state, 'active') = target THEN
+      IF op_intent <> 'stale' AND COALESCE(before_state, 'active') = target THEN
         RETURN jsonb_build_object('status', 'unchanged', 'key', k);
       END IF;
       INSERT INTO pi.memory_events (owner, key, action, reason, at, intent)
