@@ -146,6 +146,35 @@ def _signed_up(shim, tmp_path, email, name="pi"):
     return mgr
 
 
+def test_first_migration_withdraw_and_restore_on_second_device(shim, tmp_path):
+    email = "owner@example.com"
+    first = _signed_up(shim, tmp_path, email)
+    shim["test"]("/_test/confirm", {"email": email})
+    first.sign_in(email, "secret123")
+    second = pc.PIManager(tmp_path / "dev2", shim["url"], shim["key"])
+    second.sign_in(email, "secret123")
+
+    original = FileMemoryService(tmp_path / "old.jsonl")
+    original.add(Memory(id="a", content="先写结论", created_at=1000))
+    assert original.negate("a", "不对")  # 旧版更正没有 intent，否定时间晚于后继的原话时间
+    original.add(Memory(id="b", content="先写风险", created_at=1100, replaces="a"))
+    writer = pc.CloudMemoryService(tmp_path / "pi" / "pi")
+    writer.migrate_from(original.path)
+
+    def sync_to_fresh_mirror(name, expected):
+        assert writer.flush(first.client)["rejected"] == 0 and not writer.pending()
+        reader = pc.CloudMemoryService(tmp_path / name)
+        assert reader.refresh(second.client) == 2
+        assert [m.id for m in reader.list_all() if m.status == ACTIVE] == expected
+        return reader
+
+    sync_to_fresh_mirror("imported", ["b"])
+    assert writer.withdraw("b", "取消要求")
+    assert sync_to_fresh_mirror("withdrawn", []).get("b").events[-1]["intent"] == "withdraw"
+    assert writer.restore("a")
+    assert sync_to_fresh_mirror("restored", ["a"]).get("a").events[-1]["intent"] == "restore"
+
+
 def test_login_claim_sync_and_second_device(shim, tmp_path):
     mgr = _signed_up(shim, tmp_path, "owner@example.com")
     with pytest.raises(pc.PIError, match="还没确认"):
@@ -412,7 +441,7 @@ def test_one_task_the_cloud_refuses_does_not_block_the_others(tmp_path):
     class Client:
         def rpc(self, fn, **args):
             if any("云端不收" in json.dumps(e, ensure_ascii=False) for e in args["events"]):
-                raise pc.PIError("rpc_error", "云端出错：坏内容")
+                raise pc.PIError("pi_bad_request", "发给云端的内容格式不对")
             sent.append((args["task_id"], [e["seq"] for e in args["events"]], [e.get("data", {}).get("unsendable") for e in args["events"]]))
             return {"stored": len(args["events"])}
 
@@ -424,7 +453,8 @@ def test_one_task_the_cloud_refuses_does_not_block_the_others(tmp_path):
             by.setdefault(tid, []).append((s, bool(f)))
     assert [s for s, _ in by[a.task_id]] == sorted(s for s, _ in by[a.task_id])     # 序号不断
     assert any(f for _, f in by[a.task_id]) and b.task_id in by
-    assert sh.unsent() == 0 and any(p["task_id"] == a.task_id for p in sh.problems)
+    assert sh.unsent() == 0 and any(p["task_id"] == a.task_id and p["substituted"] for p in sh.problems)
+    assert pc.TaskShipper(tmp_path, lambda: tasks).problems == sh.problems
 
     class Down:
         def rpc(self, fn, **args):

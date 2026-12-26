@@ -659,7 +659,8 @@ class MemoryKeeper:
             if m is None:
                 continue
             if old is not None:                       # 改了主意：旧的保留，不再作数
-                self.memory.negate(old.id, CHANGED_MARK + evidence[:120])
+                negate = getattr(self.memory, 'negate_for_replacement', None) or self.memory.negate
+                negate(old.id, CHANGED_MARK + evidence[:120])
                 mine.pop(old.id, None)
             added.append({"id": m.id, "content": m.content, "said_by_user": False, "kind": SELF})
             # 答应他、有具体时间的：到时候她主动提起（时间、次数、重复的把关在 Reminders.add_followup）
@@ -678,7 +679,8 @@ class MemoryKeeper:
             m = mine.get(str(item.get("memory_id") or "").strip("[] "))
             evidence = str(item.get("evidence") or "").strip()
             if m is not None and is_promise(m) and evidence and _quoted(evidence, everything):
-                self.memory.negate(m.id, DONE_MARK + evidence[:120])
+                retire = getattr(self.memory, "retire", None) or self.memory.negate
+                retire(m.id, DONE_MARK + evidence[:120])
                 mine.pop(m.id, None)
                 rem = self.followups() if self.followups is not None else None
                 if rem is not None:                   # 定好到时候提起的，也不用提了

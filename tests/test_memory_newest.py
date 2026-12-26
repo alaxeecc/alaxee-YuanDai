@@ -85,6 +85,21 @@ def test_settle_versions_ignores_unrelated(mem):
     assert a.status == b.status == ACTIVE
 
 
+def test_internal_replace_and_user_withdraw_do_not_conflate_or_revive_old_version(tmp_path):
+    svc = FileMemoryService(tmp_path / "facts.jsonl")
+    svc.add(Memory(id="a", content="周报先写结论", created_at=10, kind="preference"))
+    assert svc.negate_for_replacement("a", "改成风险")
+    svc.add(Memory(id="b", content="周报先写风险", created_at=20, replaces="a", kind="preference"))
+    assert svc.get("a").events[-1]["intent"] == "replace"
+    assert svc.get("b").status == ACTIVE
+    assert svc.withdraw("b", "撤回固定格式")
+    assert svc.get("b").events[-1]["intent"] == "withdraw"
+    assert not [m for m in svc.list_all() if m.status == ACTIVE]
+    assert svc.restore("a")
+    assert svc.get("a").events[-1]["intent"] == "restore"
+    assert [m.id for m in svc.list_all() if m.status == ACTIVE] == ["a"]
+
+
 def test_stated_answer_follows_corrections_merges_and_newer_versions(mem):
     g = mem.add_checked(Memory(content="用户周末爱睡懒觉", source="agent_inferred", created_at=1))
     assert stated_answer(mem.list_all(), g) is None

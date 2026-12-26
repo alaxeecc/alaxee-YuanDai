@@ -2816,11 +2816,17 @@ class Agent:
 
     def forget(self, memory_id: str, reason: str = "") -> bool:
         """“忘了这件事”：不删除，标记为已否定（保留原文与经过，不再作为依据）。"""
-        return self.memory.negate(memory_id, reason)
+        fn = getattr(self.memory, 'withdraw', None) or self.memory.negate
+        return fn(memory_id, reason)
 
     def restore(self, memory_id: str) -> bool:
         """撤回否定。"""
         return self.memory.restore(memory_id)
+
+    def withdraw_memory(self, memory_id: str, reason: str = "") -> bool:
+        """用户明确撤回记忆要求；不可与系统更正/整理的否定混为一类。"""
+        fn = getattr(self.memory, "withdraw", None) or self.memory.negate
+        return fn(memory_id, reason)
 
     def log_turn(self, user_input: str, answer: str, result: "RunResult | None" = None) -> None:
         """对话日志：长期记忆的来源，也是她的“真实成绩”的来源（evolve.py）。

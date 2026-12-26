@@ -166,6 +166,31 @@ try {
     assert.deepEqual(['x3', 'x5'].map((k) => st(k).status), ['active', 'negated']);
     assert.equal(list.filter((x) => x.key.startsWith('x')).length, 5);   // 什么都没删
   });
+  await test('明确撤回整条更正链后，不把旧说法重新算成有效；只有明确恢复才生效', async () => {
+    const T = 1763400000;
+    const addW = (op, key, content, extra = {}) => ({op_id: op, type: 'memory.add', key, content,
+      norm: content.replace(/[\s\p{P}]/gu, '').toLowerCase(), source: 'user_stated', kind: 'preference',
+      via: 'manual', said_at: T + 10, evidence: content, tags: [], ...extra});
+    await call(A, 'pi_apply', [addW('iw1', 'qa', '合成偏好结论'), addW('iw2', 'qb', '合成偏好风险', {replaces: 'qa'})]);
+    const [withdrawn] = (await call(A, 'pi_apply', [
+      {op_id: 'iw3', type: 'memory.negate', key: 'qb', intent: 'withdraw', at: T + 40}])).receipts;
+    assert.equal(withdrawn.status, 'applied');
+    let list = (await call(A, 'pi_memory_list')).memories.filter((x) => x.key.startsWith('q'));
+    assert.deepEqual(['qa', 'qb'].map((k) => list.find((x) => x.key === k).status), ['negated', 'negated']);
+    assert.deepEqual(list.find((x) => x.key === 'qb').events.map((x) => x.intent), ['withdraw']);
+    // 首次迁移按时间重放历史，标成 stale 的恢复即使最后到达也只留经过。
+    const [history] = (await call(A, 'pi_apply', [
+      {op_id: 'iw-history', type: 'memory.restore', key: 'qa', intent: 'stale', at: T + 1000}])).receipts;
+    assert.equal(history.status, 'stale');
+    const old = (await call(A, 'pi_memory_list')).memories.find((x) => x.key === 'qa');
+    assert.equal(old.status, 'negated');
+    assert.equal(old.events.at(-1).intent, 'stale');
+    const [restored] = (await call(A, 'pi_apply', [
+      {op_id: 'iw4', type: 'memory.restore', key: 'qa', intent: 'restore', at: T + 50}])).receipts;
+    assert.equal(restored.status, 'applied');
+    list = (await call(A, 'pi_memory_list')).memories.filter((x) => x.key.startsWith('q'));
+    assert.deepEqual(['qa', 'qb'].map((k) => list.find((x) => x.key === k).status), ['active', 'negated']);
+  });
   await test('合并进别的记忆的：一样的内容算已经记着；她自己收起来的事可以再记，他否定的她自己的事不行', async () => {
     const T = 1763380000;
     await call(A, 'pi_apply', [add('j1', 'y1', '用户养了一只猫', {said_at: T}), add('j2', 'y2', '用户的猫叫橘子', {said_at: T}),
@@ -236,10 +261,11 @@ try {
     await assert.rejects(db.query(`DELETE FROM pi.tasks`), /pi_keep/);
   });
   await test('数量统计', async () => {
-    // 上面几项留下的：在用的是 m1、m11、g2（只否定过、又猜的）、w6（他最新的说法）、n1（撤回最新）、x3（找回的说法）
+    // 上面几项留下的：在用的是 m1、m11、g2（只否定过、又猜的）、w6（他最新的说法）、n1（撤回最新）、x3（找回的说法）、
+    // qa（整链撤回后明确找回的说法）
     const active = (await call(A, 'pi_memory_list')).memories.filter((m) => m.status === 'active').map((m) => m.key).sort();
-    assert.deepEqual(active, ['g2', 'm1', 'm11', 'n1', 'w6', 'x3', 'y3', 'z3', 'z5']);
-    assert.deepEqual(await call(A, 'pi_stats'), {memories: 22, active: 9, tasks: 2, events: 4});
+    assert.deepEqual(active, ['g2', 'm1', 'm11', 'n1', 'qa', 'w6', 'x3', 'y3', 'z3', 'z5']);
+    assert.deepEqual(await call(A, 'pi_stats'), {memories: 24, active: 10, tasks: 2, events: 4});
   });
   await test('账号密码本：存、改密码（最新的为准）、不用了；重发不重复；别人读不了；不能删改', async () => {
     const save = (op, site, user, secret, removed = false) => call(A, 'pi_login_save', op, site, user, secret, '', removed);

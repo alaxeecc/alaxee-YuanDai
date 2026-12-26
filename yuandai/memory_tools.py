@@ -113,7 +113,12 @@ def correct(memory: FileMemoryService, memory_id: str, reason: str, new_content:
         return "错误：请去掉敏感信息，并把新说法控制在 300 字以内", None
     if replacement and not re.search(r"[^\W_]", replacement):
         return "错误：新说法缺少正文", None
-    if old.status == ACTIVE and not memory.negate(old.id, reason):
+    if replacement:
+        negate = getattr(memory, 'negate_for_replacement', None) or memory.negate
+    else:
+        # 对话里只说“这条不对”就是用户撤回；不能把它写成无意图事件，防止被系统让位规则吞掉。
+        negate = getattr(memory, 'withdraw', None) or memory.negate
+    if old.status == ACTIVE and not negate(old.id, reason):
         return "错误：原记忆已变化，请先重新读取", None
     msg = f"已否定 [{old.id}]：{old.content}（原文保留，用户可以在记忆页撤回）"
     new = None

@@ -2156,7 +2156,8 @@ class AppState(TrialHooks):
             return []
 
     def _retire_lesson(self, memory_id: str, reason: str) -> None:
-        self.memory.negate(memory_id, reason)
+        retire = getattr(self.memory, "retire", None) or self.memory.negate
+        retire(memory_id, reason)
 
     def _evolve_notify(self, text: str) -> None:
         hub = self.world_active()
@@ -4754,7 +4755,17 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
         if body.id == TRIAL_UNDO_ID:              # 撤回自动换的模型（进化④ auto_any：一键撤回）
             return {"ok": True, "switch": undo_switch(st) or {}}
         try:
-            c = st.evolver.undo(body.id, lambda mid, why: st.memory.negate(mid, why), st.memory.restore,
+            from .memory import LESSON
+
+            def undo_memory(mid, why):
+                item = st.memory.get(mid)
+                if item is not None and item.kind == LESSON:
+                    retire = getattr(st.memory, "retire", None) or st.memory.negate
+                    return retire(mid, why)
+                withdraw = getattr(st.memory, "withdraw", None) or st.memory.negate
+                return withdraw(mid, why)
+
+            c = st.evolver.undo(body.id, undo_memory, st.memory.restore,
                                 st._set_own_skill)
         except (KeyError, AttributeError) as e:
             raise HTTPException(404, "找不到这一条") from e

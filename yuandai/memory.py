@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
 ACTIVE = "active"
 NEGATED = "negated"
+MEMORY_INTENTS = {"withdraw", "restore", "replace", "merge", "superseded", "retire", "stale"}
 
 # 清掉不是记忆的垃圾（2026-12-05 他说：“不删除的只是记忆……记忆中如果有些无用的垃圾数据也可以清除，比如语音输入转错的，
 # 一些误输入的，并非是真的记忆，不要死板”）。真的记忆照旧只能否定 / 纠正；只有这几种理由能清（云端函数也只认 junk 开头的）。
@@ -65,7 +66,10 @@ class Memory:
     @classmethod
     def from_json(cls, s: str) -> "Memory":
         """兼容旧文件：缺少的字段用默认值，未知字段忽略。"""
-        data = json.loads(s)
+        return cls._from_dict(json.loads(s))
+
+    @classmethod
+    def _from_dict(cls, data: dict) -> "Memory":
         if data.get("source") == "user_confirmed":  # 旧名称
             data["source"] = "user_stated"
         known = {f.name for f in fields(cls)}
@@ -80,6 +84,7 @@ class MemoryService(Protocol):
     def negate(self, memory_id: str, reason: str = "") -> bool: ...
     def restore(self, memory_id: str) -> bool: ...
     def list_all(self) -> list[Memory]: ...
+    def list_all_readonly(self) -> list[Memory]: ...
     def get(self, memory_id: str) -> Memory | None: ...
     def add_checked(self, memory: Memory) -> Memory | None: ...
     def purge(self, memory_id: str, reason: str) -> bool: ...
@@ -332,23 +337,106 @@ def stated_answer(memories: list["Memory"], m: "Memory") -> "Memory | None":
     return None
 
 
-def settle_versions(memories: list["Memory"], new: "Memory") -> list["Memory"]:
-    """同一条旧记忆（replaces 一样）有了好几个在用的说法：只留最新的（按说的时间，12-05 他：“以新的为准”）。
-    旧的照样保留，只是标成“被更新的改动替代”。new 自己比别的旧就把 new 标上。返回这次被标上的。"""
-    if not new.replaces or new.status != ACTIVE:
+def event_intent(event: dict) -> str:
+    """用户的选择、改写旧句、系统让位和迟到事件是不同的事。旧快照没有 intent。"""
+    if 'intent' in event:
+        return event['intent']
+    if event.get('action') == 'restored':
+        return 'restore'
+    if event.get('action') != 'negated':
+        return ''
+    reason = str(event.get('reason') or '')
+    if reason.startswith(MERGE_MARK) or reason.startswith("拆开了"):
+        return 'merge'
+    if reason.startswith(SELF_RETIRED) or reason.startswith((
+            "她自己换掉的：", "她自己在实践中发现这条没帮上：",
+            "她自己在实践中验证过了，换成了转正的那一条",
+            "她自己在实践中发现这条不对：")):
+        return 'retire'
+    if _NEWER_RE.match(reason) or _MERGE_RE.match(reason):
+        return 'superseded'
+    return 'withdraw'
+
+
+def _withdrawn_at(m: Memory) -> float:
+    # 旧 PI 只留下 action，没有另存操作类型。更正链上的中间版本可能先被否定再添加后继，
+    # 不能用“否定旧句”的时间覆盖后继；它至少能阻止早于该版本的说法重新入选。
+    return max((float(e['at']) for e in m.events if event_intent(e) == 'withdraw' and e.get('at')), default=0.)
+
+
+def _chosen_at(m: Memory) -> float:
+    """这个说法最后一次被用户创建或明确恢复的时间；系统让位、旧事件不算用户新选择。"""
+    created = float(m.created_at or 0)
+    chosen = [float(e.get('at') or 0) for e in m.events if event_intent(e) == 'restore']
+    return max([created] + chosen)
+
+
+def settle_versions(memories: list["Memory"], new: "Memory | None" = None) -> list["Memory"]:
+    """在整条更正链上比较新增、明确恢复和撤回；status 只是投影，不能单靠 active 选胜者。"""
+    links = {}
+    for m in memories:
+        if m.id and m.replaces:
+            links.setdefault(m.id, set()).add(m.replaces)
+            links.setdefault(m.replaces, set()).add(m.id)
+    if not links:
         return []
-    rivals = [x for x in memories if x is not new and x.id != new.id and x.status == ACTIVE and x.replaces == new.replaces]
-    if not rivals:
-        return []
-    newest = max(rivals, key=version_time)
-    if version_time(newest) > version_time(new):
-        targets, by = [new], newest
-    else:
-        targets, by = rivals, new
-    for x in targets:
-        x.status = NEGATED
-        x.events.append({"at": version_time(by) or time.time(), "action": "negated", "reason": NEWER_MARK + by.id})
-    return targets
+    by_id = {m.id: m for m in memories if m.id in links}
+    parents = {m.replaces for m in memories if m.replaces}
+    seen, changed = set(), []
+    for key in ([new.id] if new is not None else links):
+        if key in seen:
+            continue
+        todo, group = [key], []
+        while todo:
+            mid = todo.pop()
+            if mid in seen:
+                continue
+            seen.add(mid)
+            todo.extend(links.get(mid, ()))
+            if mid in by_id:
+                group.append(by_id[mid])
+        if len(group) < 2:
+            continue
+        # 只把真正的选择（创建或明确恢复）与明确撤回比较。系统让位 / 旧版更正替换
+        # 不是用户撤回，不能把链的另一端复活。没有意图的旧 active 只能在从未出现
+        # 明确撤回时作为最新说法参与。
+        intents = []
+        for m in group:
+            # status 是投影；只有当前有效的创建事件算当前选择。NEGATED 项只能由明确 restore 重新选择。
+            if m.status == ACTIVE:
+                intents.append((_chosen_at(m), 1, m.id, m))
+            for e in m.events:
+                intent = event_intent(e)
+                if intent == 'withdraw' and 'intent' not in e and m.id in parents \
+                        and not any(event_intent(prev) == 'restore' for prev in m.events if prev is not e):
+                    # 旧版“更正 = 否定旧句 + 新增后继”，以及测试里的旧写法：
+                    # 已有后继且从未被明确恢复过的旧句，否定事件属于让位，不是整链撤回。
+                    continue
+                if intent in ('withdraw', 'restore', 'retire') and e.get('at') is not None:
+                    intents.append((float(e['at']), 1 if intent == 'restore' else 0, m.id,
+                                    m if intent == 'restore' else None))
+        latest = max(intents, key=lambda x: (x[0], x[1], x[2])) if intents else None
+        if latest is None:
+            continue
+        at, is_active, _, winner = latest
+        if not is_active:
+            # 链被用户撤回了：任何旧的 active 说法都不能自己复活。
+            for x in group:
+                if x.status == ACTIVE:
+                    x.status = NEGATED
+                    changed.append(x)
+            continue
+        # 旧快照里可能出现同时 active 的跨代说法；仍只保留最新的明确选择。
+        for x in group:
+            if x is not winner and x.status == ACTIVE:
+                last = next((e for e in reversed(x.events) if e.get("action") == "negated"), {})
+                existing_intent = event_intent(last) if last else ""
+                intent = existing_intent if existing_intent in {"replace", "merge", "retire"} else "superseded"
+                x.status = NEGATED
+                x.events.append({"at": at, "action": "negated", "intent": intent,
+                                 "reason": last.get("reason") or NEWER_MARK + winner.id})
+                changed.append(x)
+    return changed
 
 
 def restore_rivals(memories: list[Memory], memory_id: str) -> list[Memory]:
@@ -369,7 +457,7 @@ def restore_rivals(memories: list[Memory], memory_id: str) -> list[Memory]:
 
 def version_time(m: "Memory") -> float:
     """一个说法“新”到什么时候：说的时间，或他后来把它找回来的时间（取晚的）。和云端 pi.version_time 一样。"""
-    restored = [float(e.get("at") or 0) for e in m.events if e.get("action") == "restored"]
+    restored = [float(e.get("at") or 0) for e in m.events if event_intent(e) == 'restore']
     return max([float(m.created_at or 0)] + restored)
 
 
@@ -446,6 +534,47 @@ def _replace_retrying(src: str, dst: Path, tries: int = 20) -> None:
             time.sleep(0.05)
 
 
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    # 同一行内的重复字段也会使证据有歧义（json.loads 默认只留最后一个）。
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("记忆字段重复")
+    return data
+
+
+def _evidence_row(line: str) -> Memory:
+    def timestamp(t) -> bool:
+        return type(t) in (int, float) and math.isfinite(t)
+
+    def reject_constant(value: str):
+        raise ValueError(f"非标准 JSON 数值：{value}")
+
+    data = json.loads(line, object_pairs_hook=_unique_fields, parse_constant=reject_constant)
+    if not isinstance(data, dict) or not {"id", "content", "source", "created_at"} <= data.keys():
+        raise ValueError("记忆缺少必要字段")
+    if "status" in data and data["status"] not in (ACTIVE, NEGATED):
+        raise ValueError("记忆状态无效")
+    if "source" in data and data["source"] not in ("user_stated", "user_confirmed", "agent_inferred", "system"):
+        raise ValueError("记忆来源无效")
+    m = Memory._from_dict(data)  # 兼容旧版 user_confirmed 及后加的可选字段
+    if (not isinstance(m.id, str) or not m.id.strip() or not isinstance(m.content, str) or not m.content.strip()
+            or m.status not in (ACTIVE, NEGATED) or m.source not in ("user_stated", "agent_inferred", "system")
+            or not timestamp(m.created_at) or not isinstance(m.kind, str) or (m.kind and m.kind not in KINDS)
+            or not isinstance(m.via, str) or not m.via.strip() or not isinstance(m.evidence, str)
+            or not isinstance(m.replaces, str) or not isinstance(m.events, list)
+            or not isinstance(m.tags, list) or not all(isinstance(tag, str) for tag in m.tags)):
+        raise ValueError("记忆字段无效")
+    for event in m.events:
+        if (not isinstance(event, dict) or event.get("action") not in ("negated", "restored")
+                or not timestamp(event.get("at")) or not isinstance(event.get("reason", ""), str)):
+            raise ValueError("记忆经过无效")
+        allowed = ('restore', 'stale') if event['action'] == 'restored' else (
+            'withdraw', 'replace', 'merge', 'superseded', 'retire', 'stale')
+        if 'intent' in event and event['intent'] not in allowed:
+            raise ValueError('记忆操作与经过不一致')
+    return m
+
+
 class FileMemoryService:
     """P1 本地实现：JSONL 存储 + 关键词重叠检索。"""
 
@@ -468,6 +597,8 @@ class FileMemoryService:
                         out.append(Memory.from_json(line))
                     except (json.JSONDecodeError, TypeError):
                         continue
+        # 兼容已写入的旧镜像。只校正内存视图，不因查询而重写文件。
+        settle_versions(out)
         return out
 
     def _save(self, memories: list[Memory]) -> None:
@@ -553,32 +684,53 @@ class FileMemoryService:
     def get(self, memory_id: str) -> Memory | None:
         return next((m for m in self._load() if m.id == memory_id), None)
 
-    def _set_status(self, memory_id: str, status: str, action: str, reason: str = "") -> bool:
+    def _set_status(self, memory_id: str, status: str, action: str, reason: str = "", *,
+                    intent: str = "") -> bool:
         with self._lock:
-            return self._set_status_locked(memory_id, status, action, reason)
+            return self._set_status_locked(memory_id, status, action, reason, intent=intent)
 
-    def _set_status_locked(self, memory_id: str, status: str, action: str, reason: str = "") -> bool:
+    def _set_status_locked(self, memory_id: str, status: str, action: str, reason: str = "", *,
+                           intent: str = '') -> bool:
         memories = self._load()
         for m in memories:
             if m.id == memory_id:
-                if m.status == status:
+                if m.status == status and intent != 'withdraw':
                     return True  # 已经是这个状态，不重复记录
                 m.status = status
                 event = {"at": time.time(), "action": action}
+                resolved_intent = intent or ('restore' if status == ACTIVE else '')
+                if resolved_intent:
+                    event['intent'] = resolved_intent
                 if reason:
                     event["reason"] = reason
                 m.events.append(event)
                 if status == ACTIVE:
                     for x in restore_rivals(memories, m.id):
                         x.status = NEGATED
-                        x.events.append({"at": event["at"], "action": "negated", "reason": NEWER_MARK + m.id})
+                        x.events.append({"at": event["at"], "action": "negated", "intent": "superseded", "reason": NEWER_MARK + m.id})
+                settle_versions(memories)
                 self._save(memories)
                 return True
         return False
 
-    def negate(self, memory_id: str, reason: str = "") -> bool:
+    def negate(self, memory_id: str, reason: str = "", *, intent: str = "") -> bool:
         """否定一条记忆：保留原文与经过，不再作为依据。找不到返回 False。"""
-        return self._set_status(memory_id, NEGATED, "negated", reason)
+        return self._set_status(memory_id, NEGATED, "negated", reason, intent=intent)
+
+    def withdraw(self, memory_id: str, reason: str = "") -> bool:
+        return self._set_status(memory_id, NEGATED, "negated", reason, intent='withdraw')
+
+    def negate_for_replacement(self, memory_id: str, reason: str) -> bool:
+        with self._lock:
+            return self._set_status_locked(memory_id, NEGATED, 'negated', reason, intent='replace')
+
+    def negate_for_merge(self, memory_id: str, reason: str) -> bool:
+        with self._lock:
+            return self._set_status_locked(memory_id, NEGATED, 'negated', reason, intent='merge')
+
+    def retire(self, memory_id: str, reason: str) -> bool:
+        with self._lock:
+            return self._set_status_locked(memory_id, NEGATED, 'negated', reason, intent='retire')
 
     def restore(self, memory_id: str) -> bool:
         """撤回否定：这条记忆重新作为依据。找不到返回 False。"""
@@ -586,6 +738,22 @@ class FileMemoryService:
 
     def list_all(self) -> list[Memory]:
         return self._load()
+
+    def list_all_readonly(self) -> list[Memory]:
+        """证据查询必须读全，不能像普通读取那样略过可能包含更正或否定的坏行。"""
+        out, seen = [], set()
+        with self._lock, _open_retrying(self.path) as stream:
+            for number, line in enumerate(stream, 1):
+                try:
+                    m = _evidence_row(line)
+                except (ValueError, TypeError, AttributeError, OverflowError) as exc:
+                    raise ValueError(f"第 {number} 条记忆损坏，无法核对依据") from exc
+                if m.id in seen:
+                    raise ValueError(f"第 {number} 条记忆编号重复，无法核对依据")
+                seen.add(m.id)
+                out.append(m)
+        settle_versions(out)
+        return out
 
     def purge(self, memory_id: str, reason: str) -> bool:
         """清掉一条不是记忆的垃圾（语音转错、误输入）：从记忆里拿掉。reason 必须是 JUNK_REASONS 里的。

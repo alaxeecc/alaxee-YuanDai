@@ -517,7 +517,8 @@ class Evolver:
                       key=lambda x: x.created_at)
         dropped = []
         for old in mine[:-detours.TOOL_NOTES_MAX]:
-            mem.negate(old.id, "她自己换掉的：这个工具的经验多了，留下新的")
+            retire = getattr(mem, "retire", None) or mem.negate
+            retire(old.id, "她自己换掉的：这个工具的经验多了，留下新的")
             dropped.append((old.id, old.content))
         notice = (f"刚才 {tool} 一直没弄成，我猜下次该这样：{_short(note, 40)}，下回试试看灵不灵" if guess
                   else f"刚才做事时在 {tool} 上走了点弯路，记下了：{_short(note, 40)}")
@@ -547,7 +548,8 @@ class Evolver:
             if times < (detours.GUESS_RECUR_LIMIT if c.get("guess") else detours.RECUR_LIMIT):
                 continue
             why = f"学到以后，用 {c['tool']} 时同样的错又出了 {times} 次"
-            mem.negate(c["memory_id"], "她自己在实践中发现这条没帮上：" + why)
+            retire = getattr(mem, "retire", None) or mem.negate
+            retire(c["memory_id"], "她自己在实践中发现这条没帮上：" + why)
             out.append(self._log_change("retire", None, why=why, dropped=[(c["memory_id"], c["content"])], checked=0,
                                         tool=c["tool"], err=c.get("err", "")[:300],
                                         notice=f"我发现以前摸索出的“{_short(c['content'])}”没帮上，改掉了，下次再好好想想"))
@@ -556,7 +558,8 @@ class Evolver:
     def _confirm_guess(self, mem, c: dict, now: float) -> dict:
         from .memory import Memory
         old = mem.get(c["memory_id"])
-        mem.negate(c["memory_id"], "她自己在实践中验证过了，换成转正的那一条")
+        replace = getattr(mem, "negate_for_replacement", None) or mem.negate
+        replace(c["memory_id"], "她自己在实践中验证过了，换成转正的那一条")
         m = Memory(content=c["content"], kind=LESSON, source="agent_inferred", via="evolve",
                    tags=[detours.TOOL_TAG + c["tool"]], replaces=c["memory_id"], created_at=now,
                    evidence="实践验证过：后来用这个工具成功了，同样的错没再出。" + (old.evidence if old else ""))
@@ -822,7 +825,7 @@ class Evolver:
         skills_getter() → 她现在能用的技能 [{name, path, mine（她自己写的）}]；save_skill(name, description, instructions)
         → 保存她写的技能（返回技能名，失败返回空）；disable_skill(name, 原因)：停用她自己写的、带偏了的技能；
         teacher_llm：写方法的模型（有强模型就是强模型）；adopt(lesson, evidence) → 记进记忆后的编号（失败返回空字符串）；
-        retire(记忆编号, 原因)：改掉一条学错的（在记忆里否定，原文保留）；should_stop：用户开始说话了就停；
+                            retire(记忆编号, 原因)：退役一条学错的方法（在记忆里否定，原文保留）；should_stop：用户开始说话了就停；
         notify(一句话)：告诉用户。"""
         if not self._lock.acquire(blocking=False):
             return []
