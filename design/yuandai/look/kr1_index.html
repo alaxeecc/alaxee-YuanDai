@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>远黛 · KR1 选片册</title>
+<style>
+:root{color-scheme:light;--paper:#f8f6f2;--ink:#282e30;--sub:#626968;--rule:#d9d8d0;--jade:#23594e;--rose:#8e4755}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+main,nav{width:min(1216px,92%);margin:auto}header{display:flex;align-items:end;justify-content:space-between;gap:2rem;padding:42px 0 24px}
+h1,h2,h3,p,figure{margin:0}h1,h2{font-family:"Noto Serif SC",SimSun,serif;font-weight:600}h1{font-size:clamp(32px,5vw,52px);line-height:1.35;letter-spacing:.06em}h2{font-size:26px;line-height:1.45}
+.kicker,small,code{font:13px/1.6 Consolas,monospace;overflow-wrap:anywhere}.kicker{letter-spacing:.17em;color:var(--jade)}header p{max-width:34em}p,small,footer{color:var(--sub)}
+nav{border-block:1px solid var(--rule);display:flex;flex-wrap:wrap;gap:8px 24px;padding:12px 0}a{color:var(--jade);text-underline-offset:4px}nav a{text-decoration:none;font-weight:600}a:hover{text-decoration:underline}
+section,details{margin:36px 0;scroll-margin-top:18px}section>p,details>p{margin-top:6px}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:26px 18px;margin:20px 0 34px}
+article{min-width:0}button,summary{font:inherit;color:inherit;cursor:pointer}button{padding:7px 12px;border:1px solid var(--rule);border-radius:5px;background:#fff}button:hover{border-color:var(--jade)}:focus-visible{outline:3px solid var(--jade);outline-offset:3px}
+.thumb{width:100%;display:block;padding:0;border:0;overflow:hidden;background:#ede9e2;border-radius:6px;position:relative}.thumb img{width:100%;aspect-ratio:4/5;display:block;object-fit:contain}.tag{position:absolute;left:10px;top:10px;padding:3px 9px;border-radius:3px;background:#fffffff0;color:#353b39;font-size:12px}.key{background:var(--jade);color:white}.check{background:var(--rose);color:white}
+.thumb:after{content:'并排看';position:absolute;bottom:10px;right:10px;font-size:13px;color:white;background:#162b27d9;opacity:0;border-radius:3px;padding:4px 9px}.thumb:hover:after,.thumb:focus-visible:after{opacity:1}
+h3{font-size:16px;margin-top:9px}article p,.links{font-size:13px}.links{display:flex;gap:4px 13px;flex-wrap:wrap;margin-top:4px}summary{font-size:19px;font-weight:600}.note{border-left:3px solid var(--jade);background:#eef1eb;padding:14px 18px;margin:15px 0;color:#294d43}details,footer{border-top:1px solid var(--rule);padding:20px 0}footer{font-size:13px;margin-top:24px}
+dialog{border:none;border-radius:10px;background:var(--paper);color:inherit;width:min(1320px,97vw);max-width:97vw;max-height:96dvh;padding:16px}dialog::backdrop{background:#10191bdd}body:has(dialog[open]){overflow:hidden}.row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:8px 0}.pair img{width:100%;height:min(66dvh,60vw);display:block;object-fit:contain;background:#eae8e2}.pair figcaption{overflow-wrap:anywhere;font-size:13px;text-align:center;margin-bottom:4px}#observation{margin-top:10px;color:var(--rose)}button:disabled{cursor:default;opacity:.4}
+@media(max-width:900px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}header{display:block}header p{margin-top:12px}}
+@media(max-width:650px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 10px}header{padding-top:24px}h3{font-size:15px}h2{font-size:23px}.pair{gap:4px}dialog{padding:10px}.row button{font-size:13px;padding:6px}nav{gap:8px 16px}}
+</style>
+</head>
+<body>
+<main><header><div><div class="kicker">YUANDAI　/　KR1</div><h1>远黛 · 选片册</h1></div>
+<p>先看是不是同一张脸，再看两颗痣。点缩略图与初始图并排看，点「大图」查看原尺寸。只读索引；已确认的修复稿另存，原 JPG 保留可对照，不代表入选。</p></header></main>
+<nav aria-label="选片册目录"><a href="#anchor">身份参考 04</a><a href="#faces">后续生成 19</a><a href="#inputs">原始输入 13</a><a href="#history">旧稿与缺图</a><a href="#pool">原图库 60</a><a href="#brief">补图建议</a></nav>
+<main>
+<noscript>请用本机浏览器打开此文件并启用 JavaScript。可直接看 <a href="lora_dataset/pick_kr_1_face.jpg">初始图</a> 或 <a href="lora_dataset.md">文字索引</a>。</noscript>
+<section id="anchor"><div class="kicker">01　/　IDENTITY</div><h2>一张初始图，三张角度参考</h2>
+<p>五官、脸型与痣位只认 pick_kr_1_face；其余三张只解释转头时的变化。两颗痣都在人物右脸（正面看画面左边）：眼下靠外的一颗较淡，嘴角下方的一颗较清楚。看不到的那侧不补痣，不水平翻图。</p>
+<div class="grid" id="refs"></div></section>
+<section id="faces"><div class="kicker">02　/　REVIEW</div><h2>后续生成 · 19 张</h2>
+<p>按主要用途分组，每张只列一次。「原图」指当时生成的未裁版本；有过局部修复的，另列「修前」。先审五官，明显不像的不靠挪痣补救。</p>
+<div id="review-note"></div><div id="groups"></div></section>
+<section id="inputs"><div class="kicker">03　/　SOURCES</div><h2>原始输入 · 13 张</h2>
+<p>8 张 WebP、3 张独立 PNG、2 张角度放大参考。前 11 张各有一版对应的校色或转换稿，放在副本里。点「看对应稿」可与初始图比较，再切换左图核对输入。每组只算一个来源。</p>
+<div class="grid" id="raw"></div></section>
+<section id="history"><div class="kicker">04　/　ARCHIVE</div><h2>仅副本有裁切 · 2 张</h2>
+<p>主目录还有同名字幕，以下显示副本里的 JPG，不恢复、不纳入 19 张。旧 ZIP 是修复前快照，不能直接拿来训练。</p><div class="grid" id="missing"></div></section>
+<details id="pool"><summary>05　原图库 · 60 张，含未选用的旧尝试</summary><p>19 张对应本轮候选、2 张只在副本有裁切，余下 39 张仅供追溯。按历史编号列出，不把曾经剔除的图重新纳入候选。</p><div class="grid" id="sources"></div></details>
+<section id="brief"><div class="kicker">06　/　NEXT</div><h2>先用现有图试，不为凑数补拍</h2>
+<p class="note">先以初始图配合相应角度，在本地试正面说话、转头、低头看书、户外散射光。只要脸稳定，就不必训练。只有换场景反复变脸、而且需要批量出图时，才值得在固定底模上测试身份 LoRA。两颗痣仍需逐张核对。</p>
+<p>缺口按顺序核对：① 自然说话、嘴唇微分，先查原图 28；② 与现有 3/4 相反的方向，鼻尖朝画面左、两眼都可见，先查现有角度备选；③ 轻抬头或轻俯拍、双眼可见。只有缺合格版本才逐张补，保留未裁原图。不要求身材图。</p></section>
+<footer>只读 · 主目录 23 对 JPG/TXT ＋ 13 张输入 ＋ 2 份无图字幕；修复稿 6 张另存 kr1_reviewed。编号是来源，不是评分。<a href="lora_dataset.md">文字清单</a>　<a href="#anchor">回到初始图 ↑</a></footer>
+</main>
+<dialog id="compare" aria-label="双图对照">
+<div class="row"><button id="switch" type="button">切换左图</button><strong id="position"></strong><button type="button" id="close">关闭 ×</button></div>
+<div class="pair"><figure><figcaption id="leftTitle"></figcaption><a target="_blank" rel="noopener"><img id="leftImage" alt=""></a></figure><figure><figcaption id="rightTitle"></figcaption><a target="_blank" rel="noopener"><img id="rightImage" alt=""></a></figure></div>
+<div class="row"><button type="button" id="prev">← 上一张</button><small>点任一图看原尺寸</small><button type="button" id="next">下一张 →</button></div><p id="observation"></p>
+</dialog>
+<script>
+const $ = id => document.getElementById(id);
+const root = 'lora_dataset/', backup = 'lora_dataset - 副本/', variants = backup + 'candidates/';
+const pick = root + 'pick_kr_1_face.jpg';
+const stems = `test_01_desk_read test_02_talk cand_03_eyes_closed cand_04_soft_smile cand_05_serious cand_06_look_up cand_07_side_reading cand_08_turn_back cand_10_grey_knit cand_11_beige_trench
+cand_14_navy_cardigan cand_15_navy_cardigan_desk cand_16_desk_talk1 cand_17_desk_talk2 cand_18_champagne_knit cand_19_navy_dress cand_20_home_morning cand_21_reading_chin_hand cand_22_laugh_window cand_23_white_shirt_window
+cand_24_front_smile cand_25_bookshelf_grey cand_26_navy_cardigan2 cand_27_desk_writing cand_28_talk_window cand_29_champagne_knit cand_30_home_morning2 cand_31_reading_rest cand_32_34_portrait cand_33_lookaway
+cand_34_pink_smile cand_35_pink_shy cand_36_pink_clear cand_37_cream_sidelight cand_38_window_sill cand_39_nude_knit cand_40_greyblue_bookshelf cand_41_white_chinhand cand_42_blackcardigan cand_43_beige_book
+cand_44_right_profile cand_45_open_smile cand_46_right_34 cand_47_reading_closeup cand_48_wistful_gaze cand_49_halfup_hair cand_50_outdoor_park cand_51_right_34_street cand_52_night_reading cand_53_ponytail_casual
+cand_54_laugh_wink cand_55_night_window cand_56_outdoor_overcast cand_57_park_shade cand_58_night_lamp cand_59_cafe_window cand_60_evening_street cand_61_morning_balcony cand_62_night_lamp_34 cand_63_cafe_34`.split(/\s+/);
+const source = new Map(stems.map(s => [s.split('_')[1], 'lora_candidates/' + s + '.jpg']));
+const groups = [
+  ['正面五官与近似构图', {'24':'中性背景 · 白衬衫','34':'粉棚 · 闭唇微笑','36':'粉棚 · 清冷直视','04':'白衬衫 · 浅笑','05':'蓝衬衫 · 专注'}],
+  ['表情与视线', {'03':'闭眼 · 安静','35':'垂眼 · 轻笑','45':'露齿笑','54':'眨眼大笑'}],
+  ['转头与动作', {'23':'窗边 · 捧书','27':'书桌 · 低头写字','41':'托腮看镜头','44':'侧脸 · 轮廓'}],
+  ['发型与服装', {'26':'藏青开衫','49':'半扎发','53':'低马尾 · 白 T'}],
+  ['光线与环境', {'37':'窗光 · 米白针织','42':'暗光 · 黑开衫','57':'树荫 · 公园'}]
+];
+const inputs = [
+  ['0b662085-2f85-4dd7-a41b-f1b1eac65500.webp','左向侧脸 · 粉棚'],
+  ['5ca9805a-685e-455b-bcea-ef22d6a24d50.webp','正面 · 闭唇微笑'],
+  ['7509551c-25b1-4565-b774-fa835f2a20be.webp','低头看书'],
+  ['b8fd0196-ae0e-40c6-86ae-ed41855dc3f5.webp','室内 · 暖灯'],
+  ['7a14d3d5-c3b1-40f5-a486-ef4647577bf2.webp','右向侧脸 A','与 d0300529 用途相近'],
+  ['d0300529-86e5-4404-8773-7f6d300be8b5.webp','右向侧脸 B','与 7a14d3d5 用途相近'],
+  ['b39f0e50-2b6d-4fa9-9a04-6fc31716dce9.webp','户外正面 A','与 d34311ce 近重复'],
+  ['d34311ce-1aad-43c5-8c12-c7ffb25bfb75.webp','户外正面 B','与 b39f0e50 近重复'],
+  ['c6177bfa-b6bd-498b-8c83-29b4e3cd7aff.png','3/4 角度','角度备选','new_3q_clean'],
+  ['Qwen_image_2.1_00004.png','闭眼微笑','与 35 构图相近','qwen_00004'],
+  ['Qwen_image_2.1_00007.png','蓝衬衫正面','与 05 构图相近','qwen_00007'],
+  ['5acef352-1505-4951-8ac6-badf7e3ec709.png','角度放大参考 A','只查细节，不增加样本数'],
+  ['b9023dda-b5f8-4a28-9eda-e55fcfd85025.png','角度放大参考 B','只查细节，不增加样本数']
+];
+const notes = {
+  front_kr_1: '视角衍生 · 正面。构图、发型、光线和笑意都接近初始图，遵循度最高。右眼下 (252,390) 与右嘴角下 (312,555) 两颗痣位置对，眼下略深（局部对比约 28，初始约 17）；左脸 (493,489) 只有极淡小点（约 6，正常观看不可见），不建议动。建议保留作正面视角参考。',
+  t_kr1_34: '视角衍生 · 3/4 回望。仍是同一人，但脸更窄长、鼻梁更挺、唇更厚、眼形更细长，风格化比正面衍生重。右眼下 (397,442) 与右嘴角下 (491,608) 两颗痣都在人物右脸、位置对；已按确认减淡右眼下痣（中心灰度 129→182，仍保留淡痣），并清除左脸嘴角外上方多余浅点 (629,500)。当前为修复稿，原 JPG 保留可对照；嘴角下痣、五官和其他区域未动。建议保留作 3/4 视角参考。',
+  t_kr1_side: '视角衍生 · 正侧脸，鼻尖朝左，看到的是人物左脸、不带痣的一边。轮廓、鼻型、唇形、下颌与初始图相符。旧修复已清嘴角旁 (243,460) 的错位暗点；已按确认只清下睫毛外侧下方的 A 点 (254,330)，当前为修复稿，原 JPG 保留可对照。淡印 B (283,358)、睫毛眼妆和其他区域未动。建议保留作左侧角度参考。',
+  cand_24: '24 号 · 建议保留作正面候选。眼形、眼距、鼻尖和嘴角走向接近初始图，笑意更收。两颗痣都在人物右脸，相对眼尾和嘴角的位置接近；眼下那颗略深，暂不建议动。',
+  cand_34: '34 号 · 建议保留作正面微笑参考。眼形和唇峰接近，嘴角上扬稍小，鼻翼轮廓更清楚。两颗痣位置吻合，眼下痣稍深，不建议修。与初始图构图相似，训练时先不重复选。',
+  cand_36: '36 号 · 建议优先保留作无笑正面参考。脸型、眼形和鼻唇结构接近初始图，少了笑意后眼神更平静。两颗痣位置吻合，眼下痣稍深。旧修复已去掉左脸下颌的游离暗点，当前稿可用，不必再修。',
+  cand_04: '04 号 · 五官接近，建议保留作白衬衫窗光浅笑候选。妆感比初始图淡、肤色偏暖；右脸两颗痣位置对，眼下痣偏深，未动。已按确认只清左脸嘴角外上方的浅点，当前为修复稿，原 JPG 保留可对照。',
+  cand_05: '05 号 · 建议保留作蓝衬衫无笑正面候选。眼形、眼距、鼻尖和两颗痣位置接近初始图，眼下痣约 (306,454)、嘴角下痣约 (376,636)，嘴角下痣偏低且更靠近下颌线；无笑、脸更瘦长、下颌更尖、嘴唇更薄，肤色偏冷；左脸干净、未见多余痣。五官漂移属生成差异，不建议靠修痣补救，本轮不修。',
+  cand_03: '03 号 · 建议保留作闭眼安静表情参考。眼形、鼻型和唇形接近初始图，闭眼、自然光、暖肤色；两颗痣都在人物右脸，约 (286,445) 与 (363,615)，眼下痣略深、嘴角下痣偏低但方向一致。旧修复已清左脸下颌暗点 (527,548) 并补回嘴角下痣 (364,615)，当前稿可用；左脸干净，无新多余点，不必再修。',
+  cand_35: '35 号 · 建议优先保留作垂眼轻笑表情参考。脸型、眼形、鼻尖和唇形接近初始图，粉棚光线、妆感也接近。两颗痣都在人物右脸，约 (238,389) 与 (298,555)，位置吻合；眼下痣略深，左脸干净无多余点。本轮不修。',
+  cand_45: '45 号 · 建议保留作露齿笑表情参考。眼形、眼距、鼻尖、唇形接近初始图，笑起来嘴角和苹果肌走向自然；两颗痣都在人物右脸，约 (262,400) 与 (322,570)，位置吻合，未动。已按确认只清左脸嘴角外上方浅点 (503,500)，当前为修复稿，原 JPG 保留可对照；其余像素解码值相同。',
+  cand_54: '54 号 · 建议保留作眨眼大笑表情参考。眼形、眼距、鼻尖、唇形接近初始图，单眼眨闭、露齿笑自然；两颗痣都在人物右脸，约 (259,385) 与 (306,565)，位置吻合，眼下痣略淡、嘴角下痣略深；左脸干净无多余痣。本轮不修。',
+  cand_23: '23 号 · 建议保留作窗边白衬衫正面候选。眼形、眼距、鼻尖和唇形接近初始图，微笑更收、窗光柔和。右脸两颗痣约 (420,500) 与 (470,640)，位置吻合，未动。已按确认只清左脸嘴角外上方的多余浅点（实测中心约 609,578），并保留嘴角轮廓；当前为修复稿，原 JPG 保留可对照。',
+  cand_27: '27 号 · 建议保留作低头写字专注表情参考。眼形、眼距、鼻尖和唇形接近初始图，低头闭眼、暖光自然；两颗痣都在人物右脸，约 (400,495) 与 (451,642)，位置吻合，眼下痣略深，左脸干净无多余点。旧修复已清左脸下颌游离暗点与旧错位点，当前稿可用，不必再修。',
+  cand_41: '41 号 · 建议保留作白衬衫托腮直视参考。眼形、鼻尖和唇峰接近初始图，笑意更收。左脸多余暗点 (504,463) 已在旧修复中清掉。已按确认减淡右眼下痣 (276,378)、略加深右嘴角下痣 (340,536)，两颗位置不变。当前为修复稿，「修前」为本次调整前的 JPG。',
+  cand_44: '44 号 · 建议保留作人物右脸近侧角度参考，不修。鼻尖朝画面右，近侧为人物右脸；两颗痣方向正确，眼下痣稍深、嘴角下痣深浅接近初始图。未裁原图同样可见远侧眼睛，因此不是严格90°正侧脸；不要把文件名 right_profile 当作严格侧面判据。',
+  cand_26: '26 号 · 已确认保留作藏蓝开衫、自然窗光下的无笑直视参考。眼尾和鼻尖接近初始图，唇宽显窄，妆淡、肤色偏暖。右眼下 (287,425) 略深，右嘴角下 (351,589) 深浅接近初始图。左颊 (562,419)、(512,521) 两处极淡，正常大小不显眼，暂不修。',
+  cand_49: '49 号 · 建议保留作半扎发正面浅笑参考，不修。眼尾、唇峰和微笑接近初始图。右眼下 (272,439) 略深、右嘴角下 (328,591) 略淡，仍是眼下淡、嘴角下深。左颊 (549,433) 极淡，未见明确多余痣。',
+  cand_53: '53 号 · 低马尾、白 T 恤、窗光浅笑。已按确认清除 A (362,428) 与 B (554,529)，减淡右眼下标志痣 (336,439)，略加深右嘴角下痣 (395,595)。当前为修复稿，原 JPG 可对照。',
+  cand_37: '37 号 · 米白针织衫、窗边侧光浅笑。已按统一修复：清除右眼下 A 点 (285,380) 与左颊 B 点 (553,389)，并减淡右眼下标志痣 (259,392)、略加深右嘴角下标志痣 (319,558)。当前为修复稿，原 JPG 可对照。'
+  cand_42: '42 号 · 黑针织开衫、暗光暖调。已按确认清除右眼下附近多余暗点 A (368,420) 与对侧脸颊多余暗点 B (576,529)。除 A/B 清除外，五官与两颗标志痣未改。当前为修复稿，原 JPG 可对照。'
+  ,cand_57: '57 号 · 公园树荫直视。面部光线偏绿但五官结构与初始图一致。两颗标志痣均出现在人物右脸（画面左侧）且未见第三颗明显多余点；局部暗点更像树荫/皮肤纹理，不建议修图。建议保留作自然户外光参考，不入额外修复。'
+};
+const pendingFix = new Set();
+const reviewed = {cand_04: 'kr1_reviewed/cand_04_face.png', t_kr1_side: 'kr1_reviewed/t_kr1_side_face.png', t_kr1_34: 'kr1_reviewed/t_kr1_34_face.png', cand_45: 'kr1_reviewed/cand_45_face.png', cand_23: 'kr1_reviewed/cand_23_face.png', cand_41: 'kr1_reviewed/cand_41_face.png', cand_53: 'kr1_reviewed/cand_53_face.png', cand_37: 'kr1_reviewed/cand_37_face.png', cand_42: 'kr1_reviewed/cand_42_face.png'};
+for (const text of Object.values(notes)) element($('review-note'), 'p', text, 'note');
+const categories = {refs:[], faces:[], raw:[], versions:[], missing:[], sources:[]};
+function element(parent, type, text = '', cls = '') {
+  const node = document.createElement(type);
+  node.textContent = text;
+  node.className = cls;
+  parent.append(node);
+  return node;
+}
+function link(parent, text, path) {
+  const a = element(parent, 'a', text);
+  a.href = path; a.target = '_blank'; a.rel = 'noopener';
+}
+function card(container, category, item) {
+  const list = categories[category];
+  const index = list.push(item) - 1;
+  const article = element(container, 'article');
+  const btn = element(article, 'button', '', 'thumb');
+  btn.setAttribute('aria-label', '对照 · ' + item.name);
+  btn.onclick = () => openPair(list, index);
+  const img = element(btn, 'img');
+  img.alt = item.title; img.loading = category === 'refs' ? 'eager' : 'lazy'; img.src = item.path;
+  element(btn, 'span', item.tag, 'tag ' + (item.note ? 'check' : item.path === pick ? 'key' : ''));
+  element(article, 'h3', item.title); element(article, 'small', item.name);
+  if (item.hint) element(article, 'p', item.hint);
+  const links = element(article, 'div', '', 'links');
+  link(links, '大图', item.path);
+  if (item.src) link(links, '原图', item.src);
+  if (item.before) link(links, '修前', item.before);
+  if (item.earlier) link(links, '旧修复前', item.earlier);
+  if (item.txt) link(links, '字幕', item.txt);
+  if (item.version) {
+    const version = {path:item.version, src:item.path, name:item.version.split('/').pop(), title:item.title, hint:item.hint};
+    const i = categories.versions.push(version) - 1;
+    const button = element(links, 'button', '看对应稿');
+    button.onclick = () => openPair(categories.versions, i);
+    link(links, '稿件大图', item.version); link(links, '稿件字幕', item.version.replace('.jpg','.txt'));
+  }
+}
+function face(container, category, stem, title, src, tag) {
+  const name = stem + '_face', file = name + '.jpg';
+  const repaired = ['t_kr1_side','cand_03','cand_27','cand_29','cand_36','cand_41','cand_57','cand_60'].includes(stem);
+  const fixed = reviewed[stem];
+  const before = fixed ? root + file : repaired ? backup + '_attic/retouch_originals/' + file : null;
+  const earlier = fixed && repaired ? backup + '_attic/retouch_originals/' + file : null;
+  card(container, category, {name, title, tag:pendingFix.has(stem) ? '初审 · 待确认' : fixed ? '初审 · 已修' : notes[stem] ? '初审 · 未改图' : tag, note:notes[stem],
+    path:fixed || (category === 'missing' ? backup : root) + file, src, before, earlier, txt:root + name + '.txt'});
+}
+for (const [stem,title] of [['pick_kr_1','初始图 · 唯一细节标准'],['front_kr_1','正面'],['t_kr1_34','3/4 · 回望'],['t_kr1_side','侧面 · 鼻尖向左']]) {
+  face($('refs'), 'refs', stem, title, stem + '.jpg', stem === 'pick_kr_1' ? '唯一基准' : '视角衍生');
+}
+for (const [title, group] of groups) {
+  element($('groups'), 'h3', title + '　/　' + Object.keys(group).length);
+  const grid = element($('groups'), 'div', '', 'grid');
+  for (const id of Object.keys(group).sort()) face(grid, 'faces', 'cand_' + id, id + ' · ' + group[id], source.get(id), '待审');
+}
+for (const [file,title,hint,suffix] of inputs) {
+  const webp = file.endsWith('.webp'), name = file.startsWith('Qwen') ? file : file.slice(0,8);
+  const edit = webp ? 'retouch_' + name : suffix;
+  card($('raw'), 'raw', {path:root + file, name, title, hint, tag:webp ? 'WebP · 有校色稿' : edit ? 'PNG · 有转换稿' : '仅参考',
+    version: edit ? variants + 'yd_cand_' + edit + '.jpg' : null});
+}
+for (const [id,title] of [['29','香槟针织 · 金窗光'],['60','傍晚 · 街头']]) face($('missing'), 'missing', 'cand_' + id, id + ' · ' + title, source.get(id), '历史 · 不恢复');
+function revealPool() {
+  if (categories.sources.length) return;
+  for (const [id,path] of source) {
+    const name = path.split('/').pop();
+    const tag = categories.faces.some(x => x.src === path) ? '对应主目录' : ['29','60'].includes(id) ? '对应副本' : '留档';
+    card($('sources'), 'sources', {name, path, title:'原图 ' + id, tag});
+  }
+}
+$('pool').ontoggle = () => { if ($('pool').open) revealPool(); };
+function handleHash() { if (location.hash === '#pool') $('pool').open = true; }
+window.addEventListener('hashchange', handleHash); handleHash();
+const modal = $('compare');
+let current, pointer, alternate;
+function openPair(list, index) {
+  current = list; pointer = index; alternate = false;
+  renderPair();
+  if (!modal.open) modal.showModal();
+}
+function showSide(side, path, label) {
+  const image = $(side + 'Image');
+  image.src = path; image.parentElement.href = path; image.alt = label; $(side + 'Title').textContent = label;
+}
+function renderPair() {
+  const item = current[pointer];
+  const ref = item.path === pick || (alternate && item.src);
+  showSide('left', ref ? item.src : pick, ref ? '未裁原图 / 原始输入' : '初始图 · pick_kr_1_face');
+  showSide('right', item.path, item.name);
+  $('switch').hidden = !item.src || item.path === pick;
+  $('switch').textContent = alternate ? '左图换回初始图' : '左图换成原图';
+  $('position').textContent = (pointer + 1) + ' / ' + current.length;
+  $('prev').disabled = pointer === 0; $('next').disabled = pointer === current.length - 1;
+  $('observation').textContent = item.note || item.hint || item.title;
+}
+$('close').onclick = () => modal.close();
+$('switch').onclick = () => { alternate = !alternate; renderPair(); };
+$('prev').onclick = () => openPair(current, pointer - 1);
+$('next').onclick = () => openPair(current, pointer + 1);
+modal.onkeydown = event => {
+  if (event.key === 'ArrowLeft') $('prev').click();
+  if (event.key === 'ArrowRight') $('next').click();
+};
+</script>
+</body>
+</html>
