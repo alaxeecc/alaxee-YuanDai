@@ -38,7 +38,7 @@
    ```
 
    常用等价 Git 预演：`git merge-tree --write-tree <main> <PR head>`，记录每一步的 tree OID 与最终 tree OID。脚本模拟 squash：每个合成结果只以此前累计 main 为父提交，不把 PR head 留作祖先；这对“PR2 基于 PR1”的批次很重要。预演有冲突就停，不在冲突上跑全量。
-3. 在隔离目录（第 2 步的 `--out` 或临时 `git init`+`read-tree`/`checkout-index`）跑 L3。临时目录不要建在主工作树里；`.venv` 可建目录联接（junction）而不复制，`tests/e2e/node_modules` 按脚本参数复制或联接。Windows 创建 junction 用 PowerShell cmdlet，源和目标经环境变量传入，不拼进命令文本，可含空格、`&` 等字符；失败时脚本会清理半成品链接。
+3. 在隔离目录（第 2 步的 `--out` 或临时 `git init`+`read-tree`/`checkout-index`）跑 L3。临时目录不要建在主工作树里；`.venv` 可建目录联接（junction）而不复制，`tests/e2e/node_modules` 按脚本参数复制或联接。Windows junction 通过 Windows reparse-point API 创建，不经过 shell，路径中的空格、`&`、方括号均可按字面处理；失败时清理半成品链接。
 4. L2、L1、独立审查齐全且 L3 通过后，按授权顺序合并（squash）。每合一条先 `git fetch origin main`，核对 `origin/main^{tree}` 等于第 2 步记录的对应中间树；全部合完核对等于已验证的终树。
 5. 若远端树与预演树不一致（例如 main 前进了、冲突解决方式不同），停止并重新预演；只对差异层补验，必要时对新终树再跑 L3。
 
@@ -59,7 +59,7 @@ python scripts/batch_verify.py check --tree <tree-oid> --suite L3 `
   --command "python -B scripts/verify.py --ui" --selection "tests + UI"
 ```
 
-`check` 只有在同一树、同一测试集、同一平台存在 `pass` 记录时才返回 0；返回 1 表示要重新跑。`fast` 的测试集标识用 `.github/workflows/pre-merge-gate.yml` 当前路径限定下的文件清单。
+`check` 只有在同一完整 tree OID、同一测试集、同一平台存在 `pass` 记录时才返回 0；输入可用 commit 或 tree 表达式，但记录和查询都会先解析为完整 tree OID。返回 1 表示要重新跑。`fast` 的测试集标识用 `.github/workflows/pre-merge-gate.yml` 当前路径限定下的文件清单。账本读改写由跨进程锁保护，命令和测试集字符串按原样摘要（空白不折叠）。
 
 ## 合并与出包解耦
 
