@@ -14,12 +14,22 @@ sys.path.insert(0, str(ROOT))
 from scripts import batch_verify as bv
 
 
-def _git(repo: Path, *args: str, env: dict | None = None) -> str:
-    full = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
-            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", **(env or {})}
-    proc = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True,
-                          encoding="utf-8", check=True, env=full)
-    return proc.stdout.strip()
+def _test_env(**overrides: str) -> dict[str, str]:
+    # Fixture safety must not depend on the production filter under test.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(overrides)
+    return env
+
+
+def _run_git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    env = _test_env(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                    GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True,
+                          encoding="utf-8", check=check, env=env)
+
+
+def _git(repo: Path, *args: str) -> str:
+    return _run_git(repo, *args).stdout.strip()
 
 
 def _make_dir_link(link: Path, target: Path) -> None:
@@ -49,6 +59,58 @@ def repo(tmp_path):
     _git(r, "commit", "-q", "-m", "pr")
     pr = _git(r, "rev-parse", "HEAD")
     return r, main, pr
+
+
+def test_fixture_git_add_leaves_callers_index_untouched(tmp_path, monkeypatch):
+    caller, target = tmp_path / "caller", tmp_path / "target"
+    for path in (caller, target):
+        path.mkdir()
+        _git(path, "init", "-q")
+    (caller / "keep.txt").write_text("already staged\n", encoding="utf-8")
+    _git(caller, "add", "keep.txt")
+    index = caller / ".git" / "index"
+    before = index.read_bytes()
+    (target / "base.txt").write_text("fixture\n", encoding="utf-8")
+    with monkeypatch.context() as env:
+        env.setenv("GIT_INDEX_FILE", str(index))
+        _git(target, "add", "base.txt")
+    assert index.read_bytes() == before
+    assert _git(caller, "ls-files") == "keep.txt"
+    assert _git(target, "ls-files") == "base.txt"
+
+
+@pytest.mark.parametrize("object_format", ["sha1", "sha256"])
+def test_materialize_preserves_source_git_object_format(tmp_path, object_format):
+    repo = tmp_path / f"repo-{object_format}"
+    repo.mkdir()
+    init = _run_git(repo, "init", "-q", f"--object-format={object_format}", check=False)
+    if init.returncode:
+        pytest.skip(f"installed Git cannot initialize {object_format}: {init.stderr.strip()}")
+    (repo / "fixture.txt").write_text("format-safe\n", encoding="utf-8")
+    _git(repo, "add", "fixture.txt")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "fixture")
+    tree = _git(repo, "rev-parse", "HEAD^{tree}")
+    out = tmp_path / f"out-{object_format}"
+    bv.materialize_tree(tree, out, repo=repo)
+    assert (out / "fixture.txt").read_text(encoding="utf-8") == "format-safe\n"
+    assert _git(out, "rev-parse", "--show-object-format") == object_format
+
+
+def test_materialize_overrides_configured_default_object_format(repo, tmp_path, monkeypatch):
+    r, main, _pr = repo
+    real_git = bv._git
+
+    def git_with_sha256_default(args, **kwargs):
+        env = {**kwargs.pop("env", {}), "GIT_CONFIG_COUNT": "1",
+               "GIT_CONFIG_KEY_0": "init.defaultObjectFormat",
+               "GIT_CONFIG_VALUE_0": "sha256"}
+        return real_git(args, env=env, **kwargs)
+
+    monkeypatch.setattr(bv, "_git", git_with_sha256_default)
+    out = tmp_path / "configured-output"
+    bv.materialize_tree(main, out, repo=r)
+    assert (out / "main.txt").read_text(encoding="utf-8") == "main\n"
+    assert _git(out, "rev-parse", "--show-object-format") == "sha1"
 
 
 def test_combine_and_materialize_do_not_touch_worktree(repo, tmp_path):
@@ -91,8 +153,7 @@ def test_dependent_prs_match_sequential_squash_conflict(repo):
 
     first_tree = bv.combine_trees(base, [pr1], repo=r)[0]
     first_squash = _git(r, "commit-tree", first_tree, "-p", base, "-m", "squash PR1")
-    actual = subprocess.run(["git", "merge-tree", "--write-tree", first_squash, pr2],
-                            cwd=r, capture_output=True, text=True, encoding="utf-8")
+    actual = _run_git(r, "merge-tree", "--write-tree", first_squash, pr2, check=False)
     assert actual.returncode == 1, "顺序 squash 后 PR2 修改同一行应真实冲突"
     # GitHub squash merge leaves PR1's head out of main ancestry; PR2 therefore
     # merges against the original base and conflicts on the same edited line.
@@ -116,10 +177,7 @@ def test_dependent_prs_without_conflict_match_sequential_squash(repo):
     predicted, _ = bv.combine_trees(base, [pr1, pr2], repo=r)
     first_squash = _git(r, "commit-tree", bv.combine_trees(base, [pr1], repo=r)[0],
                         "-p", base, "-m", "squash first")
-    actual_merge = subprocess.run(["git", "merge-tree", "--write-tree", first_squash, pr2],
-                                  cwd=r, capture_output=True, text=True, encoding="utf-8")
-    assert actual_merge.returncode == 0, actual_merge.stdout + actual_merge.stderr
-    actual = actual_merge.stdout.splitlines()[0].strip()
+    actual = _git(r, "merge-tree", "--write-tree", first_squash, pr2).splitlines()[0].strip()
     assert predicted == actual
 
 
@@ -568,7 +626,7 @@ def test_ledger_reuses_only_same_tree_suite_and_platform(repo, tmp_path):
 def test_cli_record_and_check_roundtrip(repo, tmp_path):
     r, main, pr = repo
     tree, _ = bv.combine_trees(main, [pr], repo=r)
-    env = {**os.environ, "YD_VERIFY_LEDGER": str(tmp_path / "ledger.json")}
+    env = _test_env(YD_VERIFY_LEDGER=str(tmp_path / "ledger.json"))
     script = str(ROOT / "scripts" / "batch_verify.py")
     rec = subprocess.run([sys.executable, script, "record", "--tree", tree, "--suite", "L1",
                           "--command", "pytest tests/test_batch_verify.py",
@@ -581,6 +639,58 @@ def test_cli_record_and_check_roundtrip(repo, tmp_path):
                           "--selection", "tests/test_batch_verify.py"],
                          cwd=r, env=env, capture_output=True, text=True, encoding="utf-8")
     assert chk.returncode == 0, chk.stdout + chk.stderr
+
+
+def test_cli_materialize_ignores_inherited_index_and_repository_state(repo, tmp_path):
+    r, main, pr = repo
+    tree, _ = bv.combine_trees(main, [pr], repo=r)
+    (r / "staged.txt").write_text("keep staged\n", encoding="utf-8")
+    _git(r, "add", "staged.txt")
+    before = _git(r, "ls-files", "--stage")
+    index_before = (r / ".git" / "index").read_bytes()
+    out = tmp_path / "isolated-output"
+    script = str(ROOT / "scripts" / "batch_verify.py")
+    env = _test_env(GIT_INDEX_FILE=str(r / ".git" / "index"))
+    proc = subprocess.run([sys.executable, script, "materialize", "--tree", tree, "--out", str(out)],
+                          cwd=r, env=env, capture_output=True, text=True, encoding="utf-8")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _git(r, "ls-files", "--stage") == before
+    assert (r / ".git" / "index").read_bytes() == index_before
+    assert (out / "pr.txt").read_text(encoding="utf-8") == "pr\n"
+
+
+def test_cli_materialize_ignores_inherited_repository_overrides(repo, tmp_path):
+    r, main, pr = repo
+    tree, _ = bv.combine_trees(main, [pr], repo=r)
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    _git(decoy, "init", "-q")
+    (decoy / "decoy.txt").write_text("decoy\n", encoding="utf-8")
+    _git(decoy, "add", "decoy.txt")
+    _git(decoy, "commit", "-q", "-m", "decoy")
+    out = tmp_path / "isolated-output"
+    script = str(ROOT / "scripts" / "batch_verify.py")
+    env = _test_env(GIT_DIR=str(decoy / ".git"), GIT_WORK_TREE=str(decoy),
+                    GIT_COMMON_DIR=str(decoy / ".git"),
+                    GIT_OBJECT_DIRECTORY=str(tmp_path / "wrong-objects"))
+    proc = subprocess.run([sys.executable, script, "materialize", "--tree", tree, "--out", str(out)],
+                          cwd=r, env=env, capture_output=True, text=True, encoding="utf-8")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert (out / "pr.txt").read_text(encoding="utf-8") == "pr\n"
+    assert not (out / "decoy.txt").exists()
+    assert (decoy / "decoy.txt").read_text(encoding="utf-8") == "decoy\n"
+
+
+def test_git_env_discards_repository_state_but_keeps_explicit_overrides(monkeypatch):
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                 "GIT_COMMON_DIR", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_PREFIX"):
+        monkeypatch.setenv(name, "caller-value")
+    monkeypatch.setenv("YD_TEST_NON_GIT", "keep")
+    env = bv._git_env({"GIT_ALTERNATE_OBJECT_DIRECTORIES": "owned"})
+    assert not any(key.startswith("GIT_") and key != "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+                   for key in env)
+    assert env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] == "owned"
+    assert env["YD_TEST_NON_GIT"] == "keep"
 
 
 def test_ledger_resolves_tree_expressions_to_full_tree_oid(repo, tmp_path):
@@ -633,7 +743,7 @@ def test_concurrent_ledger_writers_preserve_both_records(repo, tmp_path):
     assert tree_a != tree_b
     ledger = tmp_path / "shared-evidence.json"
     script = str(ROOT / "scripts" / "batch_verify.py")
-    env = {**os.environ, "YD_VERIFY_LEDGER": str(ledger)}
+    env = _test_env(YD_VERIFY_LEDGER=str(ledger))
     commands = [
         [sys.executable, script, "record", "--tree", tree, "--suite", "L0",
          "--command", f"verify tree {index}", "--selection", f"case {index}",

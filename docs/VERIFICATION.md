@@ -38,7 +38,7 @@
    ```
 
    常用等价 Git 预演：`git merge-tree --write-tree <main> <PR head>`，记录每一步的 tree OID 与最终 tree OID。脚本模拟 squash：每个合成结果只以此前累计 main 为父提交，不把 PR head 留作祖先；这对“PR2 基于 PR1”的批次很重要。预演有冲突就停，不在冲突上跑全量。
-3. 在隔离目录（第 2 步的 `--out` 或临时 `git init`+`read-tree`/`checkout-index`）跑 L3。`--out` 要用工作树之外的不存在路径，输出目录及父路径不能经过链接/junction。脚本先在同级临时目录完整物化，再以 no-replace 原子重命名发布；Windows/Linux 目标若被并发创建则拒绝覆盖。发布前会核对临时树身份，发布后复核输出身份；仍接受极短的检查与重命名竞态窗口。若中途失败，脚本保留临时树并打印路径；本次创建的父目录也会保留并报告。`--node-modules-from` 复制依赖，`--venv-from` 共享现有环境（Windows 原生 junction，其他平台符号链接），仅用于可信代码。
+3. 在隔离目录（第 2 步的 `--out` 或临时 `git init`+`read-tree`/`checkout-index`）跑 L3。`--out` 要用工作树之外的不存在路径，输出目录及父路径不能经过链接/junction。脚本先在同级临时目录完整物化，再以 no-replace 原子重命名发布；Windows/Linux 目标若被并发创建则拒绝覆盖。脚本的 Git 子进程不继承调用者的仓库定位、索引、对象库或命令级配置环境变量，避免改写原工作树暂存区；SHA-1/SHA-256 临时仓库格式与源仓库一致。发布前会核对临时树身份，发布后复核输出身份；仍接受极短的检查与重命名竞态窗口。若中途失败，脚本保留临时树并打印路径；本次创建的父目录也会保留并报告。`--node-modules-from` 复制依赖，`--venv-from` 共享现有环境（Windows 原生 junction，其他平台符号链接），仅用于可信代码。
 4. L2、L1、独立审查齐全且 L3 通过后，按授权顺序合并（squash）。每合一条先 `git fetch origin main`，核对 `origin/main^{tree}` 等于第 2 步记录的对应中间树；全部合完核对等于已验证的终树。
 5. 若远端树与预演树不一致（例如 main 前进了、冲突解决方式不同），停止并重新预演；只对差异层补验，必要时对新终树再跑 L3。
 

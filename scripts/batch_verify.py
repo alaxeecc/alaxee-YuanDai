@@ -37,15 +37,21 @@ LEDGER_VERSION = 2
 
 def _git(args: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None,
          check: bool = True) -> subprocess.CompletedProcess:
-    full_env = os.environ.copy()
-    if env:
-        full_env.update(env)
+    full_env = _git_env(env)
     proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True,
                           text=True, encoding="utf-8", errors="replace", env=full_env)
     if check and proc.returncode:
         detail = (proc.stdout + proc.stderr).strip()
         raise SystemExit(f"git {' '.join(args)} 失败（{proc.returncode}）：{detail}")
     return proc
+
+
+def _git_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    """不让调用者继承的 Git 位置、索引、对象库或命令级配置影响预演/物化。"""
+    full_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    if env:
+        full_env.update(env)
+    return full_env
 
 
 def _tree_oid(rev: str, *, repo: Path = ROOT) -> str:
@@ -278,7 +284,10 @@ def materialize_tree(tree: str, out: str | Path, *, venv_from: str | None = None
         stage_identity = (stage_stat.st_dev, stage_stat.st_ino)
         objects = _common_dir(repo) / "objects"
         env = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects)}
-        _git(["init", "-q"], cwd=stage)
+        object_format = _git(["rev-parse", "--show-object-format"], cwd=repo).stdout.strip()
+        if object_format not in ("sha1", "sha256"):
+            raise SystemExit(f"不支持的 Git 对象格式：{object_format}")
+        _git(["init", "-q", f"--object-format={object_format}"], cwd=stage)
         _git(["read-tree", tree], cwd=stage, env=env)
         _git(["checkout-index", "-a"], cwd=stage, env=env)
         if venv_src is not None:
@@ -434,8 +443,7 @@ def check_evidence(*, tree: str, suite: str, command: str, selection: str,
 
 
 def _cli_repo() -> Path:
-    proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=os.getcwd(),
-                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+    proc = _git(["rev-parse", "--show-toplevel"], cwd=Path.cwd(), check=False)
     return Path(proc.stdout.strip()) if proc.returncode == 0 else ROOT
 
 
