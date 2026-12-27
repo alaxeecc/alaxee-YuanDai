@@ -323,6 +323,7 @@ def test_pre_merge_gate_paths_are_narrow_and_real():
 @pytest.mark.parametrize("path", [
     "scratch/local.db", "scratch/local.db-wal", "scratch/local.db-shm",
     "scratch/local.sqlite", "scratch/local.sqlite-wal", "scratch/local.sqlite3",
+    "scratch/local.sqlite3-wal", "scratch/local.sqlite3-shm",
     "scratch/debug.log", "logs/run.txt", "temp/out.txt", "tmp/out.txt", ".cache/item",
     ".ssh/id_ed25519", ".aws/credentials", ".env.production", "secrets/dump.txt",
     "id_rsa", "id_ed25519", "cert.p12", "cert.pfx", "key.ppk", "cert.keystore",
