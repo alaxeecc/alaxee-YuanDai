@@ -101,12 +101,14 @@ class Facts:
     child_sources: tuple = ("blue",)
     source: str = "blue"
     source_active: bool = True
+    record_eligible: bool = True
     metadata_allowed: bool = True
     sensitivity_allowed: bool = True
     explicit_deny: bool = False
     current_version: int = 2
     now: int = 10
-    expires: int = 12
+    parent_window: tuple[int, int] = (4, 15)
+    child_window: tuple[int, int] = (8, 12)
     policy_available: bool = True
 
 
@@ -115,14 +117,18 @@ def example_outcome(request, facts):
     VALIDATOR.validate(request)
     if not facts.policy_available:
         return "unavailable"
+    parent_start, parent_end = facts.parent_window
+    child_start, child_end = facts.child_window
     permitted = (
         facts.owner == "one" and facts.actor == "child-A" and facts.session_active
         and facts.agent_binding == request["context"]["scope"]["agent_id"]
         and request["context"] == ASSIGNED_CONTEXT and request["ref"] == ASSIGNED_REF
         and facts.task_parent == "parent-task" and facts.parent_active and facts.task_active
-        and facts.parent_grant and facts.child_grant and facts.now < facts.expires
+        and facts.parent_grant and facts.child_grant
+        and max(parent_start, child_start) <= facts.now < min(parent_end, child_end)
         and facts.source in facts.parent_sources and facts.source in facts.child_sources
-        and facts.source_active and facts.metadata_allowed and facts.sensitivity_allowed
+        and facts.source_active and facts.record_eligible and facts.metadata_allowed
+        and facts.sensitivity_allowed
         and facts.current_version == request["ref"]["version"] and not facts.explicit_deny
     )
     return "ok" if permitted else "denied"
@@ -146,12 +152,26 @@ def test_valid_shape_does_not_grant_another_scope_or_ref(field, value):
     {"session_active": False}, {"parent_active": False}, {"task_active": False},
     {"parent_grant": False}, {"child_grant": False}, {"now": 12}, {"now": 13},
     {"source_active": False}, {"current_version": 3}, {"explicit_deny": True},
-    {"sensitivity_allowed": False}, {"metadata_allowed": False},
+    {"sensitivity_allowed": False}, {"record_eligible": False}, {"metadata_allowed": False},
 ], ids=lambda change: str(change))
 def test_previous_ok_never_substitutes_for_current_facts(change):
     initial = Facts()
     assert example_outcome(EXAMPLE, initial) == "ok"
     assert example_outcome(EXAMPLE, replace(initial, **change)) == "denied"
+
+
+@pytest.mark.parametrize("parent,child,now,expected", [
+    ((4, 15), (8, 12), 7, "denied"),
+    ((4, 15), (8, 12), 8, "ok"),
+    ((8, 12), (4, 15), 7, "denied"),
+    ((8, 12), (4, 15), 8, "ok"),
+    ((8, 12), (4, 15), 11, "ok"),
+    ((8, 12), (4, 15), 12, "denied"),
+    ((4, 8), (8, 12), 8, "denied"),
+])
+def test_only_the_intersection_of_both_half_open_windows(parent, child, now, expected):
+    facts = Facts(parent_window=parent, child_window=child, now=now)
+    assert example_outcome(EXAMPLE, facts) == expected
 
 
 def test_unavailable_is_not_permission_or_empty_success():
