@@ -1,6 +1,6 @@
 # 0026 工作拆分、协同验证与队列收口
 
-日期：2026-12-27　PR：待建　状态：在用
+日期：2026-12-27　PR：#466　状态：在用
 
 ## 背景
 
@@ -15,7 +15,7 @@ PR #464 建立分层验证、最终树批次合并和按完整 tree OID 复用�
 - 同一时刻只跑一个完整 L3（资源协调队列，不改变 `docs/VERIFICATION.md` 的通过条件）；并行 CI/分析必须与本机资源和其他 worktree 协调。只停止本次 launcher PID 的已核实子树，不对 ComfyUI 等用户进程作推断性干预。长验证以持久后台工作、退出码和完整日志完成；中断就重跑，不续认半截进度。
 - 完成状态必须由最终 PR head/tree、适用的 L0–L3 与既有独立审查支持（沿用 #464，不是三家全票）。GitHub 主线核对通过后才关单/复用结果；warning/reminder 逐项分流，不把提醒伪报成零异常。
 - 清理 #272 旧草稿：用户 12-09 已撤销全票审查/强制复验；用户另明确授权本轮只读复核后关闭这个仍为 Draft、base `78de408`、落后 main 508 commits（2026-12-27 GitHub API 与本地 `rev-list` 核对）的旧 PR，绝不合并它。新规则只作合规入口，不恢复已撤销机制。归档的 #1/#4/#5/#190 只作为核查证据；新实现必须重新定范围、查当前主线并走用户授权，云端事项特别适用权限规则。
-- 本轮 L3 对比度提醒（技能分页禁用“上一页”在守夜桌面 4.4）作为独立 UI 小修：按各主题真实底板（`#flow-dock::before` 玻璃加页面层）合成颜色计算，把 `.installed-pages [aria-disabled="true"]` 的 opacity 从继承的 `.5` 调到暗色主题 `.6`、晨曦/白昼 `.7`，四主题桌面与窄屏均达到 4.5:1 以上；其它分页规则保持原值。专项 UI 回归在四主题和交互中查对比度与异常，不顺手改变 UI 流程；其它 audit 信息级截断不提升成 bug。该小修与 UE/PyAV 兼容修复、历史 ignore 防护分别成 PR，与本文档及 CI 路径同批验证合并。
+- 本轮 L3 对比度提醒（技能分页禁用“上一页”在守夜桌面 4.4）作为独立 UI 小修（#467）：按各主题真实底板（`#flow-dock::before` 玻璃加页面层）合成颜色计算，把 `.installed-pages [aria-disabled="true"]` 的 opacity 从继承的 `.5` 调到暗色主题 `.6`、晨曦/白昼 `.7`，四主题桌面与窄屏均达到 4.5:1 以上；其它分页规则保持原值。专项 UI 回归在四主题和交互中查对比度与异常，不顺手改变 UI 流程；其它 audit 信息级截断不提升成 bug。该小修（#467）与 UE/PyAV 兼容修复、历史 ignore 防护（#465）分别成 PR，与本文档及 CI 路径（#466）同批验证合并。
 - 对从其它协作方来的 Action 更新/依赖建议，先确认官方仓库/runner 支持与提交 SHA，再单独变更并让新 head 的 GitHub fast 验证；不把警告升级混入本次工作。
 
 ## 考虑过的其他做法
@@ -33,7 +33,7 @@ PR #464 建立分层验证、最终树批次合并和按完整 tree OID 复用�
 
 | 来源 | 当前结论 | 证据 / 后续 |
 |---|---|---|
-| #1 `.gitignore` | **修复**：补 DB/SQLite/WAL、日志、缓存/临时目录、凭据扩展名、私钥名、`.ssh`/`.aws`/`secrets`；显式保留 env 模板 | `tests/test_guards.py` 用 `git check-ignore --no-index` 回归多类敏感路径（含 WAL、缓存、`.aws`、私钥/证书扩展名）及 `.env.example`/`.env.template` 例外，并区分 git 错误码；本次没有访问真实凭据/生产数据 |
+| #1 `.gitignore` | **修复（#465）**：补 DB/SQLite/WAL、日志、缓存/临时目录、凭据扩展名、私钥名、`.ssh`/`.aws`/`secrets`；显式保留 env 模板 | `tests/test_guards.py` 用 `git check-ignore --no-index` 回归多类敏感路径（含 WAL、缓存、`.aws`、私钥/证书扩展名）及 `.env.example`/`.env.template` 例外，并区分 git 错误码；本次没有访问真实凭据/生产数据 |
 | #4 A33 | **现状已覆盖**：主线 Python/Node 实现及共享 16 个 fixture 已覆盖参数候选优先级；`memory/test_v2_python.py` 和 `memory/test_memory_safety.py` 已对非候选 `parameters` 结构验证行为 | 不重复搬运同名旧断言；后续改 A33 要跑 Python/Node 两端专项 |
 | #5 跨 Agent 最小权限 | **部分成立，未整体解决**：授权契约已定义；当前 Agent 子任务按工具子集分发只读工具，任务/actor 来源元数据有记录，但不等于服务端可验证独立 Agent 身份并按身份隔离/撤权，也不是仅共享可追溯引用 | 不采真实记忆/云端。完整权限主体、授权和引用解析能力需单独由 PI 用户评审；本协同 PR 不把它标成完成 |
 | #190 #2 路线种子 | **已修**：当前活动路由已移除 r3/r4（`money/routes.yaml` 仅保留历史注释） | 现状由历史主线审计记录核实；不触碰云端运行数据 |
@@ -43,7 +43,7 @@ PR #464 建立分层验证、最终树批次合并和按完整 tree OID 复用�
 | #272 旧协作 Draft | **已获用户明确授权关闭，不合并旧内容** | 2026-12-27 GitHub API 与本地对象核对：仍为 Draft，base `78de408`，落后 main 508 commits；#276 的三家先合后验已被 12-09 用户裁定撤销。关闭评论列替代手册及现状复核，保留远端分支供恢复 |
 | fix002 外部 `git -C` | **已修** | `yuandai/tools.py` 按实际路径判定；`tests/test_tools_reliable.py::test_other_projects_and_venture_files_are_not_mistaken_for_her_own` 覆盖外仓放行和本仓拦截 |
 | README 测试数 | **核实并补口径** | 静态 `def test_` 计数 2361，与 README“约 2400”一致（`test_readme_test_count_matches_reality` 守门）；补充 2026-12-27 `pytest --collect-only tests` 收集 3184 个参数化用例的说明，不改静态口径 |
-| L3 UI 提醒（技能分页禁用“上一页”4.4） | **本次修复并回归** | `tests/e2e/ui_layout_regression.mjs` 在四主题×四宽度下按真实底板算对比度（修复后桌面最低 4.87）并跑交互检查；完整 L3 在冻结批次树复验，结果见本批 PR 证据。历史 UI 中断/误停事故不重演，后续长测使用本手册的 launcher 子树规则 |
+| L3 UI 提醒（技能分页禁用“上一页”4.4） | **本次修复并回归（#467）** | `tests/e2e/ui_layout_regression.mjs` 在四主题×四宽度下按真实底板算对比度（修复后桌面最低 4.87）并跑交互检查；完整 L3 在冻结批次树复验，结果见本批 PR 证据。历史 UI 中断/误停事故不重演，后续长测使用本手册的 launcher 子树规则 |
 
 ## 什么时候重新看
 
