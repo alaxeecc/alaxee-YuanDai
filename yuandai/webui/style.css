@@ -969,6 +969,16 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .task-event-box:empty { display: none; }
 .task-event-box { font-size: 12px; margin-top: 8px; }
 .task-event-warning { margin: 8px 0; overflow-wrap: anywhere; }
+/* 两个入口共用同一份当轮记录；编号和长回复不能撑宽任务卡或记忆页。 */
+#mem-usage, .turn-evidence { min-width: 0; overflow-wrap: anywhere; }
+#mem-usage > summary { flex-wrap: wrap; }
+#mem-usage select { display: block; width: 100%; min-width: 0; max-width: 100%; text-overflow: ellipsis; margin: 8px 0; }
+.turn-evidence { font-size: 13px; line-height: 1.6; cursor: auto; }
+.turn-evidence > summary { cursor: pointer; color: var(--accent); padding: 4px 0; }
+.turn-evidence ol { margin: 0; padding: 0; list-style: none; }
+.turn-evidence li { border-top: 1px solid var(--line); padding: 8px 0; }
+.turn-evidence .hint, #mem-usage-body > .hint { margin: 8px 0; }
+.turn-evidence button, #mem-usage-body > button { max-width: 100%; white-space: normal; margin-top: 4px; }
 .task-event-note { margin: 8px 0; }
 .task-event-pages:not([hidden]) { margin: 8px 0; }
 .task-history .task-days { display: flex; flex-direction: column; }
