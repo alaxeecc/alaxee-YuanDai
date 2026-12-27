@@ -895,6 +895,48 @@ try {
       }
     });
     assert.deepEqual(installedSearch, {filtered:true, retained:true, warnings:true, cleared:true, paged:true, reset:true}, '已安装工具和做事说明筛选或分页异常');
+    const disabledPaginationContrast = await page.evaluate(async () => {
+      const saved = {theme: localStorage.getItem('yuandai-theme'), info: skillInfo};
+      const fixture = {skills: Array.from({length:19}, (_, i) => ({name:`项目${i}`, description:'测试', status:'enabled', warnings:[]})), mcp:{servers:[]}};
+      const parse = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return {r:v[0], g:v[1], b:v[2], a:v.length > 3 ? v[3] : 1}; };
+      const lum = ({r, g, b}) => { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const over = (top, bot) => ({r:top.r * top.a + bot.r * (1 - top.a), g:top.g * top.a + bot.g * (1 - top.a), b:top.b * top.a + bot.b * (1 - top.a), a:1});
+      const results = {};
+      try {
+        for (const theme of ['night', 'day', 'morning', 'noon']) {
+          setPeriodPref(theme);
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          showSettingsTab('skills');
+          renderExtensions(fixture);
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const button = document.querySelector('#skill-pages [data-page=previous]');
+          const style = getComputedStyle(button);
+          const panel = parse(getComputedStyle(document.querySelector('#flow-dock'), '::before').backgroundColor);
+          const layers = []; let base = null;
+          for (let node = button; node; node = node.parentElement) {
+            const bg = parse(getComputedStyle(node).backgroundColor);
+            if (bg && bg.a > 0) { layers.push(bg); if (bg.a >= 0.99) { base = bg; break; } }
+            if (node.matches('.views')) { base = panel; break; }
+          }
+          let bg = base;
+          for (let i = layers.length - 1; i >= 0; i--) bg = over(layers[i], bg);
+          const fg0 = parse(style.color);
+          const fg = over({...fg0, a: fg0.a * +style.opacity}, bg);
+          const L1 = lum(fg), L2 = lum(bg);
+          results[theme] = {period: document.documentElement.dataset.p, disabled: button.getAttribute('aria-disabled'),
+            ratio: (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05)};
+        }
+      } finally {
+        setPeriodPref(saved.theme || 'auto');
+        if (saved.info) renderExtensions(saved.info);
+      }
+      return results;
+    });
+    for (const theme of ['night', 'day', 'morning', 'noon']) {
+      assert.equal(disabledPaginationContrast[theme].period, theme, `已安装分页对比度回归没有切到 ${theme}`);
+      assert.equal(disabledPaginationContrast[theme].disabled, 'true', `已安装分页上一页在 ${theme} 未保持禁用`);
+      assert.ok(disabledPaginationContrast[theme].ratio >= 4.5, `已安装分页禁用按钮对比度不足（${theme}：${disabledPaginationContrast[theme].ratio.toFixed(2)}）`);
+    }
     const removedSkillsPaging = await page.evaluate(() => {
       const old = {info:skillInfo, page:skillRemovedPage, open:skillRemovedOpen};
       const fixture = {skills:[],mcp:{servers:[]},skill_removed:Array.from({length:12},(_,i)=>({name:`已删除${i}-`+'long'.repeat(20),at:'2026',id:`removed-${i}`})),skill_errors:[{path:'读取错误',error:'错误'}]};
