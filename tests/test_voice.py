@@ -250,7 +250,7 @@ def _mp3_bytes(seconds=0.5, rate=24000) -> bytes:
     buf = io.BytesIO()
     with av.open(buf, "w", format="mp3") as c:
         s = c.add_stream("mp3", rate=rate)
-        s.cctx.layout = "mono"
+        s.codec_context.layout = "mono"
         x = (np.sin(2 * np.pi * 440 * np.arange(int(rate * seconds)) / rate) * 8000).astype(np.int16)
         f = av.AudioFrame.from_ndarray(x.reshape(1, -1), format="s16", layout="mono")
         f.sample_rate = rate
