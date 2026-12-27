@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""批次合并预演与验证结果复用（decision 0025）。
 
-只读 Git 对象并写一个未跟踪的本机账本；不创建分支、不改工作树、不推远端。
+预演合并、把树物化到临时目录，并写本机未跟踪账本；不创建分支、不改工作树、不推远端（预演会生成未引用的临时 commit/tree 对象）。
 
 用法：
   python scripts/batch_verify.py combine --main origin/main \
