@@ -152,6 +152,10 @@ test('五态、可缺原因、续办、非指令、异常响应、恢复时间�
     {...ref,use:'history',reason:'scope_temporary'}, {...ref,use:'exception',reason:'scope_excluded'},
   ]));
   assert.match(text,/不是指令 · 原话只限当次.*本轮例外 · 本轮明确排除/);
+  text=await show(detail('a','recorded',[
+    {...ref,use:'reference',reason:'fallback'}, {...ref,use:'verify',reason:'uncertain'},
+  ]));
+  assert.match(text,/参考 · 本轮未能核实适用性，只作背景.*待核实 · 本轮字数或篇幅要求不明确/);
   text=await show(detail('a','recorded',[{...ref,state:'denied',now:'active'}]));
   assert.match(text,/当时：已否定.*版本时间.*现在：在用.*版本时间/); assert.doesNotMatch(text,/正文已变/);
   text=await show(detail('a','recorded',[{...ref,now:'missing',now_version:null}]));

@@ -3092,7 +3092,8 @@ const TURN_REASONS = {
   proposal: "建议", conflict: "要求有冲突", scope_unknown: "适用范围不明", format_override: "本轮格式不同",
   scope_temporary: "原话只限当次", scope_excluded: "本轮明确排除",
   semantic_depth: "本轮可能需要展开", semantic_layout: "本轮排版可能不同", soft_length: "篇幅偏好",
-  current: "本轮另有要求", exception: "本轮另有要求",
+  current: "本轮另有要求", exception: "本轮另有要求", fallback: "本轮未能核实适用性，只作背景",
+  uncertain: "本轮字数或篇幅要求不明确",
 };
 function evidenceTaskId(id) {
   // /api/tasks/overview 是另一条路由，不能拿它查询旧消息。
