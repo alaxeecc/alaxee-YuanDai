@@ -59,8 +59,9 @@ function contrastFromPng(image, rect, color, opacity) {
   const luminance = rgb => 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
   const ratios = [];
   for (const fx of [0.2, 0.5, 0.8]) for (const fy of [0.2, 0.5, 0.8]) {
-    const x = Math.max(0, Math.min(image.width - 1, Math.round(rect.x + rect.width * fx)));
-    const y = Math.max(0, Math.min(image.height - 1, Math.round(rect.y + rect.height * fy)));
+    const x = Math.round(rect.x + rect.width * fx);
+    const y = Math.round(rect.y + rect.height * fy);
+    assert.ok(x >= 0 && y >= 0 && x < image.width && y < image.height, `采样点越出截图：${x},${y}`);
     const at = y * image.stride + x * image.channels;
     const background = [image.pixels[at], image.pixels[at + 1], image.pixels[at + 2]];
     const rendered = foreground.map((value, index) => value * alpha + background[index] * (1 - alpha));
@@ -68,6 +69,104 @@ function contrastFromPng(image, rect, color, opacity) {
     ratios.push((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05));
   }
   return Math.min(...ratios);
+}
+
+async function auditDisabledPaginationContrast(page, width) {
+  const themes = ['night', 'day', 'morning', 'noon'];
+  await page.evaluate(() => {
+    window.__contrastProbeState = {
+      loader: TAB_LOADERS.skills,
+      theme: localStorage.getItem('yuandai-theme'),
+      info: skillInfo,
+    };
+    TAB_LOADERS.skills = () => {};
+    clearTimeout(extPoll);
+    const style = document.createElement('style');
+    style.dataset.contrastProbe = 'true';
+    style.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; }';
+    document.head.append(style);
+  });
+  const result = {};
+  try {
+    await page.evaluate(() => document.fonts.ready);
+    for (const theme of themes) {
+      const state = await page.evaluate(async themeName => {
+        const waitFrame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        setPeriodPref(themeName);
+        await waitFrame();
+        if (document.documentElement.dataset.p !== themeName) throw new Error(`主题未切到 ${themeName}`);
+        const stage = document.querySelector('#stage-img');
+        const bg = stage ? getComputedStyle(stage).backgroundImage : '';
+        const url = bg.match(/url\(["']?(.*?)["']?\)/)?.[1];
+        if (url) await Promise.race([
+          new Promise(resolve => { const img = new Image(); img.onload = img.onerror = resolve; img.src = url; }),
+          new Promise(resolve => setTimeout(resolve, 2000)),
+        ]);
+        showView('settings');
+        showSettingsTab('skills');
+        renderExtensions({skills:Array.from({length:19},(_,i)=>({name:`项目${i}`,description:'测试',status:'enabled',warnings:[]})),mcp:{servers:[]}});
+        clearTimeout(extPoll);
+        await new Promise((resolve, reject) => {
+          const deadline = performance.now() + 3000;
+          const check = () => {
+            const button = document.querySelector('#skill-pages [data-page=previous]');
+            if (button?.getBoundingClientRect().width > 0) resolve();
+            else if (performance.now() >= deadline) reject(new Error(`已安装分页上一页在 ${themeName} 未显示`));
+            else setTimeout(check, 25);
+          };
+          check();
+        });
+        const button = document.querySelector('#skill-pages [data-page=previous]');
+        button.scrollIntoView({block:'center',inline:'nearest'});
+        await waitFrame();
+        const style = getComputedStyle(button);
+        const color = style.color, opacity = +style.opacity;
+        const hideText = document.createElement('style');
+        hideText.dataset.contrastText = 'true';
+        hideText.textContent = '#skill-pages [data-page=previous] { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; }';
+        document.head.append(hideText);
+        await waitFrame();
+        const rect = button.getBoundingClientRect();
+        const fixtureCount = document.querySelectorAll('#skill-list > [data-installed-search]').length;
+        return {period:document.documentElement.dataset.p, disabled:button.getAttribute('aria-disabled'),
+          rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height}, color, opacity, fixtureCount,
+          viewport:{width:innerWidth,height:innerHeight}};
+      }, theme);
+      try {
+        const screenshot = await page.screenshot({type:'png'});
+        const image = decodePng(screenshot);
+        assert.equal(state.period, theme, `已安装分页对比度回归没有切到 ${theme}`);
+        assert.equal(state.disabled, 'true', `已安装分页上一页在 ${theme} 未保持禁用`);
+        assert.equal(state.fixtureCount, 19, `已安装分页对比度回归的 19 条 fixture 被替换（${theme}）`);
+        assert.ok(state.rect.width > 0 && state.rect.height > 0, `已安装分页上一页在 ${theme} 未显示`);
+        assert.ok(state.rect.x >= 0 && state.rect.y >= 0 &&
+          state.rect.x + state.rect.width <= state.viewport.width &&
+          state.rect.y + state.rect.height <= state.viewport.height,
+          `已安装分页上一页在 ${theme} 部分超出视口：${JSON.stringify(state.rect)}`);
+        result[theme] = {...state, ratio: contrastFromPng(image, state.rect, state.color, state.opacity)};
+        assert.ok(result[theme].ratio >= 4.5,
+          `已安装分页禁用按钮实际渲染对比度不足（${theme}：${result[theme].ratio.toFixed(2)}）`);
+      } finally {
+        await page.evaluate(() => document.querySelector('style[data-contrast-text]')?.remove());
+      }
+    }
+    console.log(`分页禁用按钮实际渲染对比度（${width}px）：` +
+      Object.entries(result).map(([theme, value]) => `${theme} ${value.ratio.toFixed(2)}`).join(' / '));
+    return result;
+  } finally {
+    await page.evaluate(() => {
+      document.querySelector('style[data-contrast-text]')?.remove();
+      document.querySelector('style[data-contrast-probe]')?.remove();
+      const saved = window.__contrastProbeState;
+      if (saved) {
+        setPeriodPref(saved.theme || 'auto');
+        TAB_LOADERS.skills = saved.loader;
+        if (saved.info) renderExtensions(saved.info);
+        clearTimeout(extPoll);
+        delete window.__contrastProbeState;
+      }
+    });
+  }
 }
 if (!base || !process.env.CHROME_PATH || !guard || !/^[a-f0-9]{64}$/.test(guard)) throw new Error('请使用 run_isolated_layout.py 启动隔离测试');
 const target = new URL(base);
@@ -211,6 +310,7 @@ try {
       const copyIssues = await auditStatusCopy(page, width);
       console.log(`${width}px：状态文案 ${copyIssues.length} 项异常`, copyIssues);
       if (copyIssues.length) process.exitCode = 1;
+      await auditDisabledPaginationContrast(page, width);
       await page.close();
       continue;
     }
@@ -958,63 +1058,7 @@ try {
       }
     });
     assert.deepEqual(installedSearch, {filtered:true, retained:true, warnings:true, cleared:true, paged:true, reset:true}, '已安装工具和做事说明筛选或分页异常');
-    const disabledPaginationContrast = {};
-    const savedContrastState = await page.evaluate(() => ({theme: localStorage.getItem('yuandai-theme'), info: skillInfo}));
-    try {
-      for (const theme of ['night', 'day', 'morning', 'noon']) {
-        const state = await page.evaluate(async themeName => {
-          window.__contrastSkillsLoader ??= TAB_LOADERS.skills;
-          TAB_LOADERS.skills = () => {};
-          setPeriodPref(themeName);
-          await new Promise(r => setTimeout(r, 80));
-          showView('settings');
-          showSettingsTab('skills');
-          renderExtensions({skills:Array.from({length:19},(_,i)=>({name:`项目${i}`,description:'测试',status:'enabled',warnings:[]})),mcp:{servers:[]}});
-          await new Promise((resolve, reject) => {
-            const deadline = performance.now() + 3000;
-            const check = () => {
-              const button = document.querySelector('#skill-pages [data-page=previous]');
-              if (button?.getBoundingClientRect().width > 0) resolve();
-              else if (performance.now() >= deadline) reject(new Error(`已安装分页上一页在 ${themeName} 未显示`));
-              else setTimeout(check, 25);
-            };
-            check();
-          });
-          const button = document.querySelector('#skill-pages [data-page=previous]');
-          button.scrollIntoView({block:'center',inline:'nearest'});
-          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-          const style = getComputedStyle(button);
-          const color = style.color, opacity = +style.opacity;
-          const hideText = document.createElement('style');
-          hideText.dataset.contrastProbe = 'true';
-          hideText.textContent = '#skill-pages [data-page=previous] { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; }';
-          document.head.append(hideText);
-          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-          const rect = button.getBoundingClientRect();
-          return {period:document.documentElement.dataset.p, disabled:button.getAttribute('aria-disabled'),
-            rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height}, color, opacity};
-        }, theme);
-        const screenshot = await page.screenshot({type:'png'});
-        const image = decodePng(screenshot);
-        disabledPaginationContrast[theme] = {...state, ratio:contrastFromPng(image,state.rect,state.color,state.opacity)};
-        await page.evaluate(() => document.querySelector('style[data-contrast-probe]')?.remove());
-        assert.equal(state.period,theme,`已安装分页对比度回归没有切到 ${theme}`);
-        assert.equal(state.disabled,'true',`已安装分页上一页在 ${theme} 未保持禁用`);
-        assert.ok(state.rect.width > 0 && state.rect.height > 0, `已安装分页上一页在 ${theme} 未显示`);
-        assert.ok(disabledPaginationContrast[theme].ratio >= 4.5,
-          `已安装分页禁用按钮实际渲染对比度不足（${theme}：${disabledPaginationContrast[theme].ratio.toFixed(2)}）`);
-      }
-      console.log(`分页禁用按钮实际渲染对比度（${width}px）：` +
-        Object.entries(disabledPaginationContrast).map(([theme, value]) => `${theme} ${value.ratio.toFixed(2)}`).join(' / '));
-    } finally {
-      await page.evaluate(saved => {
-        document.querySelector('style[data-contrast-probe]')?.remove();
-        setPeriodPref(saved.theme || 'auto');
-        if (saved.info) renderExtensions(saved.info);
-        TAB_LOADERS.skills = window.__contrastSkillsLoader;
-        delete window.__contrastSkillsLoader;
-      }, savedContrastState);
-    }
+    await auditDisabledPaginationContrast(page, width);
     const removedSkillsPaging = await page.evaluate(() => {
       const old = {info:skillInfo, page:skillRemovedPage, open:skillRemovedOpen};
       const fixture = {skills:[],mcp:{servers:[]},skill_removed:Array.from({length:12},(_,i)=>({name:`已删除${i}-`+'long'.repeat(20),at:'2026',id:`removed-${i}`})),skill_errors:[{path:'读取错误',error:'错误'}]};
