@@ -69,3 +69,38 @@ node_modules/
 
 # 大二进制导出件按 #379 规矩走 GitHub Releases，绝不进 git
 design/home/export/*.glb
+
+# 本地数据库、日志与临时目录（历史 #1 遗留）
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.log
+logs/
+temp/
+tmp/
+.cache/
+
+# 凭据补充（历史 #1 遗留）
+*.token
+*.secrets
+*.keystore
+*.p12
+*.pfx
+*.ppk
+.netrc
+.npmrc
+.pypirc
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+.ssh/
+.aws/
+secrets/
+.env.*
+!.env.example
+!.env.template

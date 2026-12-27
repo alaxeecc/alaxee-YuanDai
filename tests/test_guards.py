@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -317,6 +318,33 @@ def test_pre_merge_gate_paths_are_narrow_and_real():
                 "scripts/memory_acceptance.py", "scripts/context_audit.py",
                 ".github/pull_request_template.md"):
         assert any(Path(rel).match(pattern) for pattern in covered), f"验证规则/实现变更不触发 fast：{rel}"
+
+
+@pytest.mark.parametrize("path", [
+    "scratch/local.db", "scratch/local.db-wal", "scratch/local.db-shm",
+    "scratch/local.sqlite", "scratch/local.sqlite-wal", "scratch/local.sqlite3",
+    "scratch/debug.log", "logs/run.txt", "temp/out.txt", "tmp/out.txt", ".cache/item",
+    ".ssh/id_ed25519", ".aws/credentials", ".env.production", "secrets/dump.txt",
+    "id_rsa", "id_ed25519", "cert.p12", "cert.pfx", "key.ppk", "cert.keystore",
+    "local.token", "app.secrets", ".netrc", ".npmrc", ".pypirc",
+])
+def test_local_databases_logs_caches_and_secrets_are_ignored(path):
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "check-ignore", "--no-index", "--quiet", "--", path],
+        cwd=ROOT, capture_output=True, check=False,
+    )
+    assert result.returncode in (0, 1), f"git check-ignore 无法判断 {path}：{result.stderr.decode('utf-8', 'replace')}"
+    assert result.returncode == 0, f"本地敏感文件未忽略：{path}"
+
+
+@pytest.mark.parametrize("path", [".env.example", ".env.template"])
+def test_environment_examples_are_not_ignored(path):
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "check-ignore", "--no-index", "--quiet", "--", path],
+        cwd=ROOT, capture_output=True, check=False,
+    )
+    assert result.returncode in (0, 1), f"git check-ignore 无法判断 {path}：{result.stderr.decode('utf-8', 'replace')}"
+    assert result.returncode == 1, f"环境变量样例被忽略：{path}"
 
 
 def test_historical_postgrest_once_workflow_is_frozen():
