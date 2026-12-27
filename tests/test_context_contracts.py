@@ -34,11 +34,27 @@ def test_entry_files_within_budget():
         data = _rel(rel).read_bytes()
         assert len(data) <= budget, f"{rel} 超预算 {len(data)} > {budget}（入口只收硬规则）"
 
+def test_root_entry_links_to_canonical_coordination_guide():
+    root_text = _rel("AGENTS.md").read_text(encoding="utf-8")
+    guide = _rel("docs/COORDINATION.md")
+    assert "docs/COORDINATION.md" in root_text
+    text = guide.read_text(encoding="utf-8")
+    for heading in ("## 1. 开工前写清任务卡", "## 2. 工作队列、状态与阻塞",
+                    "## 3. 升级与交接", "## 4. 分层验证与证据",
+                    "## 5. 独立审查、授权与合并", "## 6. 资源、进程与 CI 安全",
+                    "## 7. 收口与归档"):
+        assert heading in text, f"协同手册缺少执行章节：{heading}"
+    assert "docs/VERIFICATION.md" in text
+    assert "不等待三家全票，不建第三份审批清单" in text
+    assert "已由用户整体移除的机制不复活" in text
+    assert "docs/REVIEW_QUEUE.md" not in root_text and "docs/REVIEW_QUEUE.md" not in text
+
 
 def test_entry_links_resolve():
     for rel in list(audit.BUDGETS) + [
         "memory/README.md", "skills/README.md", "docs/REPO_MAP.md",
         "docs/ARCHITECTURE_OVERVIEW.md", "docs/SELF_REPAIR_REVIEWS.md",
+        "docs/COORDINATION.md",
     ]:
         p = _rel(rel)
         text = p.read_text(encoding="utf-8")

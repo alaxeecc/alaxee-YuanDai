@@ -28,6 +28,7 @@
 
 ```
 AGENTS.md                全仓协作规则（合并授权、提交范围、秘密红线）——所有 AI 代理开工先读
+docs/COORDINATION.md     任务分工、依赖/阻塞、单 L3 队列与交付收口的执行手册
 PROJECT_STATE.md         项目日记（最新的在最上面）；长条目持续移到 docs/archive/
 README.md                给人看的产品介绍（含少量技术栈说明 / 截图入口）
 config.yaml              非敏感配置模板（provider 预设；真 API Key 在本机 .env，不入库）
@@ -151,7 +152,7 @@ PI 迁入后原仓库根目录就是 `memory/`（协作规则集中在根 `AGENT
 
 ## 6. 远黛的日常工作流（操作者 #000 必知）
 
-协作与验证只维护在 [根规则](../AGENTS.md)（含体检门、分支纪律、版本号、验证）。自修复与运行版本核对见 [审查流程](SELF_REPAIR_REVIEWS.md)。发布见 `packaging/version.py` 和 `.github/workflows/trigger-release.yml`。
+协作规则入口在 [根规则](../AGENTS.md)（含体检门、分支纪律、版本号、验证）；任务分工、依赖顺序和队列按 [协同手册](COORDINATION.md)，测试分层按 [验证基线](VERIFICATION.md)。自修复与运行版本核对见 [审查流程](SELF_REPAIR_REVIEWS.md)。发布见 `packaging/version.py` 和 `.github/workflows/trigger-release.yml`。
 
 两条唯一事项：**验收口径**只认红字（完整报错段）、TRAIN_DONE、tag/release 真实产物，"看起来跑完了"不算；**成对保险** `data/` 只写不删（除非他明说垃圾），记忆系统只能否定/纠正不能删，`.env` 永不提交。多会话（Arena / 豆包 / Cline）分工走 PR 评论和 `docs/` 留痕。
 
