@@ -443,7 +443,7 @@ def _param_names(fn) -> list:
         return []
     names = []
     for part in m.group(1).split(","):
-        n = re.split(r"[:=]", part.strip(), 1)[0].strip()
+        n = re.split(r"[:=]", part.strip(), maxsplit=1)[0].strip()
         if re.fullmatch(r"[A-Za-z_]\w*", n) and n not in ("self", "cls"):
             names.append(n)
     return names

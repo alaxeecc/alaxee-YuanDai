@@ -2,10 +2,172 @@
 // 未匹配的同源写请求默认阻止；部分交互由测试模拟，并非真实业务操作。
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { Buffer } from 'node:buffer';
+import { inflateSync } from 'node:zlib';
 import puppeteer from 'puppeteer-core';
 const base = process.env.BASE, guard = process.env.UI_AUDIT_TOKEN;
 const interactionAudit = process.argv.includes('--interaction-audit');
 const emptyAudit = process.env.UI_AUDIT_SCAN === '1' && process.env.UI_AUDIT_EMPTY === '1';
+
+function decodePng(buffer) {
+  buffer = Buffer.from(buffer);
+  assert.deepEqual([...buffer.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], '截图不是 PNG');
+  let width, height, bitDepth, colorType;
+  const data = [];
+  for (let offset = 8; offset < buffer.length;) {
+    const length = buffer.readUInt32BE(offset); offset += 4;
+    const type = buffer.toString('ascii', offset, offset + 4); offset += 4;
+    const chunk = buffer.subarray(offset, offset + length); offset += length + 4;
+    if (type === 'IHDR') {
+      width = chunk.readUInt32BE(0); height = chunk.readUInt32BE(4);
+      bitDepth = chunk[8]; colorType = chunk[9];
+    } else if (type === 'IDAT') data.push(chunk);
+    else if (type === 'IEND') break;
+  }
+  assert.equal(bitDepth, 8, `截图 PNG 位深不支持：${bitDepth}`);
+  assert.ok(colorType === 2 || colorType === 6, `截图 PNG 颜色类型不支持：${colorType}`);
+  const channels = colorType === 6 ? 4 : 3;
+  const stride = width * channels;
+  const packed = inflateSync(Buffer.concat(data));
+  const pixels = new Uint8Array(height * stride);
+  const paeth = (a, b, c) => {
+    const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+  };
+  for (let y = 0; y < height; y++) {
+    const input = y * (stride + 1), filter = packed[input], row = y * stride, prior = row - stride;
+    for (let x = 0; x < stride; x++) {
+      const raw = packed[input + 1 + x], left = x >= channels ? pixels[row + x - channels] : 0;
+      const above = y ? pixels[prior + x] : 0;
+      const upperLeft = y && x >= channels ? pixels[prior + x - channels] : 0;
+      const predictor = filter === 0 ? 0 : filter === 1 ? left : filter === 2 ? above :
+        filter === 3 ? Math.floor((left + above) / 2) : filter === 4 ? paeth(left, above, upperLeft) : NaN;
+      assert.ok(Number.isFinite(predictor), `PNG filter 不支持：${filter}`);
+      pixels[row + x] = (raw + predictor) & 255;
+    }
+  }
+  return {width, height, channels, stride, pixels};
+}
+
+function contrastFromPng(image, rect, color, opacity) {
+  const match = color.match(/rgba?\(([^)]+)\)/);
+  assert.ok(match, `无法解析按钮文字颜色：${color}`);
+  const values = match[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+  const foreground = values.slice(0, 3);
+  const alpha = opacity * (values.length > 3 ? values[3] : 1);
+  const linear = value => { value /= 255; return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4; };
+  const luminance = rgb => 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
+  const ratios = [];
+  for (const fx of [0.2, 0.5, 0.8]) for (const fy of [0.2, 0.5, 0.8]) {
+    const x = Math.round(rect.x + rect.width * fx);
+    const y = Math.round(rect.y + rect.height * fy);
+    assert.ok(x >= 0 && y >= 0 && x < image.width && y < image.height, `采样点越出截图：${x},${y}`);
+    const at = y * image.stride + x * image.channels;
+    const background = [image.pixels[at], image.pixels[at + 1], image.pixels[at + 2]];
+    const rendered = foreground.map((value, index) => value * alpha + background[index] * (1 - alpha));
+    const a = luminance(rendered), b = luminance(background);
+    ratios.push((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05));
+  }
+  return Math.min(...ratios);
+}
+
+async function auditDisabledPaginationContrast(page, width) {
+  const themes = ['night', 'day', 'morning', 'noon'];
+  await page.evaluate(() => {
+    window.__contrastProbeState = {
+      loader: TAB_LOADERS.skills,
+      theme: localStorage.getItem('yuandai-theme'),
+      info: skillInfo,
+    };
+    TAB_LOADERS.skills = () => {};
+    clearTimeout(extPoll);
+    const style = document.createElement('style');
+    style.dataset.contrastProbe = 'true';
+    style.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; }';
+    document.head.append(style);
+  });
+  const result = {};
+  try {
+    await page.evaluate(() => document.fonts.ready);
+    for (const theme of themes) {
+      const state = await page.evaluate(async themeName => {
+        const waitFrame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        setPeriodPref(themeName);
+        await waitFrame();
+        if (document.documentElement.dataset.p !== themeName) throw new Error(`主题未切到 ${themeName}`);
+        const stage = document.querySelector('#stage-img');
+        const bg = stage ? getComputedStyle(stage).backgroundImage : '';
+        const url = bg.match(/url\(["']?(.*?)["']?\)/)?.[1];
+        if (url) await Promise.race([
+          new Promise(resolve => { const img = new Image(); img.onload = img.onerror = resolve; img.src = url; }),
+          new Promise(resolve => setTimeout(resolve, 2000)),
+        ]);
+        showView('settings');
+        showSettingsTab('skills');
+        renderExtensions({skills:Array.from({length:19},(_,i)=>({name:`项目${i}`,description:'测试',status:'enabled',warnings:[]})),mcp:{servers:[]}});
+        clearTimeout(extPoll);
+        await new Promise((resolve, reject) => {
+          const deadline = performance.now() + 3000;
+          const check = () => {
+            const button = document.querySelector('#skill-pages [data-page=previous]');
+            if (button?.getBoundingClientRect().width > 0) resolve();
+            else if (performance.now() >= deadline) reject(new Error(`已安装分页上一页在 ${themeName} 未显示`));
+            else setTimeout(check, 25);
+          };
+          check();
+        });
+        const button = document.querySelector('#skill-pages [data-page=previous]');
+        button.scrollIntoView({block:'center',inline:'nearest'});
+        await waitFrame();
+        const style = getComputedStyle(button);
+        const color = style.color, opacity = +style.opacity;
+        const hideText = document.createElement('style');
+        hideText.dataset.contrastText = 'true';
+        hideText.textContent = '#skill-pages [data-page=previous] { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; }';
+        document.head.append(hideText);
+        await waitFrame();
+        const rect = button.getBoundingClientRect();
+        const fixtureCount = document.querySelectorAll('#skill-list > [data-installed-search]').length;
+        return {period:document.documentElement.dataset.p, disabled:button.getAttribute('aria-disabled'),
+          rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height}, color, opacity, fixtureCount,
+          viewport:{width:innerWidth,height:innerHeight}};
+      }, theme);
+      try {
+        const screenshot = await page.screenshot({type:'png'});
+        const image = decodePng(screenshot);
+        assert.equal(state.period, theme, `已安装分页对比度回归没有切到 ${theme}`);
+        assert.equal(state.disabled, 'true', `已安装分页上一页在 ${theme} 未保持禁用`);
+        assert.equal(state.fixtureCount, 19, `已安装分页对比度回归的 19 条 fixture 被替换（${theme}）`);
+        assert.ok(state.rect.width > 0 && state.rect.height > 0, `已安装分页上一页在 ${theme} 未显示`);
+        assert.ok(state.rect.x >= 0 && state.rect.y >= 0 &&
+          state.rect.x + state.rect.width <= state.viewport.width &&
+          state.rect.y + state.rect.height <= state.viewport.height,
+          `已安装分页上一页在 ${theme} 部分超出视口：${JSON.stringify(state.rect)}`);
+        result[theme] = {...state, ratio: contrastFromPng(image, state.rect, state.color, state.opacity)};
+        assert.ok(result[theme].ratio >= 4.5,
+          `已安装分页禁用按钮实际渲染对比度不足（${theme}：${result[theme].ratio.toFixed(2)}）`);
+      } finally {
+        await page.evaluate(() => document.querySelector('style[data-contrast-text]')?.remove());
+      }
+    }
+    console.log(`分页禁用按钮实际渲染对比度（${width}px）：` +
+      Object.entries(result).map(([theme, value]) => `${theme} ${value.ratio.toFixed(2)}`).join(' / '));
+    return result;
+  } finally {
+    await page.evaluate(() => {
+      document.querySelector('style[data-contrast-text]')?.remove();
+      document.querySelector('style[data-contrast-probe]')?.remove();
+      const saved = window.__contrastProbeState;
+      if (saved) {
+        setPeriodPref(saved.theme || 'auto');
+        TAB_LOADERS.skills = saved.loader;
+        if (saved.info) renderExtensions(saved.info);
+        clearTimeout(extPoll);
+        delete window.__contrastProbeState;
+      }
+    });
+  }
+}
 if (!base || !process.env.CHROME_PATH || !guard || !/^[a-f0-9]{64}$/.test(guard)) throw new Error('请使用 run_isolated_layout.py 启动隔离测试');
 const target = new URL(base);
 if (target.protocol !== 'http:' || target.hostname !== '127.0.0.1' || !target.port || target.username || target.password || target.pathname !== '/' || target.search || target.hash) throw new Error('只允许连接本机隔离测试服务');
@@ -148,6 +310,7 @@ try {
       const copyIssues = await auditStatusCopy(page, width);
       console.log(`${width}px：状态文案 ${copyIssues.length} 项异常`, copyIssues);
       if (copyIssues.length) process.exitCode = 1;
+      await auditDisabledPaginationContrast(page, width);
       await page.close();
       continue;
     }
@@ -895,6 +1058,7 @@ try {
       }
     });
     assert.deepEqual(installedSearch, {filtered:true, retained:true, warnings:true, cleared:true, paged:true, reset:true}, '已安装工具和做事说明筛选或分页异常');
+    await auditDisabledPaginationContrast(page, width);
     const removedSkillsPaging = await page.evaluate(() => {
       const old = {info:skillInfo, page:skillRemovedPage, open:skillRemovedOpen};
       const fixture = {skills:[],mcp:{servers:[]},skill_removed:Array.from({length:12},(_,i)=>({name:`已删除${i}-`+'long'.repeat(20),at:'2026',id:`removed-${i}`})),skill_errors:[{path:'读取错误',error:'错误'}]};

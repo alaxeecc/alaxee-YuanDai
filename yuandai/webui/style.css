@@ -923,6 +923,9 @@ body.mode-her[data-view=chat] .seg-btn.active { background: rgba(255, 255, 255, 
 .mem-more:hover { background: var(--accent-soft); }
 .mem-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 16px; }
 .mem-pages [aria-disabled="true"] { opacity: .5; cursor: default; }
+.installed-pages [aria-disabled="true"] { opacity: .6; }
+:root:is([data-p=morning], [data-p=noon]) .installed-pages [aria-disabled="true"] { opacity: .7; }
+@media (max-width: 760px) { .installed-pages [aria-disabled="true"] { opacity: .7; } }
 .task-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 4px 4px 12px; }
 .task-pages [aria-disabled="true"] { opacity: .5; cursor: default; }
 .task-history-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 8px 0 12px; }
