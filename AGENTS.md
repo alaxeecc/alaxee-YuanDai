@@ -13,7 +13,7 @@
 
 - 进度只查 `PROJECT_STATE.md`（最新在最上）。改方向/状态同步 `docs/DEV_MAP.md`——改前先看主人备注，尤其 ⏸/🌱；新线先挂，废弃记日期、原因和复活方式。
 - 不要通读历史；按领域找入口用 `docs/REPO_MAP.md`。
-- 网页是正式界面，沿用 alaxee-kit、`docs/W_UI_COPY.md`，业务走后端；推送前运行 `python scripts/verify.py`（改界面加 `--ui`）。
+- 网页是正式界面，沿用 alaxee-kit、`docs/W_UI_COPY.md`，业务走后端；按 [验证分层](docs/VERIFICATION.md) 做 L0/L1 自检与 PR 快测，批次集成只在冻结树跑一次 `python scripts/verify.py --ui`；同一文件树+同一测试集可复用，独立审查与模块专项不省。
 
 ## 交付
 

@@ -11,7 +11,7 @@
 >
 > 远黛是一个面向长期个人使用的、模型无关、记忆驱动、能够规划与执行任务的个人 AI 智能体。它既能与用户持续交流，也能在授权范围内研究问题、使用工具、完成任务并验证结果。
 
-**项目状态：** 桌面版日常在用，每次合并自动出 Windows 安装包、装好的远黛自己更新。本月主线和冻结范围见 [`docs/PLAN_2026-12.md`](docs/PLAN_2026-12.md)，最新进展在 [`PROJECT_STATE.md`](PROJECT_STATE.md) 最上面。让她成为顶级 Agent 的方案和落实进度见 [`docs/TOP_AGENT.md`](docs/TOP_AGENT.md)。测试约 2000 个（`python -m pytest -q tests`；没装语音、摄像头组件时，依赖它们的测试自动跳过）。  
+**项目状态：** 桌面版日常在用，每次合并自动出 Windows 安装包、装好的远黛自己更新。本月主线和冻结范围见 [`docs/PLAN_2026-12.md`](docs/PLAN_2026-12.md)，最新进展在 [`PROJECT_STATE.md`](PROJECT_STATE.md) 最上面。让她成为顶级 Agent 的方案和落实进度见 [`docs/TOP_AGENT.md`](docs/TOP_AGENT.md)。测试约 2400 个（`python -m pytest -q tests`；没装语音、摄像头组件时，依赖它们的测试自动跳过）。
 **仓库：** 本仓库同时包含远黛（根目录）和它的长期记忆模块 ALAXEE Personal Intelligence（[`memory/`](memory/README.md)）。见下方“仓库结构”。
 
 ## 仓库结构
@@ -212,7 +212,7 @@ python -m yuandai              # 网页界面
 python -m yuandai --cli        # 命令行界面（/help 查看指令）
 python -m yuandai.evals        # 能力评估（命令行版，结果存 data/evals/）
 python -m pytest -q tests      # 自测，不需要 Key、不联网
-python scripts/verify.py        # 推送前：测试 + 界面自检（--ui 再加界面体检）
+python scripts/verify.py        # 批次集成/发布前全量：测试 + 界面自检（--ui 再加界面体检）
 python tests/e2e/run_ui_check.py  # 网页界面自检（先在 tests/e2e 运行 npm install）
 python tests/e2e/run_ui_audit.py  # 界面体检：按钮大小、对比度、字号、溢出等，出报告和截图
 ```
