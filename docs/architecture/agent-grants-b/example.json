@@ -1,0 +1,16 @@
+{
+  "profile": "yd.agent-reference/0.1-draft",
+  "request_id": "00000000-0000-4000-8000-000000000001",
+  "operation": "reference.resolve",
+  "context": {
+    "purpose": "development",
+    "scope": {
+      "kind": "restricted",
+      "project_id": "00000000-0000-4000-8000-000000000002",
+      "task_id": "00000000-0000-4000-8000-000000000003",
+      "agent_id": "00000000-0000-4000-8000-000000000004"
+    },
+    "destination_id": "00000000-0000-4000-8000-000000000005"
+  },
+  "ref": {"id": "00000000-0000-4000-8000-000000000006", "version": 2}
+}

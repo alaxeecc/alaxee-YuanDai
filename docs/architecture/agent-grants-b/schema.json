@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:alaxee:yd-agent-reference:0.1-draft",
+  "title": "Phase B: design examples only; not Memory API dispatch or a credential",
+  "oneOf": [{"$ref": "#/$defs/Request"}, {"$ref": "#/$defs/Response"}],
+  "$defs": {
+    "Id": {"$ref": "urn:alaxee:memory-api:0.1#/$defs/Id"},
+    "Ref": {"$ref": "urn:alaxee:memory-api:0.1#/$defs/VersionRef"},
+    "Context": {
+      "allOf": [
+        {"$ref": "urn:alaxee:memory-api:0.1#/$defs/Context"},
+        {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "type": "object",
+              "properties": {
+                "kind": {"const": "restricted"},
+                "project_id": {"$ref": "#/$defs/Id"},
+                "task_id": {"$ref": "#/$defs/Id"},
+                "agent_id": {"$ref": "#/$defs/Id"}
+              },
+              "required": ["kind", "project_id", "task_id", "agent_id"],
+              "additionalProperties": false
+            }
+          }
+        }
+      ]
+    },
+    "Request": {
+      "type": "object",
+      "properties": {
+        "profile": {"const": "yd.agent-reference/0.1-draft"},
+        "operation": {"const": "reference.resolve"},
+        "request_id": {"$ref": "#/$defs/Id"},
+        "context": {"$ref": "#/$defs/Context"},
+        "ref": {"$ref": "#/$defs/Ref"}
+      },
+      "required": ["profile", "operation", "request_id", "context", "ref"],
+      "additionalProperties": false
+    },
+    "Response": {
+      "type": "object",
+      "properties": {
+        "profile": {"const": "yd.agent-reference/0.1-draft"},
+        "operation": {"const": "reference.resolve"},
+        "request_id": {"$ref": "#/$defs/Id"},
+        "status": {"enum": ["ok", "denied", "unavailable"]},
+        "policy_version": {"$ref": "urn:alaxee:memory-api:0.1#/$defs/Version"},
+        "ref": {"$ref": "#/$defs/Ref"}
+      },
+      "required": ["profile", "operation", "request_id", "status"],
+      "if": {"properties": {"status": {"const": "ok"}}},
+      "then": {"required": ["policy_version", "ref"]},
+      "else": {"not": {"anyOf": [{"required": ["policy_version"]}, {"required": ["ref"]}]}},
+      "additionalProperties": false
+    }
+  }
+}

@@ -5,6 +5,10 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-28 · 跨 Agent 最小权限（#5 后续，阶段 B 待评审）
+
+用户仅批准设计、合成验证及 Draft PR。[0027](docs/decisions/0027-agent-grants.md) 提议按任务授权、逐次复核引用；本地样例不证明真实身份或撤权生效。未改运行时和 PI；C/D、合并与发布另议。
+
 ## 2026-12-25 · 记忆三路交付前联验（本地隔离，未合入主线）
 
 - 基于 `2774f8f` 合验 `feat/memory-turn-context`（当轮范围、旧检查点与依据）、`feat/pi-sync-integrity`（回执、队列、严格只读镜像）、`feat/memory-evidence-ui`（任务与记忆页两入口）。共 21 份模块改动和 6 份共享测试文件。此处只记组合结果，不把另外两路当成本分支已有能力。上线前须同时具备严格只读接口、依据查询和网页展示。
