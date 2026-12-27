@@ -68,6 +68,59 @@ def test_combine_reports_conflict(repo, tmp_path):
         bv.combine_trees(main, [pr], repo=r)
 
 
+def test_dependent_prs_match_sequential_squash_conflict(repo):
+    r, _main, _ = repo
+    base = _git(r, "rev-parse", "main")
+    _git(r, "switch", "-c", "dependent-pr-1", base)
+    shared = r / "base.txt"
+    shared.write_text("change by first PR\n", encoding="utf-8")
+    _git(r, "commit", "-q", "-am", "first PR")
+    pr1 = _git(r, "rev-parse", "HEAD")
+    shared.write_text("change by second PR\n", encoding="utf-8")
+    _git(r, "commit", "-q", "-am", "second PR")
+    pr2 = _git(r, "rev-parse", "HEAD")
+
+    first_tree = bv.combine_trees(base, [pr1], repo=r)[0]
+    first_squash = _git(r, "commit-tree", first_tree, "-p", base, "-m", "squash PR1")
+    actual = subprocess.run(["git", "merge-tree", "--write-tree", first_squash, pr2],
+                            cwd=r, capture_output=True, text=True, encoding="utf-8")
+    assert actual.returncode != 0, "顺序 squash 后 PR2 修改同一行应真实冲突"
+    # GitHub squash merge leaves PR1's head out of main ancestry; PR2 therefore
+    # merges against the original base and conflicts on the same edited line.
+    with pytest.raises(SystemExit, match="合并预演冲突"):
+        bv.combine_trees(base, [pr1, pr2], repo=r)
+
+
+def test_junction_command_quotes_shell_metacharacters_and_cleans_failure(tmp_path, monkeypatch):
+    src = tmp_path / "R&D venv"
+    (src / "Scripts").mkdir(parents=True)
+    dest = tmp_path / "output & checks" / ".venv"
+    dest.parent.mkdir()
+    calls = []
+
+    class Result:
+        returncode = 1
+        stdout = "partial"
+        stderr = "failed"
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+        dest.mkdir()
+        return Result()
+
+    monkeypatch.setattr(bv.subprocess, "run", fake_run)
+    with pytest.raises(SystemExit, match="创建 .venv 目录联接失败"):
+        bv._create_junction(dest, src)
+    args, kwargs = calls[0]
+    assert args[:3] == ["powershell.exe", "-NoProfile", "-NonInteractive"]
+    assert "$env:YD_BATCH_LINK_DEST" in args[4]
+    assert "$env:YD_BATCH_LINK_SOURCE" in args[4]
+    assert str(dest) not in args[4] and str(src) not in args[4]
+    assert kwargs["env"]["YD_BATCH_LINK_DEST"] == str(dest)
+    assert kwargs["env"]["YD_BATCH_LINK_SOURCE"] == str(src)
+    assert not dest.exists()
+
+
 def test_digest_separates_suite_command_and_selection():
     a = bv.suite_digest("L3", "python scripts/verify.py --ui", "tests + UI")
     assert a == bv.suite_digest("L3", " python   scripts/verify.py --ui ", "tests  +  UI")

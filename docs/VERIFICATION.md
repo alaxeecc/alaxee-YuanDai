@@ -37,8 +37,8 @@
      --venv-from .venv --node-modules-from tests/e2e
    ```
 
-   常用等价 Git 预演：`git merge-tree --write-tree <main> <PR head>`，记录每一步的 tree OID 与最终 tree OID。预演有冲突就停，不在冲突上跑全量。
-3. 在隔离目录（第 2 步的 `--out` 或临时 `git init`+`read-tree`/`checkout-index`）跑 L3。临时目录不要建在主工作树里；`.venv` 可建目录联接（junction）而不复制，`tests/e2e/node_modules` 按脚本参数复制或联接。
+   常用等价 Git 预演：`git merge-tree --write-tree <main> <PR head>`，记录每一步的 tree OID 与最终 tree OID。脚本模拟 squash：每个合成结果只以此前累计 main 为父提交，不把 PR head 留作祖先；这对“PR2 基于 PR1”的批次很重要。预演有冲突就停，不在冲突上跑全量。
+3. 在隔离目录（第 2 步的 `--out` 或临时 `git init`+`read-tree`/`checkout-index`）跑 L3。临时目录不要建在主工作树里；`.venv` 可建目录联接（junction）而不复制，`tests/e2e/node_modules` 按脚本参数复制或联接。Windows 创建 junction 用 PowerShell cmdlet，源和目标经环境变量传入，不拼进命令文本，可含空格、`&` 等字符；失败时脚本会清理半成品链接。
 4. L2、L1、独立审查齐全且 L3 通过后，按授权顺序合并（squash）。每合一条先 `git fetch origin main`，核对 `origin/main^{tree}` 等于第 2 步记录的对应中间树；全部合完核对等于已验证的终树。
 5. 若远端树与预演树不一致（例如 main 前进了、冲突解决方式不同），停止并重新预演；只对差异层补验，必要时对新终树再跑 L3。
 
@@ -63,7 +63,7 @@ python scripts/batch_verify.py check --tree <tree-oid> --suite L3 `
 
 ## 合并与出包解耦
 
-合并门槛是 L2 + 批次 L3 + 独立审查 + 模块专项，不等安装包构建。合并到 `main` 后的 `trigger-release` 只是异步通知；通知成功不等于安装包已经构建。批次中间产生的 `main` 不是发布版本；最终交付状态看 release 仓库实际构建结果，并以最终已验树核对。
+合并门槛是 L2 + 批次 L3 + 独立审查 + 模块专项，不等安装包构建。L2 由 `.github/workflows/pre-merge-gate.yml` 的 `paths` 触发；验证规则、决策、脚本和 PR 模板在该路径内，因此改动它们会跑 `fast`，纯设计稿仍不跑。合并到 `main` 后的 `trigger-release` 只是异步通知；通知成功不等于安装包已经构建。批次中间产生的 `main` 不是发布版本；最终交付状态看 release 仓库实际构建结果，并以最终已验树核对。
 
 ## 什么时候不走批次
 

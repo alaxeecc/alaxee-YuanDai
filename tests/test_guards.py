@@ -311,6 +311,10 @@ def test_pre_merge_gate_paths_are_narrow_and_real():
     for p in paths:
         assert p != "**", f"pre-merge-gate 的 CI 路径限定没了：{p}"
         assert list(ROOT.glob(p)), f"路径限定 {p} 匹配不到任何东西"
+    covered = set(paths)
+    for rel in ("docs/VERIFICATION.md", "docs/decisions/0025-batch-verification.md",
+                "scripts/batch_verify.py", ".github/pull_request_template.md"):
+        assert any(Path(rel).match(pattern) for pattern in covered), f"验证规则/实现变更不触发 fast：{rel}"
 
 
 def test_historical_postgrest_once_workflow_is_frozen():

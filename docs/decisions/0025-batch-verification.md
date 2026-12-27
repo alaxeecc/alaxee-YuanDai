@@ -9,7 +9,8 @@
 ## 决定
 
 - 把验证分成四层：L0 改动自检、L1 模块专项、L2 GitHub `fast` 合并前快测、L3 批次全量 `scripts/verify.py --ui`。详细步骤写入 [docs/VERIFICATION.md](../VERIFICATION.md)。
-- 多条 PR 作为一个批次，先用 `git merge-tree`（或 `scripts/batch_verify.py combine`）在临时副本预演合并树；只在冻结的终树上跑一次 L3。合并后逐条核对远端 `main` 的 tree OID 与预演树一致，一致即可复用本轮验证结果。
+- 多条 PR 作为一个批次，先用 `git merge-tree`（或 `scripts/batch_verify.py combine`）在临时副本预演合并树；每条预演结果只保留累计 main 为父提交，模拟实际 squash，避免依赖 PR 的祖先关系造成冲突漏报；只在冻结的终树上跑一次 L3。合并后逐条核对远端 `main` 的 tree OID 与预演树一致，一致即可复用本轮验证结果。
+- L2 `fast` 的 `paths` 覆盖验证规则、决策、脚本和 PR 模板；纯设计稿仍不触发。Windows junction 对路径参数加引号，创建失败时清理半成品。
 - 验证证据必须绑定完整树 OID + 层/命令/测试集摘要 + 平台；任一项不同就不复用。证据放在 PR 说明/评论（正式）或本机未跟踪的 Git 公共目录账本（`scripts/batch_verify.py record/check`），不提交日志。
 - 独立审查、模块专项、L2 快测和用户授权顺序不因复用而省略。合并门槛与安装包构建解耦：`trigger-release` 只是异步通知，批次中间 `main` 不算发布版本。
 
@@ -22,7 +23,7 @@
 
 ## 代价
 
-需要先做合并预演、记录树 OID 和一次性核对远端树，流程比“每次直接全测”多几步手工动作；需要维护 `scripts/batch_verify.py` 和本机账本。批次终树若与预演树不一致，仍要停下重验。独立审查与大模块专项的耗时不会因此消失。
+需要先做合并预演、记录树 OID 和一次性核对远端树，流程比“每次直接全测”多几步手工动作；需要维护 `scripts/batch_verify.py` 和本机账本。依赖 PR 顺序 squash 的模拟要持续与平台行为保持一致；批次终树若与预演树不一致，仍要停下重验。独立审查与大模块专项的耗时不会因此消失。
 
 ## 什么时候重新看
 

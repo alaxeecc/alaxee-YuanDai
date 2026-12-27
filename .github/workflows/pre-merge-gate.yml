@@ -13,8 +13,12 @@ name: pre-merge-gate
 on:
   pull_request:
     branches: [main]
-    paths:   # 只改文档、设计稿的 PR 不用跑
+    paths:   # 文档/工具变更若规定或实现验证流程，也必须走 fast；纯设计稿不跑
       - "AGENTS.md"
+      - ".github/pull_request_template.md"
+      - "docs/VERIFICATION.md"
+      - "docs/decisions/**"
+      - "scripts/batch_verify.py"
       - "skills/README.md"
       - "yuandai/**"
       - "skills/**"

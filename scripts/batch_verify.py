@@ -97,8 +97,10 @@ def combine_trees(main: str, prs: list[str], *, repo: Path = ROOT) -> tuple[str,
         if len(tree) != 40 or any(c not in "0123456789abcdef" for c in tree):
             raise SystemExit(f"无法解析 merge-tree 结果：{merged.stdout!r}")
         steps.append({"ref": pr_commit, "tree": tree})
+        # 真实流程是 squash。不要把 PR head 加作父提交，否则后续 PR 会把它
+        # 当共同祖先，漏掉 squash 后 main 与后续 PR 之间实际会遇到的冲突。
         current_commit = _git(
-            ["commit-tree", tree, "-p", current_commit, "-p", pr_commit, "-m", f"batch verify: {tree}"],
+            ["commit-tree", tree, "-p", current_commit, "-m", f"batch verify: {tree}"],
             cwd=repo, env=ident,
         ).stdout.strip()
     return _tree_oid(current_commit, repo=repo), steps
@@ -112,12 +114,30 @@ def _link_venv(out: Path, venv_from: str) -> None:
     if dest.exists() or dest.is_symlink():
         raise SystemExit(f"目标已有 .venv：{dest}")
     if os.name == "nt":
-        proc = subprocess.run(["cmd", "/c", "mklink", "/J", str(dest), str(src)],
-                              capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if proc.returncode:
-            raise SystemExit(f"创建 .venv 目录联接失败：{proc.stdout}{proc.stderr}")
+        _create_junction(dest, src)
     else:
         dest.symlink_to(src, target_is_directory=True)
+
+
+def _create_junction(dest: Path, src: Path) -> None:
+    # PowerShell 从环境变量接收路径，不把含空格、&、括号等值拼进脚本文本。
+    env = {**os.environ, "YD_BATCH_LINK_DEST": str(dest), "YD_BATCH_LINK_SOURCE": str(src)}
+    script = (
+        "New-Item -ItemType Junction -Path $env:YD_BATCH_LINK_DEST "
+        "-Target $env:YD_BATCH_LINK_SOURCE -ErrorAction Stop | Out-Null; "
+        "if (-not (Test-Path $env:YD_BATCH_LINK_DEST)) { exit 1 }"
+    )
+    proc = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                          env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if proc.returncode:
+        cleanup_error = ""
+        if dest.exists():
+            try:
+                # rmdir 删除 junction 本身，不递归进入目标目录。
+                os.rmdir(dest)
+            except OSError as exc:
+                cleanup_error = f"；清理残留 {dest} 失败：{exc}"
+        raise SystemExit(f"创建 .venv 目录联接失败：{proc.stdout}{proc.stderr}{cleanup_error}")
 
 
 def _copy_node_modules(out: Path, source: str) -> None:
