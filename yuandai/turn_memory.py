@@ -8,11 +8,13 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+import math
 import re
 
 from .dialog_focus import Focus
 from .memory import ACTIVE, Memory, plan_date_passed, version_time
-from .memory_tools import evidence_issue
+from .memory_tools import evidence_issue, is_joke
+from .turn_scope import SCOPE_NOTES, defer_reason, targets
 from .turn_semantics import Reader, Reading
 
 
@@ -24,6 +26,8 @@ class Decision:
 
     def note(self) -> str:
         # 标注紧贴原文；会话复用按整行比对，角色改变即失效。
+        if self.reason in SCOPE_NOTES:
+            return SCOPE_NOTES[self.reason]
         if self.reason == 'semantic_depth':
             return '（本轮可能更想弄清过程，暂不按以往的简短偏好限制篇幅；其他要求保留）'
         if self.reason == 'semantic_layout':
@@ -44,6 +48,49 @@ class Decision:
             'soft_length': '（长短按原意参考，不另加字数限制）',
             'fallback': '（本轮未能核实适用性，只作背景，不据此行动）',
         }.get(self.reason, '')
+
+
+# 历史账本不含正文。旧版允许没有 reason；不透传任意字符串或嵌套字段。
+_REFERENCE_FIELDS = ('id', 'source', 'use', 'reason', 'version', 'state')
+_REASONS = {
+    'indexed', 'default', 'stated', 'inactive', 'event', 'plan', 'past_plan', 'proposal', 'other_person',
+    'unverified', 'inferred', 'other_source', 'fallback', 'lesson', 'episode', 'self', 'knowledge',
+    'soft_length', 'format_override', 'current', 'exception', 'uncertain', 'conflict',
+    'semantic_depth', 'semantic_layout', *SCOPE_NOTES,
+}
+
+
+def valid_version(value) -> bool:
+    return type(value) in (float, int) and 0 <= value < math.inf
+
+
+def recorded_references(cap: dict) -> list[dict] | None:
+    """无可靠记录返回 None，明确未入选返回 []。体检和详情共用同一份判据。"""
+    refs = cap.get('references')
+    outcome = cap.get('outcome')
+    if not isinstance(refs, list) or outcome not in ('used', 'skipped'):
+        return None
+    result, seen = [], set()
+    for ref in refs:
+        if not isinstance(ref, dict):
+            return None
+        mid, source, use = ref.get('id'), ref.get('source'), ref.get('use')
+        state, reason = ref.get('state'), ref.get('reason')
+        if (not isinstance(mid, str) or not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,128}', mid) or mid in seen
+                or source not in ('user_stated', 'agent_inferred', 'system', 'unknown')
+                or use not in ('requirement', 'preference', 'reference', 'history', 'background', 'verify', 'exception')
+                or state not in ('active', 'denied', 'corrected') or not valid_version(ref.get('version'))
+                or ('reason' in ref and (not isinstance(reason, str) or reason not in _REASONS))):
+            return None
+        if (state != 'active' and use != 'history' or reason in SCOPE_NOTES and use != 'verify'
+                or use in ('requirement', 'preference') and source != 'user_stated'):
+            return None
+        result.append({k: ref[k] for k in _REFERENCE_FIELDS if k in ref})
+        seen.add(mid)
+    # 纯否定/更正的历史条目也会进入提示，但不计入 picked。
+    if not result and outcome == 'used' or outcome == 'skipped' and any(r['state'] == 'active' for r in result):
+        return None
+    return result
 
 
 def may_review(source: str, depth_pending: bool) -> bool:
@@ -109,8 +156,12 @@ class TurnMemory:
 
     def audit(self) -> dict:
         # 进已有 cap.memory；不复制原话、正文或用户画像，入选不等于实际遵循。
+        scoped = [d for d in self.decisions if d.reason in SCOPE_NOTES]
         return {'uses': dict(Counter(d.use for d in self.decisions)),
                 'reasons': dict(Counter(d.reason for d in self.decisions)),
+                # 只记范围的用途和原因计数；不写记忆 ID、条件或用户文本。
+                'scope': {'use': dict(Counter(d.use for d in scoped)),
+                          'reasons': dict(Counter(d.reason for d in scoped))},
                 'limit_source': self.limit_source, 'limit': self.limit, 'failure': self.failure,
                 'semantic': self.semantic, 'hints': list(self.hints), 'depth_pending': self.depth_pending,
                 'reviewable': self.reviewable, 'focus': self.focus.audit(), 'linked_facts': len(self.related_facts)}
@@ -125,10 +176,7 @@ _DETAIL = re.compile(r'(?<!不)(?<!别)(?<!不要)(?<!不用)(?<!无需)(?<!不�
 _LENGTH = re.compile(r'简短|简洁|精简|长篇|长短|字数|太长|短一点|一两句话|\d+\s*字')
 _OTHER = re.compile(r'^(?:他|我|用户)?的?(?:朋友|同事|客户|老板|[哥姐弟妹爸妈]{2}|家人|老师|室友|伴侣|妻子|丈夫|孩子|女儿|儿子)(?:的|喜欢|希望|想|要求|不|偏好|习惯|说|需要|爱)')
 _ADVICE = re.compile(r'^(?:远黛|助手|AI)(?:曾经?|之前|当时)?(?:建议|推荐|提议|猜测|认为)')
-# 不凭孤立的“时”断定范围（小时、计时、时间）。短后缀必须有显式的动作/条件起点。
-_CONDITION = re.compile(r'^(?:(?:他|用户|我)(?:希望|要求)?)?(?:(?:只在|仅在|每当|当|在|如果|写|做|给)'
-                        r'([^，。；：\n]{2,24}?)(?:的时候|(?<!小)时(?!间|候)|期间|项目中)|'
-                        r'([^，。；：\n]{2,24}?)(?:的时候|期间|项目中))')
+# 条件、临时限定和当前请求的核实在 turn_scope.py；这里不解析新的约束。
 
 
 def _limit(clause: str) -> int:
@@ -163,16 +211,47 @@ def _table(text: str) -> bool | None:
     return None
 
 
-def _request(text: str) -> TurnContext:
-    """只看这句本人要求；不把上一句检索词、引文、转述或附件当新约束。"""
-    bounds, formats, direct = set(), set(), []
-    floor = 0
-    override = uncertain = False
-    for sentence in re.split(r'[。！？!?；;\n]', _QUOTED.sub('引用', text)):
-        if not sentence.strip() or evidence_issue([sentence], sentence):
+def _direct_sentences(text: str) -> list[str]:
+    """保留直接陈述的句子；句尾玩笑只撤同句紧邻分句，单独玩笑只撤紧邻的上一句。"""
+    direct: list[str] = []
+    previous_direct = False
+    for sentence in re.split(r'(?<=[。！？!?；;])|\n', _QUOTED.sub('引用', text)):
+        if not sentence.strip():
+            continue
+        issue = evidence_issue([sentence], sentence)
+        if issue == '玩笑或已撤回':
+            if is_joke(sentence):
+                # 单独一句玩笑撤回紧邻的上一句；中间隔着转述时不越过它。
+                if previous_direct and direct:
+                    direct.pop()
+                previous_direct = False
+                continue
+            clauses = [part.strip() for part in re.split(r'[,，]', sentence) if part.strip()]
+            if clauses and is_joke(clauses[-1]):
+                kept = clauses[:-2] if len(clauses) > 1 else []
+                joined = '，'.join(kept)
+                if joined and not evidence_issue([joined], joined):
+                    direct.append(joined)
+                    previous_direct = True
+                else:
+                    previous_direct = False
+                continue
+        if issue:
+            previous_direct = False
             continue
         direct.append(sentence)
-        for raw in re.split(r'[,，]', sentence):
+        previous_direct = True
+    return direct
+
+
+def _request(text: str) -> TurnContext:
+    """只看这句本人要求；不把上一句检索词、引文、转述或附件当新约束。"""
+    direct = _direct_sentences(text)
+    bounds, formats = set(), set()
+    floor = 0
+    override = uncertain = False
+    for sentence in direct:
+        for raw in re.split(r'[,，]', sentence.strip().rstrip('。！？!?；;')):
             clause = raw.strip()
             table = _table(clause)
             if table is not None:
@@ -223,13 +302,20 @@ def _rules(context: TurnContext, chosen: list[Memory], asks: set[str], limits: d
     """先判主体和时效，再判情境、默认要求和本轮覆盖。冲突不能靠取最小值解决。"""
     request, explicit = context.length, context.maximum
     roles = {m.id: _role(m, now) for m in chosen}
-    direct = {m.id for m in chosen if not roles[m.id] and m.id in asks}
+    # 范围约束可能成为本轮要求或默认偏好的记录；纯资料不因叙述里的“今天”或“的时候”被改判为待核要求。
+    candidate = {m.id for m in chosen if not roles[m.id] and (m.kind == 'preference' or m.id in asks)}
+    scopes = {m.id: defer_reason(m.content, m.evidence, context.scope_text)
+              for m in chosen if m.id in candidate}
+    # 被范围暂缓的索引命中不算作本轮要求，也不能把其他通用偏好挤到背景里。
+    direct = {m.id for m in chosen if not roles[m.id] and not scopes.get(m.id) and m.id in asks}
     decisions = []
     defaults = {}
     for m in chosen:
         reason = roles[m.id]
         if reason:
             use = 'history' if reason in ('inactive', 'past_plan', 'event') else 'reference'
+        elif scopes.get(m.id):
+            use, reason = 'verify', scopes[m.id]
         elif m.id not in direct and m.kind != 'preference':
             use, reason = 'background', 'stated'
         else:
@@ -239,22 +325,16 @@ def _rules(context: TurnContext, chosen: list[Memory], asks: set[str], limits: d
                 use, reason = 'background', 'stated'
             else:
                 use, reason = 'preference', 'default'
-            condition = _CONDITION.match(m.content)
-            if condition and (condition[1] or condition[2]) not in context.scope_text:
-                use, reason = 'verify', 'scope_unknown'
-            elif context.table is not None and _table(m.content) == (not context.table):
+            if context.table is not None and _table(m.content) == (not context.table):
                 use, reason = 'exception', 'format_override'
             elif m.id in limits or _LENGTH.search(m.content):
-                evidence = m.evidence.strip(' 。！')
-                if re.search(r'本次|这次|本轮|这回|今天', evidence):
-                    use, reason = 'verify', 'scope_unknown'
-                elif request != 'none':
+                if request != 'none':
                     use = 'exception' if request in ('current', 'exception') else 'verify'
                     reason = request
                 else:
                     # 空索引也能识别有原话的明确默认；估值、摘要与原话不符均不能判错。
-                    n = _limit(evidence)
-                    if n and not condition and _limit(m.content.strip(' 。！')) == n and limits.get(m.id, n) == n:
+                    n = _limit(m.evidence.strip(' 。！'))
+                    if n and _limit(m.content.strip(' 。！')) == n and limits.get(m.id, n) == n:
                         defaults[m.id] = n
                     elif m.id in limits:
                         reason = 'soft_length'
@@ -326,13 +406,46 @@ def _apply(base: TurnMemory, reading: Reading, depth: set[str], layout: dict[str
                    limit_source='exception' if expand else base.limit_source, semantic='applied', hints=hints)
 
 
+_ABOUT = re.compile(r'什么意思|是什么|什么是|怎么写|怎么做|为什么|有哪些|要点|区别|含义|如何|怎么理解|注意什么|要注意什么')
+_ASK = re.compile(r'帮我|给我|替我|麻烦|请(?:你)?(?:写|做|给|帮|拟|整理|列|总结|翻译|修改)')
+# 只有没带新任务的续接才沿用旧话题；“继续写邀请函”不能借上一轮“写周报”的范围。
+_CONTINUATION_TOKEN = (
+    r'(?:好的?|嗯+|行|可以|那么|那|就|先|再|请|麻烦|你|继续|接着|然后|往下|下去|'
+    r'展开|详细|具体|简单|通俗|简短|简洁|精简|多|讲讲|说说|写写|做做|写|做|给|讲|说|看|用|按|照|'
+    r'表格|列表|分点|要点|文字|一点|一些|些|点|一下|吧|呢|啊|呀)'
+)
+_CONTINUATION = re.compile(rf'^{_CONTINUATION_TOKEN}+$')
+
+
+def _pure_continuation(text: str) -> bool:
+    compact = re.sub(r'[\s，,。！!？?；;：:]', '', text)
+    return bool(compact) and bool(_CONTINUATION.fullmatch(compact))
+
+
+def _local_scope(text: str) -> str:
+    # 只保留能通过本人陈述核对的片段；引文、转述、假设、玩笑、询问含义不证明任务存在。
+    return '\n'.join(part for part in _direct_sentences(text)
+                     if not (re.search(r'[？?]', part) and _ABOUT.search(part) and not _ASK.search(part)))
+
+
+def _continued_scope(text: str, focus: Focus) -> str:
+    """同一窗口确认过的续接可沿用话题；本轮明确换事、否定或重说任务时不沿用。"""
+    if not focus.topic or focus.mode not in ('selected', 'candidate', 'continued') or focus.recovered:
+        return ''
+    local = _local_scope(text)
+    topic = _local_scope(focus.topic)
+    # 本轮或旧话题本身已经带了条件，或本轮已经提出自己的任务时，不把旧话题拼进来充当范围。
+    if not local or not topic or targets(local) or targets(topic) or not _pure_continuation(local):
+        return ''
+    return topic
+
+
 def decide(text: str, chosen: list[Memory], asks: set[str], limits: dict[str, int], now: float, *,
            reader: Reader | None = None, stopped: Callable[[], bool] = lambda: False,
            focus: Focus = Focus()) -> TurnMemory:
     context = _request(text)
-    if focus.topic and focus.mode in ('selected', 'candidate', 'continued'):
-        # 历史只能协助判定「写总结时」等范围，不重新解析成这一次的字数、格式或授权。
-        context = replace(context, scope_text=context.scope_text + '\n' + focus.topic)
+    continued = _continued_scope(text, focus)
+    context = replace(context, scope_text=_local_scope(text) + ('\n' + continued if continued else ''))
     base = _rules(context, chosen, asks, limits, now)
     # 二次核对：检索命中不是选择证据。只标出有原话支持的同名事实，不修改 focus 或权限。
     name = focus.option.strip(' 。')

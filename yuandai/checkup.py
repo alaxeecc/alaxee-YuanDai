@@ -174,26 +174,63 @@ def check_memory_used(day: Window, active_memories: int) -> dict:
 
 def check_turn_memory(day: Window) -> dict:
     from .turn_semantics import FAILURES
-    from .turn_memory import may_review
+    from .turn_memory import may_review, recorded_references
+    from .turn_scope import SCOPE_NOTES
 
-    why = '检查判断失败、语义退回与限制依据，不把分类成功或记忆入选当成模型遵循。'
-    rows = [_data(e)['turn'] for e in day.events('cap.memory') if 'turn' in _data(e)]
+    why = '检查判断失败、范围误升、语义退回与限制依据，不把分类成功或记忆入选当成模型遵循。'
+    caps = [_data(e) for e in day.events('cap.memory') if 'turn' in _data(e)]
+    scoped = Counter()
 
-    def invalid(row):
+    def invalid(cap):
+        row = cap['turn']
         if not isinstance(row, dict) or row.get('failure') or type(row.get('limit')) is not int:
             return True
         source, limit = row.get('limit_source'), row['limit']
         if limit < 0 or bool(limit) != (source in ('default', 'current')):
             return True
-        return 'reviewable' in row and row['reviewable'] is not may_review(source, row.get('depth_pending', False))
+        if 'reviewable' in row and row['reviewable'] is not may_review(source, row.get('depth_pending', False)):
+            return True
+        # 最早的账本只有判断；之后先有逐条引用（已有 scope_unknown），再新增范围小计。
+        if 'scope' not in row and 'references' not in cap:
+            return False
+        # 新账本（带 scope）必须能按完整引用复核；缺 outcome 或字段不全不能当作旧格式放过。
+        if ('outcome' in cap or 'scope' in row) and recorded_references(cap) is None:
+            return True
+        refs = cap.get('references')
+        if not isinstance(refs, list) or any(not isinstance(ref, dict) or not isinstance(ref.get('reason', ''), str)
+                                             or not isinstance(ref.get('use'), str) for ref in refs):
+            return True
+        tagged = [ref for ref in refs if ref.get('reason') in SCOPE_NOTES]
+        if any(ref['use'] != 'verify' for ref in tagged):
+            return True
+        seen = Counter(ref['reason'] for ref in tagged)
+        reasons = row.get('reasons', {})
+        if not isinstance(reasons, dict) or {k: n for k, n in reasons.items() if k in SCOPE_NOTES} != dict(seen):
+            return True
+        if 'scope' in row:
+            scope = row['scope']
+            if not isinstance(scope, dict):
+                return True
+            # 新账本不能只看总数：互换两条的用途，或丢失引用，都不应通过。
+            for counts, records, key in ((reasons, refs, 'reason'), (row.get('uses'), refs, 'use'),
+                                         (scope.get('reasons'), tagged, 'reason'), (scope.get('use'), tagged, 'use')):
+                if (not isinstance(counts, dict) or any(type(n) is not int for n in counts.values())
+                        or counts != dict(Counter(ref.get(key) for ref in records))):
+                    return True
+        scoped.update(seen)
+        return False
 
-    bad = sum(invalid(r) for r in rows)
-    exceptions = sum(isinstance(r, dict) and r.get('limit_source') == 'exception' for r in rows)
+    bad = sum(invalid(cap) for cap in caps)
+    exceptions = sum(isinstance(cap['turn'], dict) and cap['turn'].get('limit_source') == 'exception' for cap in caps)
+    rows = [cap['turn'] for cap in caps]
     semantic = Counter(r.get('semantic') for r in rows if isinstance(r, dict) and isinstance(r.get('semantic'), str))
     degraded = sum(semantic[key] for key in FAILURES)
     status = BAD if bad else WARN if degraded else IDLE if len(rows) < 5 else OK
     return item('turn_memory', '本轮记忆判断', status, f'{bad}/{len(rows)} 次异常',
-                f'临时放宽 {exceptions} 次；语义采纳 {semantic["applied"]} 次、存疑 {semantic["abstained"]} 次、'
+                f'临时放宽 {exceptions} 次；范围暂缓 {sum(scoped.values())} 条'
+                f'（临时限定 {scoped["scope_temporary"]}、明确排除 {scoped["scope_excluded"]}、'
+                f'范围待核 {scoped["scope_unknown"]}）；'
+                f'语义采纳 {semantic["applied"]} 次、存疑 {semantic["abstained"]} 次、'
                 f'退回 {degraded} 次；少于 5 次不判正常', why)
 
 
@@ -368,11 +405,20 @@ def check_evolve(span: Window) -> dict:
 
 def check_sync(sync: dict | None, now: float) -> dict:
     why = "记忆、任务记录、设置有没有存进他的云端账号。断了的话换电脑就找不回来，开发者也看不到问题"
-    if not sync or not sync.get("signed_in"):
-        return item("cloud_sync", "云端同步", IDLE, "没登录", "", why)
-    last = float(sync.get("last_sync") or 0)
-    unsent = int(sync.get("tasks_unsent") or 0)
+    sync = sync or {}
+    signed_in = sync.get('signed_in')
     pending = int(sync.get("pending") or 0)
+    if not signed_in and not sync.get('active') and pending >= 0:
+        return item("cloud_sync", "云端同步", IDLE, "没登录", "", why)
+    unsent = int(sync.get("tasks_unsent") or 0)
+    # 负数是读取失败的哨兵，不是积压量。退出账号不代表本地待发队列已经恢复。
+    tasks = f'没发出去的任务 {unsent} 件' if unsent > 0 else ''
+    if pending < 0:
+        detail = '记忆同步队列不可读，待发数量未知' + (f'；{tasks}' if tasks else '')
+        return item('cloud_sync', '云端同步', BAD, '队列不可读' if signed_in else '没登录', detail, why)
+    if not signed_in:
+        return item('cloud_sync', '云端同步', IDLE, '没登录', tasks, why)
+    last = float(sync.get("last_sync") or 0)
     age = now - last if last else None
     err = str(sync.get("last_error") or "")
     if age is None or age > DAY:
@@ -382,7 +428,7 @@ def check_sync(sync: dict | None, now: float) -> dict:
     else:
         status = OK
     value = "从没成功过" if age is None else f"{int(age // 60)} 分钟前" if age < 3600 else f"{age / 3600:.0f} 小时前"
-    bits = [f"没发出去的任务 {unsent} 件" if unsent else "", f"没发出去的记忆改动 {pending} 条" if pending else "",
+    bits = [tasks, f"没发出去的记忆改动 {pending} 条" if pending else "",
             f"上次出错：{err[:120]}" if err else ""]
     return item("cloud_sync", "云端同步", status, value, "；".join(b for b in bits if b), why)
 

@@ -166,14 +166,14 @@ def run(root: Path, weekly_round: str | None = None, *, weekly_readonly: bool = 
     print('隔离体检：临时数据 / 禁用网络和子进程 / MockLLM；真实回答遵循：未测', flush=True)
     count = DeliveryCount()
     if weekly_readonly:
-        print('周报只读快照与更正分区：不运行记忆写入回归', flush=True)
+        print('周报只读快照、更正分区与偏好适用范围：不运行记忆写入回归', flush=True)
         targets = ['test_memory_isolation.py', 'test_weekly_blind.py::test_blind_round',
                    'test_weekly_blind.py::test_weekly_snapshot', 'test_weekly_blind.py::test_weekly_wrong_prompt_id',
                    'test_weekly_score.py']
     else:
         targets = ['test_memory_acceptance.py', 'test_memory_isolation.py', 'test_weekly_blind.py',
                    'test_weekly_score.py', *REGRESSIONS]
-    targets.append('test_memory_prompt_history.py')
+    targets.extend(['test_memory_prompt_history.py', 'test_memory_scope.py'])
     code = pytest.main([
         '-q', '--noconftest', '-p', 'no:cacheprovider', '-p', 'no:logging', '-p', 'no:tmpdir',
         '--tb=short', '-c', str(ROOT / 'pytest.ini'),
@@ -203,7 +203,7 @@ if __name__ == '__main__':
         sys.exit('请单独运行 python -I -B -X utf8 scripts/memory_acceptance.py')
     import argparse
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('--weekly-readonly', action='store_true', help='仅周报只读快照、更正分区、隔离与评分检查')
+    parser.add_argument('--weekly-readonly', action='store_true', help='仅周报只读快照、更正分区、偏好范围、隔离与评分检查')
     parser.add_argument('weekly_round', nargs='?')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='tmp_memory_', dir=ROOT) as folder:

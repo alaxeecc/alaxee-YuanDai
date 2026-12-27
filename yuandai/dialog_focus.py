@@ -13,7 +13,7 @@ from .chats import KEEP
 from .conversation import GAP, RECENT_HIGH_MAX, msg_time
 from .memory import Memory
 from .memory_core import is_profile
-from .memory_tools import evidence_issue, looks_secret
+from .memory_tools import evidence_issue, is_joke, looks_secret
 from .tasks import redact
 
 
@@ -121,7 +121,7 @@ _DECISION = re.compile(r'选择|选项|方案|路线|决定|改选|撤回|选[�
 _ASK_CHOICE = re.compile(r'(?:我|我们)(?:(?:最后|刚才|之前|上次|当时)(?:选|定)(?:了|的是)?|(?:选|定)(?:了|的是))哪')
 _SWITCH = re.compile(r'^(?:先|我们)?(?:换个(?:话题|问题|任务)|换一个(?:话题|问题)|另问|另外一件事|说点别的|先不聊|不说这个|跳过这个)')
 _RETURN = re.compile(r'^(?:我们)?(?:回到|接着聊|继续聊|再说说)(?:刚才|之前|上次)?(?:的)?([^，,。！？?\n]{2,24})[，,。]')
-_FOLLOW = re.compile(r'^(?:那(?:么|个|它|他|她|这个|要|再|后来|然后|边|呢)|这个呢|这件事|这方面|接着|继续|再说|后来呢|还有呢|然后呢|具体呢|为什么呢|展开|详细说|它|他呢|她呢|刚才|之前|上面)')
+_FOLLOW = re.compile(r'^(?:那(?:么|个|它|他|她|这个|要|再|后来|然后|边|呢)|这个呢|这件事|这方面|接着|继续|再说|后来呢|还有呢|然后呢|具体呢|具体说说|为什么呢|展开|详细说|它|他呢|她呢|刚才|之前|上面)')
 _OLD = re.compile(r'(?:之前|原来|以前|最早|上次)(?:的)?(?:那[个种套份]|方案|选择)')
 _REF = re.compile(r'(?:之前|原来|以前|上次|刚才|上面|前面|最后|最新|现在|刚刚)(?:的|选的|定的|决定的|确定的)?(?:那[个种套份]|选项|方案|选择)|(?:刚才|最后|最新|刚刚)(?:选|定)的|(?:按|用|照|就)那(?:个|套|种)(?:来|做|吧|$)|照旧|' + _ASK_CHOICE.pattern)
 _ACT = re.compile(r'^(?:那|这次|请|就|还是|继续|帮我|先|我们|你|直接|照着)*(?:按|照|用|执行|采纳|就那)|(?:执行|照做|继续做|就这么定|开始做|来做|来吧|来)$')
@@ -146,7 +146,47 @@ _ACK = re.compile(r'(?:好[的吧]?|行|嗯+|明白了?|知道了|收到|谢谢|
 _ITEM_BREAK = re.compile(r'[\n；;]|[，,](?=\s*(?:方案|选项)\s*[A-Ia-i1-9一二三四五六七八九]\s*[.、:：)）])')
 _FIRST = re.compile(r'(?:最早|最初|一开始)(?:的|选的|定的)?(?:那[个套种]|选择|方案)?[吧。]?$')
 _LATEST = re.compile(r'(?:后来|最后|最新)(?:的|改选的|选的|定的)?(?:那[个套种]|选择|方案)?[吧。]?$')
-_RETRACT = re.compile(r'^(?:刚才|刚刚|前面|上面)(?:那句|说的)?(?:我)?(?:是|只是)?(?:开玩笑的?|说着玩的|别当真)[。！!]*$')
+# 续接里点名了新任务或改口（“继续写邀请函”“先别写周报”），不沿用旧任务范围。
+_NEW_TASK = re.compile(r'(?:写|做|拟|整理|翻译|修改|起草|制作)'
+                       r'(?!表格|列表|要点|简短|简洁|具体|详细|文字|一下|一点|一些|点|些|吧|了|吗|呢|啊|呀|哦|就|好|下|完|成)'
+                       r'[一-鿿A-Za-z0-9]{1,24}')
+_SWITCH_FOLLOW = re.compile(r'^(?:继续|接着|然后)?[，,\s]*(?:换个(?:话题|问题|任务)|换一个(?:话题|问题|任务)|另问|另外一件事|说点别的|先不聊|不说这个|跳过这个)')
+_CHANGE_TASK = re.compile(r'(?:改成|改为|换成)')
+
+
+def _new_task(phrase: str, topic: str) -> bool:
+    # “继续写周报”仍是原任务；只要换了宾语或把原任务换掉/先否掉，就不能继续带旧范围。
+    if _SWITCH_FOLLOW.match(phrase):
+        return True
+    if _CHANGE_TASK.search(phrase):
+        return True
+    matches = list(_NEW_TASK.finditer(phrase))
+    if not matches:
+        return False
+    names = {re.sub(r'[吧了呀啊呢哦，。！？\s]+$', '', re.sub(r'^[写做]一?[份封个篇张本]?', '', m.group()))
+             for m in matches}
+    return any(name not in topic for name in names) or bool(re.search(r'(?:先别|先不|不用|不要|别|不)(?:再)?(?:写|做)', phrase))
+
+
+_CONTINUE_ONLY = re.compile(r'^(?:好的?|嗯+|行|可以|那么|那|就|先|请|麻烦|你|我们|继续|接着|然后|往下|下去|展开|详细|具体|简单|通俗|简短|简洁|精简|多|讲讲|说说|写写|做做|吧|呢|啊|呀)+$')
+_NEG_TASK = re.compile(r'(?:先别|先不|不用|不要|别|不)(?:再)?(?:写|做|拟|整理|翻译|修改|起草|制作)')
+
+
+def _task_topic(phrase: str) -> str:
+    """只留新任务的分句；否定旧任务或纯续接的句子不能继续作为话题传给下一轮。"""
+    kept = []
+    for clause in re.split(r'[，,。！？!?；;\n]+', phrase):
+        part = clause.strip()
+        if not part or _CONTINUE_ONLY.fullmatch(part):
+            continue
+        # 改口后的新任务才代表本轮所在话题；之前说过的旧任务不能留到下一轮“继续”里。
+        if _NEG_TASK.search(part):
+            kept.clear()
+            continue
+        if _CHANGE_TASK.search(part):
+            kept.clear()
+        kept.append(part)
+    return '，'.join(kept)
 
 
 @dataclass
@@ -271,10 +311,10 @@ def _step(threads: list[_Thread], active: _Thread | None, text: str, back: int) 
     if _other_chat(text):
         return None, Focus('ambiguous', 'other_chat', clarify=True)
     if not _direct(text):
-        # “上面那句是玩笑”可以撤回紧邻的本人选择；转述、引文和假设本身不能改选。
+        # 只有本人单独撤回紧邻的原话才撤销选择；同句附带的任务、换话题或转述不在此列。
         if active:
             active.awaiting_choice = active.awaiting_change = False
-            if active.choices and active.choices[-1][1] == back + 1 and _RETRACT.fullmatch(text):
+            if active.choices and active.choices[-1][1] == back + 1 and is_joke(text):
                 active.reject('')
                 return active, Focus('withdrawn', 'withdrawn')
         if not _safe(text):
@@ -349,7 +389,7 @@ def _step(threads: list[_Thread], active: _Thread | None, text: str, back: int) 
         if active is None:
             threads.clear()  # 无法归属的撤销不能静默跳过，再靠点名恢复更老的选择。
     if not (answer or pick or reject or mention or ref or returning or _FOLLOW.match(phrase)):
-        active = _Thread(phrase[:96], back)
+        active = _Thread(_task_topic(phrase)[:96], back)
         threads.append(active)
         return active, Focus('switch' if switched else 'independent')
     if switched:
@@ -360,6 +400,14 @@ def _step(threads: list[_Thread], active: _Thread | None, text: str, back: int) 
             threads.clear()
         return None, Focus('ambiguous', 'missing', clarify=bool(pick or (ref and _ACT.search(phrase))))
     topic = active.topic
+    if not (answer or pick or reject or mention or ref or returning):
+        if _new_task(phrase, topic):
+            active = _Thread(_task_topic(phrase)[:96], back)
+            threads.append(active)
+            return active, Focus('continued', 'follow_up', topic=active.topic)
+        if _NEW_TASK.search(phrase):
+            # 点名重述原任务只确认话题，保留供明确回查的选择，不主动带上编号。
+            return active, Focus('continued', 'follow_up', topic=topic)
     if not active.options:
         if pick or (ref and _ACT.search(phrase)):
             return active, Focus('ambiguous', 'missing', clarify=True)

@@ -114,9 +114,14 @@ def test_conflicting_defaults_and_unsupported_estimates_do_not_grade(tmp_path):
     result = a.chat('介绍木星')
     assert result.turn_memory.limit_source == 'conflict' and '冲突' in prompt(a)
     assert 'limit' not in log(a, '介绍木星', result)
-    for evidence in ('请简短一点', '只在演讲时最多100字', '回答上限另定', ''):
+    for evidence in ('请简短一点', '回答上限另定', ''):
         turn = turn_memory.decide('你好', [pref(evidence=evidence)], {'brief'}, {'brief': 100}, NOW)
         assert turn.limit == 0 and turn.decisions[0].reason == 'soft_length'
+    # 没有演讲时不仅不能评分，连软性要求也不能当作适用于这次对话。
+    scoped = pref(evidence='只在演讲时最多100字')
+    turn = turn_memory.decide('你好', [scoped], {'brief'}, {'brief': 100}, NOW)
+    assert turn.limit == 0 and not turn.reviewable
+    assert turn.decisions == (turn_memory.Decision('brief', 'verify', 'scope_unknown'),)
 
 
 def test_roles_survive_stale_ask_index_and_changing_context(tmp_path):
