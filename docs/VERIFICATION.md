@@ -15,7 +15,7 @@
 |---|---|---|---|
 | L0 改动自检 | 每次改完、推送前 | `git diff --check`；按改动路径选直接相关的小测试集；守门/文档检查 | 分钟级；只证明这一小片，不代表整批 |
 | L1 模块专项 | 模块有改动时 | 该模块的隔离验收或专项脚本；网页改动跑对应浏览器用例 | 如记忆 `scripts/memory_acceptance.py`、网页 `tests/e2e/memory_evidence.mjs --browser` |
-| L2 合并前快测 | 每次推送 PR、PR 基线更新 | GitHub `pre-merge-gate` 的 `fast`（19 个默认测试文件） | 对“PR 合入当前 main 后的合并结果”跑；必须绿灯 |
+| L2 合并前快测 | 命中 `paths` 的 PR 推送、基线更新后 | GitHub `pre-merge-gate` 的 `fast`（含批次工具回归，清单以工作流为准） | 对“PR 合入当前 main 后的合并结果”跑；必须绿灯。仅更新 main 不会自动重跑，需重新触发并核对合并树 |
 | L3 批次全量 | 一批改动合并前只跑一次（及必要节点） | `python -B scripts/verify.py --ui`：全量 pytest、主流程自检、四档隔离交互、界面体检 | 只在已冻结的批次集成树上跑；同批不再重复 |
 
 路径与最小测试集示例（L0/L1；不是穷举，按实际改动增删）：
@@ -33,12 +33,12 @@
    ```powershell
    python scripts/batch_verify.py combine --main origin/main `
      --pr <PR1 的 head 提交> --pr <PR2 的 head 提交> `
-     --out "$env:TEMP\yd-batch" `
+     --out "$env:TEMP\yd-batch-$([guid]::NewGuid())" `
      --venv-from .venv --node-modules-from tests/e2e
    ```
 
    常用等价 Git 预演：`git merge-tree --write-tree <main> <PR head>`，记录每一步的 tree OID 与最终 tree OID。脚本模拟 squash：每个合成结果只以此前累计 main 为父提交，不把 PR head 留作祖先；这对“PR2 基于 PR1”的批次很重要。预演有冲突就停，不在冲突上跑全量。
-3. 在隔离目录（第 2 步的 `--out` 或临时 `git init`+`read-tree`/`checkout-index`）跑 L3。临时目录不要建在主工作树里；`.venv` 可建目录联接（junction）而不复制，`tests/e2e/node_modules` 按脚本参数复制或联接。Windows junction 通过 Windows reparse-point API 创建，不经过 shell，路径中的空格、`&`、方括号均可按字面处理；失败时清理半成品链接。
+3. 在隔离目录（第 2 步的 `--out` 或临时 `git init`+`read-tree`/`checkout-index`）跑 L3。`--out` 要用工作树之外的不存在路径，输出目录及父路径不能经过链接/junction。脚本先在同级临时目录完整物化，再以 no-replace 原子重命名发布；Windows/Linux 目标若被并发创建则拒绝覆盖。发布前会核对临时树身份，发布后复核输出身份；仍接受极短的检查与重命名竞态窗口。若中途失败，脚本保留临时树并打印路径；本次创建的父目录也会保留并报告。`--node-modules-from` 复制依赖，`--venv-from` 共享现有环境（Windows 原生 junction，其他平台符号链接），仅用于可信代码。
 4. L2、L1、独立审查齐全且 L3 通过后，按授权顺序合并（squash）。每合一条先 `git fetch origin main`，核对 `origin/main^{tree}` 等于第 2 步记录的对应中间树；全部合完核对等于已验证的终树。
 5. 若远端树与预演树不一致（例如 main 前进了、冲突解决方式不同），停止并重新预演；只对差异层补验，必要时对新终树再跑 L3。
 

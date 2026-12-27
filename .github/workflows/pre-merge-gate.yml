@@ -89,6 +89,7 @@ jobs:
             tests/test_obstacles.py \
             tests/test_version_scheme.py \
             tests/test_guards.py \
+            tests/test_batch_verify.py \
             tests/test_tasks.py \
             tests/test_core_stages.py \
             tests/test_cloud_settings.py \

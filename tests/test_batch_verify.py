@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,13 @@ def _git(repo: Path, *args: str, env: dict | None = None) -> str:
     proc = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True,
                           encoding="utf-8", check=True, env=full)
     return proc.stdout.strip()
+
+
+def _make_dir_link(link: Path, target: Path) -> None:
+    if os.name == "nt":
+        bv._create_junction(link, target)
+    else:
+        link.symlink_to(target, target_is_directory=True)
 
 
 @pytest.fixture()
@@ -128,27 +136,389 @@ def test_materialize_validates_all_dependencies_before_creating_output(repo, tmp
     assert scripts.is_dir()
 
 
-def test_materialize_rolls_back_venv_when_later_dependency_copy_fails(repo, tmp_path, monkeypatch):
+@pytest.mark.parametrize("failed_step", ["init", "read-tree", "checkout-index", "venv-link", "node-modules-copy"])
+def test_materialize_rolls_back_every_failure(repo, tmp_path, monkeypatch, failed_step):
     r, main, _pr = repo
+    out = tmp_path / "output & checks"
     source = tmp_path / "R&D venv"
     (source / ("Scripts" if os.name == "nt" else "bin")).mkdir(parents=True)
-    node_modules = tmp_path / "node_modules"
-    node_modules.mkdir()
-    out = tmp_path / "output & checks"
+    node_root = tmp_path / "source modules"
+    node_modules = node_root / "node_modules"
+    node_modules.mkdir(parents=True)
+    (node_modules / "pkg.js").write_text("pkg", encoding="utf-8")
+    real_git = bv._git
+    expected = SystemExit
+    message = f"simulated {failed_step} failure"
 
-    def fail_copy(destination, _source):
-        partial = destination / "tests" / "e2e" / "node_modules"
-        partial.mkdir(parents=True)
-        (partial / "partial.txt").write_text("partial", encoding="utf-8")
-        raise OSError("simulated copy failure")
+    if failed_step == "venv-link":
+        expected = OSError
+        message = "simulated link failure"
 
-    monkeypatch.setattr(bv, "_copy_node_modules", fail_copy)
-    with pytest.raises(OSError, match="simulated copy failure"):
+        def fail_link(_out, _src):
+            raise OSError(message)
+
+        monkeypatch.setattr(bv, "_link_venv", fail_link)
+    elif failed_step == "node-modules-copy":
+        expected = OSError
+        message = "simulated copy failure"
+
+        def fail_copy(destination, _source):
+            partial = destination / "tests" / "e2e" / "node_modules"
+            partial.mkdir(parents=True, exist_ok=True)
+            (partial / "partial.txt").write_text("partial", encoding="utf-8")
+            raise OSError(message)
+
+        monkeypatch.setattr(bv, "_copy_node_modules", fail_copy)
+    else:
+        def fail_git(args, **kwargs):
+            if args and args[0] == failed_step:
+                if failed_step == "checkout-index":
+                    real_git(args, **kwargs)
+                    readonly = kwargs["cwd"] / "readonly.txt"
+                    readonly.write_text("readonly", encoding="utf-8")
+                    os.chmod(readonly, 0o444)
+                raise SystemExit(message)
+            return real_git(args, **kwargs)
+
+        monkeypatch.setattr(bv, "_git", fail_git)
+
+    with pytest.raises(expected, match=message):
         bv.materialize_tree(main, out, venv_from=str(source),
-                            node_modules_from=str(node_modules), repo=r)
-    assert not (out / ".venv").exists()
-    assert (source / ("Scripts" if os.name == "nt" else "bin")).is_dir()
+                            node_modules_from=str(node_root), repo=r)
     assert not out.exists()
+    assert len(list(tmp_path.glob(".output & checks.materialize-*"))) == 1
+    assert (source / ("Scripts" if os.name == "nt" else "bin")).is_dir()
+    assert (node_modules / "pkg.js").read_text(encoding="utf-8") == "pkg"
+
+
+def test_materialize_rejects_shared_node_modules_without_deleting_target(repo, tmp_path, monkeypatch):
+    r, main, _pr = repo
+    node_root = tmp_path / "source modules"
+    source_modules = node_root / "node_modules"
+    source_modules.mkdir(parents=True)
+    (source_modules / "pkg.js").write_text("pkg", encoding="utf-8")
+    shared = tmp_path / "shared deps"
+    shared.mkdir()
+    (shared / "keep.txt").write_text("keep", encoding="utf-8")
+    out = tmp_path / "output"
+    real_git = bv._git
+
+    def checkout_with_shared_link(args, **kwargs):
+        result = real_git(args, **kwargs)
+        if args and args[0] == "checkout-index":
+            e2e = Path(kwargs["cwd"]) / "tests" / "e2e"
+            e2e.mkdir(parents=True, exist_ok=True)
+            _make_dir_link(e2e / "node_modules", shared)
+        return result
+
+    monkeypatch.setattr(bv, "_git", checkout_with_shared_link)
+    with pytest.raises(SystemExit, match="目标已有 node_modules"):
+        bv.materialize_tree(main, out, node_modules_from=str(node_root), repo=r)
+    assert not out.exists()
+    assert len(list(tmp_path.glob(".output.materialize-*"))) == 1
+    assert (shared / "keep.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_materialize_rejects_existing_empty_output_without_touching_it(repo, tmp_path):
+    r, main, _pr = repo
+    out = tmp_path / "already-here"
+    out.mkdir()
+    with pytest.raises(SystemExit, match="输出目录必须不存在"):
+        bv.materialize_tree(main, out, repo=r)
+    assert out.is_dir()
+    assert list(out.iterdir()) == []
+
+
+@pytest.mark.parametrize("with_data", [False, True])
+def test_publish_rename_does_not_replace_destination_created_in_race(tmp_path, with_data):
+    source = tmp_path / "stage"
+    source.mkdir()
+    (source / "ours.txt").write_text("ours", encoding="utf-8")
+    dest = tmp_path / "output"
+    dest.mkdir()
+    if with_data:
+        (dest / "other-process.txt").write_text("other", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        bv._rename_noreplace(source, dest)
+    assert dest.is_dir()
+    if with_data:
+        assert (dest / "other-process.txt").read_text(encoding="utf-8") == "other"
+    else:
+        assert list(dest.iterdir()) == []
+    assert (source / "ours.txt").read_text(encoding="utf-8") == "ours"
+
+
+def test_publish_refuses_source_replaced_after_materializer_check(tmp_path):
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    (stage / "external.txt").write_text("keep", encoding="utf-8")
+    stat_result = stage.lstat()
+    expected = (stat_result.st_dev, stat_result.st_ino + 1)
+    dest = tmp_path / "output"
+    with pytest.raises(SystemExit, match="临时目录身份已变化，拒绝发布"):
+        bv._rename_noreplace(stage, dest, expected)
+    assert stage.is_dir()
+    assert (stage / "external.txt").read_text(encoding="utf-8") == "keep"
+    assert not dest.exists()
+
+
+def test_materialize_reports_newly_created_parents_after_failure(repo, tmp_path, monkeypatch, capsys):
+    r, main, _pr = repo
+    nested = tmp_path / "new parent"
+    out = nested / "deeper" / "output"
+    real_git = bv._git
+
+    def fail_init(args, **kwargs):
+        if args and args[0] == "init":
+            raise SystemExit("simulated init failure")
+        return real_git(args, **kwargs)
+
+    monkeypatch.setattr(bv, "_git", fail_init)
+    with pytest.raises(SystemExit, match="simulated init failure"):
+        bv.materialize_tree(main, out, repo=r)
+    assert nested.is_dir()
+    assert list(nested.rglob(".output.materialize-*"))
+    assert str(nested) in capsys.readouterr().err
+
+
+def test_materialize_reports_parent_created_before_later_parent_failure(repo, tmp_path, monkeypatch, capsys):
+    r, main, _pr = repo
+    created_parent = tmp_path / "created"
+    out = created_parent / "blocked" / "output"
+    real_mkdir = Path.mkdir
+
+    def mkdir_with_parent_failure(path, *args, **kwargs):
+        if path.name == "blocked":
+            raise OSError("simulated parent creation failure")
+        return real_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir_with_parent_failure)
+    with pytest.raises(OSError, match="simulated parent creation failure"):
+        bv.materialize_tree(main, out, repo=r)
+    assert created_parent.is_dir()
+    assert "保留本次创建的父目录" in capsys.readouterr().err
+
+
+def test_materialize_reports_parent_path_changed_after_creation(repo, tmp_path, monkeypatch, capsys):
+    r, main, _pr = repo
+    parent = tmp_path / "created"
+    out = parent / "output"
+    real_git = bv._git
+
+    def replace_parent_before_failure(args, **kwargs):
+        if args and args[0] == "init":
+            parent.rename(tmp_path / "moved-parent")
+            raise SystemExit("simulated parent replacement")
+        return real_git(args, **kwargs)
+
+    monkeypatch.setattr(bv, "_git", replace_parent_before_failure)
+    with pytest.raises(SystemExit, match="simulated parent replacement"):
+        bv.materialize_tree(main, out, repo=r)
+    assert not parent.exists()
+    assert (tmp_path / "moved-parent").is_dir()
+    assert "本次创建的父目录路径已变化" in capsys.readouterr().err
+
+
+def test_materialize_preserves_output_created_during_materialization(repo, tmp_path, monkeypatch):
+    r, main, _pr = repo
+    out = tmp_path / "output"
+    real_git = bv._git
+
+    def create_racing_output(args, **kwargs):
+        result = real_git(args, **kwargs)
+        if args and args[0] == "checkout-index":
+            out.mkdir()
+            (out / "external.txt").write_text("keep me", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(bv, "_git", create_racing_output)
+    with pytest.raises(SystemExit, match="输出目录已被其他进程创建"):
+        bv.materialize_tree(main, out, repo=r)
+    assert (out / "external.txt").read_text(encoding="utf-8") == "keep me"
+    assert len(list(tmp_path.glob(".output.materialize-*"))) == 1
+
+
+def test_materialize_preserves_replaced_stage_directory_on_failure(repo, tmp_path, monkeypatch, capsys):
+    r, main, _pr = repo
+    out = tmp_path / "output"
+    real_git = bv._git
+    moved = tmp_path / "moved-stage"
+    sentinel = "other process data"
+
+    def replace_stage_then_fail(args, **kwargs):
+        if args and args[0] == "init":
+            stage = Path(kwargs["cwd"])
+            stage.rename(moved)
+            stage.mkdir()
+            (stage / "sentinel.txt").write_text(sentinel, encoding="utf-8")
+            raise SystemExit("simulated stage replacement")
+        return real_git(args, **kwargs)
+
+    monkeypatch.setattr(bv, "_git", replace_stage_then_fail)
+    with pytest.raises(SystemExit, match="simulated stage replacement"):
+        bv.materialize_tree(main, out, repo=r)
+    staged = next(tmp_path.glob(".output.materialize-*"))
+    assert (staged / "sentinel.txt").read_text(encoding="utf-8") == sentinel
+    assert "临时目录身份已变化" in capsys.readouterr().err
+
+
+def test_materialize_reports_stage_when_initial_identity_read_fails(repo, tmp_path, monkeypatch, capsys):
+    r, main, _pr = repo
+    out = tmp_path / "output"
+    original_lstat = Path.lstat
+    failed = False
+
+    def fail_first_stage_lstat(path):
+        nonlocal failed
+        if not failed and path.name.startswith(".output.materialize-"):
+            failed = True
+            raise OSError("simulated stage identity failure")
+        return original_lstat(path)
+
+    monkeypatch.setattr(Path, "lstat", fail_first_stage_lstat)
+    with pytest.raises(OSError, match="simulated stage identity failure"):
+        bv.materialize_tree(main, out, repo=r)
+    assert failed
+    assert "临时目录身份未能建立" in capsys.readouterr().err
+    assert len(list(tmp_path.glob(".output.materialize-*"))) == 1
+
+
+def test_materialize_refuses_stage_replaced_at_rename_entry(repo, tmp_path, monkeypatch):
+    r, main, _pr = repo
+    out = tmp_path / "output"
+    real_rename = bv._rename_noreplace
+    moved = tmp_path / "moved-stage"
+
+    def replace_before_rename(stage, dest, expected_identity):
+        stage.rename(moved)
+        stage.mkdir()
+        (stage / "external.txt").write_text("keep", encoding="utf-8")
+        return real_rename(stage, dest, expected_identity)
+
+    monkeypatch.setattr(bv, "_rename_noreplace", replace_before_rename)
+    with pytest.raises(SystemExit, match="临时目录身份已变化，拒绝发布"):
+        bv.materialize_tree(main, out, repo=r)
+    assert not out.exists()
+    stage = next(tmp_path.glob(".output.materialize-*"))
+    assert (stage / "external.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_materialize_fails_if_published_output_disappears(repo, tmp_path, monkeypatch):
+    r, main, _pr = repo
+    out = tmp_path / "output"
+    real_rename = bv._rename_noreplace
+
+    def remove_after_publish(stage, dest, expected_identity):
+        real_rename(stage, dest, expected_identity)
+        shutil.rmtree(dest)
+
+    monkeypatch.setattr(bv, "_rename_noreplace", remove_after_publish)
+    with pytest.raises(SystemExit, match="发布目标无法复核身份"):
+        bv.materialize_tree(main, out, repo=r)
+    assert not out.exists()
+
+
+def test_materialize_preserves_replaced_dangling_stage_link(repo, tmp_path, monkeypatch, capsys):
+    if os.name == "nt":
+        pytest.skip("dangling directory symlink requires POSIX symlink privileges")
+    r, main, _pr = repo
+    out = tmp_path / "output"
+    real_git = bv._git
+    moved = tmp_path / "moved-stage"
+
+    def replace_stage_then_fail(args, **kwargs):
+        if args and args[0] == "init":
+            stage = Path(kwargs["cwd"])
+            stage.rename(moved)
+            stage.symlink_to(tmp_path / "missing-target", target_is_directory=True)
+            raise SystemExit("simulated dangling stage replacement")
+        return real_git(args, **kwargs)
+
+    monkeypatch.setattr(bv, "_git", replace_stage_then_fail)
+    with pytest.raises(SystemExit, match="simulated dangling stage replacement"):
+        bv.materialize_tree(main, out, repo=r)
+    staged = next(tmp_path.glob(".output.materialize-*"))
+    assert staged.is_symlink()
+    assert "临时目录身份已变化" in capsys.readouterr().err
+
+
+def test_failure_reports_retained_stage_without_deleting_it(tmp_path):
+    stage = tmp_path / ".stage"
+    stage.mkdir()
+    (stage / "owned.txt").write_text("owned", encoding="utf-8")
+    sentinel = tmp_path / "sentinel.txt"
+    sentinel.write_text("external", encoding="utf-8")
+    errors = []
+    stage_stat = stage.lstat()
+    bv._report_retained_stage(stage, (stage_stat.st_dev, stage_stat.st_ino), errors)
+    assert (stage / "owned.txt").exists()
+    assert sentinel.read_text(encoding="utf-8") == "external"
+    assert errors and "保留" in errors[0]
+
+
+def test_materialize_rejects_link_output_without_touching_target(repo, tmp_path):
+    r, main, _pr = repo
+    target = tmp_path / "target"
+    target.mkdir()
+    link = tmp_path / "out link"
+    _make_dir_link(link, target)
+    with pytest.raises(SystemExit, match="输出路径不能经过链接/junction"):
+        bv.materialize_tree(main, link, repo=r)
+    assert list(target.iterdir()) == []
+
+
+def test_materialize_rejects_output_inside_worktree(repo):
+    r, main, _pr = repo
+    out = r / "temporary-output"
+    with pytest.raises(SystemExit, match="不能位于 Git 工作树内"):
+        bv.materialize_tree(main, out, repo=r)
+    assert not out.exists()
+
+
+def test_materialize_rejects_symlinked_missing_parent_without_creating_under_target(repo, tmp_path):
+    r, main, _pr = repo
+    target = tmp_path / "target"
+    target.mkdir()
+    link = tmp_path / "linked-parent"
+    _make_dir_link(link, target)
+    out = link / "new" / "out"
+    with pytest.raises(SystemExit, match="输出路径不能经过链接/junction"):
+        bv.materialize_tree(main, out, repo=r)
+    assert list(target.iterdir()) == []
+
+
+def test_cleanup_removes_links_and_readonly_files_without_entering_target(tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "keep.txt").write_text("keep", encoding="utf-8")
+    out = tmp_path / "out"
+    nested = out / "nested"
+    nested.mkdir(parents=True)
+    _make_dir_link(out / "linked", shared)
+    readonly = nested / "readonly.txt"
+    readonly.write_text("readonly", encoding="utf-8")
+    os.chmod(readonly, 0o444)
+    out_stat = out.lstat()
+    errors = []
+    bv._report_retained_stage(out, (out_stat.st_dev, out_stat.st_ino), errors)
+    assert errors and out.exists()
+    assert (shared / "keep.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_materialize_surfaces_cleanup_failure_and_keeps_original_error(repo, tmp_path, monkeypatch, capsys):
+    r, main, _pr = repo
+    out = tmp_path / "out"
+    real_git = bv._git
+
+    def fail_checkout(args, **kwargs):
+        if args and args[0] == "checkout-index":
+            raise SystemExit("simulated checkout failure")
+        return real_git(args, **kwargs)
+
+    monkeypatch.setattr(bv, "_git", fail_checkout)
+    with pytest.raises(SystemExit, match="simulated checkout failure"):
+        bv.materialize_tree(main, out, repo=r)
+    assert "保留失败的临时树" in capsys.readouterr().err
 
 
 def test_junction_supports_literal_brackets_on_windows(tmp_path):

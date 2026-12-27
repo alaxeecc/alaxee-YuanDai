@@ -5,7 +5,7 @@ r"""批次合并预演与验证结果复用（decision 0025）。
 
 用法：
   python scripts/batch_verify.py combine --main origin/main \
-      --pr 69b77bb --pr 5acdc7b --out %TEMP%\yd-batch \
+      --pr 69b77bb --pr 5acdc7b --out %TEMP%\yd-batch-unique \
       --venv-from .venv --node-modules-from tests/e2e
   python scripts/batch_verify.py record --tree <tree-oid> --suite L3 \
       --command "python -B scripts/verify.py --ui" --selection "tests + UI" \
@@ -16,13 +16,14 @@ r"""批次合并预演与验证结果复用（decision 0025）。
 from __future__ import annotations
 
 import argparse
+import ctypes
 import errno
 import hashlib
-import _winapi
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -137,21 +138,80 @@ def _create_junction(dest: Path, src: Path) -> None:
     """调用 Python Windows API 创建目录联接，完全避免 shell 路径解析。"""
     if os.name != "nt":
         raise SystemExit("junction 只支持 Windows")
+    import _winapi
     try:
         _winapi.CreateJunction(str(src.resolve()), str(dest))
     except OSError as exc:
         raise SystemExit(f"创建 .venv 目录联接失败：{exc}") from exc
 
 
-def _remove_venv_link(dest: Path) -> None:
-    if not (dest.exists() or dest.is_symlink()):
-        return
+def _is_link_or_junction(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is not None:
+        try:
+            if isjunction(path):
+                return True
+        except OSError:
+            return False
+    try:
+        attrs = getattr(os.lstat(path), "st_file_attributes", 0)
+    except OSError:
+        return False
+    return bool(attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def _reject_link_components(path: Path) -> None:
+    for component in reversed((path, *path.parents)):
+        if _is_link_or_junction(component):
+            raise SystemExit(f"输出路径不能经过链接/junction：{component}")
+
+
+def _rename_noreplace(source: Path, dest: Path,
+                      expected_identity: tuple[int, int] | None = None) -> None:
+    """同文件系统原子发布；目标存在时绝不替换。支持本项目的 Windows/Linux。"""
+    if expected_identity is not None:
+        current = source.lstat()
+        if ((current.st_dev, current.st_ino) != expected_identity
+                or _is_link_or_junction(source)):
+            raise SystemExit(f"临时目录身份已变化，拒绝发布：{source}")
     if os.name == "nt":
-        os.rmdir(dest)  # junction 本身，不递归进入源目录
-    elif dest.is_symlink():
-        dest.unlink()
+        os.rename(source, dest)
+        return
+    if sys.platform.startswith("linux"):
+        libc = ctypes.CDLL(None, use_errno=True)
+        renameat2 = getattr(libc, "renameat2", None)
+        if renameat2 is None:
+            raise OSError(errno.ENOTSUP, "renameat2(RENAME_NOREPLACE) unavailable")
+        renameat2.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p,
+                              ctypes.c_uint)
+        renameat2.restype = ctypes.c_int
+        result = renameat2(-100, os.fsencode(source), -100, os.fsencode(dest), 1)
+        if result != 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), str(dest))
+        return
+    raise OSError(errno.ENOTSUP, "安全的 no-replace 目录重命名仅实现于 Windows/Linux")
+
+
+def _report_retained_stage(
+        stage: Path, expected_identity: tuple[int, int] | None, errors: list[str]) -> None:
+    """失败时保留临时树：跨平台没有按 inode 条件删除目录项的原子 API。"""
+    if expected_identity is None:
+        errors.append(f"临时目录身份未能建立，保留副本：{stage}")
+        return
+    try:
+        current = stage.lstat()
+    except FileNotFoundError:
+        errors.append(f"临时目录已被外部移动，未清理：{stage}")
+    except OSError as exc:
+        errors.append(f"无法核实临时目录，未清理：{stage}: {exc}")
     else:
-        dest.rmdir()
+        if (current.st_dev, current.st_ino) != expected_identity or _is_link_or_junction(stage):
+            errors.append(f"临时目录身份已变化，保留以避免删除外部数据：{stage}")
+        else:
+            errors.append(f"保留失败的临时树以避免竞态删除外部数据：{stage}")
 
 
 def _node_modules_source(source: str | Path) -> Path:
@@ -164,53 +224,98 @@ def _node_modules_source(source: str | Path) -> Path:
 
 def _copy_node_modules(out: Path, node_modules: Path) -> None:
     dest = out / "tests" / "e2e" / "node_modules"
-    if dest.exists() or dest.is_symlink():
+    if dest.exists() or _is_link_or_junction(dest):
         raise SystemExit(f"目标已有 node_modules：{dest}")
+    if not dest.resolve().is_relative_to(out.resolve()):
+        raise SystemExit(f"node_modules 目标越出输出目录：{dest}")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        shutil.copytree(node_modules, dest)
-    except BaseException:
-        if dest.exists():
-            shutil.rmtree(dest, ignore_errors=True)
-        raise
+    shutil.copytree(node_modules, dest)
 
 
 def materialize_tree(tree: str, out: str | Path, *, venv_from: str | None = None,
                      node_modules_from: str | None = None, repo: Path = ROOT) -> Path:
-    """把给定树解到隔离目录（自带临时 .git，用 alternates 取对象）。"""
+    """先在 sibling 临时目录完整物化，再发布到一个不存在的输出路径。"""
     tree = _tree_oid(tree, repo=repo)
     venv_src = _venv_source(venv_from) if venv_from else None
     nm_src = _node_modules_source(node_modules_from) if node_modules_from else None
-    dest = Path(out).resolve()
-    if dest.exists() and any(dest.iterdir()):
-        raise SystemExit(f"输出目录必须不存在或为空：{dest}")
-    dest.mkdir(parents=True, exist_ok=True)
-    objects = _common_dir(repo) / "objects"
-    env = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects)}
-    _git(["init", "-q"], cwd=dest)
-    _git(["read-tree", tree], cwd=dest, env=env)
-    _git(["checkout-index", "-a"], cwd=dest, env=env)
-    linked = False
-    copied = False
+    dest = Path(os.path.abspath(os.fspath(out)))
+    _reject_link_components(dest)
     try:
-        if venv_src is not None:
-            _link_venv(dest, venv_src)
-            linked = True
-        if nm_src is not None:
-            _copy_node_modules(dest, nm_src)
-            copied = True
-    except BaseException:
-        if copied:
-            nm_dest = dest / "tests" / "e2e" / "node_modules"
-            if nm_dest.exists() and nm_dest.is_dir():
-                shutil.rmtree(nm_dest, ignore_errors=True)
-        if linked:
+        dest.relative_to(repo.resolve())
+    except ValueError:
+        pass
+    else:
+        raise SystemExit(f"输出目录不能位于 Git 工作树内：{dest}")
+    if dest.exists():
+        raise SystemExit(f"输出目录必须不存在：{dest}")
+
+    created_parents: list[Path] = []
+    missing_parents: list[Path] = []
+    probe = dest.parent
+    while not probe.exists():
+        missing_parents.append(probe)
+        if probe.parent == probe:
+            break
+        probe = probe.parent
+    _reject_link_components(probe)
+    stage: Path | None = None
+    stage_identity: tuple[int, int] | None = None
+    try:
+        for parent in reversed(missing_parents):
             try:
-                _remove_venv_link(dest / ".venv")
-            except OSError:
-                pass
-        if dest.exists() and dest.is_dir():
-            shutil.rmtree(dest, ignore_errors=True)
+                parent.mkdir()
+            except FileExistsError:
+                _reject_link_components(parent)
+                if not parent.is_dir() or parent.resolve() != parent:
+                    raise SystemExit(f"输出父路径在准备期间被替换：{parent}")
+            else:
+                created_parents.append(parent)
+        _reject_link_components(dest.parent)
+        if dest.parent.resolve() != dest.parent:
+            raise SystemExit(f"输出父路径在准备期间被替换：{dest.parent}")
+        stage = Path(tempfile.mkdtemp(prefix=f".{dest.name}.materialize-", dir=dest.parent))
+        stage_stat = stage.lstat()
+        stage_identity = (stage_stat.st_dev, stage_stat.st_ino)
+        objects = _common_dir(repo) / "objects"
+        env = {"GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects)}
+        _git(["init", "-q"], cwd=stage)
+        _git(["read-tree", tree], cwd=stage, env=env)
+        _git(["checkout-index", "-a"], cwd=stage, env=env)
+        if venv_src is not None:
+            _link_venv(stage, venv_src)
+        if nm_src is not None:
+            _copy_node_modules(stage, nm_src)
+
+        _reject_link_components(dest)
+        if dest.exists():
+            raise SystemExit(f"输出目录已被其他进程创建，未覆盖：{dest}")
+        stage_stat = stage.lstat()
+        if (stage_stat.st_dev, stage_stat.st_ino) != stage_identity or _is_link_or_junction(stage):
+            raise SystemExit(f"临时目录身份已变化，拒绝发布：{stage}")
+        _rename_noreplace(stage, dest, stage_identity)
+        stage = None
+        try:
+            published = dest.lstat()
+        except OSError as publish_exc:
+            raise SystemExit(f"发布目标无法复核身份，请检查：{dest}：{publish_exc}") from publish_exc
+        else:
+            if (published.st_dev, published.st_ino) != stage_identity or _is_link_or_junction(dest):
+                raise SystemExit(f"发布期间目标被替换，保留现状供人工核查：{dest}")
+    except BaseException as exc:
+        errors: list[str] = []
+        if stage is not None:
+            _report_retained_stage(stage, stage_identity, errors)
+        for parent in created_parents:
+            if parent.exists():
+                errors.append(f"保留本次创建的父目录以避免并发替换后误删：{parent}")
+            else:
+                errors.append(f"本次创建的父目录路径已变化，未尝试清理：{parent}")
+        if errors:
+            detail = "物化失败，以下路径未清理：" + "；".join(errors)
+            add_note = getattr(exc, "add_note", None)
+            if add_note is not None:
+                add_note(detail)
+            print(detail, file=sys.stderr)
         raise
     return dest
 
