@@ -315,7 +315,10 @@ def test_pre_merge_gate_paths_are_narrow_and_real():
     for rel in ("docs/VERIFICATION.md", "docs/decisions/0025-batch-verification.md",
                 "scripts/batch_verify.py", "scripts/verify.py",
                 "scripts/memory_acceptance.py", "scripts/context_audit.py",
-                ".github/pull_request_template.md"):
+                ".github/pull_request_template.md", "AGENTS.md", ".gitignore",
+                "docs/COORDINATION.md",
+                "docs/decisions/0026-coordinated-development.md",
+                "tests/test_context_contracts.py", "tests/test_guards.py"):
         assert any(Path(rel).match(pattern) for pattern in covered), f"验证规则/实现变更不触发 fast：{rel}"
 
 

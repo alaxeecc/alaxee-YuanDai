@@ -14,11 +14,14 @@
 - 进度只查 `PROJECT_STATE.md`（最新在最上）。改方向/状态同步 `docs/DEV_MAP.md`——改前先看主人备注，尤其 ⏸/🌱；新线先挂，废弃记日期、原因和复活方式。
 - 不要通读历史；按领域找入口用 `docs/REPO_MAP.md`。
 - 网页是正式界面，沿用 alaxee-kit、`docs/W_UI_COPY.md`，业务走后端；按 [验证分层](docs/VERIFICATION.md) 做 L0/L1 自检与 PR 快测，批次集成只在冻结树跑一次 `python scripts/verify.py --ui`；同一文件树+同一测试集可复用，独立审查与模块专项不省。
+- 多任务/多 Agent 按 [协同流程](docs/COORDINATION.md) 拆边界、协调共享文件/依赖和 L3 资源；⏸/🌱 仍需用户重启授权。遵循原有合并授权；不加三家全票或复验队列。
 
 ## 交付
 
 - 仅当前功能分支，按路径暂存，保护他人改动；不直接推 main，不强推。
 - 仅自己的远黛 PR 全测和快测通过后按授权合并，不代合他人；交接放仓内或 Draft PR，附验证证据。
+- 每次长验证要与隔离 worktree、launcher 和完整子树一一对应；L3 不并跑，不按模糊名称停用户进程。报告或检查后更新唯一任务源。
+- 合并完成即核对远端 main SHA/tree 与最终验证证据；确认代码 PR 前先 read-only 核查，不能替他人关闭或合并 Draft PR。
 - 改规矩、事故、新输入边界按 `.github/pull_request_template.md` 留记录。
 
 （机械守卫：入口预算、链接、文件存在、DEV_MAP 同步 + 图例、迁移授权、黑框、CI 路径限定——由 tests/test_context_contracts.py、tests/test_guards.py、tests/test_no_console_window.py 与 pre-merge-gate 守。）
