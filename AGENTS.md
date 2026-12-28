@@ -11,10 +11,10 @@
 
 ## 进度与上下文
 
-- 进度只查 `PROJECT_STATE.md`（最新在最上）。改方向/状态同步 `docs/DEV_MAP.md`——改前先看主人备注，尤其 ⏸/🌱；新线先挂，废弃记日期、原因和复活方式。
+- 阶段进度看 `PROJECT_STATE.md` 顶部；续作看唯一任务卡，选下一项看[优先级](docs/PRIORITIES.md)。改方向/状态同步 `docs/DEV_MAP.md`——改前先看主人备注，尤其 ⏸/🌱；新线先挂，废弃记日期、原因和复活方式。
 - 不要通读历史；按领域找入口用 `docs/REPO_MAP.md`。
 - 网页是正式界面，沿用 alaxee-kit、`docs/W_UI_COPY.md`，业务走后端；按 [验证分层](docs/VERIFICATION.md) 做 L0/L1 自检与 PR 快测，批次集成只在冻结树跑一次 `python scripts/verify.py --ui`；同一文件树+同一测试集可复用，独立审查与模块专项不省。
-- 多任务/多 Agent 按 [协同流程](docs/COORDINATION.md) 拆边界、协调共享文件/依赖和 L3 资源；⏸/🌱 仍需用户重启授权。遵循原有合并授权；不加三家全票或复验队列。
+- 按[协同流程](docs/COORDINATION.md) 先收尾再选题、核对授权、定场景与反例、协调共享文件/依赖和 L3 资源；⏸/🌱 仍需用户重启授权。遵循原有合并授权；不加三家全票或复验队列。
 
 ## 交付
 

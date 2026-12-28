@@ -20,10 +20,20 @@
 
 路径与最小测试集示例（L0/L1；不是穷举，按实际改动增删）：
 
+- 跨线或体验行为改动先跑 `python -I -B -X utf8 tests/outcome_smoke.py`。复用[既有隔离](../scripts/memory_acceptance.py)和[固定清单](../tests/outcome_smoke.py)：认识你（经历、纠正、适用范围、换话题、不打扰），能帮你（撤回后续办、读写分流、文件核对），在成长（不虚记成功、拒绝退化、撤销）。逐个匹配用例，跳过、缺题、越界即失败。只证明这些程序行为，不能替代模块专项、真实用户效果或 L3。换样例须解释原因并重测基线。
 - 记忆：`tests/test_memory_scope.py`、`tests/test_memory_prompt_history.py`、`tests/test_dialog_focus.py`、`tests/test_checkup.py`、`tests/test_turn_memory.py`、`tests/test_task_memory_evidence.py`；模块专项 `python -I -B -X utf8 scripts/memory_acceptance.py`（必要时加 `--weekly-readonly`）。
 - PI 同步：`tests/test_pi_sync_integrity.py`、`tests/test_pi_cloud.py`、`memory/supabase/test.mjs`。
 - 网页：`tests/e2e/memory_evidence.mjs --browser` 或对应页面用例；界面/布局变更还要跑 L3 里的 UI 检查。
 - 守门/文档：`tests/test_context_contracts.py`、`tests/test_guards.py`、`python scripts/context_audit.py --check`。
+
+### 堆叠收尾：上游 → 下游
+
+1. 先只读核对两份 PR 的 `base/head`、目标分支、Draft、审查线程和检查对应的合并树。`MERGEABLE` 只表示可合，空检查不是绿灯。`pre-merge-gate` 只对目标为 `main` 且命中路径的 PR 自动跑；本机跑同清单不是 L2。
+2. 获准集成后先单独核验上游；按原授权合入并比对远端 main，再准备下游。若上游 squash，不能假设原提交仍在 main 的祖先链中。对照原上游 head 到下游 head 的增量；必要时经授权在新分支仅移植下游增量，保留原 PR 记录，不强推、不擅改他人分支。
+3. 同时修改 `PROJECT_STATE.md`、`DEV_MAP.md` 时保留两边检查点与最新状态；合完 Markdown 用 `python scripts/build_dev_map_html.py` 重建，不手拼生成 HTML。核对累计差异、重冻树并按下游实际风险验收。目标调整本身不保证触发 fast；必须核实适用的**新 main 合并结果**上 fast 通过。改动权限边界的实现单独 L3，不与其他批次拼用。
+4. 合入前查 [发布通知的触发路径](../.github/workflows/trigger-release.yml)；如会引发未授权的出包或部署，先停并确认，不靠合入后再取消。合后按下方步骤核对树，发布状态另查。
+
+**跳过项的例子**：`tests/test_pi_cloud.py` 的本地 shim 依赖 [Linux x64 嵌入式 PostgreSQL](../memory/supabase/package.json) 和非 root 环境，不能在 Windows 仅安装 `pg` 就算补验。获准后用无凭据、无生产路由的可丢弃 Linux 副本，确认锁定依赖可离线取得后在 `memory/supabase` 运行 `npm ci --offline --ignore-scripts --no-audit --no-fund`、`node test.mjs`，回根目录运行 `python -I -B -X utf8 -m pytest -q -rs tests/test_pi_cloud.py`；核对目标用例全收集、零跳过与临时实例退出。缺环境就记录待补，不改阈值、不转连真实服务。它不是 PI 原子撤权证明。
 
 ## 批次集成步骤
 

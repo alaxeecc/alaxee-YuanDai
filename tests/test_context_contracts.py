@@ -50,11 +50,38 @@ def test_root_entry_links_to_canonical_coordination_guide():
     assert "docs/REVIEW_QUEUE.md" not in root_text and "docs/REVIEW_QUEUE.md" not in text
 
 
+def test_priority_entry_and_task_card_stay_connected():
+    for rel in ('AGENTS.md', 'README.md', 'docs/REPO_MAP.md', 'docs/COORDINATION.md', 'docs/DEV_MAP.md',
+                'docs/PLAN_2026-12.md', 'docs/TOP_AGENT.md'):
+        doc = _rel(rel)
+        targets = audit.markdown_links(doc.read_text(encoding='utf-8'))
+        assert _rel('docs/PRIORITIES.md') in {(doc.parent / ref).resolve() for ref in targets}, rel
+
+    guide = _rel('docs/COORDINATION.md').read_text(encoding='utf-8')
+    fields = re.findall(r'^\| ([^|]+?) \|', guide.split('## 2.', 1)[0], re.M)[1:]
+    template = _rel('.github/pull_request_template.md').read_text(encoding='utf-8')
+    assert len(fields) == 8
+    assert re.findall(r'^- ([^：\n]+)：', template.split('## 做了什么', 1)[0], re.M) == fields
+    for label in ('效果对照', '收尾与交接', '下一责任人', '触发条件'):
+        assert label in template
+
+
+def test_outcome_smoke_is_part_of_fast_and_matches_the_guide():
+    import yaml
+
+    workflow = yaml.safe_load(_rel('.github/workflows/pre-merge-gate.yml').read_text(encoding='utf-8'))
+    command = 'python -I -B -X utf8 tests/outcome_smoke.py'
+    assert command in _rel('docs/VERIFICATION.md').read_text(encoding='utf-8')
+    steps = workflow['jobs']['fast']['steps']
+    assert any(step.get('run') == command and 'if' not in step and not step.get('continue-on-error')
+               for step in steps)
+
+
 def test_entry_links_resolve():
     for rel in list(audit.BUDGETS) + [
         "memory/README.md", "skills/README.md", "docs/REPO_MAP.md",
         "docs/ARCHITECTURE_OVERVIEW.md", "docs/SELF_REPAIR_REVIEWS.md",
-        "docs/COORDINATION.md",
+        "docs/COORDINATION.md", "docs/VERIFICATION.md", "docs/PRIORITIES.md",
     ]:
         p = _rel(rel)
         text = p.read_text(encoding="utf-8")

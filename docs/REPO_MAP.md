@@ -162,7 +162,7 @@ PI 迁入后原仓库根目录就是 `memory/`（协作规则集中在根 `AGENT
 
 **架构与边界：** `docs/ARCHITECTURE_OVERVIEW.md`（分层：交互/运行时/认知/记忆/工具/验证）→ `docs/architecture/CORE_COGNITIVE_ARCHITECTURE.md`（深）→ `docs/architecture/AGENT_HARNESS_AND_EVOLUTION.md` → `docs/architecture/YUANDAI_PI_INTEGRATION_CONTRACT.md`（远黛↔PI 契约）
 
-**方向盘（谁在排队干什么）：** `docs/PLAN_AGENT_CORE.md`（顶级 agent 主线）→ `docs/PLAN_YUANDAI_SELF.md`（她本身）→ `docs/PLAN_2026-12.md`（赚钱线）→ `docs/PLAN_BRAIN_PAGE.md`（本机模型页）→ `docs/TOP_AGENT.md`（主人定顶级 agent 规矩）→ `docs/CAPABILITY_TOP.md`（对标）→ `docs/EVOLVE_ROADMAP.md`
+**先做什么：** [近期优先级](PRIORITIES.md) → [开发树与暂停项](DEV_MAP.md) → [任务卡与收尾](COORDINATION.md)。下列专项资料不代表当前排期或授权：`docs/PLAN_AGENT_CORE.md`（顶级 Agent）· `docs/PLAN_YUANDAI_SELF.md`（她本身）· `docs/PLAN_2026-12.md`（赚钱线）· `docs/PLAN_BRAIN_PAGE.md`（本机模型页）· `docs/TOP_AGENT.md`（Agent 决定）· `docs/CAPABILITY_TOP.md`（对标）· `docs/EVOLVE_ROADMAP.md`。
 
 **领域专项：** `docs/DRAWING.md`（画图 #107）→ `docs/MEMORY.md`（记忆）→ `docs/EVOLVE.md` → `docs/MODELS.md`（模型线）→ `docs/DESKTOP.md` → `docs/VOICE.md` → `docs/CAMERA.md` → `docs/UE5.md` → `./docs/architecture/`… 按需读不要通读
 
