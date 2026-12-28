@@ -36,8 +36,10 @@ flowchart TD
     C --> C3["✅ 批 6 Logo 矩阵<br/>docs/BRAND_MATRIX.md"]
     C --> C4["🔄 流光 v8 · v1.7.2 已发布，回复三项统计已本地验收"]
     B --> B1["🌱 赚钱线<br/>12-06 venture/flip 不做，无进展"]
+    A --> A6["⬜ 陪伴与办事连续性<br/>先验更正、撤回、重开与续办"]
     F --> F1["✅ 本机模型页改版已实现<br/>待他电脑复验"]
     H --> H1["✅ 12-08 第二轮梳理 66d3c0c"]
+    H --> H2["🔄 结果优先的开发流程<br/>决策 0028"]
 
     classDef root fill:#2b1b2b,stroke:#e8a0c4,color:#f7e6ef,stroke-width:2px;
 ```
@@ -49,7 +51,7 @@ flowchart TD
 | 取出层语义补题（问法词汇重合度低的题） | ⏸ | 评估结论：唯一缺口；**需要她的机器验证**，已排队 |
 | 出题/练习真机验证链路（exam_auto 接浏览器考试） | ⏸ | PLAN_AGENT_CORE；等真机数据 |
 | UE5 建模/动作 pipeline | ⏸ | 12-09 裁定暂缓（`9ebbe9b`） |
-| 本机模型页按 PLAN_BRAIN_PAGE 改版 | ⬜ | 方案+四轮草图已定稿（`docs/PLAN_BRAIN_PAGE.md`），未开工 |
+| 陪伴与办事连续性 | ⬜ | [近期优先级](PRIORITIES.md)：先用合成经历核对更正、撤回、重开与续办，不等真实委派。模型页已合入，见 F。 |
 
 ## B · 赚到真钱（docs/PLAN_2026-12.md，12-02 起主线之一）
 
@@ -91,13 +93,14 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
-| 记忆与 Agent 可靠性 | 🔄 | 12-14 单次召回、推测筛选、历史追溯、对话更正和明确转述/玩笑拦截已接入。12-23 记忆适用性按原话范围与本轮意图收窄（临时限定、条件任务、明确排除、范围不明不升为要求；纯续接才沿用旧话题；体检逐条对账），见 [决策 0023](decisions/0023-memory-scope.md) 与 [PROJECT_STATE](../PROJECT_STATE.md)。12-25 当轮依据、跨版本续办、PI 同步与网页两入口三路本地联验通过，未合入主线。正式程序隔离重启，复验换模型、更正、[恢复与撤回](decisions/0006-memory-restore.md)；真实模型遵循、跨端同步待验证；[语境复测](research/MEMORY_AGENT_BASELINE.md) `e90ac58` 留作基线。 |
+| 记忆与 Agent 可靠性 | 🔄 | [适用范围](decisions/0023-memory-scope.md)、PI 同步、网页两入口经 12-25 本地联验后已合入 main（#461–#463，`99bcf07`、`28adc0c`、`59a1e00`）。[恢复与撤回](decisions/0006-memory-restore.md)、换模型与跨端实际表现不能由合入推定；[语境复测](research/MEMORY_AGENT_BASELINE.md) `e90ac58` 留作历史基线。 |
 | 取出层评估 + 语义补题 | ⏸ | `47d99db`；补题需她机器验证，已排队 |
 
 ## H · 仓库与文档（本树所在线）
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
+| 结果优先的开发流程 | 🔄 | [决策 0028](decisions/0028-outcome-delivery.md) · [排期](PRIORITIES.md) · [任务卡与收尾](COORDINATION.md)；三线合成检查不替代真实体验验收。 |
 | 2026-12-20 工作区整理与 GitHub 同步 | ✅ | 整理分支 `chore/organize-20261220`：组合版 56 个文件提交 `a0cda9c`；忽略 `.worker-call-baseline/`；目录分工、未纳入项与回滚见 [`docs/WORKSPACE_ORGANIZATION.md`](WORKSPACE_ORGANIZATION.md) |
 
 ---

@@ -16,6 +16,7 @@ on:
     paths:   # 文档/工具变更若规定或实现验证流程，也必须走 fast；纯设计稿不跑
       - "AGENTS.md"
       - "docs/COORDINATION.md"
+      - "docs/PRIORITIES.md"
       - ".gitignore"
       - ".github/pull_request_template.md"
       - "docs/VERIFICATION.md"
@@ -69,6 +70,9 @@ jobs:
 
       - name: 装测试要用的组件（版本照安装包的锁定文件）
         run: python -m pip install -q --disable-pip-version-check -r requirements.txt "pytest>=8" -c requirements-lock-windows.txt
+
+      - name: 三线合成回归（不调用真实模型）
+        run: python -I -B -X utf8 tests/outcome_smoke.py
 
       - name: 快速关卡
         env:

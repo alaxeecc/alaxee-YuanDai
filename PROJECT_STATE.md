@@ -5,6 +5,14 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-28 · 先验陪伴与办事的连续性，按结果排期
+
+方向已确认：[近期优先级与首项验收](docs/PRIORITIES.md) · [决策 0028](docs/decisions/0028-outcome-delivery.md)。流程改动独立基于 `main@3d2e3df`，本地任务卡和验证记录见本条所在提交正文；三线抽样只看合成行为，不代表真实体验。12-25 本地联验后的 #461–#463 已合入，勿按下条历史快照重复开发。
+
+**#5 本轮止于两份 Draft**（12-28 核对，非本分支代码）：[#468](https://github.com/alaxeecc/alaxee-YuanDai/pull/468) `2766f48` 基于 `3d2e3df`，设计审查和 fast 通过，尚未单独 L3；[#469](https://github.com/alaxeecc/alaxee-YuanDai/pull/469) `f6df1cc` 基于前者，独立复审已处理阻塞，隔离记忆 605、周报只读 221；Windows 离线语音 L3 在 `a26fe9aed1240fbb7b1c256b15a781fcc329db59` 上 3238 通过、68 跳过，UI 88/88，体检 0 错 0 提醒。堆叠目标非 main，未触发 fast；专项 684 通过、7 项本地 PostgreSQL 模拟未跑，不能算通过。核对两份 PR 均无未解决的 GitHub 评审线程，不代表远端批准。真实委派禁用；用户与 PI 决定是否继续，集成负责人按[堆叠收尾](docs/VERIFICATION.md)另验，不合并、不发布。
+
+**集成预演**（仅本地 Git 对象，未动远端）：从上述 main 模拟 squash #468 后直接叠原 #469，5 处冲突（检查点、开发树 MD/HTML、阶段设计 README、0027）；按顺序仅应用 `bb0b7a5`、`f6df1cc` 两个增量，所得树与上方 C 树一致。流程分支和 B/C 均涉及检查点与开发树三文件，集成时须重排时间、保留双方记录，重建 HTML 并重验，不能直接采用某一侧。
+
 ## 2026-12-25 · 记忆三路交付前联验（本地隔离，未合入主线）
 
 - 基于 `2774f8f` 合验 `feat/memory-turn-context`（当轮范围、旧检查点与依据）、`feat/pi-sync-integrity`（回执、队列、严格只读镜像）、`feat/memory-evidence-ui`（任务与记忆页两入口）。共 21 份模块改动和 6 份共享测试文件。此处只记组合结果，不把另外两路当成本分支已有能力。上线前须同时具备严格只读接口、依据查询和网页展示。

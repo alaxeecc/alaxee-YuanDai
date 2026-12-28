@@ -11,7 +11,7 @@
 >
 > 远黛是一个面向长期个人使用的、模型无关、记忆驱动、能够规划与执行任务的个人 AI 智能体。它既能与用户持续交流，也能在授权范围内研究问题、使用工具、完成任务并验证结果。
 
-**项目状态：** 桌面版日常在用，每次合并自动出 Windows 安装包、装好的远黛自己更新。本月主线和冻结范围见 [`docs/PLAN_2026-12.md`](docs/PLAN_2026-12.md)，最新进展在 [`PROJECT_STATE.md`](PROJECT_STATE.md) 最上面。让她成为顶级 Agent 的方案和落实进度见 [`docs/TOP_AGENT.md`](docs/TOP_AGENT.md)。测试约 2400 个（`python -m pytest -q tests`；2026-12-27 本机 `--collect-only` 收集 3184 个参数化用例；没装语音、摄像头组件时，依赖它们的测试自动跳过）。
+**项目状态：** 桌面版日常在用，影响程序的主线变更按路径触发 Windows 构建通知，是否发布看实际构建结果。[近期优先级](docs/PRIORITIES.md) · [开发树与暂停项](docs/DEV_MAP.md) · [最新检查点](PROJECT_STATE.md) · [开发流程](docs/COORDINATION.md)。顶级 Agent 方案和落实进度见 [`docs/TOP_AGENT.md`](docs/TOP_AGENT.md)。测试约 2400 个（`python -m pytest -q tests`；2026-12-27 本机 `--collect-only tests` 收集 3184 个参数化用例；没装语音、摄像头组件时，依赖它们的测试自动跳过）。
 **仓库：** 本仓库同时包含远黛（根目录）和它的长期记忆模块 ALAXEE Personal Intelligence（[`memory/`](memory/README.md)）。见下方“仓库结构”。
 
 ## 仓库结构
