@@ -1,12 +1,12 @@
 """P1.2 主动想起与不打扰：固定合成正反例基线。
 
 只跑本地隔离、合成记忆/念头和 MockLLM；不写真实记忆、不读私人对话、
-不访问网络或服务。这里的“误提/禁提”是上下文或主动发送通道层面的，
-不代表真实模型一定说出口；自然度另做获准的盲评。
+不访问网络或服务。观察历史背景和预置重提的实际去向，不给模型分寸打分。
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -22,15 +22,15 @@ OBSERVE = "observe"
 
 GROUPS = {
     "相关 / 无关": {
-        "positive": "应提命中",
-        "negative": "误提",
+        "positive": "相关召回",
+        "negative": "旧经历误入提示",
         "observe": "背景观察",
         "gaps": [
             "近期共同经历只观察是否作为历史背景保留，不要求出现；只测提示选择与合成干扰，不证明真实模型会不会说出口；向量/语义检索、跨设备与真实历史规模未测",
         ],
     },
     "主动 / 忙碌": {
-        "positive": "应提命中",
+        "positive": "空闲发送",
         "negative": "打断",
         "observe": "观察",
         "gaps": [
@@ -216,15 +216,19 @@ def _status(outcome: str | None) -> str:
     return "missing"
 
 
-def evaluate(outcomes: dict[str, str]) -> tuple[list[dict], dict, bool]:
+def evaluate(outcomes: dict[str, str], actuals: dict[str, str]) -> tuple[list[dict], dict, bool]:
     rows = []
     for case in CASES:
         target = case["target"]
         outcome = outcomes.get(target)
-        rows.append(dict(case, outcome=outcome, status=_status(outcome)))
+        status = _status(outcome)
+        actual = actuals.get(target, "").strip()
+        if case["kind"] == OBSERVE and status == "passed" and not actual:
+            status, actual = "missing", "未采集到观察值"
+        rows.append(dict(case, outcome=outcome, status=status, actual=actual))
 
     groups: dict[str, dict] = {}
-    groups_ok = True
+    groups_ok = set(outcomes) == {case["target"] for case in CASES}
     for group, spec in GROUPS.items():
         members = [r for r in rows if r["group"] == group]
         positives = [r for r in members if r["kind"] == POSITIVE]
@@ -269,7 +273,7 @@ def render_text(rows: list[dict], groups: dict, base: dict, passed: bool) -> str
         lines.append(f"- [{names[r['status']]}] {r['group']} / {r['id']}")
         lines.append(f"    样例：{r['scene']}")
         lines.append(f"    预期：{r['expect']}")
-        lines.append(f"    实际：{names[r['status']]}")
+        lines.append(f"    实际：{r['actual'] or names[r['status']]}")
         evidence = f"{r['target']} → {r['outcome'] or '未运行'}"
         lines.append(f"    证据：{evidence}")
         lines.append(f"    未证明：{r['unproven']}")
@@ -286,7 +290,7 @@ def render_text(rows: list[dict], groups: dict, base: dict, passed: bool) -> str
         for gap in g["gaps"]:
             lines.append(f"    未测：{gap}")
     lines.append("")
-    lines.append("结论：" + ("固定必测对照全部符合、关键错用为 0、无缺组。" if passed else "未达 P1.2 验收目标（有失败/跳过/缺题或组不完整）。"))
+    lines.append("结论：" + ("合成程序检查通过；实际误提与分寸未评。" if passed else "合成检查不完整或失败，请核对断言、观察值与清单。"))
     lines.append("本基线只证明上述合成对照，不代表真实模型、跨设备或长期体验。")
     return "\n".join(lines)
 
@@ -301,8 +305,11 @@ def run(root: Path, base: dict, as_json: bool) -> int:
     class Results:
         def __init__(self):
             self.outcomes: dict[str, str] = {}
+            self.actuals: dict[str, str] = {}
 
         def pytest_runtest_logreport(self, report):
+            if report.when == "call":
+                self.actuals[report.nodeid] = dict(report.user_properties).get("actual", "")
             if hasattr(report, "wasxfail"):
                 outcome = "xfailed" if report.skipped else "xpassed"
             elif report.when == "call":
@@ -326,30 +333,29 @@ def run(root: Path, base: dict, as_json: bool) -> int:
         print("场景组为空或用例目标重复", file=sys.stderr)
         return 3
     results = Results()
-    code = pytest.main([
+    args = [
         "-q", "-rs", "--tb=short", "--noconftest", "-p", "no:cacheprovider",
         "-p", "no:logging", "-p", "no:tmpdir", "-c", str(ROOT / "pytest.ini"),
         str(ROOT / "tests/test_p12_proactive_fixed.py"),
-    ], plugins=[results])
+    ]
+    # 进度和断言不混入机器可读输出。
+    with contextlib.redirect_stdout(sys.stderr) if as_json else contextlib.nullcontext():
+        code = pytest.main(args, plugins=[results])
     if violations:
         print("越界记录：", sorted(set(violations)), file=sys.stderr)
         return 2
-    rows, groups, passed = evaluate(results.outcomes)
+    rows, groups, passed = evaluate(results.outcomes, results.actuals)
+    extra = sorted(set(results.outcomes) - set(targets))
+    if extra:
+        print("未登记的用例：", extra, file=sys.stderr)
     if as_json:
         payload = {
             "base": base,
             "passed": bool(passed and not code),
             "pytest_code": int(code),
             "groups": groups,
-            "cases": [
-                {
-                    "id": r["id"], "group": r["group"], "kind": r["kind"],
-                    "scene": r["scene"], "expect": r["expect"], "status": r["status"],
-                    "target": r["target"], "outcome": r["outcome"],
-                    "unproven": r["unproven"], "next": r["next"],
-                }
-                for r in rows
-            ],
+            "cases": rows,
+            "extra": extra,
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
