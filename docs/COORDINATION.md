@@ -98,7 +98,7 @@ CI `fast` 保持路径限定、只读最小权限、动作钉提交、依赖锁�
 
 ## 8. 收口即续派（主窗口负责）
 
-worker 窗口只做自己这一轮，结束时在最后一条提交正文留下单行机读交接，不自行开下一项；主窗口在每次 worker 返回、任务合并/关闭、以及准备结束回合前，运行 `python -I -B -X utf8 scripts/workflow_next.py`（脚本见 [scripts/workflow_next.py](../scripts/workflow_next.py)），按输出继续派工，不等用户重新点名。
+worker 窗口只做自己这一轮，结束时在最后一条提交正文留下单行机读交接，不自行开下一项；当前状态以任务卡为准，不能只靠旧提交尾注续派；主窗口在每次 worker 返回、任务合并/关闭、以及准备结束回合前，运行 `python -I -B -X utf8 scripts/workflow_next.py`（脚本见 [scripts/workflow_next.py](../scripts/workflow_next.py)），按输出继续派工，不等用户重新点名。
 
 每个可执行任务先在 `docs/tasks/<task>.md` 写任务卡（`task` / `status` / `owner` / `next_owner` / `next_action` / `stop_point` / `trigger` / `authorized`）；没有任务卡或 `authorized: false` 的任务只报告，不派工。提交尾注格式（最后一条提交正文，只允许一条单行 JSON）：
 
@@ -116,6 +116,6 @@ YD-Handoff: {"task":"P1.2","status":"review","owner":"p12","next_owner":"main","
 - `merged` / `done_unmerged`：只有祖先关系、patch-id 等价或可核验的同树同主题才算已合入；同树但无关的分支不算。未合入的不得写成完成。
 - `没有待处理交接`：主窗口从 [PRIORITIES.md](PRIORITIES.md) 取第一件已授权且前置齐的工作，先写任务卡再派工；需要新权限、新范围或 `⏸`/`🌱` 重启的，给用户一行事实、选项和推荐，不空转。
 
-处理完一次 `review` / `resume` / 合并核对后运行 `--receive <task> --head <head> --action <review|resume|merge-check|fix-handoff|prune-worktree|inspect> --next-owner <下一负责人> --note <结果>`；同一 HEAD 不再重复推荐，下一次提交产生新 HEAD 才重新进入队列。这是“续派已被消费”的证据，不靠旧提交文字猜已处理。
+处理完一次 `review` / `resume` / 合并核对后运行 `--receive <task> --head <head> --action <review|resume|merge-check|fix-handoff|prune-worktree|inspect> --next-owner <下一负责人> --note <结果>`；同一 HEAD 的回执只消费当时的状态，不再重复推荐同一动作；若随后分支合入 main、出现新提交或工作树变脏，会重新进入队列。合入后用 `--action merge-check` 收口为 `done`；未合入的 `merge-check` 仍是 `handled`，不得写成完成。这是“续派已被消费”的证据，不靠旧提交文字猜已处理。
 
 子代理窗口由主窗口保留 `sessionID`：worker 返回后，主窗口按上表用同一 `sessionID` 续派，或改派独立审者；不得把“worker 已结束”当成“任务已完成”。主窗口在回合结束前必须处理完所有可自动执行的 `review` / `active` / 合并收尾动作；只有只剩 `blocked`、需用户授权或用户停止时才停。

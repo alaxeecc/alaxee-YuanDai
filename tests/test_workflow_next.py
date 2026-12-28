@@ -198,3 +198,60 @@ def test_card_blocked_overrides_review_handoff(tmp_path):
     row = next(r for r in data["worktrees"] if (r.get("handoff") or {}).get("task") == "P1.2")
     assert row["kind"] == "blocked" and data["next_action"] is None
     assert not any(r["kind"] == "review" for r in data["worktrees"])
+
+
+def test_task_card_requires_explicit_valid_authorization_and_no_duplicate_fields(tmp_path):
+    card = tmp_path / "card.md"
+    missing = "task: X\nstatus: review\nowner: t\nnext_owner: main\nnext_action: review\nstop_point: done\ntrigger: user\n"
+    card.write_text(missing, encoding="utf-8")
+    parsed, error = wf.parse_card(missing, card)
+    assert parsed is None and "authorized" in error
+    invalid = missing + "authorized: maybe\n"
+    assert "true 或 false" in wf.parse_card(invalid, card)[1]
+    duplicate = invalid + "authorized: true\n"
+    assert "字段重复" in wf.parse_card(duplicate, card)[1]
+
+
+def test_done_card_overrides_stale_review_handoff(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", status="done", authorized=True)
+    _add_worktree(repo, tmp_path, "review", _handoff())
+    data = wf.inspect_repo(repo, main_ref="main")
+    row = next(r for r in data["worktrees"] if (r.get("handoff") or {}).get("task") == "P1.2")
+    assert row["kind"] == "done_unmerged" and data["next_action"]["kind"] == "done_unmerged"
+
+
+def test_merge_after_review_receipt_resurfaces_and_merge_check_closes(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2")
+    wt = _add_worktree(repo, tmp_path, "review", _handoff())
+    dispatch = tmp_path / "dispatch.json"
+    first = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    top = first["next_action"]
+    wf.save_dispatch(dispatch, [], task=top["task"], head=top["head"], action="review",
+                     next_owner="reviewer", note="已派独立审")
+    assert wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)["next_action"] is None
+    _git(repo, "merge", "--no-ff", "task/review", "-m", "merge review")
+    second = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    row = next(r for r in second["worktrees"] if Path(r["path"]).name == "review")
+    assert row["kind"] == "merged" and second["next_action"]["kind"] == "merged"
+    wf.save_dispatch(dispatch, wf.load_dispatch(dispatch), task=top["task"], head=top["head"],
+                     action="merge-check", next_owner="main", note="核对合入并收口")
+    third = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    row = next(r for r in third["worktrees"] if Path(r["path"]).name == "review")
+    assert row["kind"] == "done" and row["received_action"] == "merge-check"
+    assert third["next_action"] is None
+
+
+def test_dirty_after_receipt_resurfaces_for_owner(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2")
+    wt = _add_worktree(repo, tmp_path, "review", _handoff())
+    dispatch = tmp_path / "dispatch.json"
+    top = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)["next_action"]
+    wf.save_dispatch(dispatch, [], task=top["task"], head=top["head"], action="review",
+                     next_owner="reviewer", note="已派审")
+    (wt / "late.txt").write_text("late edit", encoding="utf-8")
+    data = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    row = next(r for r in data["worktrees"] if Path(r["path"]).name == "review")
+    assert row["kind"] == "review_dirty" and data["next_action"]["kind"] == "review_dirty"

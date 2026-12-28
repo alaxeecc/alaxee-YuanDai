@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 STATUSES = {"active", "blocked", "review", "done"}
-CARD_FIELDS = {"task", "status", "owner", "next_owner", "next_action", "stop_point", "trigger"}
+CARD_FIELDS = {"task", "status", "owner", "next_owner", "next_action", "stop_point", "trigger", "authorized"}
 ACTION_ORDER = {
     "review": 0,
     "review_dirty": 1,
@@ -116,6 +116,8 @@ def parse_card(text: str, card_path: Path) -> tuple[dict | None, str]:
     """任务卡是显式控制面，不写默认授权，不用旧提交当当前状态。"""
     fields = {}
     for key, value in re.findall(r"^([a-z_]+):\s*(.*?)\s*$", text or "", re.M):
+        if key in fields:
+            return None, f"任务卡字段重复：{key}"
         fields[key] = value.strip()
     missing = CARD_FIELDS - set(fields)
     if missing:
@@ -124,7 +126,10 @@ def parse_card(text: str, card_path: Path) -> tuple[dict | None, str]:
         return None, f"任务卡 status 无效：{fields['status']}"
     if not fields["next_action"] or not fields["stop_point"] or not fields["task"]:
         return None, "任务卡缺 task/next_action/stop_point"
-    fields["authorized"] = fields.get("authorized", "false").lower() == "true"
+    auth = fields["authorized"].lower()
+    if auth not in {"true", "false"}:
+        return None, "任务卡 authorized 必须是 true 或 false"
+    fields["authorized"] = auth == "true"
     fields["path"] = str(card_path)
     return fields, ""
 
@@ -227,11 +232,11 @@ def inspect_worktree(path: str, *, repo: Path, main_sha: str, main_tree: str,
     received = ""
     received_head = ""
     if handoff is not None:
+        # 回执按时间追加；同一 HEAD 有多条时以最后一条为准，避免旧 review 回执遮住后续 merge-check。
         for d in dispatch or []:
             if d.get("task") == task and d.get("head") == head:
                 received = d.get("action", "")
                 received_head = d.get("head", "")
-                break
 
     kind = "unregistered"
     if main_path and p.resolve() == Path(main_path).resolve():
@@ -244,25 +249,23 @@ def inspect_worktree(path: str, *, repo: Path, main_sha: str, main_tree: str,
         status_value = handoff["status"]
         if status_value == "blocked":
             kind = "blocked"
-        elif received:
-            if received == "merged" and merged and not dirty:
-                kind = "done"
-            elif received == "merge-check" and not merged:
-                kind = "done_unmerged"
-            elif received == "merged":
-                kind = "invalid"
-            else:
-                kind = "handled"
         elif status_value == "done":
             kind = "done" if merged and not dirty else "done_unmerged"
-        elif status_value == "blocked":
-            kind = "blocked"
-        elif merged and not dirty:
-            kind = "merged"
+        elif dirty:
+            # 工作树在回执后出现新改动时重新进入队列，回执只消费当时的状态。
+            if status_value == "review":
+                kind = "review_dirty"
+            elif status_value == "active":
+                kind = "resume_dirty"
+        elif merged:
+            # 合入是回执之后的新事实，必须重新暴露给主窗口；仅 merge-check 回执可收口。
+            kind = "done" if received == "merge-check" else "merged"
+        elif received:
+            kind = "handled"
         elif status_value == "review":
-            kind = "review_dirty" if dirty else "review"
+            kind = "review"
         elif status_value == "active":
-            kind = "resume_dirty" if dirty else "resume"
+            kind = "resume"
 
     if card_error and kind in ACTION_ORDER:
         kind = "invalid"
@@ -270,6 +273,8 @@ def inspect_worktree(path: str, *, repo: Path, main_sha: str, main_tree: str,
         kind = "blocked"
     elif handoff is not None and card is not None and card.get("status") == "blocked":
         kind = "blocked"
+    elif handoff is not None and card is not None and card.get("status") == "done":
+        kind = "done" if merged and not dirty else "done_unmerged"
 
     result = base
     result.update({
@@ -421,8 +426,7 @@ def render_text(data: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--repo", default=".", help="仓库根目录")
-    parser.add_argument("--task", help="创建/查看指定任务卡")
-    parser.add_argument("--authorize", action="store_true", help="为 --task 写入明确授权（禁止对 blocked/⏸/🌱 自动授权）")
+    parser.add_argument("--task", help="查看指定任务卡（只读）")
     parser.add_argument("--main-ref", default="origin/main", help="主线引用")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
     parser.add_argument("--dispatch-file", help="本地回执账本（默认在 Git 公共目录）")
@@ -443,9 +447,6 @@ def main(argv: list[str] | None = None) -> int:
             card, error = parse_card(card_path.read_text(encoding="utf-8"), card_path)
             if error or not card:
                 print(f"workflow_next: {error}", file=sys.stderr)
-                return 2
-            if args.authorize:
-                print("workflow_next: 不从命令行授予权限；请根据用户决定手工更新任务卡", file=sys.stderr)
                 return 2
             if args.json:
                 print(json.dumps(card, ensure_ascii=False, indent=2))
