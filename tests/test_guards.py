@@ -125,6 +125,20 @@ def test_decision_records_have_all_parts_and_unique_numbers():
         assert text.startswith(f"# {p.name[:4]} ") or p.name == "TEMPLATE.md", f"{p.name} 标题要以编号开头"
 
 
+def test_agent_reference_adapter_has_no_live_registration_path():
+    """The C-stage resolver stays unbound; no tool or config silently turns it on."""
+    from yuandai.agent_grants import ReferenceAdapter
+    from yuandai.config import Settings
+    from yuandai.tools import ToolRegistry
+
+    source = (ROOT / "yuandai" / "agent.py").read_text(encoding="utf-8")
+    assert "agent_grants" not in source
+    registry = ToolRegistry(Settings())
+    names = set(registry.all_tools())
+    assert not {"reference.resolve", "agent_reference"} & names
+    assert ReferenceAdapter().resolver is None
+
+
 def test_postmortems_have_all_parts_and_a_real_check():
     recs = _records("docs/postmortems", r"\d{4}-\d{2}-\d{2}-")
     for p in recs + [ROOT / "docs/postmortems/TEMPLATE.md"]:

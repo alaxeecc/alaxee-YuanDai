@@ -111,7 +111,8 @@ def isolate(root: Path, *, weekly_readonly: bool = False) -> list[str]:
     for key in ('HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP', 'TMPDIR'):
         os.environ[key] = str(root)
     os.environ.update(YUANDAI_HOME=str(root / 'home'), YUANDAI_BACKUP_DIR=str(root / 'backup'),
-                      YUANDAI_NO_PY_HOOK='1', PYTEST_DISABLE_PLUGIN_AUTOLOAD='1')
+                      YUANDAI_NO_PY_HOOK='1', PYTEST_DISABLE_PLUGIN_AUTOLOAD='1',
+                      AUDIT_HARNESS_ACTIVE='1')
     tempfile.tempdir = str(root)
     sys.dont_write_bytecode = True
     violations = []
@@ -173,7 +174,7 @@ def run(root: Path, weekly_round: str | None = None, *, weekly_readonly: bool = 
     else:
         targets = ['test_memory_acceptance.py', 'test_memory_isolation.py', 'test_weekly_blind.py',
                    'test_weekly_score.py', *REGRESSIONS]
-    targets.extend(['test_memory_prompt_history.py', 'test_memory_scope.py'])
+    targets.extend(['test_agent_grants_local.py', 'test_memory_prompt_history.py', 'test_memory_scope.py'])
     code = pytest.main([
         '-q', '--noconftest', '-p', 'no:cacheprovider', '-p', 'no:logging', '-p', 'no:tmpdir',
         '--tb=short', '-c', str(ROOT / 'pytest.ini'),
@@ -189,12 +190,16 @@ def run(root: Path, weekly_round: str | None = None, *, weekly_readonly: bool = 
     summary = f'周报只读快照 {snapshots}/60'
     if not weekly_readonly:
         summary += f'，合成场景 {delivered}/60，周报写入回放 {weekly}/60'
-    if not code and (delivered != required or weekly != required or snapshots != 60 or count.skipped):
-        print(f'验收不完整：{summary}，跳过 {len(count.skipped)} 项', file=sys.stderr)
+    curriculum_skips = [node for node in count.skipped
+                        if 'test_agent_grants_local.py' not in node]
+    if not code and (delivered != required or weekly != required or snapshots != 60 or curriculum_skips):
+        print(f'验收不完整：{summary}，跳过 {len(curriculum_skips)} 项；'
+              f'本地授权隔离专项环境跳过 {len(count.skipped) - len(curriculum_skips)} 项', file=sys.stderr)
         return 1
     if not code:
         other = len(count.passed) - delivered - weekly - snapshots
-        print(f'隔离体检通过：{summary}，另 {other} 项检查，无越界记录。')
+        print(f'隔离体检通过：{summary}，另 {other} 项检查；'
+              f'本地授权隔离专项环境跳过 {len(count.skipped)} 项，无越界记录。')
     return int(code)
 
 

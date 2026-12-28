@@ -172,7 +172,10 @@ class TaskRun:
         try:
             _write_atomic(self.dir / "checkpoint.json",
                           {"task_id": self.task_id, "seq": self.seq, "ts": time.time(),
-                           "messages": messages, **extra})
+                           "messages": messages,
+                           **{k: v for k, v in extra.items()
+                              if k not in {"agent_grants", "reference", "resolved_refs",
+                                           "reference_results", "grant_decisions"}}})
         except OSError:
             pass
 
