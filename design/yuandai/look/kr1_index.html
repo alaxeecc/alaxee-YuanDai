@@ -25,25 +25,32 @@ dialog{border:none;border-radius:10px;background:var(--paper);color:inherit;widt
 <body>
 <main><header><div><div class="kicker">YUANDAI　/　KR1</div><h1>远黛 · 选片册</h1></div>
 <p>先看是不是同一张脸，再看两颗痣。点缩略图与初始图并排看，点「大图」查看原尺寸。只读索引；已确认的修复稿另存，原 JPG 保留可对照，不代表入选。</p></header></main>
-<nav aria-label="选片册目录"><a href="#anchor">身份参考 04</a><a href="#faces">后续生成 19</a><a href="#inputs">原始输入 13</a><a href="#history">旧稿与缺图</a><a href="#pool">原图库 60</a><a href="#brief">补图建议</a></nav>
+<nav aria-label="选片册目录"><a href="#anchor">身份参考 06</a><a href="#headref">角度与头部结构 08</a><a href="#faces">后续生成 19</a><a href="#bodyexp">全身实验 04</a><a href="#inputs">原始输入 13</a><a href="#history">旧稿与缺图</a><a href="#pool">原图库 60</a><a href="#brief">补图建议</a></nav>
 <main>
 <noscript>请用本机浏览器打开此文件并启用 JavaScript。可直接看 <a href="lora_dataset/pick_kr_1_face.jpg">初始图</a> 或 <a href="lora_dataset.md">文字索引</a>。</noscript>
-<section id="anchor"><div class="kicker">01　/　IDENTITY</div><h2>一张初始图，三张角度参考</h2>
-<p>五官、脸型与痣位只认 pick_kr_1_face；其余三张只解释转头时的变化。两颗痣都在人物右脸（正面看画面左边）：眼下靠外的一颗较淡，嘴角下方的一颗较清楚。看不到的那侧不补痣，不水平翻图。</p>
+<section id="anchor"><div class="kicker">01　/　IDENTITY</div><h2>一张身份主锚，五张脸部角度参考</h2>
+<p>五官、脸型与痣位只认 pick_kr_1_face；其余五张只解释转头、遮挡与表情变化。两颗痣都在人物右脸（正面看画面左边）：眼下靠外的一颗较淡，嘴角下方的一颗较清楚。看不到的那侧不补痣，不水平翻图。</p>
 <div class="grid" id="refs"></div></section>
+<section id="headref"><div class="kicker">01B　/　ANGLE &amp; HEAD</div><h2>角度参考 5 张 · 头部结构 3 张</h2>
+<p>两张 3/4 原图由主人确认只作角度参考，不定义身份、不入训。2026-12-28 已清 <b>b9023…</b> 左脸两处额外暗点、清 <b>head_left</b> 左脸两处额外暗点；生效稿另存 <code>kr1_reviewed/</code>，原图保留对照。head_front_final 与 head_right 的两颗点在人物右脸，是应保留的身份标志痣。</p>
+<div class="grid" id="headref-grid"></div></section>
 <section id="faces"><div class="kicker">02　/　REVIEW</div><h2>后续生成 · 19 张</h2>
 <p>按主要用途分组，每张只列一次。「原图」指当时生成的未裁版本；有过局部修复的，另列「修前」。先审五官，明显不像的不靠挪痣补救。</p>
 <div id="review-note"></div><div id="groups"></div></section>
-<section id="inputs"><div class="kicker">03　/　SOURCES</div><h2>原始输入 · 13 张</h2>
-<p>8 张 WebP、3 张独立 PNG、2 张角度放大参考。前 11 张各有一版对应的校色或转换稿，放在副本里。点「看对应稿」可与初始图比较，再切换左图核对输入。每组只算一个来源。</p>
+<section id="bodyexp"><div class="kicker">02B　/　BODY REFERENCE</div><h2>全身参考 · 正面与受限背面暂行 + 2 张失败/撤下记录</h2>
+<p><b>00099 是当前暂行采用的全身正面参考，不要求重做。</b>00040 为已否决的皮肤编辑衍生。00005 三视图已逐张审：<b>正面不过</b>（脸偏离 KR1、双手手指粘连）、<b>朝画面右的正侧不过</b>（露出的右脸两痣不可辨、侧脸偏幼）、<b>背面仅轮廓/发长暂行可用</b>（上背受长发遮挡）。另有以 00099 为身体参考、t_kr1_34_face 为脸参考的单独朝画面右 3/4 生成图：转向与轮廓可看，但脸部身份与 KR1 不够一致、脚下余量过紧、手指辨识不足；**已撤下，不再称候选，也不计为通过视角**。详见 <a href="ASSET_MANIFEST_2026-12-26.md">资产总账</a>。</p>
+<p><b>新增正面对照：</b>对比 <a href="KR1_FACE_CHECK_2026-12-27.png">KR1 身份主锚、`front_kr_1_face` 放大输入、`00099` 与 `00005` 正面</a>。`00099` 的工作流输入不是 KR1 主锚原图，而是辅助正脸的高分放大；脸颈仍连贯，但眉眼细节与色温有差别。保留现图，按实际图审片；不把追溯发现当成重做指令。</p>
+<div class="grid" id="bodyexp-grid"></div></section>
+<section id="inputs"><div class="kicker">03　/　SOURCES</div><h2>原始输入与诊断 · 11 个独立卡片（加 2 张已在角度区展示的 3/4）</h2>
+<p>8 张 WebP、3 张 PNG、2 张 Qwen 诊断图。b9023 与 c6177 已在上方作为 3/4 角度参考展示；此处保留 5acef 来源输入登记。历史校色/转换稿随重复副本清理；这里只保留原始输入作为来源，每组只算一个来源。</p>
 <div class="grid" id="raw"></div></section>
-<section id="history"><div class="kicker">04　/　ARCHIVE</div><h2>仅副本有裁切 · 2 张</h2>
-<p>主目录还有同名字幕，以下显示副本里的 JPG，不恢复、不纳入 19 张。旧 ZIP 是修复前快照，不能直接拿来训练。</p><div class="grid" id="missing"></div></section>
-<details id="pool"><summary>05　原图库 · 60 张，含未选用的旧尝试</summary><p>19 张对应本轮候选、2 张只在副本有裁切，余下 39 张仅供追溯。按历史编号列出，不把曾经剔除的图重新纳入候选。</p><div class="grid" id="sources"></div></details>
+<section id="history"><div class="kicker">04　/　ARCHIVE</div><h2>历史仅有裁切 · 2 张（副本已清理）</h2>
+<p>主目录还留有 29、60 的字幕；裁切 JPG 原在已清理的副本中，当前只保留未裁原图（见原图库），不恢复裁切、不纳入 19 张。旧 ZIP 是修复前快照，不能直接拿来训练。</p><div class="grid" id="missing"></div></section>
+<details id="pool"><summary>05　原图库 · 60 张，含未选用的旧尝试（只读追溯）</summary><p>19 张对应本轮候选、2 张的裁切原在副本（已清理），余下 39 张仅供追溯。按历史编号列出，不把曾经剔除的图重新纳入候选。</p><div class="grid" id="sources"></div></details>
 <section id="brief"><div class="kicker">06　/　NEXT</div><h2>先用现有图试，不为凑数补拍</h2>
 <p class="note">先以初始图配合相应角度，在本地试正面说话、转头、低头看书、户外散射光。只要脸稳定，就不必训练。只有换场景反复变脸、而且需要批量出图时，才值得在固定底模上测试身份 LoRA。两颗痣仍需逐张核对。</p>
-<p>缺口按顺序核对：① 自然说话、嘴唇微分，先查原图 28；② 与现有 3/4 相反的方向，鼻尖朝画面左、两眼都可见，先查现有角度备选；③ 轻抬头或轻俯拍、双眼可见。只有缺合格版本才逐张补，保留未裁原图。不要求身材图。</p></section>
-<footer>只读 · 主目录 23 对 JPG/TXT ＋ 13 张输入 ＋ 2 份无图字幕；修复稿 6 张另存 kr1_reviewed。编号是来源，不是评分。<a href="lora_dataset.md">文字清单</a>　<a href="#anchor">回到初始图 ↑</a></footer>
+<p>右向正侧方向已有输入候选 `7a14…` 与 `d030…`，但均待批准；优先并排核对 7a14：脸部轮廓与右脸嘴角下标志痣可辨。d030 嘴角下方暗线较重，先留作次选，不合并两图。自然说话、嘴唇微分可查未裁原图 28；轻抬头/轻俯拍是可选补充。身体全身视角缺口与验收证据见资产总账/逐图审查记录；当前不把半身图当必需项。</p></section>
+<footer>只读 · 主目录 23 对 JPG/TXT ＋ 13 张输入/诊断（其中 2 张 3/4 仅角度） ＋ 2 份无图字幕；修复稿 11 张另存 kr1_reviewed（含 b9023 与 head_left）；头部结构 3 张；全身参考/审查 4 张归档 body_experiment_2026-12-26（不入训）。生效版本以 <a href="ASSET_MANIFEST_2026-12-26.md">资产清单</a> 为准。编号是来源，不是评分。<a href="lora_dataset.md">文字清单</a>　<a href="#anchor">回到初始图 ↑</a></footer>
 </main>
 <dialog id="compare" aria-label="双图对照">
 <div class="row"><button id="switch" type="button">切换左图</button><strong id="position"></strong><button type="button" id="close">关闭 ×</button></div>
@@ -52,7 +59,7 @@ dialog{border:none;border-radius:10px;background:var(--paper);color:inherit;widt
 </dialog>
 <script>
 const $ = id => document.getElementById(id);
-const root = 'lora_dataset/', backup = 'lora_dataset - 副本/', variants = backup + 'candidates/';
+const root = 'lora_dataset/';
 const pick = root + 'pick_kr_1_face.jpg';
 const stems = `test_01_desk_read test_02_talk cand_03_eyes_closed cand_04_soft_smile cand_05_serious cand_06_look_up cand_07_side_reading cand_08_turn_back cand_10_grey_knit cand_11_beige_trench
 cand_14_navy_cardigan cand_15_navy_cardigan_desk cand_16_desk_talk1 cand_17_desk_talk2 cand_18_champagne_knit cand_19_navy_dress cand_20_home_morning cand_21_reading_chin_hand cand_22_laugh_window cand_23_white_shirt_window
@@ -73,15 +80,13 @@ const inputs = [
   ['5ca9805a-685e-455b-bcea-ef22d6a24d50.webp','正面 · 闭唇微笑'],
   ['7509551c-25b1-4565-b774-fa835f2a20be.webp','低头看书'],
   ['b8fd0196-ae0e-40c6-86ae-ed41855dc3f5.webp','室内 · 暖灯'],
-  ['7a14d3d5-c3b1-40f5-a486-ef4647577bf2.webp','右向侧脸 A','与 d0300529 用途相近'],
-  ['d0300529-86e5-4404-8773-7f6d300be8b5.webp','右向侧脸 B','与 7a14d3d5 用途相近'],
+  ['7a14d3d5-c3b1-40f5-a486-ef4647577bf2.webp','人物左转正侧 · 优先核对','鼻尖朝画面右，右脸嘴角下标志痣可辨；眼鼻唇轮廓清楚。候选待主锚并排审批，不计为已批准参考。'],
+  ['d0300529-86e5-4404-8773-7f6d300be8b5.webp','人物左转正侧 · 次选留档','与 7a14 接近但不是同图；嘴角下方有较重暗线/阴影，唇部状态不同。保留输入，不列优先候选。'],
   ['b39f0e50-2b6d-4fa9-9a04-6fc31716dce9.webp','户外正面 A','与 d34311ce 近重复'],
   ['d34311ce-1aad-43c5-8c12-c7ffb25bfb75.webp','户外正面 B','与 b39f0e50 近重复'],
-  ['c6177bfa-b6bd-498b-8c83-29b4e3cd7aff.png','3/4 角度','角度备选','new_3q_clean'],
   ['Qwen_image_2.1_00004.png','闭眼微笑','与 35 构图相近','qwen_00004'],
   ['Qwen_image_2.1_00007.png','蓝衬衫正面','与 05 构图相近','qwen_00007'],
-  ['5acef352-1505-4951-8ac6-badf7e3ec709.png','角度放大参考 A','只查细节，不增加样本数'],
-  ['b9023dda-b5f8-4a28-9eda-e55fcfd85025.png','角度放大参考 B','只查细节，不增加样本数']
+  ['5acef352-1505-4951-8ac6-badf7e3ec709.png','角度放大参考','只查细节，不增加样本数']
 ];
 const notes = {
   front_kr_1: '视角衍生 · 正面。构图、发型、光线和笑意都接近初始图，遵循度最高。右眼下 (252,390) 与右嘴角下 (312,555) 两颗痣位置对，眼下略深（局部对比约 28，初始约 17）；左脸 (493,489) 只有极淡小点（约 6，正常观看不可见），不建议动。建议保留作正面视角参考。',
@@ -103,14 +108,14 @@ const notes = {
   cand_26: '26 号 · 已确认保留作藏蓝开衫、自然窗光下的无笑直视参考。眼尾和鼻尖接近初始图，唇宽显窄，妆淡、肤色偏暖。右眼下 (287,425) 略深，右嘴角下 (351,589) 深浅接近初始图。左颊 (562,419)、(512,521) 两处极淡，正常大小不显眼，暂不修。',
   cand_49: '49 号 · 建议保留作半扎发正面浅笑参考，不修。眼尾、唇峰和微笑接近初始图。右眼下 (272,439) 略深、右嘴角下 (328,591) 略淡，仍是眼下淡、嘴角下深。左颊 (549,433) 极淡，未见明确多余痣。',
   cand_53: '53 号 · 低马尾、白 T 恤、窗光浅笑。已按确认清除 A (362,428) 与 B (554,529)，减淡右眼下标志痣 (336,439)，略加深右嘴角下痣 (395,595)。当前为修复稿，原 JPG 可对照。',
-  cand_37: '37 号 · 米白针织衫、窗边侧光浅笑。已按统一修复：清除右眼下 A 点 (285,380) 与左颊 B 点 (553,389)，并减淡右眼下标志痣 (259,392)、略加深右嘴角下标志痣 (319,558)。当前为修复稿，原 JPG 可对照。'
-  cand_42: '42 号 · 黑针织开衫、暗光暖调。已按确认清除右眼下附近多余暗点 A (368,420) 与对侧脸颊多余暗点 B (576,529)。除 A/B 清除外，五官与两颗标志痣未改。当前为修复稿，原 JPG 可对照。'
-  ,cand_57: '57 号 · 公园树荫直视。面部光线偏绿但五官结构与初始图一致。两颗标志痣均出现在人物右脸（画面左侧）且未见第三颗明显多余点；局部暗点更像树荫/皮肤纹理，不建议修图。建议保留作自然户外光参考，不入额外修复。'
+  cand_37: '37 号 · 米白针织衫、窗边侧光浅笑。已按统一修复：清除右眼下 A 点 (285,380) 与左颊 B 点 (553,389)，并减淡右眼下标志痣 (259,392)、略加深右嘴角下标志痣 (319,558)。当前为修复稿，原 JPG 可对照。',
+  cand_42: '42 号 · 黑针织开衫、暗光暖调。已按确认清除右眼下附近多余暗点 A (368,420) 与对侧脸颊多余暗点 B (576,529)。除 A/B 清除外，五官与两颗标志痣未改。当前为修复稿，原 JPG 可对照。',
+  cand_57: '57 号 · 公园树荫直视。面部光线偏绿但五官结构与初始图一致。两颗标志痣均出现在人物右脸（画面左侧）且未见第三颗明显多余点；局部暗点更像树荫/皮肤纹理，不建议修图。建议保留作自然户外光参考，不入额外修复。'
 };
 const pendingFix = new Set();
 const reviewed = {cand_04: 'kr1_reviewed/cand_04_face.png', t_kr1_side: 'kr1_reviewed/t_kr1_side_face.png', t_kr1_34: 'kr1_reviewed/t_kr1_34_face.png', cand_45: 'kr1_reviewed/cand_45_face.png', cand_23: 'kr1_reviewed/cand_23_face.png', cand_41: 'kr1_reviewed/cand_41_face.png', cand_53: 'kr1_reviewed/cand_53_face.png', cand_37: 'kr1_reviewed/cand_37_face.png', cand_42: 'kr1_reviewed/cand_42_face.png'};
 for (const text of Object.values(notes)) element($('review-note'), 'p', text, 'note');
-const categories = {refs:[], faces:[], raw:[], versions:[], missing:[], sources:[]};
+const categories = {refs:[], headref:[], faces:[], bodyexp:[], raw:[], versions:[], missing:[], sources:[]};
 function element(parent, type, text = '', cls = '') {
   const node = document.createElement(type);
   node.textContent = text;
@@ -150,33 +155,43 @@ function card(container, category, item) {
 }
 function face(container, category, stem, title, src, tag) {
   const name = stem + '_face', file = name + '.jpg';
-  const repaired = ['t_kr1_side','cand_03','cand_27','cand_29','cand_36','cand_41','cand_57','cand_60'].includes(stem);
   const fixed = reviewed[stem];
-  const before = fixed ? root + file : repaired ? backup + '_attic/retouch_originals/' + file : null;
-  const earlier = fixed && repaired ? backup + '_attic/retouch_originals/' + file : null;
+  const before = fixed ? root + file : null;
+  const earlier = null;
   card(container, category, {name, title, tag:pendingFix.has(stem) ? '初审 · 待确认' : fixed ? '初审 · 已修' : notes[stem] ? '初审 · 未改图' : tag, note:notes[stem],
-    path:fixed || (category === 'missing' ? backup : root) + file, src, before, earlier, txt:root + name + '.txt'});
+    path:fixed || root + file, src, before, earlier, txt:root + name + '.txt'});
 }
 for (const [stem,title] of [['pick_kr_1','初始图 · 唯一细节标准'],['front_kr_1','正面'],['t_kr1_34','3/4 · 回望'],['t_kr1_side','侧面 · 鼻尖向左']]) {
   face($('refs'), 'refs', stem, title, stem + '.jpg', stem === 'pick_kr_1' ? '唯一基准' : '视角衍生');
 }
+for (const [path,title,hint,tag] of [
+  ['kr1_reviewed/b9023dda-b5f8-4a28-9eda-e55fcfd85025.png','b9023… · 人物右转 3/4','左脸两处额外暗点已清（眼下 595,699；嘴角上方 503,891）；仅角度参考，不定义身份、不入训。','修复生效'],
+  ['lora_dataset/c6177bfa-b6bd-498b-8c83-29b4e3cd7aff.png','c6177… · 人物左转 3/4','仅角度参考；眼妆偏重、眼下痣偏大；未修。','仅角度'],
+  ['lora_dataset/head_front_final.jpg','head_front_final · 盘发正面','有效头部结构参考；人物右脸两颗标志痣保留。','头部结构'],
+  ['kr1_reviewed/head_left.png','head_left · 盘发朝画面左','人物左脸两处额外暗点已清（眼下 233,497；嘴角下方 192,703）；结构参考，不替代脸锚。','修复生效'],
+  ['lora_dataset/head_right.jpg','head_right · 盘发朝画面右','有效头部结构参考；人物右脸两颗标志痣保留。','头部结构']
+]) card($('headref-grid'),'headref',{path,title,name:path.split('/').pop(),hint,tag});
 for (const [title, group] of groups) {
   element($('groups'), 'h3', title + '　/　' + Object.keys(group).length);
   const grid = element($('groups'), 'div', '', 'grid');
   for (const id of Object.keys(group).sort()) face(grid, 'faces', 'cand_' + id, id + ' · ' + group[id], source.get(id), '待审');
 }
-for (const [file,title,hint,suffix] of inputs) {
+for (const [file,title,hint] of [
+  ['minimax_h3_image_16gb_00099_.png','当前最佳 · 暂行全身正面参考','MiniMax H3 Image cfg=1 换脸编辑结果。主人反复尝试后比较满意、当前唯一较好的全身图；保留使用，已知脸身质感差异未解决。'],
+  ['Qwen_image_2.1_00040.png','失败衍生 · 不作当前版本','从 00099 做 Qwen 皮肤统一，用户反馈出现瓷器反光、效果更差；仅留失败记录。'],
+  ['MiniMax H3 Image Character Sheet Designer_00005_.webp','角色设定表 · 逐张审：正/侧不过，背面暂行过','自 00099 生成三视图。正面脸非 KR1、双手指粘连；朝画面右的正侧右脸无清楚双痣、偏幼；背面外轮廓与发长可暂用（上背被长发遮）。'],
+  ['yuandai_3q_fullbody_00099_bodyref_candidate_2026-12-27.png','已撤下 · 3/4 全身生成图，不作候选','脸部身份与 KR1 不够一致；脚下余量约 6 像素过紧；近手指辨识不足、远手遮挡。仅留审查追溯，不进入可用参考或训练。']
+]) card($('bodyexp-grid'), 'bodyexp', {path:'body_experiment_2026-12-26/' + file, name:file, title, hint, tag:'实验 · 非训练'});
+for (const [file,title,hint] of inputs) {
   const webp = file.endsWith('.webp'), name = file.startsWith('Qwen') ? file : file.slice(0,8);
-  const edit = webp ? 'retouch_' + name : suffix;
-  card($('raw'), 'raw', {path:root + file, name, title, hint, tag:webp ? 'WebP · 有校色稿' : edit ? 'PNG · 有转换稿' : '仅参考',
-    version: edit ? variants + 'yd_cand_' + edit + '.jpg' : null});
+  card($('raw'), 'raw', {path:root + file, name, title, hint, tag:webp ? 'WebP · 原图' : 'PNG · 原图'});
 }
-for (const [id,title] of [['29','香槟针织 · 金窗光'],['60','傍晚 · 街头']]) face($('missing'), 'missing', 'cand_' + id, id + ' · ' + title, source.get(id), '历史 · 不恢复');
+for (const [id,title] of [['29','香槟针织 · 金窗光'],['60','傍晚 · 街头']]) card($('missing'), 'missing', {name:'cand_' + id + '_face.jpg', title:id + ' · ' + title, hint:'裁切 JPG 原在副本中，随副本清理；未裁原图保留在原图库。', path:source.get(id), tag:'历史 · 无裁切'});
 function revealPool() {
   if (categories.sources.length) return;
   for (const [id,path] of source) {
     const name = path.split('/').pop();
-    const tag = categories.faces.some(x => x.src === path) ? '对应主目录' : ['29','60'].includes(id) ? '对应副本' : '留档';
+    const tag = categories.faces.some(x => x.src === path) ? '对应主目录' : ['29','60'].includes(id) ? '历史 · 仅未裁' : '留档';
     card($('sources'), 'sources', {name, path, title:'原图 ' + id, tag});
   }
 }

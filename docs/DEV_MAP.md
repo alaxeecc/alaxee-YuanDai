@@ -29,10 +29,10 @@ flowchart TD
     D --> D2["✅ auto_any 自动换模型 #362"]
     D --> D3["✅ ⑥ 技能沙箱+准入闸 #363-#367"]
     D --> D4["✅ ⑤⑥ 考试变体 82610f5 / 评估 v12"]
-    E --> E1["✅ 12-09 LoRA 历史封闭集 25 张 #399"]
-    E --> E2["⏸ SCENE_VIDEO 方案<br/>等主人拍板 / H3 搁置"]
+    E --> E1["✅ 12-09 LoRA 历史素材封闭集 25 张 #399<br/>⚠ AutoDL 训练结果待核"]
+    E --> E2["🔄 远黛角色素材生产<br/>清点现有图 / 逐张验收 / 按需准备 LoRA"]
     E --> E3["🔄 雨中黄昏 · 第 7 格静帧工作流<br/>07-A 灰图排查"]
-    E --> E4["⏸ KR1 素材审计与修复<br/>候选待拍板 / 身材标准未定"]
+    E --> E4["⏸ KR1 人脸选片/素材归档<br/>素材审完 / 按需再开"]
     C --> C1["✅ 批 1/2/5 + 主页面 D-1..D-6"]
     C --> C2["✅ 批 3 圆角/间距/字号 · 批 4 时长"]
     C --> C3["✅ 批 6 Logo 矩阵<br/>docs/BRAND_MATRIX.md"]
@@ -94,9 +94,9 @@ flowchart TD
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
 | 雨中黄昏 · 第 7 格静帧工作流 | 🔄 | 12-16 [07-A/B/C](../design/yuandai/look/comfy/rain-07/README.md)静态检查不代表出图成功。07-A 实跑 20 步后全灰；[VAE 隔离对照](../design/yuandai/look/comfy/rain-07/vae-control.png)26 份解码未复现，含 BF16 原尺寸整图、FP32 显卡方图分块。未重跑采样，根因未定。 |
-| SCENE_VIDEO 影级预渲染方案（她在房间里生活） | ⏸ | `docs/SCENE_VIDEO_PLAN.md`（12-09 方案稿，**等他拍板方向**） |
-| 租 4090 训练 LoRA（AutoDL 实例 617） | 🔄 | 已训完待下权重验收（REPO_MAP §6，12-09） |
-| KR1 素材审计与修复整理（候选待拍板） | ⏸ | [本地选片册](../design/yuandai/look/kr1_index.html)；[现行清单](../design/yuandai/look/lora_dataset.md)；[历史审计](../design/yuandai/look/lora_dataset_audit_2026-12-22.md)；[PROJECT_STATE](../PROJECT_STATE.md)；主目录现为 1 初始 + 3 视角 + 19 后续、另有 13 输入；副本含 11 份处理稿，29/60 不恢复；后续生成图已逐张复审完成（19/19）；42 已按确认修，57 公园树荫直视保留不修；26 确认保留暂不修，44、49 建议不修；53 清 A/B 并调痣深浅、41 调痣深浅、04/45/23 清左脸浅点、侧脸清 A、3/4 调眼下痣并清左脸浅点，7 张修复稿另存 `kr1_reviewed`；三张视角衍生已审，身材标准未定 |
+| 远黛角色素材生产（场景/视频前置） | 🔄 | 只盘点主人指定的 `lora_dataset/`、`kr1_reviewed/`。分类总表见[素材目录](../design/yuandai/look/ASSET_CATALOG_2026-12-28.md)、[逐图审查](../design/yuandai/look/ASSET_AUDIT_2026-12-28.md)、[生产登记](../design/yuandai/look/ASSET_PRODUCTION_REGISTER.md)；19 张已选脸、5 张已登记脸部角度参考、13 张来源/诊断输入（7a14 右向正侧待审批优先候选，d030 次选留档）、11 张修复生效图（新增 `head_left.png`、`b9023…png`）。3 张 `head_*` 为有效头部结构参考；两张左右 3/4 仅作角度参考，不定义身份、不入训；7a14 右向正侧候选待审批，d030 次选留档。现有 `00099` 暂作正面全身比例参考；3/4 全身生成图已撤下、不作候选。已清理 93 个重复副本文件。50 图矩阵停止；训练集未改。 |
+| 4090 / 旧 Kolors LoRA | ⏸ | **不租新卡、不新训**是主人的明确裁定；历史上同时存在 “617 训完待下载” 和权重表 “未训练” 两种说法。工作区及本机未找到可验证的匹配 Kolors 权重或成功标记；当前状态记“待核”，不宣称旧训练已成功或未做。[模型清单](../design/yuandai/appearance/models/MANIFEST.md) |
+| KR1 人脸选片与素材归档 | ⏸ | [本地选片册](../design/yuandai/look/kr1_index.html)；[资产总账](../design/yuandai/look/ASSET_MANIFEST_2026-12-26.md)；[现行清单](../design/yuandai/look/lora_dataset.md)；19 张后续候选已逐张审完；11 张修复版已登记；新增[正面人脸输入对照](../design/yuandai/look/KR1_FACE_CHECK_2026-12-27.png)与[逐图审查记录](../design/yuandai/look/ASSET_AUDIT_2026-12-28.md)，并记下 `00099` 使用的 face input 与身份主锚不是同一文件。基准仍为 `pick_kr_1_face`；按当前材料无需重做已有脸或替换锚点。 |
 
 ## F · 本机模型（docs/PLAN_BRAIN_PAGE.md）
 
@@ -173,10 +173,10 @@ flowchart TD
 | D · 缺口⑥ 技能沙箱第 1 步 + 准入闸 2 层 + 多题归纳 | ✅ | #363/#364/#366/#367（12-08） |
 | D · ⑥ ⑤：同题异参变体 + 评估题面按种子变异 | ✅ | `82610f5`（12-09）、`485e882` |
 | E · KR 1 参考图（韩系妆锁）→ appearance 定版 | ✅ | `3e1b457` / `8a3fcbd`（12-09） |
-| E · LoRA 封闭集 25 张（7 轮候选，他逐张挑）+ zip + 教学文档 | ✅ | `a8d0b02`→`58f341d`（#382–#399） |
+| E · LoRA 训练素材封闭集 25 张（7 轮候选，他逐张挑）+ zip + 教学文档 | ✅ | `a8d0b02`→`58f341d`（#382–#399）；这只说明训练素材准备完成。旧 AutoDL 617 / Kolors 训练记录与权重清单冲突，权重无匹配验收证据；是否训练完成待核，见 [模型清单](../design/yuandai/appearance/models/MANIFEST.md) |
 | E · ComfyUI 换脸工作流 + 扩图锚图（op/hb/全身候选） | ✅ | `0c61ee3` `e931c8c` `a881d0d` `536ce0b` `f3e1b2d`（12-09） |
 | E · 远黛 v2 全身候选（丰满但写实十组） | ✅ | `536ce0b` |
-| E · H3/FL2VA 本机视频生成 | 🪓（搁置） | 12-09：单机装不下（原案 KR 1 视频线搁置） |
+| E · H3/FL2VA 本机视频生成 | ⏸（12-27 等人物素材就绪） | 12-26 只读核对过本机 ComfyUI 模板/保存工作流；主人 12-27 明确**现阶段不考虑视频流**，须先把完整人物素材包定稿并验收。没有下载、安装或运行视频采样；当前前置盘点详见 [SCENE_VIDEO_PLAN](SCENE_VIDEO_PLAN.md) |
 | E · 本地 AMD 训练 LoRA（路线 C） | 🪓 | ROADMAP 里不推荐（无 bf16/显存），弃用 |
 | F · 脑内模型路由 2~4 步（TOP_AGENT 〇 第 5/6 条） | ✅ | `a27c276` 对账（#348） |
 | G · 记忆考试 v3（anning 4 题） | ✅ | #352 |
