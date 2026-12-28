@@ -230,13 +230,15 @@ def test_merge_after_review_receipt_resurfaces_and_merge_check_closes(tmp_path):
     top = first["next_action"]
     wf.save_dispatch(dispatch, [], task=top["task"], head=top["head"], action="review",
                      next_owner="reviewer", note="已派独立审")
-    assert wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)["next_action"] is None
+    early = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    assert early["next_action"] is None
     _git(repo, "merge", "--no-ff", "task/review", "-m", "merge review")
     second = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
     row = next(r for r in second["worktrees"] if Path(r["path"]).name == "review")
     assert row["kind"] == "merged" and second["next_action"]["kind"] == "merged"
     wf.save_dispatch(dispatch, wf.load_dispatch(dispatch), task=top["task"], head=top["head"],
-                     action="merge-check", next_owner="main", note="核对合入并收口")
+                     action="merge-check", next_owner="main", note="核对合入并收口",
+                     merge_verified=True, merge_sha=second["main_sha"], merge_reason=row["merge_reason"])
     third = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
     row = next(r for r in third["worktrees"] if Path(r["path"]).name == "review")
     assert row["kind"] == "done" and row["received_action"] == "merge-check"
@@ -255,3 +257,42 @@ def test_dirty_after_receipt_resurfaces_for_owner(tmp_path):
     data = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
     row = next(r for r in data["worktrees"] if Path(r["path"]).name == "review")
     assert row["kind"] == "review_dirty" and data["next_action"]["kind"] == "review_dirty"
+
+
+def test_early_merge_check_receipt_does_not_close_future_merge(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2")
+    _add_worktree(repo, tmp_path, "review", _handoff())
+    dispatch = tmp_path / "dispatch.json"
+    top = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)["next_action"]
+    # 先在尚未合入时写 merge-check；回执不得预先授权未来合入自动收口。
+    wf.save_dispatch(dispatch, [], task=top["task"], head=top["head"], action="merge-check",
+                     next_owner="main", note="当时尚未合入", merge_verified=False)
+    early = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    assert early["next_action"]["kind"] == "review"
+    _git(repo, "merge", "--no-ff", "task/review", "-m", "merge review")
+    after = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    row = next(r for r in after["worktrees"] if Path(r["path"]).name == "review")
+    assert row["kind"] == "merged" and after["next_action"]["kind"] == "merged"
+
+
+def test_merge_check_receipt_requires_current_ancestor_proof(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2")
+    _add_worktree(repo, tmp_path, "review", _handoff())
+    dispatch = tmp_path / "dispatch.json"
+    top = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)["next_action"]
+    _git(repo, "merge", "--no-ff", "task/review", "-m", "merge review")
+    merged = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    main_sha = merged["main_sha"]
+    wf.save_dispatch(dispatch, [], task=top["task"], head=top["head"], action="merge-check",
+                     next_owner="main", note="核对合入", merge_verified=True,
+                     merge_sha=main_sha, merge_reason="ancestor")
+    done = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    row = next(r for r in done["worktrees"] if Path(r["path"]).name == "review")
+    assert row["kind"] == "done"
+    # 若 main 被重写/回退，原回执不再能证明当前 main 含该合入。
+    _git(repo, "reset", "--hard", "HEAD~1")
+    reopened = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    row = next(r for r in reopened["worktrees"] if Path(r["path"]).name == "review")
+    assert row["kind"] == "review"

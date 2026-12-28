@@ -10,7 +10,7 @@
 
 1. worker 在最后一条提交正文写单行 `YD-Handoff: {...}`，固定 `task` / `status` / `owner` / `next_owner` / `next_action` / `blocked_by` / `trigger` / `stop_point`；`status` 只用 `active` / `blocked` / `review` / `done`，同一提交只允许一条。
 2. 每个任务在 `docs/tasks/<task>.md` 有显式任务卡；脚本 [scripts/workflow_next.py](../../scripts/workflow_next.py) 只读扫描 worktree、任务卡、状态、祖先/patch-id/同树同主题合入证据和尾注，输出待处理项和建议下一动作；没有任务卡、未授权、脏树、未登记都不会被直接派工。
-3. 主窗口在 worker 返回、合并/关闭、结束回合前运行脚本；按 `review` / `active` / `blocked` / `merged` 分流：可自动执行的复审、修正、续派同一 `sessionID` 或下一项已授权工作由主窗口直接做；处理完用 `--receive` 写本机 `.git/yd-dispatch.json` 回执；同一 HEAD 的回执只消费当时状态，合入、新提交或脏树会重新进入队列；需新授权、新范围或 `⏸`/`🌱` 重启的才交用户决定。
+3. 主窗口在 worker 返回、合并/关闭、结束回合前运行脚本；按 `review` / `active` / `blocked` / `merged` 分流：可自动执行的复审、修正、续派同一 `sessionID` 或下一项已授权工作由主窗口直接做；处理完用 `--receive` 写本机 `.git/yd-dispatch.json` 回执；同一 HEAD 的回执只消费当时状态，合入、新提交或脏树会重新进入队列；`merge-check` 只有绑定已验证且仍属于当前 main 历史的 SHA 才能收口；需新授权、新范围或 `⏸`/`🌱` 重启的才交用户决定。
 4. worker 不自开下一项；旧 worktree 没有尾注的只报告“未登记”，不猜任务、不派工。单棵工作树目录消失不阻断其他任务扫描。
 
 ## 考虑过的其他做法

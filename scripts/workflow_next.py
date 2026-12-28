@@ -161,11 +161,14 @@ def load_dispatch(path: Path) -> list[dict] | None:
 
 
 def save_dispatch(path: Path, rows: list[dict], *, task: str, head: str, action: str,
-                  next_owner: str, note: str) -> list[dict]:
-    """主窗口确认已经派审/续派/合并后写一次；这是本机动作收据，不进产品路径。"""
+                  next_owner: str, note: str, merge_verified: bool = False,
+                  merge_sha: str = "", merge_reason: str = "") -> list[dict]:
+    """主窗口确认已处理后写本地回执；merge-check 必须绑定当时可见的合入证据。"""
     rows = [r for r in rows if not (r["task"] == task and r["head"] == head and r["action"] == action)]
     rows.append({"task": task, "head": head, "action": action,
-                 "next_owner": next_owner, "note": note})
+                 "next_owner": next_owner, "note": note,
+                 "merge_verified": bool(merge_verified), "merge_sha": merge_sha,
+                 "merge_reason": merge_reason})
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return rows
@@ -235,12 +238,16 @@ def inspect_worktree(path: str, *, repo: Path, main_sha: str, main_tree: str,
 
     received = ""
     received_head = ""
+    received_merge_verified = False
+    received_merge_sha = ""
     if handoff is not None:
         # 回执按时间追加；同一 HEAD 有多条时以最后一条为准，避免旧 review 回执遮住后续 merge-check。
         for d in dispatch or []:
             if d.get("task") == task and d.get("head") == head:
                 received = d.get("action", "")
                 received_head = d.get("head", "")
+                received_merge_verified = d.get("merge_verified") is True
+                received_merge_sha = d.get("merge_sha", "")
 
     kind = "unregistered"
     if main_path and p.resolve() == Path(main_path).resolve():
@@ -261,15 +268,23 @@ def inspect_worktree(path: str, *, repo: Path, main_sha: str, main_tree: str,
                 kind = "review_dirty"
             elif status_value == "active":
                 kind = "resume_dirty"
-        elif merged:
-            # 合入是回执之后的新事实，必须重新暴露给主窗口；仅 merge-check 回执可收口。
-            kind = "done" if received == "merge-check" else "merged"
-        elif received:
-            kind = "handled"
-        elif status_value == "review":
-            kind = "review"
-        elif status_value == "active":
-            kind = "resume"
+        else:
+            # merge-check 回执只有绑定已核验、且仍属于当前 main 历史的 SHA 才能收口。
+            receipt_still_on_main = bool(
+                received == "merge-check" and received_merge_verified and received_merge_sha
+                and git(p, "merge-base", "--is-ancestor", received_merge_sha, main_sha, check=False).returncode == 0
+            )
+            if merged:
+                kind = "done" if receipt_still_on_main else "merged"
+            elif received == "merge-check" and not receipt_still_on_main:
+                # 早到或失效的 merge-check 不消费状态；未来合入仍需重新核验。
+                kind = "review_dirty" if dirty else ("review" if status_value == "review" else "resume")
+            elif received:
+                kind = "handled"
+            elif status_value == "review":
+                kind = "review_dirty" if dirty else "review"
+            elif status_value == "active":
+                kind = "resume_dirty" if dirty else "resume"
 
     if card_error and kind in ACTION_ORDER:
         kind = "invalid"
@@ -462,8 +477,18 @@ def main(argv: list[str] | None = None) -> int:
                 print("workflow_next: --receive 需要 --head --action --next-owner（任务取 --receive）", file=sys.stderr)
                 return 2
             current = load_dispatch(dispatch_file) or []
-            save_dispatch(dispatch_file, current, task=args.receive, head=args.head,
-                          action=args.action, next_owner=args.next_owner, note=args.note)
+            before = inspect_repo(repo, args.main_ref, dispatch_path=dispatch_file)
+            target = next((row for row in before["worktrees"]
+                           if row["head"] == args.head
+                           and (row.get("handoff") or {}).get("task") == args.receive), None)
+            verified = bool(args.action == "merge-check" and target and target["merged"] and not target["dirty"])
+            save_dispatch(
+                dispatch_file, current, task=args.receive, head=args.head,
+                action=args.action, next_owner=args.next_owner, note=args.note,
+                merge_verified=verified,
+                merge_sha=before["main_sha"] if verified else "",
+                merge_reason=target["merge_reason"] if verified and target else "",
+            )
         data = inspect_repo(repo, args.main_ref, dispatch_path=dispatch_file)
     except Exception as exc:
         print(f"workflow_next: {exc}", file=sys.stderr)
