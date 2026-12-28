@@ -1,13 +1,13 @@
-## 2026-12-28 · 跨 Agent 最小权限（#5 后续，阶段 C 本地实现进行中）
-
-用户确认 #468 阶段 B 五项原则并批准 C：独立 Agent 身份、建议的最长 24 小时任务 grant 且终止即失效、引用不含正文、无法确认时暂停委派、最小审计（拟 90 日留存）。这些是本地阶段 C 的候选参数，不代表 PI 线上能力。默认关闭；未接入远黛或真实服务；禁止真实 PI/Supabase/账号/数据/模型、迁移、云权限、部署、合并、出包。分支 `feat/agent-grants-local-c-20261228`；详细交付与验证待本阶段完成后记录。
-
 # PROJECT_STATE
 
 只记重要检查点、关键决策和验证结果。**新的写在最上面。**
 2026-12-02 重新梳理以前的记录（#1–#147：桌面版、语音、记忆、UE、本机模型……）在 [`docs/archive/PROJECT_STATE_2026-11.md`](docs/archive/PROJECT_STATE_2026-11.md)。
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
+
+## 2026-12-28 · 跨 Agent 最小权限（#5 后续，阶段 C 本地候选）
+
+在 #468 的 `2766f48` 上实现[本地引用确认与隔离样例](docs/architecture/agent-grants-b/README.md)：仅显式注入合成裁决，按父子运行轮次、期限及任务状态复核，失败暂停，不返回正文。外部 Agent 独立登记、最长 24 小时及最小审计候选 90 日均非 PI 线上策略。未注册 Agent 工具；身份映射、记录资格、原子撤权和审计须 PI 确认，真实接入保持关闭。独立审查、冻结树 L3 与 Draft 证据绑定最终 tree，未授权合并、部署或出包。
 
 ## 2026-12-28 · 跨 Agent 最小权限（#5 后续，阶段 B 待评审）
 

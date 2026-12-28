@@ -92,7 +92,7 @@ flowchart TD
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
 | 记忆与 Agent 可靠性 | 🔄 | 12-14 单次召回、推测筛选、历史追溯、对话更正和明确转述/玩笑拦截已接入。12-23 记忆适用性按原话范围与本轮意图收窄（临时限定、条件任务、明确排除、范围不明不升为要求；纯续接才沿用旧话题；体检逐条对账），见 [决策 0023](decisions/0023-memory-scope.md) 与 [PROJECT_STATE](../PROJECT_STATE.md)。12-25 当轮依据、跨版本续办、PI 同步与网页两入口三路本地联验通过，未合入主线。正式程序隔离重启，复验换模型、更正、[恢复与撤回](decisions/0006-memory-restore.md)；真实模型遵循、跨端同步待验证；[语境复测](research/MEMORY_AGENT_BASELINE.md) `e90ac58` 留作基线。 |
-| 跨 Agent 最小权限（#5 后续） | 🔄 | 12-28 阶段 B 设计；阶段 C 本地 task-bound fail-closed adapter 与合成生命周期验证进行中。未接 Agent/真实 PI；云端未授权，见 [决策 0027](decisions/0027-agent-grants.md) |
+| 跨 Agent 最小权限（#5 后续） | 🔄 | 12-28 阶段 B 设计；阶段 C 本地引用确认候选与隔离生命周期测试。未接 Agent/真实 PI；云端未授权，见 [决策 0027](decisions/0027-agent-grants.md) |
 | 取出层评估 + 语义补题 | ⏸ | `47d99db`；补题需她机器验证，已排队 |
 
 ## H · 仓库与文档（本树所在线）

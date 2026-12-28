@@ -16,11 +16,16 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
 SCHEMA = "yuandai.task_event/0.1"
+
+# Reopen and metadata replacement must agree on the current run, including
+# across TaskStore instances in this process. Not a cross-process lock.
+_META_LOCK = threading.RLock()
 
 RUNNING = "running"
 COMPLETED = "completed"
@@ -180,13 +185,19 @@ class TaskRun:
             pass
 
     def update(self, **fields) -> None:
-        self.meta.update(fields)
-        self.meta["updated"] = time.time()
-        self.meta["last_seq"] = self.seq
-        try:
-            _write_atomic(self.dir / "meta.json", self.meta)
-        except OSError:
-            pass
+        with _META_LOCK:
+            path = self.dir / "meta.json"
+            if "runs" in self.meta and path.exists():
+                current = self.store.meta(self.task_id)
+                if current is None or current.get("runs", 1) != self.meta["runs"]:
+                    return  # A late writer must not restore a superseded run.
+            self.meta.update(fields)
+            self.meta["updated"] = time.time()
+            self.meta["last_seq"] = self.seq
+            try:
+                _write_atomic(path, self.meta)
+            except OSError:
+                pass
 
 
 class TaskStore:
@@ -235,12 +246,14 @@ class TaskStore:
         return sorted(out, key=lambda m: m.get("created", 0))
 
     def reopen(self, task_id: str) -> TaskRun:
-        meta = self.meta(task_id)
-        if meta is None:
-            raise KeyError(task_id)
-        run = TaskRun(self, task_id, meta, seq=self._last_seq(task_id))
-        run.update(status=RUNNING, pid=os.getpid(), runs=int(meta.get("runs", 1)) + 1)
-        return run
+        seq = self._last_seq(task_id)
+        with _META_LOCK:
+            meta = self.meta(task_id)
+            if meta is None:
+                raise KeyError(task_id)
+            run = TaskRun(self, task_id, meta, seq=seq)
+            run.update(status=RUNNING, pid=os.getpid(), runs=int(meta.get("runs", 1)) + 1)
+            return run
 
     def recover(self) -> list[str]:
         """启动时调用：上次没结束的任务（远黛被关闭或崩溃）标记为“被中断”，之后可以继续。"""

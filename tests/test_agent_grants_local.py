@@ -1,19 +1,17 @@
 """Phase C local grant lifecycle. Synthetic identities and a non-network resolver only."""
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
-import os
-import subprocess
-import sys
+import json
 import threading
-import time
 from uuid import uuid4
 
 import pytest
 
 from yuandai.agent_grants import (MAX_TASK_GRANT_SECONDS, PROFILE, OPERATION,
                                   AUDIT_RETENTION_SECONDS, FileAuditSink,
-                                  ReferenceAdapter, Request, audit_context, task_context)
-from yuandai.tasks import COMPLETED, FAILED, RUNNING, STOPPED, TaskStore
+                                  ReferenceAdapter, Request, task_context)
+from yuandai.tasks import COMPLETED, FAILED, STOPPED, TaskStore
 
 
 def ident():
@@ -42,12 +40,15 @@ class SyntheticResolver:
         self.release = threading.Event()
         self.block = False
 
+    @staticmethod
+    def key(parsed):
+        return replace(parsed, request_id='')  # Correlation is not authority.
+
     def allow(self, packet):
-        parsed = Request.parse(packet)
-        self.allowed.add(parsed)
+        self.allowed.add(self.key(Request.parse(packet)))
 
     def revoke(self, packet):
-        self.allowed.discard(Request.parse(packet))
+        self.allowed.discard(self.key(Request.parse(packet)))
         self.policy_version += 1
 
     def resolve(self, parsed):
@@ -56,7 +57,7 @@ class SyntheticResolver:
             assert self.release.wait(2)
         if not self.available:
             return parsed.response("unavailable")
-        if parsed not in self.allowed:
+        if self.key(parsed) not in self.allowed:
             return parsed.response("denied")
         return parsed.response("ok", self.policy_version)
 
@@ -92,9 +93,11 @@ def test_current_resolution_does_not_cache_a_success_or_payload():
     adapter = ReferenceAdapter(resolver)
     first = adapter.confirm(packet)
     assert first["status"] == "ok" and "body" not in first
+    retry = dict(packet, request_id=ident())
+    assert adapter.confirm(retry) == Request.parse(retry).response('ok', 1)
     resolver.revoke(packet)
     assert adapter.confirm(packet) == Request.parse(packet).response("denied")
-    assert adapter.confirm(packet) == Request.parse(packet).response("denied")
+    assert adapter.confirm(retry) == Request.parse(retry).response('denied')
 
 
 def test_policy_change_is_seen_on_next_use():
@@ -160,8 +163,6 @@ def test_pair_validation_requires_parent_binding_and_running_status(tmp_path):
     store = TaskStore(tmp_path)
     parent = store.start("synthetic parent")
     child = store.start_child(parent.task_id, "synthetic child")
-    child_created = max(child.meta["created"], parent.meta["created"])
-    store.reopen(child.task_id).update(created=child_created)
     packet = task_context(store, parent.task_id, child.task_id, **selectors())
     assert packet["context"]["scope"]["task_id"] != child.task_id
     other = store.start("other task")
@@ -181,7 +182,8 @@ def test_task_grant_window_is_half_open_and_capped_at_24h(tmp_path, offset, allo
     store = TaskStore(tmp_path)
     parent = store.start("synthetic parent")
     child = store.start_child(parent.task_id, "synthetic child")
-    created = child.meta["created"]
+    created = parent.meta["created"]
+    child.update(created=created)
     try:
         packet = task_context(store, parent.task_id, child.task_id,
                               clock=lambda: created + offset, **selectors())
@@ -200,8 +202,7 @@ def test_child_cannot_outlive_parent_task_cap(tmp_path, offset, allowed):
     child = store.start_child(parent.task_id, "synthetic child")
     created = parent.meta["created"]
     # Child starts after the parent; the parent's earlier endpoint bounds it.
-    child.meta["created"] = created + 10
-    store.reopen(child.task_id).update(created=created + 10)
+    child.update(created=created + 10)
     clock = lambda: created + offset
     try:
         task_context(store, parent.task_id, child.task_id, clock=clock, **selectors())
@@ -227,7 +228,7 @@ def test_task_confirmation_audits_minimal_metadata_without_storing_permit(tmp_pa
     assert result["ref"]["id"] == args["record_id"]  # response contains only the selected ref, never its body
     audit = []
     logged = ReferenceAdapter(resolver, ledger=lambda event: audit.append(event))
-    logged.confirm(packet)
+    logged.confirm_for_tasks(store, parent.task_id, child.task_id, **args)
     assert audit == [{"capability": "agent_reference", "outcome": "ok",
                       "request_id": args["request_id"]}]
     assert args["record_id"] not in str(audit)
@@ -238,7 +239,8 @@ def test_task_confirmation_audits_minimal_metadata_without_storing_permit(tmp_pa
         assert result["ref"]["id"] not in str(saved)
 
 
-def test_task_end_racing_the_resolver_discards_a_new_success(tmp_path):
+@pytest.mark.parametrize('action', ['end', 'reopen', 'revoke'])
+def test_task_end_racing_the_resolver_discards_a_new_success(tmp_path, action):
     store = TaskStore(tmp_path)
     parent = store.start("synthetic parent")
     child = store.start_child(parent.task_id, "synthetic child")
@@ -247,16 +249,24 @@ def test_task_end_racing_the_resolver_discards_a_new_success(tmp_path):
     resolver = SyntheticResolver()
     resolver.allow(packet)
     resolver.block = True
-    out = []
-    thread = threading.Thread(target=lambda: out.append(ReferenceAdapter(resolver).confirm_for_tasks(
+    out, audit = [], []
+    adapter = ReferenceAdapter(resolver, ledger=audit.append)
+    thread = threading.Thread(target=lambda: out.append(adapter.confirm_for_tasks(
         store, parent.task_id, child.task_id, **args)))
     thread.start()
     assert resolver.entered.wait(1)
-    store.reopen(child.task_id).update(status=COMPLETED)
+    if action == 'revoke':
+        resolver.revoke(packet)
+    else:
+        child.update(status=COMPLETED)
+        if action == 'reopen':
+            store.reopen(child.task_id)
     resolver.release.set()
     thread.join(2)
     assert not thread.is_alive()
     assert out == [Request.parse(packet).response("denied")]
+    assert audit == [{'capability': 'agent_reference', 'outcome': 'denied',
+                      'request_id': args['request_id']}]
     assert store.events(parent.task_id) == [] and store.events(child.task_id) == []
 
 
@@ -269,12 +279,17 @@ def test_task_completing_during_minimal_audit_discards_result(tmp_path):
     resolver = SyntheticResolver()
     resolver.allow(packet)
 
-    def audit(_event):
-        store.reopen(child.task_id).update(status=COMPLETED)
+    events = []
+
+    def audit(event):
+        events.append(event)
+        child.update(status=COMPLETED)
 
     result = ReferenceAdapter(resolver, ledger=audit).confirm_for_tasks(
         store, parent.task_id, child.task_id, **args)
     assert result == Request.parse(packet).response("denied")
+    assert [e["outcome"] for e in events] == ["ok", "denied"]
+    assert all(e["request_id"] == args["request_id"] for e in events)
     assert store.events(parent.task_id) == [] and store.events(child.task_id) == []
 
 
@@ -303,22 +318,25 @@ def test_parent_end_racing_the_resolver_discards_a_new_success(tmp_path):
 def test_checkpoint_filters_legacy_or_external_grant_data(tmp_path):
     store = TaskStore(tmp_path)
     run = store.start("synthetic")
-    run.checkpoint([], **{"agent_grants": [ident()], "reference": {"id": ident()},
+    run.checkpoint([], reference_only=True, background_spans=[],
+                   **{"agent_grants": [ident()], "reference": {"id": ident()},
                          "resolved_refs": [ident()], "reference_results": [ident()],
                          "grant_decisions": [ident()]})
     saved = store.checkpoint(run.task_id)
+    assert saved['reference_only'] is True and saved['background_spans'] == []
     assert not set(saved) & {"agent_grants", "reference", "resolved_refs", "reference_results", "grant_decisions"}
 
 
-def test_checkup_reports_reference_denials_without_sensitive_fields(tmp_path, monkeypatch):
+def test_checkup_reports_disabled_without_sensitive_fields():
     calls = []
-    ledger = lambda event: calls.append(event)
-    adapter = ReferenceAdapter(ledger=ledger)
+    adapter = ReferenceAdapter(ledger=calls.append)
+    assert adapter.checkup()["status"] == "idle"
     packet = request()
     result = adapter.confirm(packet)
     assert result["status"] == "unavailable"
     assert calls == [{"capability": "agent_reference", "outcome": "skipped",
-                      "request_id": ""}]
+                      "request_id": packet["request_id"]}]
+    assert packet["request_id"] not in str(adapter.checkup())
     assert packet["ref"]["id"] not in str(calls)
 
 
@@ -331,44 +349,34 @@ def test_explicit_audit_sink_is_minimal_and_expires_entries(tmp_path):
     resolver.allow(packet)
     result = ReferenceAdapter(resolver, ledger=sink).confirm(packet)
     assert result["status"] == "ok"
-    lines = [__import__("json").loads(line) for line in path.read_text(encoding="utf8").splitlines()]
+    lines = [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()]
     assert lines == [{"ts": now, "event": {"capability": "agent_reference", "outcome": "ok",
                                             "request_id": packet["request_id"]}}]
-    old = {"ts": now - AUDIT_RETENTION_SECONDS - 1,
+    old = {"ts": now - AUDIT_RETENTION_SECONDS,
            "event": {"capability": "agent_reference", "outcome": "ok", "request_id": ident()}}
     live = {"ts": now - AUDIT_RETENTION_SECONDS + 1,
             "event": {"capability": "agent_reference", "outcome": "denied", "request_id": ident()}}
-    path.write_text("\n".join(__import__("json").dumps(x) for x in (old, live)) + "\n", encoding="utf8")
-    sink({"capability": "agent_reference", "outcome": "unavailable", "request_id": ""})
-    kept = [__import__("json").loads(line) for line in path.read_text(encoding="utf8").splitlines()]
+    path.write_text("\n".join(json.dumps(x) for x in (old, live)) + "\n", encoding="utf8")
+    sink({"capability": "agent_reference", "outcome": "unavailable", "request_id": ident()})
+    kept = [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()]
     assert old not in kept and live in kept and len(kept) == 2
     with pytest.raises(ValueError):
         sink({"capability": "agent_reference", "outcome": "ok", "request_id": "", "body": "private"})
 
 
-def test_explicit_audit_sink_rejects_symlink_and_oversize_file(tmp_path):
-    target = tmp_path / "target.jsonl"
-    sink_path = tmp_path / "audit.jsonl"
-    target.write_text("unchanged", encoding="utf8")
-    if "AUDIT_HARNESS_ACTIVE" in os.environ:
-        sink_path.write_bytes(b" " * (4 * 1024 * 1024 + 1))
-        with pytest.raises(OSError):
-            FileAuditSink(sink_path, clock=lambda: 10)(
-                {"capability": "agent_reference", "outcome": "ok", "request_id": ident()})
-        pytest.skip("audit hook forbids link creation; link target protection runs in isolated pytest")
-    try:
-        sink_path.symlink_to(target)
-    except OSError as exc:
-        if os.name == "nt" and (getattr(exc, "winerror", None) in {1314, 5}
-                                 or getattr(exc, "winerror", None) is None):
-            pytest.skip("fixture cannot create symbolic links; unprivileged audit test still covered")
-        raise
-    else:
-        with pytest.raises(OSError):
-            FileAuditSink(sink_path, clock=lambda: 10)(
-                {"capability": "agent_reference", "outcome": "ok", "request_id": ident()})
-        assert target.read_text(encoding="utf8") == "unchanged"
-    sink_path.unlink()
+def test_explicit_audit_sink_rejects_symlink(tmp_path, monkeypatch):
+    # Exercise the path classification without link privileges or os.symlink.
+    path = tmp_path / 'audit.jsonl'
+    path.write_text('unchanged', encoding='utf8')
+    original = Path.is_symlink
+    monkeypatch.setattr(Path, 'is_symlink', lambda p: p == path or original(p))
+    with pytest.raises(OSError, match='symlink'):
+        FileAuditSink(path)({'capability': 'agent_reference', 'outcome': 'ok', 'request_id': ident()})
+    assert path.read_text(encoding='utf8') == 'unchanged'
+
+
+def test_explicit_audit_sink_rejects_oversize_file(tmp_path):
+    sink_path = tmp_path / 'audit.jsonl'
     sink_path.write_bytes(b" " * (4 * 1024 * 1024 + 1))
     with pytest.raises(OSError):
         FileAuditSink(sink_path, clock=lambda: 10)(
@@ -396,17 +404,17 @@ def test_task_expires_while_resolver_is_running(tmp_path):
     packet = task_context(store, parent.task_id, child.task_id, **args)
     resolver = SyntheticResolver()
     resolver.allow(packet)
-    resolver.block = True
-    out = []
-    thread = threading.Thread(target=lambda: out.append(ReferenceAdapter(resolver).confirm_for_tasks(
-        store, parent.task_id, child.task_id, **args)))
-    thread.start()
-    assert resolver.entered.wait(1)
-    store.reopen(child.task_id).update(created=time.time() - MAX_TASK_GRANT_SECONDS)
-    resolver.release.set()
-    thread.join(2)
-    assert not thread.is_alive()
-    assert out == [Request.parse(packet).response("denied")]
+    now = child.meta['created']
+
+    class AdvanceClock:
+        def resolve(self, parsed):
+            nonlocal now
+            now = parent.meta['created'] + MAX_TASK_GRANT_SECONDS
+            return resolver.resolve(parsed)
+
+    adapter = ReferenceAdapter(AdvanceClock(), clock=lambda: now)
+    assert adapter.confirm_for_tasks(store, parent.task_id, child.task_id, **args) == (
+        Request.parse(packet).response('denied'))
 
 
 def test_task_confirmation_audit_failure_discards_success(tmp_path):
@@ -417,7 +425,98 @@ def test_task_confirmation_audit_failure_discards_success(tmp_path):
     packet = task_context(store, parent.task_id, child.task_id, **args)
     resolver = SyntheticResolver()
     resolver.allow(packet)
-    result = ReferenceAdapter(resolver, ledger=lambda _event: (_ for _ in ()).throw(OSError("fixture")))\
-        .confirm_for_tasks(store, parent.task_id, child.task_id, **args)
+    def broken(_event):
+        raise OSError('fixture')
+
+    adapter = ReferenceAdapter(resolver, ledger=broken)
+    result = adapter.confirm_for_tasks(store, parent.task_id, child.task_id, **args)
+    assert adapter.checkup()['status'] == 'bad'
+    assert args['request_id'] not in str(adapter.checkup())
     assert result == Request.parse(packet).response("unavailable")
     assert store.events(parent.task_id) == [] and store.events(child.task_id) == []
+
+
+@pytest.mark.parametrize('who', ['parent', 'child'])
+def test_reopen_cannot_inherit_a_previous_confirmation(tmp_path, who):
+    store = TaskStore(tmp_path)
+    parent = store.start('parent')
+    child = store.start_child(parent.task_id, 'child')
+    pair = store, parent.task_id, child.task_id
+    args = selectors()
+    packet = task_context(*pair, **args)
+    resolver = SyntheticResolver()
+    resolver.allow(packet)
+    audit = []
+    adapter = ReferenceAdapter(resolver, ledger=audit.append)
+    assert adapter.confirm_for_tasks(*pair, **args)['status'] == 'ok'
+    task = parent if who == 'parent' else child
+    task.update(status=STOPPED)
+    resumed = TaskStore(tmp_path).reopen(task.task_id)
+    task.update(status='running', answer='late writer')
+    assert store.meta(task.task_id) == resumed.meta
+    assert resumed.meta['runs'] == 2
+    assert adapter.confirm_for_tasks(*pair, **args)['status'] == 'denied'
+    resolver.allow(task_context(*pair, **args))
+    assert adapter.confirm_for_tasks(*pair, **args)['status'] == 'ok'
+    assert [e['outcome'] for e in audit] == ['ok', 'denied', 'ok']
+
+
+@pytest.mark.parametrize('field', ['project_id', 'agent_id', 'task_id', 'purpose', 'destination_id',
+                                  'record_id', 'version'])
+def test_new_selectors_do_not_inherit_a_confirmation(field):
+    resolver = SyntheticResolver()
+    packet = request()
+    resolver.allow(packet)
+    changed = deepcopy(packet)
+    if field in ('purpose', 'destination_id'):
+        changed['context'][field] = 'research' if field == 'purpose' else ident()
+    elif field in ('record_id', 'version'):
+        changed['ref']['id' if field == 'record_id' else 'version'] = ident() if field == 'record_id' else 2
+    else:
+        changed['context']['scope'][field] = ident()
+    assert ReferenceAdapter(resolver).confirm(changed)['status'] == 'denied'
+
+
+@pytest.mark.parametrize('version', [True, 1.0])
+def test_projection_rejects_non_integer_nested_version(version):
+    class WrongVersion:
+        def resolve(self, parsed):
+            reply = parsed.response('ok', 1)
+            reply['ref']['version'] = version
+            return reply
+
+    assert ReferenceAdapter(WrongVersion()).confirm(request())['status'] == 'unavailable'
+
+
+def test_failed_resolution_is_audited_and_corrupt_audit_stops_delivery(tmp_path):
+    class Offline:
+        def resolve(self, parsed):
+            raise TimeoutError('synthetic secret')
+
+    path = tmp_path / 'audit.jsonl'
+    packet = request()
+    sink = FileAuditSink(path)
+    offline = ReferenceAdapter(Offline(), ledger=sink)
+    assert offline.confirm(packet)['status'] == 'unavailable'
+    assert json.loads(path.read_text(encoding='utf8'))['event'] == {
+        'capability': 'agent_reference', 'outcome': 'unavailable', 'request_id': packet['request_id']}
+    resolver = SyntheticResolver()
+    resolver.allow(packet)
+    path.write_text('invalid', encoding='utf8')
+    assert ReferenceAdapter(resolver, ledger=sink).confirm(packet)['status'] == 'unavailable'
+    assert path.read_text(encoding='utf8') == 'invalid'
+
+
+def test_unverified_grandparent_and_mismatched_metadata_are_not_dispatched(tmp_path):
+    store = TaskStore(tmp_path)
+    root = store.start('root')
+    parent = store.start_child(root.task_id, 'parent')
+    child = store.start_child(parent.task_id, 'child')
+    audit = []
+    adapter = ReferenceAdapter(SyntheticResolver(), ledger=audit.append)
+    with pytest.raises(ValueError):
+        adapter.confirm_for_tasks(store, parent.task_id, child.task_id, **selectors())
+    parent.update(task_id='different')
+    with pytest.raises(ValueError):
+        adapter.confirm_for_tasks(store, root.task_id, parent.task_id, **selectors())
+    assert audit == [{'capability': 'agent_reference', 'outcome': 'skipped', 'request_id': ''}] * 2

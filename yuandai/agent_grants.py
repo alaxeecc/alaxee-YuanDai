@@ -7,12 +7,15 @@ a decision; resume, forwarding and reuse all require a fresh resolution.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import math
 import os
-from pathlib import Path
-from typing import Protocol
-from uuid import NAMESPACE_URL, UUID, uuid5
+import tempfile
 import time
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Protocol
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 PROFILE = "yd.agent-reference/0.1-draft"
 OPERATION = "reference.resolve"
@@ -20,67 +23,6 @@ MAX_VERSION = 2**53 - 1
 MAX_TASK_GRANT_SECONDS = 24 * 60 * 60
 AUDIT_RETENTION_SECONDS = 90 * 24 * 60 * 60
 MAX_AUDIT_BYTES = 4 * 1024 * 1024
-
-
-@dataclass(frozen=True)
-class FileAuditSink:
-    """Explicit local fixture sink. Never wired to the default adapter/runtime."""
-
-    path: Path
-    clock: object = time.time
-
-    def __call__(self, event: dict) -> None:
-        if set(event) != {"capability", "outcome", "request_id"}:
-            raise ValueError("invalid audit envelope")
-        if event["capability"] != "agent_reference" or event["outcome"] not in {
-                "ok", "denied", "unavailable", "skipped", "failed"}:
-            raise ValueError("invalid audit fields")
-        if event["request_id"] and _id(event["request_id"]) != event["request_id"]:
-            raise ValueError("invalid audit request id")
-        now = float(self.clock())
-        kept = []
-        try:
-            if self.path.is_symlink():
-                raise OSError("audit path must not be a symlink")
-            if self.path.exists() and self.path.stat().st_size > MAX_AUDIT_BYTES:
-                raise OSError("audit file exceeds local fixture limit")
-            for line in self.path.read_text(encoding="utf-8").splitlines():
-                try:
-                    item = json.loads(line)
-                    ts = item.get("ts")
-                    body = item.get("event")
-                    if (type(ts) in (int, float) and now - AUDIT_RETENTION_SECONDS <= ts <= now
-                            and type(body) is dict
-                            and set(body) == {"capability", "outcome", "request_id"}
-                            and body.get("capability") == "agent_reference"
-                            and body.get("outcome") in {
-                                "ok", "denied", "unavailable", "skipped", "failed"}
-                            and (body.get("request_id") == "" or
-                                 (type(body.get("request_id")) is str
-                                  and _id(body["request_id"]) == body["request_id"]))):
-                        kept.append({"ts": ts, "event": body})
-                except (ValueError, TypeError, AttributeError, KeyError):
-                    continue
-        except FileNotFoundError:
-            pass
-        kept.append({"ts": now, "event": dict(event)})
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.path.with_name(self.path.name + ".tmp")
-        try:
-            if temp.is_symlink():
-                raise OSError("audit temp path must not be a symlink")
-            with temp.open("w", encoding="utf-8", newline="\n") as stream:
-                stream.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in kept)
-                stream.flush()
-                os.fsync(stream.fileno())
-            if temp.stat().st_size > MAX_AUDIT_BYTES:
-                raise OSError("retained audit exceeds local fixture limit")
-            temp.replace(self.path)
-        finally:
-            try:
-                temp.unlink(missing_ok=True)
-            except OSError:
-                pass
 
 
 def _fields(obj, *keys):
@@ -92,6 +34,65 @@ def _id(value: str) -> str:
     if type(value) is not str or len(value) != 36 or str(UUID(value)) != value:
         raise ValueError("expected canonical UUID")
     return value
+
+
+def _audit_event(event: dict) -> None:
+    _fields(event, 'capability', 'outcome', 'request_id')
+    if event['capability'] != 'agent_reference' or event['outcome'] not in (
+            'ok', 'denied', 'unavailable', 'skipped', 'failed'):
+        raise ValueError('invalid audit fields')
+    if event['request_id'] != '':
+        _id(event['request_id'])
+    elif event['outcome'] != 'skipped':
+        raise ValueError('missing audit request id')
+
+
+@dataclass(frozen=True)
+class FileAuditSink:
+    """Single-writer fixture in a trusted disposable directory. Prune on write."""
+
+    path: Path
+    clock: Callable[[], float] = time.time
+
+    def __call__(self, event: dict) -> None:
+        _audit_event(event)
+        now = self.clock()
+        if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
+            raise ValueError('invalid audit time')
+        if self.path.is_symlink():
+            raise OSError('audit path must not be a symlink')
+        try:
+            with self.path.open('rb') as source:
+                raw = source.read(MAX_AUDIT_BYTES + 1)
+        except FileNotFoundError:
+            raw = b''
+        if len(raw) > MAX_AUDIT_BYTES:
+            raise OSError('audit file exceeds local fixture limit')
+        kept = []
+        for line in raw.decode('utf-8').splitlines():
+            row = json.loads(line)
+            _fields(row, 'ts', 'event')
+            _audit_event(row['event'])
+            ts = row['ts']
+            if type(ts) not in (int, float) or not 0 <= ts <= now:
+                raise ValueError('invalid audit timestamp')
+            if now - ts < AUDIT_RETENTION_SECONDS:
+                kept.append(row)
+        kept.append({'ts': now, 'event': event})
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        stream = tempfile.NamedTemporaryFile(mode='w', dir=self.path.parent, delete=False,
+                                             encoding='utf-8', newline='\n')
+        temp = Path(stream.name)
+        try:
+            with stream:
+                stream.writelines(json.dumps(row, separators=(',', ':')) + '\n' for row in kept)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if temp.stat().st_size > MAX_AUDIT_BYTES:
+                raise OSError('retained audit exceeds local fixture limit')
+            temp.replace(self.path)
+        finally:
+            temp.unlink(missing_ok=True)
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,27 @@ class BoundResolver(Protocol):
     def resolve(self, request: Request) -> dict: ...
 
 
+def _task_selector(store, parent_task: str, child_task: str, clock) -> str:
+    """Only a direct pair; a new run must not reuse an earlier selector."""
+    try:
+        parent, child = store.meta(parent_task), store.meta(child_task)
+        now = clock()
+        for task, key in ((parent, parent_task), (child, child_task)):
+            if (task['task_id'] != key or task['status'] != 'running'
+                    or type(task['runs']) is not int or task['runs'] < 1
+                    or type(task['created']) not in (int, float)):
+                raise ValueError
+        if (parent_task == child_task or 'parent' in parent or child['parent'] != parent_task
+                or type(now) not in (int, float)
+                or not 0 <= parent['created'] <= child['created'] <= now
+                or now >= parent['created'] + MAX_TASK_GRANT_SECONDS):
+            raise ValueError
+        pair = [(t['task_id'], t['created'], t['runs']) for t in (parent, child)]
+        return str(uuid5(NAMESPACE_URL, 'yd-local-task:' + json.dumps(pair)))
+    except Exception:
+        raise ValueError('task grant scope unavailable') from None
+
+
 def task_context(store, parent_task: str, child_task: str, *, project_id: str, agent_id: str,
                  destination_id: str, purpose: str, request_id: str, record_id: str,
                  version: int, clock=time.time) -> dict:
@@ -149,22 +171,7 @@ def task_context(store, parent_task: str, child_task: str, *, project_id: str, a
     This is a local lifecycle guard, not PI authorization. It issues no permit
     and makes no persistence claim. Callers must still resolve every use.
     """
-    try:
-        parent = store.meta(parent_task)
-        child = store.meta(child_task)
-    except Exception:
-        parent = child = None
-    if (not parent or not child or child.get("parent") != parent_task
-            or parent.get("status") != "running" or child.get("status") != "running"):
-        raise ValueError("task grant scope unavailable")
-    created = child.get("created")
-    parent_created = parent.get("created")
-    now = clock()
-    if (type(created) not in (int, float) or type(parent_created) not in (int, float)
-            or parent_created > created or created > now
-            or not parent_created <= now < parent_created + MAX_TASK_GRANT_SECONDS
-            or not created <= now < created + MAX_TASK_GRANT_SECONDS):
-        raise ValueError("task grant lifetime expired or invalid")
+    task_id = _task_selector(store, parent_task, child_task, clock)
     packet = {
         "profile": PROFILE, "operation": OPERATION, "request_id": request_id,
         # Local task IDs are prefixed strings, while the v0.1 wire Id is UUID.
@@ -172,111 +179,94 @@ def task_context(store, parent_task: str, child_task: str, *, project_id: str, a
         # production mapping requires PI approval and a registered identity.
         "context": {"purpose": purpose, "destination_id": destination_id,
                     "scope": {"kind": "restricted", "project_id": project_id,
-                              "task_id": str(uuid5(NAMESPACE_URL, "yd-local-task:" + child_task)),
+                              "task_id": task_id,
                               "agent_id": agent_id}},
         "ref": {"id": record_id, "version": version},
     }
-    # Complete closed-schema/type checks before emitting task-visible events.
     Request.parse(packet)
     return packet
-
-
-def audit_context(store, parent_task: str, child_task: str, packet: dict) -> bool:
-    """Recheck task pair after external work; never writes or persists a permit."""
-    try:
-        parent, child = store.meta(parent_task), store.meta(child_task)
-        parsed = Request.parse(packet)
-    except Exception:
-        return False
-    if (not parent or not child or parent.get("status") != "running"
-            or child.get("status") != "running" or child.get("parent") != parent_task):
-        return False
-    created = child.get("created")
-    parent_created = parent.get("created")
-    now = time.time()
-    return (type(created) in (int, float) and type(parent_created) in (int, float)
-            and parent_created <= created <= now
-            and now < min(parent_created, created) + MAX_TASK_GRANT_SECONDS
-            and parsed.task_id == str(uuid5(NAMESPACE_URL, "yd-local-task:" + child_task)))
 
 
 @dataclass(frozen=True)
 class ReferenceAdapter:
     resolver: BoundResolver | None = None
-    ledger: object | None = None
+    ledger: Callable[[dict], None] | None = None
+    clock: Callable[[], float] = time.time
+    _counts: Counter = field(default_factory=Counter, init=False, compare=False, repr=False)
+
+    def checkup(self) -> dict:
+        """Explicit local health summary only. No global diagnostics or task events."""
+        from . import checkup
+        failures = self._counts['unavailable']
+        total = self._counts.total()
+        status = checkup.BAD if failures else checkup.OK if total else checkup.IDLE
+        return checkup.item('agent_reference', '本地引用确认', status, f'{failures}/{total} 不可用',
+                            f'拒绝 {self._counts["denied"]}，跳过 {self._counts["skipped"]}')
+
+    def _mark(self, outcome: str, request_id: str = '') -> bool:
+        if self.ledger is not None:
+            try:
+                self.ledger({'capability': 'agent_reference', 'outcome': outcome,
+                             'request_id': request_id})
+            except Exception:
+                self._counts['unavailable'] += 1
+                return False
+        self._counts[outcome] += 1
+        return True
+
+    def _resolve(self, request: Request) -> dict:
+        if self.resolver is None:
+            return request.response('unavailable')
+        try:
+            reply = self.resolver.resolve(request)
+            if type(reply) is not dict or type(reply['status']) is not str:
+                raise ValueError
+            expected = request.response(reply['status'], reply.get('policy_version'))
+            if reply != expected or ('ref' in expected and (
+                    type(reply['ref']) is not dict or type(reply['ref']['version']) is not int)):
+                raise ValueError
+            return expected
+        except Exception:
+            return request.response('unavailable')
 
     def confirm(self, packet: dict) -> dict:
-        """Reject malformed packets before dispatch. Never return a foreign projection."""
+        """Synthetic wire contract only; does not assert a local task binding."""
         try:
             request = Request.parse(packet)
         except ValueError:
-            try:
-                self._mark("skipped", "invalid_request")
-            except Exception:
-                pass
-            raise ValueError("invalid reference request") from None
-        if self.resolver is None:
-            self._safe_mark("skipped", "disabled")
-            return request.response("unavailable")
-        try:
-            reply = self.resolver.resolve(request)
-            status = reply["status"]
-            expected = request.response(status, reply.get("policy_version"))
-            if (set(reply) != set(expected)
-                    or any(reply[k] != expected[k] or type(reply[k]) is not type(expected[k])
-                           for k in expected)):
-                raise ValueError("mismatched projection")
-        except Exception:
-            # Do not log the exception, request or receiver data. No fallback to
-            # a wider tool, mirror, previous response or the production client.
-            self._safe_mark("failed", "resolution_failed")
-            return request.response("unavailable")
-        try:
-            logged = self._mark(status, request.request_id)
-        except Exception:
-            logged = False
-        if not logged:
-            return request.response("unavailable")
-        return expected
+            self._mark('skipped')
+            raise ValueError('invalid reference request') from None
+        return self._confirm(request)
 
     def confirm_for_tasks(self, store, parent_task: str, child_task: str, **selectors) -> dict:
-        packet = task_context(store, parent_task, child_task, **selectors)
-        result = self.confirm(packet)
-        if not audit_context(store, parent_task, child_task, packet):
-            # The fresh confirmation is already stale if a task ended while the
-            # resolver ran. Do not hand it to the caller.
-            result = packet_response(packet, "denied")
-            self._safe_mark("skipped", "task_ended")
-            return packet_response(packet, "denied")
-        # Existing task logs have no 90-day retention contract. Never put a
-        # reference/audit record there. Only an explicit isolated audit sink
-        # may receive the minimum envelope; the default persists nothing.
-        # If even the isolated sink takes long enough for the task to end,
-        # discard the fresh success. No atomic commit is claimed here.
-        if not audit_context(store, parent_task, child_task, packet):
-            self._safe_mark("skipped", "task_ended")
-            return packet_response(packet, "denied")
         try:
-            logged = self._mark(result["status"], result["request_id"])
-        except Exception:
-            logged = False
-        if not logged:
-            return packet_response(packet, "unavailable")
+            packet = task_context(store, parent_task, child_task, clock=self.clock, **selectors)
+        except (TypeError, ValueError):
+            self._mark('skipped')
+            raise ValueError('invalid task reference request') from None
+        request = Request.parse(packet)
+
+        def current() -> bool:
+            try:
+                return _task_selector(store, parent_task, child_task, self.clock) == request.task_id
+            except ValueError:
+                return False
+
+        return self._confirm(request, current)
+
+    def _confirm(self, request: Request, current: Callable[[], bool] | None = None) -> dict:
+        if self.resolver is None:
+            self._mark('skipped', request.request_id)
+            return request.response('unavailable')
+        result = self._resolve(request)
+        if current and not current():
+            result = request.response('denied')
+        if not self._mark(result['status'], request.request_id):
+            return request.response('unavailable')
+        # The sink may take time. Record a compensating denial if the local
+        # decision became stale during audit. This is not an atomic PI barrier.
+        if current and result['status'] == 'ok' and not current():
+            if not self._mark('denied', request.request_id):
+                return request.response('unavailable')
+            return request.response('denied')
         return result
-
-    def _mark(self, outcome: str, reason: str) -> None:
-        # Do not call global diagnostics; no hidden persistence side effect.
-        if self.ledger is not None:
-            self.ledger({"capability": "agent_reference", "outcome": outcome,
-                         "request_id": reason if reason != "disabled" else ""})
-        return True
-
-    def _safe_mark(self, outcome: str, reason: str) -> None:
-        try:
-            self._mark(outcome, reason)
-        except Exception:
-            pass
-
-
-def packet_response(packet: dict, status: str) -> dict:
-    return Request.parse(packet).response(status)

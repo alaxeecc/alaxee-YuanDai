@@ -2,6 +2,12 @@
 
 **这不是已部署的接口。** [0027](../../decisions/0027-agent-grants.md) 只提出一个读侧问题：当前 Agent 能否在本次任务中确认这个版本的引用？比如开发助手修复项目蓝的界面，只需知道所分配的设计依据是否仍有效，不应取得用户聊天、项目绿的记录或授予其他助手权限的能力。
 
+## 阶段 C 本地实现边界
+
+- `ReferenceAdapter.confirm` 只验证合成报文，不检查 TaskStore。任务样例必须走 `confirm_for_tasks`：仅接受直接的根任务和子任务；以两者 ID、创建时刻和运行轮次生成本地 UUIDv5 选择器，任一恢复后必须重新授权。仅在双方均运行且子任务已创建、父任务未满 24 小时时确认。更深的委派链不支持。假设本地存储可用、单进程且没有外部改写；同进程内 `TaskRun.update` 在写入前核对磁盘轮次，不让已过期的旧对象覆盖恢复后的任务元数据。
+- 裁决后、审计后都复查任务；裁决中任务失效只记拒绝，写入成功记录期间失效则以同一请求号追加拒绝，成功记录不是交付凭证。注入的同步审计函数须在失败时抛错，此时不交付；`adapter.checkup()` 只汇总该实例的计数，不进入全局诊断或云同步。未解析的无效输入只记跳过，不收请求号。
+- 文件 sink 限可信临时目录、单写者，拒绝目标文件为符号链接，损坏或超限时保留旧文件并停止交付。90 日仅在下次写入时裁剪，不保证定时删除。无任务事件写入；checkpoint 仅过滤约定顶层字段 `agent_grants`、`reference`、`resolved_refs`、`reference_results`、`grant_decisions`，不扫描任意消息和旧文件，不能把许可塞入其他字段。
+
 ## 1. 与现有边界对照
 
 基线 `3d2e3df70e569c1fccfbae2f288b32a74ce96c25`，按 [YD-PI-BOUNDARY 0.1-draft](../YUANDAI_PI_INTEGRATION_CONTRACT.md) 核对本次涉及的条款。这里只评本仓库，不代表另一项目认可，也不表示云端实际状态。
@@ -70,6 +76,7 @@
 ```text
 python -I -B -X utf8 -m pytest -q -p no:cacheprovider tests/test_agent_grants_draft.py
 python -I -B -X utf8 -m pytest -q -p no:cacheprovider tests/test_agent_grants_local.py
+python -I -B -X utf8 -m pytest -q -p no:cacheprovider tests/test_guards.py::test_agent_reference_adapter_has_no_live_registration_path
 ```
 
 [阶段 B 契约样例](../../../tests/test_agent_grants_draft.py) 检查封闭形状与合成判定表。[阶段 C 隔离样例](../../../tests/test_agent_grants_local.py) 检查实际 Python request parser、resolver injection、失败关闭、父子 task 生命周期、24 小时半开上限、竞态后不交付、checkpoint 不缓存、测试 audit sink 90 日裁剪和测试用例 guard。当前实际代码不连接 PI、不装进真实委派工具，也没有 Agent 配置路径。测试不是授权服务或授权依据，不能证明真实 Actor/Grant、并发撤权线性化、真实审计保留或对客户端副作用的隔离。
