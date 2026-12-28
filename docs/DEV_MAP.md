@@ -100,7 +100,7 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
-| 结果优先的开发流程 | 🔄 | [决策 0028](decisions/0028-outcome-delivery.md) · [排期](PRIORITIES.md) · [任务卡与收尾](COORDINATION.md)；三线合成检查不替代真实体验验收。 |
+| 结果优先的开发流程 | 🔄 | [决策 0028](decisions/0028-outcome-delivery.md) · [决策 0029](decisions/0029-workflow-dispatch.md) · [排期](PRIORITIES.md) · [任务卡与收尾](COORDINATION.md)；主线用 `scripts/workflow_next.py` 读 YD-Handoff 尾注续派。 |
 | 2026-12-20 工作区整理与 GitHub 同步 | ✅ | 整理分支 `chore/organize-20261220`：组合版 56 个文件提交 `a0cda9c`；忽略 `.worker-call-baseline/`；目录分工、未纳入项与回滚见 [`docs/WORKSPACE_ORGANIZATION.md`](WORKSPACE_ORGANIZATION.md) |
 
 ---
