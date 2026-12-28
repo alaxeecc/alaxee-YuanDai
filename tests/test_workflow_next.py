@@ -1,4 +1,4 @@
-"""workflow_next 的最小行为测试：只在本机临时 Git 仓库里跑，不碰真实工作树。"""
+"""workflow_next 的最小行为测试：只在临时 Git 仓库里跑，不碰真实工作树。"""
 from __future__ import annotations
 
 import json
@@ -26,6 +26,17 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
+def _card(repo: Path, task: str, status: str = "review", authorized: bool = True):
+    folder = repo / "docs" / "tasks"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{task}.md").write_text(
+        f"task: {task}\nstatus: {status}\nowner: t\nnext_owner: main\n"
+        f"next_action: 审阅并决定是否合并\nstop_point: 本地基线\n"
+        f"trigger: user-approved\nauthorized: {str(authorized).lower()}\n",
+        encoding="utf-8",
+    )
+
+
 def _add_worktree(repo: Path, tmp_path: Path, name: str, handoff: dict | None) -> Path:
     wt = tmp_path / name
     _git(repo, "worktree", "add", str(wt), "-b", f"task/{name}")
@@ -49,62 +60,141 @@ def _handoff(**overrides):
     return data
 
 
-def test_parse_handoff_accepts_valid_and_rejects_missing_fields():
+def test_parse_handoff_rejects_ambiguous_or_incomplete_notes():
     body = "title\n\nYD-Handoff: " + json.dumps(_handoff(), ensure_ascii=False)
     data, error = wf.parse_handoff(body)
     assert data and not error and data["task"] == "P1.2"
     assert wf.parse_handoff("YD-Handoff: {")[0] is None
-    assert "status" in wf.parse_handoff('YD-Handoff: {"task":"x","status":"bad","next_action":"a"}')[1]
-    assert "blocked_by" in wf.parse_handoff('YD-Handoff: {"task":"x","status":"blocked","next_action":"a"}')[1]
+    assert "status" in wf.parse_handoff('YD-Handoff: {"task":"x","status":"bad","next_action":"a","stop_point":"b"}')[1]
+    assert "stop_point" in wf.parse_handoff('YD-Handoff: {"task":"x","status":"review","next_action":"a"}')[1]
+    assert "blocked_by" in wf.parse_handoff('YD-Handoff: {"task":"x","status":"blocked","next_action":"a","stop_point":"b"}')[1]
+    two = "\n".join("YD-Handoff: " + json.dumps(_handoff(task=t), ensure_ascii=False) for t in ("A", "B"))
+    assert wf.parse_handoff(two)[0] is None
+    only_trigger, err = wf.parse_handoff('YD-Handoff: {"task":"x","status":"blocked","next_action":"a","stop_point":"b","trigger":"等用户"}')
+    assert only_trigger and not err
 
 
-def test_review_worktree_is_next_and_blocked_is_not_dispatched(tmp_path):
+def test_review_is_next_but_blocked_legacy_and_unauthorized_are_not(tmp_path):
     repo = _repo(tmp_path)
+    _card(repo, "P1.2")
+    _card(repo, "D0", status="blocked", authorized=False)
     _add_worktree(repo, tmp_path, "review", _handoff())
     _add_worktree(repo, tmp_path, "blocked", _handoff(task="D0", status="blocked", blocked_by="用户与 PI 确认"))
+    _add_worktree(repo, tmp_path, "legacy", None)
     data = wf.inspect_repo(repo, main_ref="main")
     kinds = {Path(r["path"]).name: r["kind"] for r in data["worktrees"]}
-    assert kinds["review"] == "review"
-    assert kinds["blocked"] == "blocked"
-    assert data["next_action"]["kind"] == "review"
-    assert data["next_action"]["task"] == "P1.2"
+    assert kinds["review"] == "review" and kinds["blocked"] == "blocked"
+    assert kinds["legacy"] == "unregistered"
+    assert data["next_action"]["kind"] == "review" and data["next_action"]["task"] == "P1.2"
 
 
-def test_dirty_review_needs_same_owner_before_review(tmp_path):
+def test_dirty_review_recommends_resume_not_merge(tmp_path):
     repo = _repo(tmp_path)
+    _card(repo, "P1.2")
     wt = _add_worktree(repo, tmp_path, "dirty", _handoff())
     (wt / "draft.txt").write_text("uncommitted", encoding="utf-8")
     data = wf.inspect_repo(repo, main_ref="main")
     row = next(r for r in data["worktrees"] if Path(r["path"]).name == "dirty")
     assert row["dirty"] and row["kind"] == "review_dirty"
     assert data["next_action"]["kind"] == "review_dirty"
+    assert "续派原负责人" in data["next_action"]["next_action"]
 
 
-def test_squash_merged_tree_is_detected_without_ancestor(tmp_path):
+def test_receive_receipt_stops_recommending_same_head_until_new_commit(tmp_path):
     repo = _repo(tmp_path)
-    wt = _add_worktree(repo, tmp_path, "squash", _handoff(status="done"))
+    _card(repo, "P1.2")
+    _add_worktree(repo, tmp_path, "review", _handoff())
+    dispatch = tmp_path / "dispatch.json"
+    first = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    top = first["next_action"]
+    wf.save_dispatch(dispatch, [], task=top["task"], head=top["head"], action=top["action"],
+                     next_owner="reviewer", note="已派独立审")
+    second = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    assert second["next_action"] is None
+    row = next(r for r in second["worktrees"] if (r.get("handoff") or {}).get("task") == "P1.2")
+    assert row["kind"] == "handled" and row["received_action"] == "review"
+
+
+def test_squash_merge_is_detected_without_ancestor(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", status="done")
+    wt = tmp_path / "squash"
+    _git(repo, "worktree", "add", str(wt), "-b", "task/squash")
     (wt / "new.txt").write_text("new", encoding="utf-8")
     _git(wt, "add", "new.txt")
     msg = "work\n\nYD-Handoff: " + json.dumps(_handoff(status="done"), ensure_ascii=False)
     _git(wt, "commit", "-m", msg)
     _git(repo, "merge", "--squash", "task/squash")
     _git(repo, "commit", "-m", "squash task")
+    # 主线再前进一个不同树的提交，仍应凭 patch-id 识别。
+    (repo / "later.txt").write_text("later", encoding="utf-8")
+    _git(repo, "add", "later.txt")
+    _git(repo, "commit", "-m", "later main change")
     data = wf.inspect_repo(repo, main_ref="main")
     row = next(r for r in data["worktrees"] if Path(r["path"]).name == "squash")
-    assert row["merged"] and row["merge_reason"] == "tree-equal"
+    assert row["merged"] and row["merge_reason"] in {"patch-equivalent", "tree-equal-subject"}
     assert row["kind"] == "done"
 
 
-def test_unregistered_legacy_worktree_is_reported_but_not_dispatched(tmp_path):
+def test_unrelated_same_tree_is_not_marked_done(tmp_path):
     repo = _repo(tmp_path)
-    _add_worktree(repo, tmp_path, "legacy", None)
+    _card(repo, "P1.2", status="done")
+    wt = tmp_path / "empty"
+    _git(repo, "worktree", "add", str(wt), "-b", "task/empty")
+    msg = "empty\n\nYD-Handoff: " + json.dumps(_handoff(status="done"), ensure_ascii=False)
+    _git(wt, "commit", "--allow-empty", "-m", msg)
     data = wf.inspect_repo(repo, main_ref="main")
-    row = next(r for r in data["worktrees"] if Path(r["path"]).name == "legacy")
-    assert row["kind"] == "unregistered"
+    row = next(r for r in data["worktrees"] if Path(r["path"]).name == "empty")
+    assert not row["merged"] and row["kind"] == "done_unmerged"
+
+
+def test_missing_registered_worktree_does_not_break_scan(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2")
+    wt = _add_worktree(repo, tmp_path, "gone", _handoff())
+    import shutil
+    shutil.rmtree(wt)
+    # Git 仍保留 worktree 登记，扫描不应让其他任务消失。
+    data = wf.inspect_repo(repo, main_ref="main")
+    row = next(r for r in data["worktrees"] if Path(r["path"]).name == "gone")
+    assert row["kind"] == "missing"
+
+
+def test_missing_card_is_invalid_not_dispatchable(tmp_path):
+    repo = _repo(tmp_path)
+    _add_worktree(repo, tmp_path, "review", _handoff())
+    data = wf.inspect_repo(repo, main_ref="main")
+    row = next(r for r in data["worktrees"] if Path(r["path"]).name == "review")
+    assert row["kind"] == "invalid" and "任务卡" in row["card_error"]
     assert data["next_action"] is None
 
 
-def test_priority_table_order_is_parsed(tmp_path):
-    p = tmp_path / "PRIORITIES.md"
-    p.write_text("| 顺序 | 结果 |\n|---|---|\n| P0 收尾 | x |\n| P1.2 认识你 | y |\n", encoding="utf-8")
-    assert [x["id"] for x in wf.parse_priorities(p.read_text(encoding="utf-8"))] == ["P0", "P1.2"]
+def test_priority_table_order_is_parsed():
+    text = "| 顺序 | 结果 |\n|---|---|\n| P0 收尾 | x |\n| P1.2 认识你 | y |\n"
+    assert [x["id"] for x in wf.parse_priorities(text)] == ["P0", "P1.2"]
+
+
+def test_task_card_is_required_and_receipt_consumes_same_head(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", authorized=True)
+    _add_worktree(repo, tmp_path, "review", _handoff())
+    dispatch = tmp_path / "dispatch.json"
+    first = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    top = first["next_action"]
+    assert top["task"] == "P1.2"
+    wf.save_dispatch(dispatch, [], task=top["task"], head=top["head"], action=top["action"],
+                     next_owner="reviewer", note="已派审")
+    second = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    assert second["next_action"] is None
+    row = next(r for r in second["worktrees"] if (r.get("handoff") or {}).get("task") == "P1.2")
+    assert row["kind"] == "handled"
+
+
+def test_card_blocked_overrides_review_handoff(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", status="blocked", authorized=True)
+    _add_worktree(repo, tmp_path, "review", _handoff())
+    data = wf.inspect_repo(repo, main_ref="main")
+    row = next(r for r in data["worktrees"] if (r.get("handoff") or {}).get("task") == "P1.2")
+    assert row["kind"] == "blocked" and data["next_action"] is None
+    assert not any(r["kind"] == "review" for r in data["worktrees"])

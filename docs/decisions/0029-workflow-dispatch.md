@@ -1,6 +1,6 @@
 # 0029 主线收口即续派，worker 用机读尾注交接
 
-日期：2026-12-28　PR：本地分支 `chore/workflow-control-20261228`（未推送）　状态：在用
+日期：2026-12-28　PR：本地分支 `chore/workflow-control-20261228`（未推送；尾注核实后更新）　状态：在用
 
 ## 背景
 
@@ -8,10 +8,10 @@
 
 ## 决定
 
-1. worker 在最后一条提交正文写单行 `YD-Handoff: {...}`，固定 `task` / `status` / `owner` / `next_owner` / `next_action` / `blocked_by` / `trigger` / `stop_point`；`status` 只用 `active` / `blocked` / `review` / `done`。
-2. 新增只读脚本 [scripts/workflow_next.py](../../scripts/workflow_next.py)：扫描所有隔离 worktree、Git 状态、是否已合入 main（祖先或同树）、最后一条提交的交接尾注，输出待处理项和建议下一动作。脚本不提交、不推送、不合并、不启动进程。
-3. 主窗口在 worker 返回、任务合并/关闭、以及准备结束回合前运行脚本；按 `review` / `active` / `blocked` / `merged` 分流：可自动执行的复审、修正、续派同一 `sessionID` 或下一项已授权工作由主窗口直接做；需新授权、新范围或 `⏸`/`🌱` 重启的才交用户决定。
-4. worker 不自开下一项；旧 worktree 没有尾注的只报告“未登记”，不猜任务、不派工。
+1. worker 在最后一条提交正文写单行 `YD-Handoff: {...}`，固定 `task` / `status` / `owner` / `next_owner` / `next_action` / `blocked_by` / `trigger` / `stop_point`；`status` 只用 `active` / `blocked` / `review` / `done`，同一提交只允许一条。
+2. 每个任务在 `docs/tasks/<task>.md` 有显式任务卡；脚本 [scripts/workflow_next.py](../../scripts/workflow_next.py) 只读扫描 worktree、任务卡、状态、祖先/patch-id/同树同主题合入证据和尾注，输出待处理项和建议下一动作；没有任务卡、未授权、脏树、未登记都不会被直接派工。
+3. 主窗口在 worker 返回、合并/关闭、结束回合前运行脚本；按 `review` / `active` / `blocked` / `merged` 分流：可自动执行的复审、修正、续派同一 `sessionID` 或下一项已授权工作由主窗口直接做；处理完用 `--receive` 写本机 `.git/yd-dispatch.json` 回执，同一 HEAD 不重复推荐，下一次提交才重新进入队列；需新授权、新范围或 `⏸`/`🌱` 重启的才交用户决定。
+4. worker 不自开下一项；旧 worktree 没有尾注的只报告“未登记”，不猜任务、不派工。单棵工作树目录消失不阻断其他任务扫描。
 
 ## 考虑过的其他做法
 
@@ -22,7 +22,7 @@
 
 ## 代价
 
-每个收尾提交多一行尾注；脚本扫描 20 多个 worktree 需要几秒；旧分支没有尾注时只显示未登记，需要主窗口补登记或按优先级重新开卡。脚本不判断代码对错，只保证“有交接就被看见、可执行就续派”，不能替代验证和审查。
+每个收尾提交多一行尾注、每个任务多一张卡；脚本扫描 20 多个 worktree 需要几秒；旧分支没有尾注/任务卡时只显示未登记或无效，需要主窗口补登记或按优先级重新开卡；`git cherry` 对多提交后 squash 的分支可能只能给 `done_unmerged`，需要主窗口核对或补 merge-check 回执。脚本不判断代码对错，只保证“有交接就被看见、可执行就续派”，不能替代验证和审查。
 
 ## 什么时候重新看
 

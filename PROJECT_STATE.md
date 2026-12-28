@@ -7,11 +7,9 @@
 
 ## 2026-12-28 · 主线收口即续派（流程控制）
 
-- 用户反馈：并发窗口完成一轮任务后停止、没有再激活，开发过程乱，下一步总要用户告诉。根因是协同手册只有交接文字，没有主窗口读取交接并续派的固定入口；worker 结束被误当成任务结束。
-- 新增只读脚本 [`scripts/workflow_next.py`](scripts/workflow_next.py)：扫描隔离 worktree、Git 状态、main 合入关系与最后提交的 `YD-Handoff` 单行尾注，输出 review / active / blocked / merged / 未登记与建议下一动作；不提交、不推送、不合并、不启动进程。新增最小测试 `tests/test_workflow_next.py`。
-- 更新 [`docs/COORDINATION.md`](docs/COORDINATION.md) 第 8 节：worker 用机读尾注交接，主窗口在 worker 返回、合并/关闭、回合结束前运行脚本；可自动执行的复审、修正、续派同一 `sessionID` 和下一项已授权工作直接做，只有需新授权、新范围或 ⏸/🌱 重启才交用户。更新 [`docs/PRIORITIES.md`](docs/PRIORITIES.md) 与 [`docs/decisions/0029-workflow-dispatch.md`](docs/decisions/0029-workflow-dispatch.md)；同步开发树与 HTML。
-- 验证：`pytest -q -p no:cacheprovider tests/test_context_contracts.py tests/test_guards.py tests/test_workflow_next.py` 79 passed；`python -I -B -X utf8 scripts/context_audit.py --check` 通过；`python -I -B -X utf8 scripts/build_dev_map_html.py` 重建。只改流程工具和文档，不改产品运行代码；本地分支未推送、未建 PR、未合并。
-
+- 用户反馈：并发窗口完成一轮后停止、开发过程乱，下一步总要用户点名。补出缺的执行闭环：worker 用 YD-Handoff 尾注交接；主线在返回/合并/回合结束前扫描并续派、复审或改派，不把窗口结束当任务结束。
+- 新增只读 [`scripts/workflow_next.py`](scripts/workflow_next.py)、`tests/test_workflow_next.py`、`docs/tasks/WORKFLOW.md`；更新 `docs/COORDINATION.md` 第 8 节、`docs/PRIORITIES.md`、决策 0029、DEV_MAP MD/HTML。脚本扫描 worktree、显式任务卡/授权、Git 状态与尾注；blocked / 未登记 / 缺卡不派工；脏树 review 返原负责人；处理后以 Git 公共目录的本地 dispatch 回执去重。
+- 验证：`pytest -q -p no:cacheprovider tests/test_context_contracts.py tests/test_guards.py tests/test_workflow_next.py`：84 passed；`scripts/context_audit.py --check` 通过；`tests/outcome_smoke.py` 12/12。只改流程工具与文档，不改产品运行代码。未推送、未建 PR、未合并。
 ## 2026-12-28 · 先验陪伴与办事的连续性，按结果排期
 
 方向已确认：[近期优先级与首项验收](docs/PRIORITIES.md) · [决策 0028](docs/decisions/0028-outcome-delivery.md)。流程改动独立基于 `main@3d2e3df`，本地任务卡和验证记录见本条所在提交正文；三线抽样只看合成行为，不代表真实体验。12-25 本地联验后的 #461–#463 已合入，勿按下条历史快照重复开发。
