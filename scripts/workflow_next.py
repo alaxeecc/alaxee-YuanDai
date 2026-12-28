@@ -115,10 +115,14 @@ def parse_priorities(text: str) -> list[dict]:
 def parse_card(text: str, card_path: Path) -> tuple[dict | None, str]:
     """任务卡是显式控制面，不写默认授权，不用旧提交当当前状态。"""
     fields = {}
-    for key, value in re.findall(r"^([a-z_]+):\s*(.*?)\s*$", text or "", re.M):
+    for line in (text or "").splitlines():
+        match = re.match(r"^([a-z_]+):\s*(.*?)\s*$", line)
+        if not match:
+            continue
+        key, value = match.group(1), match.group(2).strip()
         if key in fields:
             return None, f"任务卡字段重复：{key}"
-        fields[key] = value.strip()
+        fields[key] = value
     missing = CARD_FIELDS - set(fields)
     if missing:
         return None, f"任务卡缺少：{', '.join(sorted(missing))}"
