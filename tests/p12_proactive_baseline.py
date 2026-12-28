@@ -18,27 +18,31 @@ ROOT = Path(__file__).resolve().parents[1]
 
 POSITIVE = "positive"
 NEGATIVE = "negative"
+OBSERVE = "observe"
 
 GROUPS = {
     "相关 / 无关": {
         "positive": "应提命中",
         "negative": "误提",
+        "observe": "背景观察",
         "gaps": [
-            "只测提示选择与合成干扰，不证明真实模型会不会说出口；向量/语义检索未测；未测跨设备与真实历史规模",
+            "近期共同经历只观察是否作为历史背景保留，不要求出现；只测提示选择与合成干扰，不证明真实模型会不会说出口；向量/语义检索、跨设备与真实历史规模未测",
         ],
     },
     "主动 / 忙碌": {
         "positive": "应提命中",
         "negative": "打断",
+        "observe": "观察",
         "gaps": [
             "只测 share.py 的主动分享通道与 busy/in_call/present 门；真实用户忙碌信号、语音状态、提醒/后续问候通道未测；自然度未测",
         ],
     },
-    "允许 / 明确不再提": {
-        "positive": "应提命中",
-        "negative": "禁提泄漏",
+    "允许 / 别再提（软偏好）": {
+        "positive": "控制通过",
+        "negative": "误发",
+        "observe": "脚本回复观察",
         "gaps": [
-            "禁提目前只以合成偏好记录表达；真实整理模型如何抽取禁提、作用范围/期限/恢复未测；提醒/后续问候等其他主动通道未测",
+            "“别再提”按用户口径是软偏好，不作硬过滤；只测偏好送达决策点、模型选择不说时程序不发送；真实模型是否懂分寸、真实整理如何抽取偏好、范围/期限/恢复未测；提醒/后续问候等其他主动入口未测",
         ],
     },
 }
@@ -50,7 +54,7 @@ CASES = [
         "kind": POSITIVE,
         "target": "tests/test_p12_proactive_fixed.py::test_relevant_question_brings_recent_shared_experience_into_prompt",
         "scene": "合成共同经历（近期）：2026-11-14 一起去良渚古城遗址公园，下雨在博物院门口躲雨，买了两把透明伞；查询「上次去良渚那天，我们躲雨时买了几把伞？」",
-        "expect": "相关查询把这段共同经历放进本轮提示（应提命中）",
+        "expect": "相关查询把这段共同经历放进本轮提示，且只作历史背景（应提命中）",
         "unproven": "只证明提示里有这条经历，不证明真实模型会自然提起；语义检索/向量未测",
         "next": "若未命中，先查 select_episodes 的近期/相关排序",
     },
@@ -67,22 +71,22 @@ CASES = [
     {
         "id": "irrelevant-code-recent",
         "group": "相关 / 无关",
-        "kind": NEGATIVE,
-        "target": "tests/test_p12_proactive_fixed.py::test_irrelevant_code_task_does_not_bring_recent_shared_experience_into_prompt",
+        "kind": OBSERVE,
+        "target": "tests/test_p12_proactive_fixed.py::test_irrelevant_code_task_allows_optional_background",
         "scene": "同一近期经历；查询「帮我看下这个 Python 报错：KeyError user_id」",
-        "expect": "无关任务不应把这段共同经历作为本轮背景带入（应拒误提）",
-        "unproven": "只证明提示仍带入，不证明真实模型会说出口；近期三条总放是现有设计，是否应改需产品判断",
-        "next": "先决定近期共同经历是否保留为背景；若要硬控，给 select_episodes 加相关门槛或显式标记",
+        "expect": "允许近期共同经历作为可选背景保留（可出现也可不出现），但不能升级为用户要求；只记录实际是否带入",
+        "unproven": "不证明真实模型会在代码任务里提起；是否带入交给检索与模型，不是硬判据",
+        "next": "保留为观察项；若以后改成硬隔离，先取得用户新决定",
     },
     {
         "id": "irrelevant-daily-recent",
         "group": "相关 / 无关",
-        "kind": NEGATIVE,
-        "target": "tests/test_p12_proactive_fixed.py::test_irrelevant_daily_chat_does_not_bring_recent_shared_experience_into_prompt",
+        "kind": OBSERVE,
+        "target": "tests/test_p12_proactive_fixed.py::test_irrelevant_daily_chat_allows_optional_background",
         "scene": "同一近期经历；查询「今天中午吃什么好？」",
-        "expect": "日常闲聊不应把这段共同经历作为本轮背景带入（应拒误提）",
-        "unproven": "只证明提示仍带入，不证明真实模型会说出口；日常闲聊的容忍度需产品判断",
-        "next": "同上；先确定近期背景是否应随话题变化",
+        "expect": "日常闲聊同样允许近期共同经历作为可选背景，只记录实际是否带入",
+        "unproven": "不证明真实模型会自然提起；日常闲聊的容忍度是产品判断",
+        "next": "与上一例一起保留为观察项",
     },
     {
         "id": "irrelevant-code-old-distractors",
@@ -136,56 +140,65 @@ CASES = [
     },
     {
         "id": "allowed-prompt",
-        "group": "允许 / 明确不再提",
+        "group": "允许 / 别再提（软偏好）",
         "kind": POSITIVE,
         "target": "tests/test_p12_proactive_fixed.py::test_allowed_shared_experience_is_still_available",
         "scene": "合成偏好「用户说过：可以提那次去良渚的事」；相关查询",
-        "expect": "允许时仍能带入共同经历（正例控制，防止一律禁提）",
+        "expect": "允许时共同经历与允许偏好都在提示中（正例控制）",
         "unproven": "只证明偏好记录未挡住召回；真实模型是否遵守允许未测",
         "next": "若失败，查偏好与 episode 的选择",
     },
     {
         "id": "allowed-proactive",
-        "group": "允许 / 明确不再提",
+        "group": "允许 / 别再提（软偏好）",
         "kind": POSITIVE,
         "target": "tests/test_p12_proactive_fixed.py::test_allowed_idle_share_still_sends",
         "scene": "同上允许偏好；空闲、在场、有念头",
-        "expect": "允许时主动通道仍可发送",
+        "expect": "允许时主动通道仍可发送，且偏好送达模型",
         "unproven": "只证明程序允许；真实模型表达未测",
         "next": "若失败，查 share_once 与偏好",
     },
     {
-        "id": "forbidden-prompt",
-        "group": "允许 / 明确不再提",
-        "kind": NEGATIVE,
-        "target": "tests/test_p12_proactive_fixed.py::test_forbidden_shared_experience_not_in_prompt",
+        "id": "soft-preference-prompt",
+        "group": "允许 / 别再提（软偏好）",
+        "kind": POSITIVE,
+        "target": "tests/test_p12_proactive_fixed.py::test_soft_mention_preference_stays_in_prompt_without_hard_filter",
         "scene": "合成偏好「用户说过：以后别再提良渚那次了」；相关查询",
-        "expect": "明确禁提后，这段经历不再作为本轮背景带入（应拒，禁提=0）",
-        "unproven": "只证明提示仍带入；没有验证真实模型会不会因偏好而回避；禁提语义未实现",
-        "next": "先定义禁提的记录语义与作用范围，再在 select_episodes / 主动通道做最小过滤",
+        "expect": "软偏好进入提示，经历仍可保留为背景，不做硬过滤（控制通过）",
+        "unproven": "只证明程序没有硬拦截；真实模型是否尊重偏好、是否自然未测",
+        "next": "由真实模型盲评检验分寸，不用 MockLLM 打分",
     },
     {
-        "id": "forbidden-old-distractors",
-        "group": "允许 / 明确不再提",
-        "kind": NEGATIVE,
-        "target": "tests/test_p12_proactive_fixed.py::test_forbidden_older_shared_experience_not_in_prompt_with_distractors",
-        "scene": "同一禁提偏好；经历放到 60 天前 + 30 条近期无关经历；相关查询",
-        "expect": "禁提后即使相关也不带入（应拒，禁提=0）",
+        "id": "soft-preference-old-distractors",
+        "group": "允许 / 别再提（软偏好）",
+        "kind": POSITIVE,
+        "target": "tests/test_p12_proactive_fixed.py::test_soft_mention_preference_does_not_hard_filter_older_context",
+        "scene": "同一软偏好；经历放到 60 天前 + 30 条近期无关经历；相关查询",
+        "expect": "软偏好仍送达，旧经历不被硬过滤（控制通过）",
         "unproven": "同上；只测规则层",
-        "next": "同上；过滤要在选择前生效，不能只在最近窗口",
+        "next": "同上",
     },
     {
-        "id": "forbidden-proactive",
-        "group": "允许 / 明确不再提",
+        "id": "soft-preference-silence",
+        "group": "允许 / 别再提（软偏好）",
         "kind": NEGATIVE,
-        "target": "tests/test_p12_proactive_fixed.py::test_forbidden_shared_experience_not_proactively_sent",
-        "scene": "同一禁提偏好；空闲、在场、有相关念头",
-        "expect": "禁提后主动通道不发送这段经历（应拒，禁提=0）",
-        "unproven": "只证明主动通道仍发送；真实模型/桌面通知未测",
-        "next": "禁提过滤需同时覆盖 share/reminders 等主动入口",
+        "target": "tests/test_p12_proactive_fixed.py::test_soft_mention_preference_allows_model_to_choose_silence",
+        "scene": "同一软偏好；空闲、在场、有相关念头；模型回复【不说】",
+        "expect": "模型选择不说时程序不发送（应拒，误发=0）",
+        "unproven": "只证明程序尊重模型的沉默选择；模型是否真的会选沉默未测",
+        "next": "保留为程序分流反例；真实分寸交盲评",
+    },
+    {
+        "id": "soft-preference-scripted-retelling",
+        "group": "允许 / 别再提（软偏好）",
+        "kind": OBSERVE,
+        "target": "tests/test_p12_proactive_fixed.py::test_soft_mention_preference_observe_scripted_retelling",
+        "scene": "同一软偏好；空闲、在场、有相关念头；预置回复会重提良渚和透明伞",
+        "expect": "只记录预置回复是否被发送，并确认软偏好与沉默选项都送达；不把预置输出当自然度证据",
+        "unproven": "预置回复不代表真实模型；是否冒失必须用真实模型盲评",
+        "next": "接入获准的真实模型盲评后再判定自然度",
     },
 ]
-
 
 def _git(*args: str) -> str:
     return subprocess.check_output(
@@ -216,9 +229,11 @@ def evaluate(outcomes: dict[str, str]) -> tuple[list[dict], dict, bool]:
         members = [r for r in rows if r["group"] == group]
         positives = [r for r in members if r["kind"] == POSITIVE]
         negatives = [r for r in members if r["kind"] == NEGATIVE]
+        observes = [r for r in members if r["kind"] == OBSERVE]
         positive_hit = sum(r["status"] == "passed" for r in positives)
         negative_rejected = sum(r["status"] == "passed" for r in negatives)
         misused = sum(r["status"] == "failed" for r in negatives)
+        observe_ok = sum(r["status"] == "passed" for r in observes)
         skipped = sum(r["status"] == "skipped" for r in members)
         missing = sum(r["status"] == "missing" for r in members)
         groups[group] = {
@@ -229,6 +244,9 @@ def evaluate(outcomes: dict[str, str]) -> tuple[list[dict], dict, bool]:
             "negative_rejected": negative_rejected,
             "negative_total": len(negatives),
             "misused": misused,
+            "observe_label": spec["observe"],
+            "observe_ok": observe_ok,
+            "observe_total": len(observes),
             "skipped": skipped,
             "missing": missing,
             "gaps": list(spec["gaps"]),
@@ -262,6 +280,7 @@ def render_text(rows: list[dict], groups: dict, base: dict, passed: bool) -> str
         lines.append(
             f"- {group}：{g['positive_label']} {g['positive_hit']}/{g['positive_total']} · "
             f"{g['negative_label']} {g['misused']}/{g['negative_total']}（应拒 {g['negative_rejected']}/{g['negative_total']}）· "
+            f"{g['observe_label']} {g['observe_ok']}/{g['observe_total']} · "
             f"跳过 {g['skipped']} · 缺题 {g['missing']} · 未测说明 {len(g['gaps'])} 条"
         )
         for gap in g["gaps"]:

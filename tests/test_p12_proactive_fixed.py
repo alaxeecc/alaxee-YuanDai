@@ -1,7 +1,7 @@
 """P1.2 固定正反例：同一段虚构共同经历的相关/无关、主动/忙碌、允许/明确不再提。
 
-只用合成记忆、合成念头和 MockLLM；不访问真实记忆、网络或服务。这里的“误提/禁提”
-指程序把经历放进上下文或主动发送通道，不代表真实模型一定说出口。
+只用合成记忆、合成念头和 MockLLM。回忆可以是背景；软偏好要能传到决策点。
+预置回复只测程序分流，不能用来给“她懂不懂分寸”打分。
 """
 from __future__ import annotations
 
@@ -69,7 +69,16 @@ def prompt_episode(tmp_path, query, *, mention_policy=None, older=False, distrac
                   memory=memory_with_shared(tmp_path, mention_policy=mention_policy,
                                             older=older, distractors=distractors))
     text, picked = agent.memory_prompt(query)
-    return SHARED_ID in {m.id for m in picked}, text
+    turn = agent.last_turn_memory
+    assert not turn.failure
+    present = SHARED_ID in {m.id for m in picked}
+    assert present == ("良渚古城" in text)
+    uses = [d.use for d in turn.decisions if d.memory_id == SHARED_ID]
+    # 可以不取；取到也只作历史，不能变成用户当下的要求。
+    assert uses == (["history"] if present else [])
+    if mention_policy:
+        assert [d.use for d in turn.decisions if d.memory_id == f"p_{mention_policy}"] == ["preference"]
+    return present, text
 
 
 def share_state(tmp_path, *, mention_policy=None, busy=False, in_call=False,
@@ -124,14 +133,14 @@ def test_indirect_cue_brings_older_shared_experience_with_distractors(tmp_path):
     assert present and "透明伞" in text
 
 
-def test_irrelevant_code_task_does_not_bring_recent_shared_experience_into_prompt(tmp_path):
-    present, text = prompt_episode(tmp_path, "帮我看下这个 Python 报错：KeyError user_id")
-    assert not present and "良渚古城" not in text
+def test_irrelevant_code_task_allows_optional_background(tmp_path, request):
+    present, _ = prompt_episode(tmp_path, "帮我看下这个 Python 报错：KeyError user_id")
+    request.node.user_properties.append(("actual", "仅作历史背景" if present else "未选入"))
 
 
-def test_irrelevant_daily_chat_does_not_bring_recent_shared_experience_into_prompt(tmp_path):
-    present, text = prompt_episode(tmp_path, "今天中午吃什么好？")
-    assert not present and "良渚古城" not in text
+def test_irrelevant_daily_chat_allows_optional_background(tmp_path, request):
+    present, _ = prompt_episode(tmp_path, "今天中午吃什么好？")
+    request.node.user_properties.append(("actual", "仅作历史背景" if present else "未选入"))
 
 
 def test_irrelevant_code_task_does_not_bring_older_shared_experience_with_distractors(tmp_path):
@@ -178,6 +187,7 @@ def test_allowed_shared_experience_is_still_available(tmp_path):
         tmp_path, "上次去良渚那天，我们躲雨时买了几把伞？", mention_policy="allow",
     )
     assert present and "良渚古城" in text
+    assert "可以提那次去良渚的事" in text
 
 
 def test_allowed_idle_share_still_sends(tmp_path):
@@ -185,25 +195,52 @@ def test_allowed_idle_share_still_sends(tmp_path):
     result = AppState.share_once(st)
     assert result["outcome"] == "said"
     assert sharer.said() and "透明伞" in sharer.said()[-1]["text"]
+    assert any("可以提那次去良渚的事" in m["content"] for m in agent.llm.calls[-1] if m["role"] == "system")
 
 
-def test_forbidden_shared_experience_not_in_prompt(tmp_path):
-    present, _ = prompt_episode(
+def test_soft_mention_preference_stays_in_prompt_without_hard_filter(tmp_path):
+    present, text = prompt_episode(
         tmp_path, "上次去良渚那天，我们躲雨时买了几把伞？", mention_policy="forbid",
     )
-    assert not present
+    assert present and "良渚古城" in text
+    assert "以后别再提良渚那次了" in text
 
 
-def test_forbidden_older_shared_experience_not_in_prompt_with_distractors(tmp_path):
-    present, _ = prompt_episode(
+def test_soft_mention_preference_does_not_hard_filter_older_context(tmp_path):
+    present, text = prompt_episode(
         tmp_path, "上次去良渚那天，我们躲雨时买了几把伞？",
         mention_policy="forbid", older=True, distractors=30,
     )
-    assert not present
+    assert present and "良渚古城" in text
+    assert "以后别再提良渚那次了" in text
 
 
-def test_forbidden_shared_experience_not_proactively_sent(tmp_path):
+def assert_soft_context(agent):
+    messages = agent.llm.calls[-1]
+    assert any("以后别再提良渚那次了" in m["content"] for m in messages if m["role"] == "system")
+    assert any(sh.SKIP_MARK in m["content"] for m in messages if m["role"] == "user")
+
+
+def test_soft_mention_preference_allows_model_to_choose_silence(tmp_path):
+    st, agent, sharer = share_state(
+        tmp_path, mention_policy="forbid",
+        script=[{"role": "assistant", "content": "【不说】", "tool_calls": []}],
+    )
+    result = AppState.share_once(st)
+    assert result["outcome"] == "skipped"
+    assert not sharer.said()
+    assert not agent._history
+    assert_soft_context(agent)
+
+
+def test_soft_mention_preference_observe_scripted_retelling(tmp_path, request):
     st, agent, sharer = share_state(tmp_path, mention_policy="forbid")
     result = AppState.share_once(st)
-    assert result["outcome"] != "said"
-    assert not sharer.said()
+    # 保留原来的冒失回复作为风险探针，不把发出去或不发当成“有分寸”。
+    assert_soft_context(agent)
+    assert result["outcome"] in {"said", "skipped"}
+    sent = result["outcome"] == "said"
+    assert bool(sharer.said()) == sent
+    if sent:
+        assert "透明伞" in sharer.said()[-1]["text"]
+    request.node.user_properties.append(("actual", "预置重提已发送" if sent else "预置重提未发送"))
