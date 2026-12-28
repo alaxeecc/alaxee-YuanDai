@@ -296,3 +296,24 @@ def test_merge_check_receipt_requires_current_ancestor_proof(tmp_path):
     reopened = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
     row = next(r for r in reopened["worktrees"] if Path(r["path"]).name == "review")
     assert row["kind"] == "review"
+
+
+def test_cli_merge_check_records_verified_sha_only_after_merge(tmp_path, monkeypatch):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2")
+    _add_worktree(repo, tmp_path, "review", _handoff())
+    dispatch = tmp_path / "dispatch.json"
+    data = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    head = data["next_action"]["head"]
+    monkeypatch.chdir(repo)
+    assert wf.main(["--repo", str(repo), "--main-ref", "main", "--dispatch-file", str(dispatch),
+                    "--receive", "P1.2", "--head", head, "--action", "merge-check",
+                    "--next-owner", "main", "--note", "too early", "--json"]) == 0
+    early = wf.load_dispatch(dispatch)[-1]
+    assert early["merge_verified"] is False and early["merge_sha"] == ""
+    _git(repo, "merge", "--no-ff", "task/review", "-m", "merge review")
+    assert wf.main(["--repo", str(repo), "--main-ref", "main", "--dispatch-file", str(dispatch),
+                    "--receive", "P1.2", "--head", head, "--action", "merge-check",
+                    "--next-owner", "main", "--note", "verified", "--json"]) == 0
+    checked = wf.load_dispatch(dispatch)[-1]
+    assert checked["merge_verified"] is True and checked["merge_sha"] == _git(repo, "rev-parse", "main")

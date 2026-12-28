@@ -9,7 +9,7 @@
 
 - 用户反馈：并发窗口完成一轮后停止、开发过程乱，下一步总要用户点名。补出缺的执行闭环：worker 用 YD-Handoff 尾注交接；主线在返回/合并/回合结束前扫描并续派、复审或改派，不把窗口结束当任务结束。
 - 新增只读 [`scripts/workflow_next.py`](scripts/workflow_next.py)、`tests/test_workflow_next.py`、`docs/tasks/WORKFLOW.md`；更新 `docs/COORDINATION.md` 第 8 节、`docs/PRIORITIES.md`、决策 0029、DEV_MAP MD/HTML。脚本扫描 worktree、显式任务卡/授权、Git 状态与尾注；blocked / 未登记 / 缺卡不派工；脏树 review 返原负责人；处理后以 Git 公共目录的本地 dispatch 回执去重。
-- 验证：`pytest -q -p no:cacheprovider tests/test_context_contracts.py tests/test_guards.py tests/test_workflow_next.py`：90 passed；`scripts/context_audit.py --check` 通过；`tests/outcome_smoke.py` 12/12。只改流程工具与文档，不改产品运行代码。未推送、未建 PR、未合并。
+- 验证：`pytest -q -p no:cacheprovider tests/test_context_contracts.py tests/test_guards.py tests/test_workflow_next.py`：91 passed；`scripts/context_audit.py --check` 通过；`tests/outcome_smoke.py` 12/12。只改流程工具与文档，不改产品运行代码。未推送、未建 PR、未合并。
 ## 2026-12-28 · 先验陪伴与办事的连续性，按结果排期
 
 方向已确认：[近期优先级与首项验收](docs/PRIORITIES.md) · [决策 0028](docs/decisions/0028-outcome-delivery.md)。流程改动独立基于 `main@3d2e3df`，本地任务卡和验证记录见本条所在提交正文；三线抽样只看合成行为，不代表真实体验。12-25 本地联验后的 #461–#463 已合入，勿按下条历史快照重复开发。
