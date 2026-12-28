@@ -5,6 +5,10 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-28 · 跨 Agent 最小权限（#5 后续，阶段 C 本地候选）
+
+在 #468 的 `2766f48` 上实现[本地引用确认与隔离样例](docs/architecture/agent-grants-b/README.md)：仅显式注入合成裁决，按父子运行轮次、期限及任务状态复核，失败暂停，不返回正文。外部 Agent 独立登记、最长 24 小时及最小审计候选 90 日均非 PI 线上策略。未注册 Agent 工具；身份映射、记录资格、原子撤权和审计须 PI 确认，真实接入保持关闭。独立审查、冻结树 L3 与 Draft 证据绑定最终 tree，未授权合并、部署或出包。
+
 ## 2026-12-28 · 跨 Agent 最小权限（#5 后续，阶段 B 待评审）
 
 用户仅批准设计、合成验证及 Draft PR。[0027](docs/decisions/0027-agent-grants.md) 提议按任务授权、逐次复核引用；本地样例不证明真实身份或撤权生效。未改运行时和 PI；C/D、合并与发布另议。

@@ -52,6 +52,8 @@ def guard(root: Path, violations: list[str], *, weekly_readonly: bool = False):
 
 # 第一阶段正式入口，不依赖未接入的 M2 研究链和 M1 独立试验台。
 REGRESSIONS = [
+    'test_agent_grants_local.py',
+    'test_guards.py::test_agent_reference_adapter_has_no_live_registration_path',
     'test_memory.py::test_weekly_preference_survives_fresh_agents_and_corrections',
     'test_memory.py::test_context_blocks_false_preferences_in_both_paths',
     'test_memory.py::test_memory_history_traces_multiple_changes',
