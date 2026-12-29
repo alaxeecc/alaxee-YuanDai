@@ -7,7 +7,7 @@
 
 ## 2026-12-29 · 恢复时先核对在途工作
 
-- [WORKFLOW-FOLLOWUP](docs/tasks/WORKFLOW-FOLLOWUP.md) 已完成本地验证，用户批准提交、推送并创建 PR。交接时按卡上分支核对 PR 及检查结果；未授权合并，P1.3 未启动。长期方向见[优先级](docs/PRIORITIES.md)：同一个远黛，陪伴与办事同等重要，成长要有实际结果。
+- [WORKFLOW-FOLLOWUP](docs/tasks/WORKFLOW-FOLLOWUP.md) 的 [PR #473](https://github.com/alaxeecc/alaxee-YuanDai/pull/473) 代码修正 `e597b9a` 已通过本地独立复审与 GitHub fast（447 passed、25 skipped）；本地专项 118 passed、合成 12/12。后续只记任务状态，无运行代码变化。仍待授权的 L3 长验证，不能视为可合并；未合并，P1.3 未启动。长期方向见[优先级](docs/PRIORITIES.md)：同一个远黛，陪伴与办事同等重要，成长要有实际结果。
 - #471（`d837346`）和 #472（`9b7eb58`）此前已核验。旧扫描漏判多提交 squash，主窗口又把空队列当成选题许可。[事故复盘](docs/postmortems/2026-12-29-workflow-followup.md) · [恢复步骤](docs/COORDINATION.md#8-收口即续派主窗口负责)。
 
 ## 2026-12-28 · 主线收口即续派（流程控制）
