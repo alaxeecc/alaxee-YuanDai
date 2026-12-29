@@ -2081,8 +2081,8 @@ class Agent:
                 def cancelled():
                     return pulse.cancelled.is_set() or stopped() or skip.is_set()
 
-                pulse.publish_document = lambda tmp, target: document_delivery.publish(
-                    run, args, tmp, target, lambda: self._checkpoint(run, messages), cancelled)
+                pulse.publish_document = lambda tmp, target, staged: document_delivery.publish(
+                    run, args, tmp, target, staged, lambda: self._checkpoint(run, messages), cancelled)
                 generate = go
                 go = lambda: document_delivery.reconcile(run, self.tools, args, messages, cancelled) or generate()
             call_id = tc.get("id", "")

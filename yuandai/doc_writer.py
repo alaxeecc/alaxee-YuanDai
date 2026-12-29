@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import csv
 import datetime as _dt
+import hashlib
 import io
 import os
 import re
+import stat
 import sys
 import tempfile
 import unicodedata
@@ -38,8 +40,37 @@ def _x(s: str) -> str:
     return escape(s, {'"': "&quot;"})
 
 
-def publish_file(tmp: Path, path: Path, overwrite: bool) -> None:
-    """同目录一次改名。禁止覆盖时由文件系统检查目标，不能先 exists 再 replace。"""
+def digest_stream(stream) -> str:
+    h = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(65536), b''):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def matches_staged(tmp: Path, proof: dict) -> bool:
+    """临时名可能已易主。先检查目录项，再核对实际打开的文件和读完后的目录项。"""
+    def matches(info):
+        return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_ino != 0
+                and not (getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                and [info.st_dev, info.st_ino] == proof['identity'] and info.st_size == proof['size'])
+
+    if not matches(tmp.lstat()):
+        return False
+
+    def open_regular(path, flags):
+        return os.open(path, flags | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+
+    with open(tmp, 'rb', opener=open_regular) as stream:
+        if not matches(os.fstat(stream.fileno())) or digest_stream(stream) != proof['digest']:
+            return False
+    return matches(tmp.lstat())
+
+
+def publish_file(tmp: Path, path: Path, overwrite: bool, proof: dict) -> None:
+    """首次写入和续办都在保存进度、检查权限之后核对原件，再做同目录改名。"""
+    # 检查停止信号等外部回调应在调用前完成，核验后不再回调。
+    if not matches_staged(tmp, proof):
+        raise OSError('临时文档已变化，未写入目标文件。')
     if overwrite:
         tmp.replace(path)
     elif os.name == 'nt':
@@ -65,19 +96,31 @@ def publish_file(tmp: Path, path: Path, overwrite: bool) -> None:
 def _pkg(path: Path, parts: dict[str, str], overwrite: bool) -> None:
     from .pulse import current
     # 停止后旧线程可能仍在收尾，不能与下一次写入共用临时文件。
-    with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.tmp', delete=False) as f:
-        tmp = Path(f.name)
+    proof = None
     try:
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-            for name, text in parts.items():
-                z.writestr(name, text)
+        with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.tmp', delete=False) as f:
+            tmp = Path(f.name)
+            with zipfile.ZipFile(f, 'w', zipfile.ZIP_DEFLATED) as z:
+                for name, text in parts.items():
+                    z.writestr(name, text)
+            # 从创建时的句柄取凭据，不能按路径重新打开后再认领文件。
+            f.seek(0)
+            info = os.fstat(f.fileno())
+            proof = {'staged': tmp.name, 'identity': [info.st_dev, info.st_ino],
+                     'size': info.st_size, 'digest': digest_stream(f)}
         pulse = current()
         if pulse and pulse.publish_document:
-            pulse.publish_document(tmp, path)
+            pulse.publish_document(tmp, path, proof)
         else:
-            publish_file(tmp, path, overwrite)
-    finally:
-        tmp.unlink(missing_ok=True)
+            publish_file(tmp, path, overwrite, proof)
+    except BaseException:
+        # 成功改名已消耗临时名。出错或撤回时只清理仍可确认的本次文件。
+        try:
+            if proof is not None and matches_staged(tmp, proof):
+                tmp.unlink()
+        except OSError:
+            pass  # 无法确认或清理时保留现场，原始错误交给调用方。
+        raise
 
 
 def _width(s: str) -> int:

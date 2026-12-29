@@ -16,38 +16,32 @@ def _request(args: dict) -> tuple[str, str]:
     return str(fitted.get('path') or ''), str(fitted.get('content') or '')
 
 
-def _digest(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open('rb') as f:
-        for chunk in iter(lambda: f.read(65536), b''):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _key(path: str) -> Path:
     return Path(os.path.normpath(path))
 
 
 def _matches(path: Path, proof: dict) -> bool:
-    return (path.is_file() and path.stat().st_size == proof['size'] and _digest(path) == proof['digest'])
+    if not path.is_file() or path.stat().st_size != proof['size']:
+        return False
+    with path.open('rb') as f:
+        return doc_writer.digest_stream(f) == proof['digest']
 
 
-def publish(run, args, tmp: Path, target: Path, save, stopped) -> None:
+def publish(run, args, tmp: Path, target: Path, staged: dict, save, stopped) -> None:
     """原子替换前先记下临时文件的确切字节。崩溃后必须再对照目标文件。"""
     if stopped():
         raise InterruptedError('已停止生成文档')
     path, content = _request(args)
-    stat = tmp.stat()
     proof = {'target': str(target), 'source': hashlib.sha256(content.encode()).hexdigest(),
-             'digest': _digest(tmp), 'size': stat.st_size}
+             'digest': staged['digest'], 'size': staged['size']}
     previous = run.document_proofs.get(path)
-    run.document_proofs[path] = {**proof, 'staged': tmp.name, 'identity': [stat.st_dev, stat.st_ino]}
+    run.document_proofs[path] = {**proof, **staged}
     try:
         if not save():
             raise OSError('文档交付检查点保存失败，未写入目标文件')
         if stopped():
             raise InterruptedError('已停止生成文档')
-        doc_writer.publish_file(tmp, target, args.get('overwrite') is True)
+        doc_writer.publish_file(tmp, target, args.get('overwrite') is True, staged)
         run.document_proofs[path] = proof
     except OSError:
         # 已知未发布时不留下假凭据，下一次正常重试仍然可用。
@@ -78,16 +72,18 @@ def _verified(run, tools, args: dict, stopped=None) -> Path | None:
         staged = proof.get('staged', '')
         if same_request and re.fullmatch(r'tmp[a-z0-9_]{8}\.tmp', staged):
             tmp = target.with_name(staged)
-            if tmp.exists():
-                stat = tmp.lstat()
-                if (target.exists() or not stat.st_ino or [stat.st_dev, stat.st_ino] != proof['identity']
-                        or tmp.is_symlink() or not _matches(tmp, proof)):
+            try:
+                tmp.lstat()
+            except FileNotFoundError:
+                pass  # 原子改名成功后只剩目标文件，继续核对其摘要。
+            else:
+                if target.exists() or not doc_writer.matches_staged(tmp, proof):
                     raise ValueError('无法确认未交付的原件')
                 if stopped is None:  # 补齐缺失结果、完成检查只读。实际重试才允许发布。
                     return None
                 if tools._resolve(path, write=True) != target or stopped():
                     raise ValueError('已停止或目标改变')
-                doc_writer.publish_file(tmp, target, False)
+                doc_writer.publish_file(tmp, target, False, proof)
         matches = _matches(target, proof)
     except (OutsideRootError, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         raise ValueError('无法核对原文档，未自动覆盖。') from exc

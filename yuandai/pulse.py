@@ -50,7 +50,7 @@ class Pulse:
         self.at: float | None = None          # 最近一次有输出（monotonic）
         self._tail = bytearray()
         self.cancelled = threading.Event()
-        self.publish_document: Callable[[Path, Path], None] | None = None
+        self.publish_document: Callable[[Path, Path, dict], None] | None = None
         self.proc = None                      # 这一步自己开的进程（停掉这一步时连它一起结束）
         self._cpu_of = None                   # 看哪个进程的 CPU（后台命令只看、不结束）
         self.file: Path | None = None         # 后台命令的日志（check_command 等它的时候）

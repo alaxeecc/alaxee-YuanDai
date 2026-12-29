@@ -301,7 +301,11 @@ def test_report_delivery(tmp_path, case):
 
 ACKED = {'moved', 'legacy', 'deleted'}
 PUBLISHED = ACKED | {'deleted_before_ack'}
-PREPARED = {'prepared', 'prepared_conflict', 'staged_changed'}
+STAGE_RESUME = {'stage_resume', 'stage_resume_late'}
+PREPARED = {'prepared', 'prepared_conflict', 'staged_changed'} | STAGE_RESUME
+STAGE_OVERWRITE = {'stage_overwrite', 'stage_copy', 'stage_withdraw', 'stage_withdraw_edit'}
+STAGE_CASES = ('stage_new', 'stage_overwrite', 'stage_copy', 'stage_edit', 'stage_withdraw',
+               'stage_withdraw_edit', 'stage_resume', 'stage_resume_late', 'stage_reused')
 INTERRUPTED = PUBLISHED | PREPARED | {'reused_id'}
 EDGES = ('moved', 'legacy', 'reused_id', 'race', 'overwrite', 'save_as', 'independent',
          'prepared', 'deleted', 'prepared_conflict', 'withdraw_after_save', 'deleted_before_ack', 'staged_changed')
@@ -333,7 +337,7 @@ def _edge_worker(root, case, ext, phase):
         return _tool('doc' if first and path == name else 'retry', 'make_document',
                      path=path, overwrite=overwrite, content=text)
 
-    calls = [make(name if first else './' + name, not first or case == 'overwrite')]
+    calls = [make(name if first else './' + name, not first or case == 'overwrite' or case in STAGE_OVERWRITE)]
     if first and case == 'reused_id':
         # 模拟两次独立模型响应都没有 id，由正式解析器分别补 call_0。
         calls = [parse_tool_call({'function': {'name': c['name'], 'arguments': c['arguments']}}, 0)
@@ -356,20 +360,58 @@ def _edge_worker(root, case, ext, phase):
             if case in ACKED and record.kind == 'tool_result':
                 crash()
 
+    probe = root / 'stage.json'
+
     def wrote(dst):
         with (root / 'writes.log').open('a', encoding='utf8') as log:
             log.write(dst.relative_to(root).as_posix() + '\n')
+        if case == 'stage_reused':
+            # 成功改名后，另一个文件占用已空出的临时文件名。
+            tmp = dst.with_name(json.loads(probe.read_bytes())['staged'])
+            with tmp.open('xb') as other_file:
+                other_file.write(b'other')
         if first and case == 'deleted_before_ack':
             crash()
 
     _observe_publish(wrote)
     atomic = tasks._write_atomic
 
+    def change_stage(proof):
+        tmp = target.with_name(proof['staged'])
+        original = tmp.read_bytes()
+        assert hashlib.sha256(original).hexdigest() == proof['digest']
+        if case in {'stage_edit', 'stage_withdraw_edit'}:
+            tmp.write_bytes(b'x' * len(original))
+        elif case != 'stage_reused':
+            tmp.rename(root / 'original.bin')
+            tmp.write_bytes(original if case in {'stage_copy', 'stage_resume'} else b'other')
+        probe.write_text(json.dumps(dict(**proof, current=tmp.stat().st_ino)), encoding='utf8')
+        if case in {'stage_withdraw', 'stage_withdraw_edit'}:
+            stop.set()
+
+    if not first and case == 'stage_resume_late':
+        resolve = agent.tools._resolve
+
+        def resolve_and_swap(path, write=False):
+            dst = resolve(path, write=write)
+            if write and dst == target and not probe.exists():
+                # 续办已初步核对原件，写权限检查返回时临时名才易主。
+                proof, = json.loads((root / 'at-crash.json').read_bytes())['document_proofs'].values()
+                change_stage(proof)
+            return dst
+
+        agent.tools._resolve = resolve_and_swap
+
     def save(path, data):
         atomic(path, data)
-        if first and path.name == 'checkpoint.json' and data.get('document_proofs'):
-            if case in PREPARED:
-                crash()  # 摘要已经持久化，尚未提交目标文件。
+        if path.name != 'checkpoint.json' or not data.get('document_proofs'):
+            return
+        if first and case in PREPARED:
+            crash()  # 摘要已经持久化，尚未提交目标文件。
+        if case in STAGE_CASES and case != 'stage_resume_late' and not probe.exists():
+            proof, = data['document_proofs'].values()
+            change_stage(proof)
+        if first:
             if case == 'race' and not target.exists():
                 target.write_bytes(b'external')
             if case == 'withdraw_after_save':
@@ -399,7 +441,7 @@ def _edge(root, case, ext):
     moved = root / 'B/sub' / a.name
     a.parent.mkdir(parents=True)
     (root / 'A/入库.csv').write_text(SOURCE, encoding='utf8')
-    if case in {'overwrite', 'save_as', 'independent'}:
+    if case in {'overwrite', 'save_as', 'independent'} or case in STAGE_OVERWRITE:
         a.write_bytes(b'external')
     for phase in (['start', 'resume'] if case in INTERRUPTED else ['start']):
         cmd = [sys.executable, '-I', '-B', '-X', 'utf8', str(Path(__file__).resolve()),
@@ -426,7 +468,7 @@ def _edge(root, case, ext):
         elif case == 'staged_changed':
             tmp, = a.parent.glob('*.tmp')
             tmp.write_bytes(b'x' * tmp.stat().st_size)
-        elif case != 'prepared':
+        elif case != 'prepared' and case not in STAGE_RESUME:
             a.write_bytes(b'user A')
         if case in PREPARED:
             assert data['document_proofs'] and len(list(a.parent.glob('*.tmp'))) == 1
@@ -476,6 +518,70 @@ def _check_edge(root, case, ext, d):
 def test_report_boundaries(tmp_path, case, ext):
     root = (tmp_path / f'{case}-{ext}').resolve()
     _check_edge(root, case, ext, _edge(root, case, ext))
+
+
+@pytest.mark.parametrize('ext', ['docx', 'xlsx'])
+@pytest.mark.parametrize('case', STAGE_CASES)
+def test_report_staging(tmp_path, case, ext):
+    root = (tmp_path / f'{case}-{ext}').resolve()
+    d = _edge(root, case, ext)
+    target = root / 'A/sub' / f'a.{ext}'
+    proof = json.loads((root / 'stage.json').read_bytes())
+    tmp = target.with_name(proof['staged'])
+    if case == 'stage_reused':
+        assert d['ok'] and d['status'] == 'completed' and d['writes'] == [f'A/sub/a.{ext}']
+        assert d['cards'] == d['history'] == [str(target)]
+        assert hashlib.sha256(target.read_bytes()).hexdigest() == proof['digest']
+        assert tmp.read_bytes() == b'other' and len(d['files']) == 2
+        return
+    if case in STAGE_OVERWRITE:
+        assert target.read_bytes() == b'external'
+    else:
+        assert not target.exists()
+    assert not d['writes'] and not d['ok'] and not d['cards'] and not d['history']
+    assert 'task.completed' not in d['events']
+    withdrawn = case in {'stage_withdraw', 'stage_withdraw_edit'}
+    assert d['status'] == ('stopped' if withdrawn else 'failed')
+    assert tmp.stat().st_ino == proof['current']
+    if case in {'stage_edit', 'stage_withdraw_edit'}:
+        assert proof['current'] == proof['identity'][1] and tmp.read_bytes() == b'x' * proof['size']
+    else:
+        original = (root / 'original.bin').read_bytes()
+        assert proof['current'] != proof['identity'][1]
+        assert hashlib.sha256(original).hexdigest() == proof['digest']
+        assert tmp.read_bytes() == (original if case in {'stage_copy', 'stage_resume'} else b'other')
+    assert len(d['files']) == 1 + int(case in STAGE_OVERWRITE)
+
+
+@pytest.mark.parametrize('link', ['hardlink', 'symlink'])
+def test_report_staged_link(tmp_path, link):
+    """即使文件内容与身份仍相同，临时路径变成链接也不能继续发布或清理。"""
+    from yuandai import doc_writer
+    from yuandai.pulse import Pulse, bind
+
+    target, other = tmp_path / 'a.docx', tmp_path / 'other'
+    target.write_bytes(b'original')
+    pulse = Pulse()
+
+    def link_then_publish(tmp, path, proof):
+        try:
+            if link == 'hardlink':
+                other.hardlink_to(tmp)
+            else:
+                tmp.rename(other)
+                tmp.symlink_to(other)
+        except (OSError, NotImplementedError):
+            pytest.skip(f'当前环境无法创建 {link}')
+        assert tmp.samefile(other)
+        doc_writer.publish_file(tmp, path, True, proof)
+
+    pulse.publish_document = link_then_publish
+    with pytest.raises(OSError, match='临时文档已变化'):
+        bind(pulse, lambda: doc_writer.make(target, '# 盘点', overwrite=True))()
+    tmp, = tmp_path.glob('*.tmp')
+    assert tmp.samefile(other) and target.read_bytes() == b'original'
+    with zipfile.ZipFile(other) as z:
+        assert z.testzip() is None
 
 
 if __name__ == '__main__':
