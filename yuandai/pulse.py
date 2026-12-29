@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 
 QUIET_AT = 60          # 多久没有新输出算“安静”（界面上开始提醒；CPU 也不动就说“可能卡住了”）
 HANDOFF_AT = 90        # run_command 跑了这么久、又安静了 QUIET_AT 秒：不再闷头等，交给后台、先回到她手上
@@ -49,6 +50,7 @@ class Pulse:
         self.at: float | None = None          # 最近一次有输出（monotonic）
         self._tail = bytearray()
         self.cancelled = threading.Event()
+        self.publish_document: Callable[[Path, Path, dict], None] | None = None
         self.proc = None                      # 这一步自己开的进程（停掉这一步时连它一起结束）
         self._cpu_of = None                   # 看哪个进程的 CPU（后台命令只看、不结束）
         self.file: Path | None = None         # 后台命令的日志（check_command 等它的时候）

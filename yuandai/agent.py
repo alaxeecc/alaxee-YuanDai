@@ -50,6 +50,7 @@ from . import tryout
 from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STATUS_TEXT, STOPPED, TIMED_OUT, TaskRun,
                     TaskStore, new_task_id)
 from .tools import ToolRegistry
+from . import document_delivery
 from .usage import as_purpose
 from .verify import FAIL, PASS, UNKNOWN_OUTCOME, UNSURE, VERDICT_TEXT, verify
 
@@ -1635,14 +1636,14 @@ class Agent:
                should_stop: Callable[[], bool] | None = None, interjection: str | None = None) -> RunResult:
         return foreground_turn(lambda: self._resume_turn(task_id, on_step, should_stop, interjection))
 
-    def _checkpoint(self, run: TaskRun, messages: list[dict]) -> None:
+    def _checkpoint(self, run: TaskRun, messages: list[dict]) -> bool:
         # 每次都覆盖整个检查点。区间留在本地，不改变模型消息或历史账本。
         extra = {}
         if self._background_spans is not None and run is self._active_run:
             extra['background_spans'] = self._background_spans
             if run.meta.get('reference_only'):
                 extra['reference_only'] = True
-        run.checkpoint(messages, **extra)
+        return run.checkpoint(messages, **extra)
 
     @staticmethod
     def _legacy_backgrounds(messages: list[dict], goal: str, events: list[dict]) -> list[tuple[int, int, int, int]]:
@@ -1771,6 +1772,9 @@ class Agent:
         if not cp or not isinstance(cp.get("messages"), list) or not cp["messages"]:
             raise ValueError("这个任务没有可用的检查点，无法继续")
         messages: list[dict] = cp['messages']
+        proofs = cp.get('document_proofs', {})
+        if not isinstance(proofs, dict) or not all(isinstance(p, dict) for p in proofs.values()):
+            raise ValueError('文档交付检查点无效，请先核实文件')
         spans = cp.get('background_spans')
         if 'background_spans' not in cp:
             spans = self._legacy_backgrounds(messages, meta.get('goal') or '', self.tasks.events(task_id))
@@ -1800,6 +1804,7 @@ class Agent:
         self.tools.reopen_from(messages)
         self._escalated = bool(meta.get("escalated"))       # 上次已经换成复杂任务的模型：接着用
         run = self.tasks.reopen(task_id)
+        run.document_proofs = proofs
         if cp.get('reference_only') and not run.meta.get('reference_only'):
             run.update(reference_only=True)
         self.tools.task_id = task_id                  # 接着做：还用这个任务原来的副本
@@ -1811,9 +1816,12 @@ class Agent:
             emit(StepRecord("plan", self._in_mind(self._plan.to_dict())))
 
         # 补齐中断时缺少结果的工具调用（只可能是最后一条带 tool_calls 的 assistant 消息）
-        done_ids = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
+        # 没有调用 ID 的模型每轮都会从 call_0 开始。上一轮的结果不能确认这一轮的写入。
+        done_ids = set()
         last_calls = []
         for m in reversed(messages):
+            if m.get('role') == 'tool':
+                done_ids.add(m.get('tool_call_id'))
             if m.get("role") == "assistant" and m.get("tool_calls"):
                 last_calls = m["tool_calls"]
                 break
@@ -1827,19 +1835,26 @@ class Agent:
                 continue
             fn = tc.get("function") or {}
             name = fn.get("name", "")
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+            except (ValueError, TypeError):
+                args = {}
+            if not isinstance(args, dict):
+                args = {}
             if self.tools.is_read_only(name):
-                try:
-                    args = json.loads(fn.get("arguments") or "{}")
-                except json.JSONDecodeError:
-                    args = {}
                 self._exec_tool(run, messages, {"id": tc.get("id", ""), "name": name,
-                                                "arguments": args if isinstance(args, dict) else {}},
+                                                "arguments": args},
                                 emit, result, stopped)
             else:
                 content = (f"{UNKNOWN_OUTCOME} 远黛执行这一步（{name}）时被中断，不知道它有没有生效。"
                            "不要直接重做：先用只读的方式检查当前状态（例如读文件、列目录），再决定是否需要重做。")
+                if name == 'make_document' and proofs:
+                    content = document_delivery.reconcile(run, self.tools, args) or content
                 messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": content})
-                run.event("tool.unknown_outcome", name=name, call_id=tc.get("id", ""))
+                if content.startswith(UNKNOWN_OUTCOME):
+                    run.event('tool.unknown_outcome', name=name, call_id=tc.get('id', ''))
+                else:
+                    run.event('tool.reconciled', name=name, call_id=tc.get('id', ''), ok=not content.startswith('错误'))
                 emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
                                                 "result_preview": content, "ms": 0}))
                 self._checkpoint(run, messages)
@@ -1998,7 +2013,7 @@ class Agent:
         run.event("diagnose.clue", name=name, kind=kind)
         return "\n\n" + text
 
-    MADE_FILE_TOOLS = ("write_file", "make_document", "edit_file")
+    MADE_FILE_TOOLS = ("write_file", "edit_file")  # make_document 核验交付摘要后再出卡片
 
     def _note_made_file(self, name: str, args: dict, tool_result: str, result: RunResult) -> None:
         """她写成 / 改成了一个文件：记下完整路径（回答下面给他一张能点开的文件卡片，不用他照着路径去找）。"""
@@ -2060,6 +2075,16 @@ class Agent:
             go = bind_pulse(pulse, go)
             skip = getattr(self, "_skip", None) or threading.Event()
             skip.clear()
+            if name == 'make_document':
+                args = dict(args)  # 结果不明时只允许新建，不修改原调用记录。
+
+                def cancelled():
+                    return pulse.cancelled.is_set() or stopped() or skip.is_set()
+
+                pulse.publish_document = lambda tmp, target, staged: document_delivery.publish(
+                    run, args, tmp, target, staged, lambda: self._checkpoint(run, messages), cancelled)
+                generate = go
+                go = lambda: document_delivery.reconcile(run, self.tools, args, messages, cancelled) or generate()
             call_id = tc.get("id", "")
 
             def tick(secs: float) -> None:
@@ -2070,7 +2095,7 @@ class Agent:
 
             def halt() -> bool:
                 if stopped():
-                    if winds_down:
+                    if winds_down or name == 'make_document':
                         pulse.cancel()          # 整件事停了：派出去的助手也别再查了
                     return True
                 if skip.is_set():
@@ -2083,6 +2108,8 @@ class Agent:
                 return False
 
             how, value = wait_for(go, limit, halt, tick=tick)
+            if how != 'ok' and name == 'make_document':
+                pulse.cancel()
             if how == "stopped" and skip.is_set() and not stopped():
                 how = "skipped"
             if how == "ok" and asked["at"]:
@@ -2703,6 +2730,8 @@ class Agent:
                 if content:
                     emit(StepRecord("thought", {"content": content}))
                 for tc in tool_calls:
+                    if tc['name'] == 'make_document' and stopped():
+                        break
                     with led.time(ACT):
                         raw = self._exec_tool(run, messages, tc, emit, result, stopped)
                     key = _spin_key(tc, raw)
@@ -2777,12 +2806,22 @@ class Agent:
                          "problems": [], "checks": [], "by_model": False, "model_calls": 0}
                 result.verify_calls += v.pop("model_calls", 0)
                 self._model_notice(checker, run, emit)
+                # 检查员可能只看过一小段工具记录。磁盘交付失败时，事件、卡片和任务状态必须一致。
+                documents = []
+                problem = '' if reference_only else document_delivery.confirm(run, self.tools, messages, documents)
+                if problem:
+                    v.update(verdict=FAIL, verdict_text=VERDICT_TEXT[FAIL], reason=problem,
+                             problems=[problem, *v['problems']], by_model=False)
                 result.verification = v
                 led.ms[CHECK] += (time.perf_counter() - t_check) * 1000
                 led.note(CHECK, verdict=v.get("verdict_text") or v["verdict"])
                 run.event("verification.finished", verdict=v["verdict"], reason=v["reason"],
                           problems=v["problems"], checks=v["checks"], by_model=v["by_model"],
                           **({"rechecked": v["rechecked"]} if v.get("rechecked") else {}))
+                if problem:
+                    status, result.error = FAILED, problem
+                    emit(StepRecord('verify', {**v, 'repairing': False}))
+                    break
                 if v.get("by_model") and v["verdict"] in (FAIL, PASS):
                     self._judged(v["verdict"] == PASS)
                 if v["verdict"] == FAIL and repairs_left > 0 and not stopped():
@@ -2801,6 +2840,7 @@ class Agent:
                     self._watch.repaired = True
                     self._checkpoint(run, messages)
                     continue
+                result.files.extend(p for p in documents if p not in result.files)
                 emit(StepRecord("verify", {**v, "repairing": False}))
             # 修正过以后检查员还说有问题：照样算做完了，结论只记进任务记录（云端看得到），不再挂“✗ 检查发现问题”
             # 和“把没做好的补上”给他。12-03 他问：没确定的事不该是她去确定、再告诉我吗？这一套是要干嘛？

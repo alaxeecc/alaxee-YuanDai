@@ -15,8 +15,13 @@ from __future__ import annotations
 
 import csv
 import datetime as _dt
+import hashlib
 import io
+import os
 import re
+import stat
+import sys
+import tempfile
 import unicodedata
 import zipfile
 from pathlib import Path
@@ -35,15 +40,87 @@ def _x(s: str) -> str:
     return escape(s, {'"': "&quot;"})
 
 
-def _pkg(path: Path, parts: dict[str, str]) -> None:
-    tmp = path.with_name(path.name + ".tmp")
+def digest_stream(stream) -> str:
+    h = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(65536), b''):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def matches_staged(tmp: Path, proof: dict) -> bool:
+    """临时名可能已易主。先检查目录项，再核对实际打开的文件和读完后的目录项。"""
+    def matches(info):
+        return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_ino != 0
+                and not (getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                and [info.st_dev, info.st_ino] == proof['identity'] and info.st_size == proof['size'])
+
+    if not matches(tmp.lstat()):
+        return False
+
+    def open_regular(path, flags):
+        return os.open(path, flags | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+
+    with open(tmp, 'rb', opener=open_regular) as stream:
+        if not matches(os.fstat(stream.fileno())) or digest_stream(stream) != proof['digest']:
+            return False
+    return matches(tmp.lstat())
+
+
+def publish_file(tmp: Path, path: Path, overwrite: bool, proof: dict) -> None:
+    """首次写入和续办都在保存进度、检查权限之后核对原件，再做同目录改名。"""
+    # 检查停止信号等外部回调应在调用前完成，核验后不再回调。
+    if not matches_staged(tmp, proof):
+        raise OSError('临时文档已变化，未写入目标文件。')
+    if overwrite:
+        tmp.replace(path)
+    elif os.name == 'nt':
+        tmp.rename(path)  # Windows rename 遇到已存在的目标抛 FileExistsError
+    else:
+        # 与批次物化一样，使用不替换目标的原子 rename。成功后临时名必定消失。
+        import ctypes
+        import errno
+        libc = ctypes.CDLL(None, use_errno=True)
+        src, dst = os.fsencode(tmp), os.fsencode(path)
+        sys.audit('os.rename', str(tmp), str(path), -1, -1)
+        if sys.platform.startswith('linux') and hasattr(libc, 'renameat2'):
+            result = libc.renameat2(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
+        elif sys.platform == 'darwin' and hasattr(libc, 'renamex_np'):
+            result = libc.renamex_np(src, dst, 4)  # RENAME_EXCL
+        else:
+            raise OSError(errno.ENOTSUP, '当前系统不支持安全的不覆盖写入')
+        if result != 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), str(path))
+
+
+def _pkg(path: Path, parts: dict[str, str], overwrite: bool) -> None:
+    from .pulse import current
+    # 停止后旧线程可能仍在收尾，不能与下一次写入共用临时文件。
+    proof = None
     try:
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-            for name, text in parts.items():
-                z.writestr(name, text)
-        tmp.replace(path)                    # 写完再换上去：写到一半出错不会留下打不开的文件
-    finally:
-        tmp.unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.tmp', delete=False) as f:
+            tmp = Path(f.name)
+            with zipfile.ZipFile(f, 'w', zipfile.ZIP_DEFLATED) as z:
+                for name, text in parts.items():
+                    z.writestr(name, text)
+            # 从创建时的句柄取凭据，不能按路径重新打开后再认领文件。
+            f.seek(0)
+            info = os.fstat(f.fileno())
+            proof = {'staged': tmp.name, 'identity': [info.st_dev, info.st_ino],
+                     'size': info.st_size, 'digest': digest_stream(f)}
+        pulse = current()
+        if pulse and pulse.publish_document:
+            pulse.publish_document(tmp, path, proof)
+        else:
+            publish_file(tmp, path, overwrite, proof)
+    except BaseException:
+        # 成功改名已消耗临时名。出错或撤回时只清理仍可确认的本次文件。
+        try:
+            if proof is not None and matches_staged(tmp, proof):
+                tmp.unlink()
+        except OSError:
+            pass  # 无法确认或清理时保留现场，原始错误交给调用方。
+        raise
 
 
 def _width(s: str) -> int:
@@ -274,7 +351,7 @@ def _numbering(numbered: list[int]) -> str:
             f"{nums}</w:numbering>")
 
 
-def write_docx(path: Path, markdown: str) -> None:
+def write_docx(path: Path, markdown: str, *, overwrite: bool = True) -> None:
     body, numbered = docx_body(markdown)
     sect = ('<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
             '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="851" w:footer="992" w:gutter="0"/>'
@@ -297,7 +374,7 @@ def write_docx(path: Path, markdown: str) -> None:
         "word/document.xml": CT_HEAD + f"<w:document {W_NS}><w:body>{body}{sect}</w:body></w:document>",
         "word/styles.xml": STYLES,
         "word/numbering.xml": _numbering(numbered),
-    })
+    }, overwrite)
 
 
 # ---------------------------------------------------------------- Excel
@@ -444,7 +521,7 @@ def _sheet_xml(rows: list[list[str]]) -> str:
             '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>')
 
 
-def write_xlsx(path: Path, content: str) -> int:
+def write_xlsx(path: Path, content: str, *, overwrite: bool = True) -> int:
     sheets = [(n, r) for n, r in xlsx_sheets(content) if r]
     if not sheets:
         raise ValueError("没有可写的表格：用 Markdown 表格（| 表头 | … | 下一行 |---|---|）或 CSV")
@@ -473,18 +550,18 @@ def write_xlsx(path: Path, content: str) -> int:
     }
     for k, (_, rows) in enumerate(sheets, 1):
         parts[f"xl/worksheets/sheet{k}.xml"] = _sheet_xml(rows)
-    _pkg(path, parts)
+    _pkg(path, parts, overwrite)
     return len(sheets)
 
 
 # ---------------------------------------------------------------- 工具
-def make(path: Path, content: str) -> str:
+def make(path: Path, content: str, *, overwrite: bool = True) -> str:
     """生成文档，读回来核对。返回给她看的结果。"""
     ext = path.suffix.lower()
     if ext == ".docx":
-        write_docx(path, content)
+        write_docx(path, content, overwrite=overwrite)
     elif ext == ".xlsx":
-        write_xlsx(path, content)
+        write_xlsx(path, content, overwrite=overwrite)
     else:
         raise ValueError(f"make_document 只做 .docx 和 .xlsx（{ext or '没有扩展名'} 不行）")
     from .documents import extract

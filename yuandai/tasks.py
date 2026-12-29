@@ -16,6 +16,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -139,6 +140,8 @@ class TaskRun:
         self.dir = store.root / task_id
         self.dir.mkdir(parents=True, exist_ok=True)
         self.secrets = set(find_secrets(str(meta.get("goal") or "")))
+        self.document_proofs: dict[str, dict] = {}
+        self._checkpoint_lock = threading.Lock()
 
     def event(self, type_: str, actor: str = "yuandai", **data) -> dict:
         self.seq += 1
@@ -168,13 +171,18 @@ class TaskRun:
             self.secrets.update(find_secrets(text))
         return redact(data, sorted(self.secrets, key=len, reverse=True))
 
-    def checkpoint(self, messages: list[dict], **extra) -> None:
+    def checkpoint(self, messages: list[dict], **extra) -> bool:
         try:
-            _write_atomic(self.dir / "checkpoint.json",
-                          {"task_id": self.task_id, "seq": self.seq, "ts": time.time(),
-                           "messages": messages, **extra})
+            # 文档线程在发布前也要落检查点，与停止时的最后一次保存共用同一把锁。
+            with self._checkpoint_lock:
+                if self.document_proofs:
+                    extra['document_proofs'] = self.document_proofs
+                _write_atomic(self.dir / "checkpoint.json",
+                              {"task_id": self.task_id, "seq": self.seq, "ts": time.time(),
+                               "messages": messages, **extra})
+            return True
         except OSError:
-            pass
+            return False
 
     def update(self, **fields) -> None:
         self.meta.update(fields)
