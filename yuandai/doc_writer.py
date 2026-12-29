@@ -16,7 +16,9 @@ from __future__ import annotations
 import csv
 import datetime as _dt
 import io
+import os
 import re
+import sys
 import tempfile
 import unicodedata
 import zipfile
@@ -36,7 +38,31 @@ def _x(s: str) -> str:
     return escape(s, {'"': "&quot;"})
 
 
-def _pkg(path: Path, parts: dict[str, str]) -> None:
+def publish_file(tmp: Path, path: Path, overwrite: bool) -> None:
+    """同目录一次改名。禁止覆盖时由文件系统检查目标，不能先 exists 再 replace。"""
+    if overwrite:
+        tmp.replace(path)
+    elif os.name == 'nt':
+        tmp.rename(path)  # Windows rename 遇到已存在的目标抛 FileExistsError
+    else:
+        # 与批次物化一样，使用不替换目标的原子 rename。成功后临时名必定消失。
+        import ctypes
+        import errno
+        libc = ctypes.CDLL(None, use_errno=True)
+        src, dst = os.fsencode(tmp), os.fsencode(path)
+        sys.audit('os.rename', str(tmp), str(path), -1, -1)
+        if sys.platform.startswith('linux') and hasattr(libc, 'renameat2'):
+            result = libc.renameat2(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
+        elif sys.platform == 'darwin' and hasattr(libc, 'renamex_np'):
+            result = libc.renamex_np(src, dst, 4)  # RENAME_EXCL
+        else:
+            raise OSError(errno.ENOTSUP, '当前系统不支持安全的不覆盖写入')
+        if result != 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), str(path))
+
+
+def _pkg(path: Path, parts: dict[str, str], overwrite: bool) -> None:
     from .pulse import current
     # 停止后旧线程可能仍在收尾，不能与下一次写入共用临时文件。
     with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.tmp', delete=False) as f:
@@ -49,7 +75,7 @@ def _pkg(path: Path, parts: dict[str, str]) -> None:
         if pulse and pulse.publish_document:
             pulse.publish_document(tmp, path)
         else:
-            tmp.replace(path)                # 写完再换上去：写到一半出错不会留下打不开的文件
+            publish_file(tmp, path, overwrite)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -282,7 +308,7 @@ def _numbering(numbered: list[int]) -> str:
             f"{nums}</w:numbering>")
 
 
-def write_docx(path: Path, markdown: str) -> None:
+def write_docx(path: Path, markdown: str, *, overwrite: bool = True) -> None:
     body, numbered = docx_body(markdown)
     sect = ('<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
             '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="851" w:footer="992" w:gutter="0"/>'
@@ -305,7 +331,7 @@ def write_docx(path: Path, markdown: str) -> None:
         "word/document.xml": CT_HEAD + f"<w:document {W_NS}><w:body>{body}{sect}</w:body></w:document>",
         "word/styles.xml": STYLES,
         "word/numbering.xml": _numbering(numbered),
-    })
+    }, overwrite)
 
 
 # ---------------------------------------------------------------- Excel
@@ -452,7 +478,7 @@ def _sheet_xml(rows: list[list[str]]) -> str:
             '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>')
 
 
-def write_xlsx(path: Path, content: str) -> int:
+def write_xlsx(path: Path, content: str, *, overwrite: bool = True) -> int:
     sheets = [(n, r) for n, r in xlsx_sheets(content) if r]
     if not sheets:
         raise ValueError("没有可写的表格：用 Markdown 表格（| 表头 | … | 下一行 |---|---|）或 CSV")
@@ -481,18 +507,18 @@ def write_xlsx(path: Path, content: str) -> int:
     }
     for k, (_, rows) in enumerate(sheets, 1):
         parts[f"xl/worksheets/sheet{k}.xml"] = _sheet_xml(rows)
-    _pkg(path, parts)
+    _pkg(path, parts, overwrite)
     return len(sheets)
 
 
 # ---------------------------------------------------------------- 工具
-def make(path: Path, content: str) -> str:
+def make(path: Path, content: str, *, overwrite: bool = True) -> str:
     """生成文档，读回来核对。返回给她看的结果。"""
     ext = path.suffix.lower()
     if ext == ".docx":
-        write_docx(path, content)
+        write_docx(path, content, overwrite=overwrite)
     elif ext == ".xlsx":
-        write_xlsx(path, content)
+        write_xlsx(path, content, overwrite=overwrite)
     else:
         raise ValueError(f"make_document 只做 .docx 和 .xlsx（{ext or '没有扩展名'} 不行）")
     from .documents import extract

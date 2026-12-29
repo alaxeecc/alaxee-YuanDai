@@ -1,6 +1,7 @@
 """离线报告交付回归。python -I -B tests/test_report_delivery.py <不存在的证据目录>。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,21 @@ CASES = ('normal', 'after_read', 'before_ack', 'after_ack', 'retry', 'withdraw',
 
 def _tool(cid, name, **arguments):
     return {'id': cid, 'name': name, 'arguments': arguments}
+
+
+def _observe_publish(after):
+    # 记录真实的目录项变更，写入失败不计数。旧版直接调用 Path.replace。
+    from yuandai import doc_writer
+    owner, name = (doc_writer, 'publish_file') if hasattr(doc_writer, 'publish_file') else (Path, 'replace')
+    original = getattr(owner, name)
+
+    def observe(src, dst, *args, **kwargs):
+        result = original(src, dst, *args, **kwargs)
+        if Path(dst).suffix in ('.docx', '.xlsx'):
+            after(Path(dst))
+        return result
+
+    setattr(owner, name, observe)
 
 
 def _run(root, case, phase):
@@ -116,18 +132,14 @@ def _run(root, case, phase):
             crash()
 
     # 观测真正的发布操作，重写同名文件也要计数。只在隔离子进程安装。
-    replace = Path.replace
-
-    def observe(src, dst):
-        result = replace(src, dst)
-        if Path(dst) == target:
+    def observe(dst):
+        if dst == target:
             with (root / 'writes.log').open('a', encoding='utf8') as log:
                 log.write(f'{phase}\n')
             if phase == 'start' and case in {'before_ack', 'retry', 'changed'}:
                 crash()
-        return result
 
-    Path.replace = observe
+    _observe_publish(observe)
     if case == 'checkpoint_error':
         from yuandai import tasks
         atomic = tasks._write_atomic
@@ -287,9 +299,190 @@ def test_report_delivery(tmp_path, case):
     _check(root, case, _exercise(root, case))
 
 
+ACKED = {'moved', 'legacy', 'deleted'}
+PUBLISHED = ACKED | {'deleted_before_ack'}
+PREPARED = {'prepared', 'prepared_conflict', 'staged_changed'}
+INTERRUPTED = PUBLISHED | PREPARED | {'reused_id'}
+EDGES = ('moved', 'legacy', 'reused_id', 'race', 'overwrite', 'save_as', 'independent',
+         'prepared', 'deleted', 'prepared_conflict', 'withdraw_after_save', 'deleted_before_ack', 'staged_changed')
+
+
+def _edge_worker(root, case, ext, phase):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.memory_acceptance import isolate
+    violations = isolate(root)
+    from yuandai import tasks
+    from yuandai.agent import Agent
+    from yuandai.api.files import cards
+    from yuandai.config import Settings
+    from yuandai.documents import extract
+    from yuandai.memory import FileMemoryService
+    from yuandai.models import MockLLM, parse_tool_call
+    from yuandai.tools import ToolRegistry
+
+    first = phase == 'start'
+    work = root / ('B' if case == 'moved' and not first else 'A')
+    name, other = f'sub/a.{ext}', f'sub/b.{ext}'
+    target = work / name
+    settings = Settings(working_dir=work, data_dir=root / 'data', max_steps=6)
+    store = tasks.TaskStore(settings.data_dir / 'tasks')
+    stop = threading.Event()
+    content = '站点,入库,领用,结余\n柳湾,137,42,95\n南岬,86,31,55\n合计,223,73,150'
+
+    def make(path, overwrite=False, text=content):
+        return _tool('doc' if first and path == name else 'retry', 'make_document',
+                     path=path, overwrite=overwrite, content=text)
+
+    calls = [make(name if first else './' + name, not first or case == 'overwrite')]
+    if first and case == 'reused_id':
+        # 模拟两次独立模型响应都没有 id，由正式解析器分别补 call_0。
+        calls = [parse_tool_call({'function': {'name': c['name'], 'arguments': c['arguments']}}, 0)
+                 for c in [_tool('', 'read_file', path='入库.csv'), calls[0]]]
+    if case in {'save_as', 'independent'}:
+        calls.append(make(other, text=content if case == 'save_as' else content.replace('柳湾', '北站')))
+    script = [{'tool_calls': [call], 'content': ''} for call in calls] + [{'content': '已生成报告。'}]
+    agent = Agent(settings, MockLLM(script), ToolRegistry(settings),
+                  FileMemoryService(settings.memory_file), tasks=store)
+    agent.verify_llm = MockLLM([{'content': '{"verdict":"pass","problems":[]}'}])
+
+    def crash():
+        assert not violations, violations
+        os._exit(86)
+
+    def step(record):
+        if first and record.data.get('name') == 'make_document':
+            if case == 'reused_id' and record.kind == 'tool_call':
+                crash()
+            if case in ACKED and record.kind == 'tool_result':
+                crash()
+
+    def wrote(dst):
+        with (root / 'writes.log').open('a', encoding='utf8') as log:
+            log.write(dst.relative_to(root).as_posix() + '\n')
+        if first and case == 'deleted_before_ack':
+            crash()
+
+    _observe_publish(wrote)
+    atomic = tasks._write_atomic
+
+    def save(path, data):
+        atomic(path, data)
+        if first and path.name == 'checkpoint.json' and data.get('document_proofs'):
+            if case in PREPARED:
+                crash()  # 摘要已经持久化，尚未提交目标文件。
+            if case == 'race' and not target.exists():
+                target.write_bytes(b'external')
+            if case == 'withdraw_after_save':
+                stop.set()
+
+    tasks._write_atomic = save
+    if first:
+        result = agent.chat('生成盘点报告，若重名请另存。', on_step=step, should_stop=stop.is_set)
+    else:
+        tid, = store.recover()
+        result = agent.resume(tid, on_step=step)
+        assert result.task_id == tid
+    tid = result.task_id
+    meta, = store.list()
+    events = store.events(tid)
+    assert not violations and not tasks.check_sequence(events)
+    assert result.status == meta['status'] and meta['runs'] == (1 if first else 2)
+    summary = dict(status=result.status, ok=result.ok, answer=result.answer, runs=meta['runs'],
+                   events=[e['type'] for e in events], cards=[c['path'] for c in cards(result.files)],
+                   history=agent.history[-1].get('files', []), text=[extract(Path(f)).text for f in result.files])
+    (root / 'result.json').write_text(json.dumps(summary, ensure_ascii=False), encoding='utf8')
+
+
+def _edge(root, case, ext):
+    root.mkdir(parents=True)
+    a, b = [root / 'A/sub' / f'{n}.{ext}' for n in ('a', 'b')]
+    moved = root / 'B/sub' / a.name
+    a.parent.mkdir(parents=True)
+    (root / 'A/入库.csv').write_text(SOURCE, encoding='utf8')
+    if case in {'overwrite', 'save_as', 'independent'}:
+        a.write_bytes(b'external')
+    for phase in (['start', 'resume'] if case in INTERRUPTED else ['start']):
+        cmd = [sys.executable, '-I', '-B', '-X', 'utf8', str(Path(__file__).resolve()),
+               str(root), case, ext, phase]
+        r = subprocess.run(cmd, cwd=root, capture_output=True, timeout=60,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        crash = phase == 'start' and case in INTERRUPTED
+        assert r.returncode == (86 if crash else 0), r.stderr.decode('utf8', 'replace')[-1000:]
+        if not crash:
+            continue
+        cp, = (root / 'data/tasks').glob('*/checkpoint.json')
+        (root / 'at-crash.json').write_bytes(cp.read_bytes())
+        data = json.loads(cp.read_bytes())
+        assert a.exists() == (case in PUBLISHED)
+        assert (data['messages'][-1]['role'] == 'tool') == (case in ACKED)
+        if case == 'legacy':
+            data.pop('document_proofs')
+            cp.write_text(json.dumps(data), encoding='utf8')
+        if case == 'moved':
+            moved.parent.mkdir(parents=True)
+            moved.write_bytes(b'user B')
+        if case in {'deleted', 'deleted_before_ack'}:
+            a.unlink()
+        elif case == 'staged_changed':
+            tmp, = a.parent.glob('*.tmp')
+            tmp.write_bytes(b'x' * tmp.stat().st_size)
+        elif case != 'prepared':
+            a.write_bytes(b'user A')
+        if case in PREPARED:
+            assert data['document_proofs'] and len(list(a.parent.glob('*.tmp'))) == 1
+    d = json.loads((root / 'result.json').read_bytes())
+    writes = root / 'writes.log'
+    d['writes'] = writes.read_text().splitlines() if writes.exists() else []
+    d['files'] = {f.relative_to(root).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
+                  for f in root.glob('*/sub/*') if f.is_file()}
+    (root / 'observed.json').write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding='utf8')
+    return d
+
+
+def _check_edge(root, case, ext, d):
+    a, b = [root / 'A/sub' / f'{n}.{ext}' for n in ('a', 'b')]
+    if case == 'moved':
+        assert (root / 'B/sub' / a.name).read_bytes() == b'user B'
+    if case in {'moved', 'legacy', 'reused_id', 'prepared_conflict'}:
+        assert a.read_bytes() == b'user A'
+    if case in {'save_as', 'independent', 'race'}:
+        assert a.read_bytes() == b'external'
+    if case == 'reused_id':
+        assert 'tool.unknown_outcome' in d['events']
+    if case == 'staged_changed':
+        tmp, = a.parent.glob('*.tmp')
+        assert not a.exists() and tmp.read_bytes() == b'x' * tmp.stat().st_size
+    success = case in {'prepared', 'overwrite', 'save_as'}
+    expected = b if case == 'save_as' else a
+    assert d['ok'] == success
+    if success:
+        assert d['status'] == 'completed' and d['events'].count('task.completed') == 1
+        assert d['cards'] == d['history'] == [str(expected)]
+        assert d['writes'] == [expected.relative_to(root).as_posix()]
+        assert all(word in d['text'][0] for word in ['柳湾', '南岬', '223', '73', '150'])
+        assert len(d['files']) == (2 if case == 'save_as' else 1)
+    else:
+        assert d['status'] == ('stopped' if case == 'withdraw_after_save' else 'failed')
+        assert not d['cards'] and not d['history'] and 'task.completed' not in d['events']
+        written = a if case in PUBLISHED else b if case == 'independent' else None
+        assert d['writes'] == ([written.relative_to(root).as_posix()] if written else [])
+        expected_counts = {'withdraw_after_save': 0, 'deleted': 0, 'deleted_before_ack': 0,
+                           'moved': 2, 'prepared_conflict': 2, 'independent': 2}
+        assert len(d['files']) == expected_counts.get(case, 1)
+
+
+@pytest.mark.parametrize('ext', ['docx', 'xlsx'])
+@pytest.mark.parametrize('case', EDGES)
+def test_report_boundaries(tmp_path, case, ext):
+    root = (tmp_path / f'{case}-{ext}').resolve()
+    _check_edge(root, case, ext, _edge(root, case, ext))
+
+
 if __name__ == '__main__':
     out = Path(sys.argv[1]).resolve()
-    if len(sys.argv) == 4:
+    if len(sys.argv) == 5:
+        _edge_worker(out, *sys.argv[2:])
+    elif len(sys.argv) == 4:
         _run(out, *sys.argv[2:])
     else:
         out.mkdir(parents=True)

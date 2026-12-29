@@ -1816,9 +1816,12 @@ class Agent:
             emit(StepRecord("plan", self._in_mind(self._plan.to_dict())))
 
         # 补齐中断时缺少结果的工具调用（只可能是最后一条带 tool_calls 的 assistant 消息）
-        done_ids = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
+        # 没有调用 ID 的模型每轮都会从 call_0 开始。上一轮的结果不能确认这一轮的写入。
+        done_ids = set()
         last_calls = []
         for m in reversed(messages):
+            if m.get('role') == 'tool':
+                done_ids.add(m.get('tool_call_id'))
             if m.get("role") == "assistant" and m.get("tool_calls"):
                 last_calls = m["tool_calls"]
                 break
@@ -2073,11 +2076,15 @@ class Agent:
             skip = getattr(self, "_skip", None) or threading.Event()
             skip.clear()
             if name == 'make_document':
+                args = dict(args)  # 结果不明时只允许新建，不修改原调用记录。
+
+                def cancelled():
+                    return pulse.cancelled.is_set() or stopped() or skip.is_set()
+
                 pulse.publish_document = lambda tmp, target: document_delivery.publish(
-                    run, args, tmp, target, lambda: self._checkpoint(run, messages),
-                    lambda: pulse.cancelled.is_set() or stopped() or skip.is_set())
+                    run, args, tmp, target, lambda: self._checkpoint(run, messages), cancelled)
                 generate = go
-                go = lambda: document_delivery.reconcile(run, self.tools, args, messages) or generate()
+                go = lambda: document_delivery.reconcile(run, self.tools, args, messages, cancelled) or generate()
             call_id = tc.get("id", "")
 
             def tick(secs: float) -> None:

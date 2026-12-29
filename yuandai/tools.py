@@ -1085,11 +1085,14 @@ class ToolRegistry:
             return "错误：content 是空的"
         if len(content) > MAX_CONTENT:
             return f"错误：内容太长（{len(content)} 字符），分成几个文件"
-        if p.exists() and not overwrite:
-            return f"错误：已经有 {p.name} 了。换个文件名；确定要覆盖（先问过用户）就设 overwrite=true"
+        conflict = f"错误：已经有 {p.name} 了。换个文件名；确定要覆盖（先问过用户）就设 overwrite=true"
+        if p.exists() and overwrite is not True:
+            return conflict
         p.parent.mkdir(parents=True, exist_ok=True)
         try:
-            return make(p, content)
+            return make(p, content, overwrite=overwrite is True)
+        except FileExistsError:
+            return conflict
         except ValueError as e:
             return f"错误：{e}"
         except PermissionError:
