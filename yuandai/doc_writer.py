@@ -17,6 +17,7 @@ import csv
 import datetime as _dt
 import io
 import re
+import tempfile
 import unicodedata
 import zipfile
 from pathlib import Path
@@ -36,12 +37,19 @@ def _x(s: str) -> str:
 
 
 def _pkg(path: Path, parts: dict[str, str]) -> None:
-    tmp = path.with_name(path.name + ".tmp")
+    from .pulse import current
+    # 停止后旧线程可能仍在收尾，不能与下一次写入共用临时文件。
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix='.tmp', delete=False) as f:
+        tmp = Path(f.name)
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
             for name, text in parts.items():
                 z.writestr(name, text)
-        tmp.replace(path)                    # 写完再换上去：写到一半出错不会留下打不开的文件
+        pulse = current()
+        if pulse and pulse.publish_document:
+            pulse.publish_document(tmp, path)
+        else:
+            tmp.replace(path)                # 写完再换上去：写到一半出错不会留下打不开的文件
     finally:
         tmp.unlink(missing_ok=True)
 
