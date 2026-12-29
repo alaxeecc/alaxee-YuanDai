@@ -638,6 +638,101 @@ def test_done_card_overrides_stale_review_handoff(tmp_path):
     assert row["kind"] == "done_unmerged" and data["next_action"]["kind"] == "done_unmerged"
 
 
+def _squash_blocked_delivery(repo, tmp_path):
+    wt = _add_worktree(repo, tmp_path, "delivery", None)
+    note = _handoff(status="blocked", branch="task/delivery", blocked_by="等待旧验证")
+    (wt / "delivery.txt").write_text("final", encoding="utf-8")
+    _git(wt, "commit", "-am", "wait\n\nYD-Handoff: " + json.dumps(note, ensure_ascii=False))
+    _git(repo, "merge", "--squash", "task/delivery")
+    _git(repo, "commit", "-m", "integrate delivery")
+    return wt
+
+
+def test_blocked_delivery_rechecks_squash_then_recovers_across_processes(tmp_path):
+    repo = _repo(tmp_path)
+    wt = _squash_blocked_delivery(repo, tmp_path)
+    _card(repo, "P1.2", "done", branch="task/delivery")
+    dispatch = tmp_path / "dispatch.json"
+    args = [sys.executable, "-I", "-B", "-X", "utf8", wf.__file__, "--repo", str(repo),
+            "--main-ref", "main", "--dispatch-file", str(dispatch), "--json"]
+
+    def scan():
+        data = json.loads(subprocess.check_output(args, encoding="utf-8"))
+        row = next(r for r in data["worktrees"] if r["branch"] == "task/delivery")
+        return data, row
+
+    pending, row = scan()
+    assert row["merge_reason"] == "aggregate-patch-equivalent"
+    assert row["kind"] == "merged" and pending["next_action"]["action"] == "merge-check"
+    assert "等待旧验证" not in wf.render_text(pending) and not dispatch.exists()
+    _cli_merge_check(repo, wt, dispatch)
+    receipt = dispatch.read_bytes()
+    (repo / "base.txt").write_text("later", encoding="utf-8")
+    _git(repo, "commit", "-am", "advance main")
+    recovered, row = scan()
+    assert row["kind"] == "done" and row["handoff"]["status"] == "blocked"
+    assert not recovered["next_action"] and not recovered["active_work"]
+    assert "等待旧验证" not in wf.render_text(recovered) and dispatch.read_bytes() == receipt
+    _git(repo, "reset", "--hard", "HEAD~2")
+    reverted, row = scan()
+    assert not row["merged"] and row["kind"] == "blocked"
+    assert "等待旧验证" in wf.render_text(reverted) and not reverted["next_action"]
+
+
+def test_blocked_delivery_does_not_close_over_dirty_files(tmp_path):
+    repo = _repo(tmp_path)
+    wt = _squash_blocked_delivery(repo, tmp_path)
+    _card(repo, "P1.2", "done", branch="task/delivery")
+    dispatch = tmp_path / "dispatch.json"
+    head = _git(wt, "rev-parse", "HEAD")
+    wf.save_dispatch(dispatch, [], task="P1.2", head=head, action="merge-check", next_owner="main",
+                     note="此前已核验", merge_verified=True, merge_sha=_git(repo, "rev-parse", "HEAD"))
+    before = dispatch.read_bytes()
+    (wt / "notes.md").write_text("local notes", encoding="utf-8")
+    data = wf.inspect_repo(repo, "main", dispatch_path=dispatch)
+    row = next(r for r in data["worktrees"] if r["branch"] == "task/delivery")
+    assert row["kind"] == "merged_dirty" and row["dirty"] and row["merged"]
+    assert not data["next_action"] and "等待旧验证" not in wf.render_text(data)
+    assert wf.main(["--repo", str(repo), "--main-ref", "main", "--dispatch-file", str(dispatch),
+                    "--receive", "P1.2", "--head", head, "--action", "merge-check", "--next-owner", "main"]) == 2
+    assert dispatch.read_bytes() == before
+
+
+@pytest.mark.parametrize("status,authorized,branch", [
+    ("blocked", True, "task/delivery"), ("queued", True, "task/delivery"),
+    ("active", True, "task/delivery"), ("review", True, "task/delivery"),
+    ("done", False, "task/delivery"), ("done", True, "task/other"), ("done", True, ""),
+])
+def test_blocked_delivery_keeps_real_blocks_and_ambiguous_ownership(tmp_path, status, authorized, branch):
+    repo = _repo(tmp_path)
+    _squash_blocked_delivery(repo, tmp_path)
+    _card(repo, "P1.2", status, authorized, branch=branch)
+    data = wf.inspect_repo(repo, "main")
+    assert data["counts"].get("blocked") == 1 and not data["next_action"]
+    assert "等待旧验证" in wf.render_text(data)
+
+
+@pytest.mark.parametrize("main_ref,note_branch", [
+    ("refs/heads/task/delivery", "task/delivery"),
+    ("origin/task/delivery", "task/delivery"),
+    ("main", "task/other"),
+])
+def test_blocked_delivery_rejects_mainline_or_foreign_note_even_with_receipt(tmp_path, main_ref, note_branch):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", "done", branch="task/delivery")
+    wt = _add_worktree(repo, tmp_path, "delivery", _handoff(status="blocked", branch=note_branch))
+    _git(repo, "merge", "--ff-only", "task/delivery")
+    head = _git(wt, "rev-parse", "HEAD")
+    if main_ref.startswith("origin/"):
+        _git(repo, "update-ref", f"refs/remotes/{main_ref}", head)
+    dispatch = tmp_path / "dispatch.json"
+    wf.save_dispatch(dispatch, [], task="P1.2", head=head, action="merge-check", next_owner="main",
+                     note="旧回执", merge_verified=True, merge_sha=head)
+    data = wf.inspect_repo(repo, main_ref, dispatch_path=dispatch)
+    assert data["counts"].get("blocked") == 1 and not data["next_action"]
+    assert not data["counts"].get("done")
+
+
 def test_merge_after_review_receipt_resurfaces_and_merge_check_closes(tmp_path):
     repo = _repo(tmp_path)
     _card(repo, "P1.2")

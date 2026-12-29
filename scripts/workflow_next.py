@@ -34,6 +34,7 @@ LABELS = {
     "resume_dirty": "续派同一负责人（有未提交改动）",
     "resume": "续派同一负责人（仍为 active）",
     "merged": "已确认合入 main，待回写 done",
+    "merged_dirty": "提交已合入，仍有本地改动待核对",
     "manual_merge": "无尾注，待人工核对合入",
     "done_unmerged": "标记 done 但没有可核验的合入证据",
     "invalid": "交接尾注无效",
@@ -308,7 +309,7 @@ def verified_receipt(p: Path, head: str, main_sha: str, receipt: dict) -> bool:
             and merge_evidence(p, head, sha)[0])
 
 
-def inspect_worktree(path: str, *, main_sha: str,
+def inspect_worktree(path: str, *, main_sha: str, main_branch: str = "main",
                      main_path: str | None = None, cards: dict[str, dict] | None = None,
                      dispatch: list[dict] | None = None) -> dict:
     p = Path(path)
@@ -375,11 +376,19 @@ def inspect_worktree(path: str, *, main_sha: str,
         kind = "blocked"
     elif card is None:
         kind = "invalid"
-    elif (not card["authorized"] or card["status"] in {"queued", "blocked"} or handoff["status"] == "blocked"
+    elif (not card["authorized"] or card["status"] in {"queued", "blocked"}
           or (card.get("branch") and card["branch"] != branch)):
+        kind = "blocked"
+    # 仅已核实合入、卡片明确收尾的独立交付分支可以越过旧阻塞尾注。
+    elif handoff["status"] == "blocked" and not (
+        merged and card["status"] == "done" and branch not in {"", "main", main_branch}
+        and card.get("branch") == branch and handoff.get("branch", branch) == branch
+    ):
         kind = "blocked"
     elif card_error:
         kind = "invalid"
+    elif dirty and handoff["status"] == "blocked":
+        kind = "merged_dirty"
     elif dirty:
         kind = "review_dirty" if handoff["status"] == "review" else "resume_dirty"
         fingerprint = receipt.get("dirty_fingerprint")
@@ -469,7 +478,7 @@ def inspect_repo(repo: Path, main_ref: str = "origin/main", *, dispatch_path: Pa
         if wt.get("bare"):
             continue
         rows.append(inspect_worktree(
-            wt["path"], main_sha=main_sha,
+            wt["path"], main_sha=main_sha, main_branch=main_branch,
             main_path=main_path, cards=cards, dispatch=dispatch,
         ))
     priority_file = repo / "docs" / "PRIORITIES.md"
@@ -554,7 +563,9 @@ def render_text(data: dict) -> str:
             flags.append(f"已回执:{row['received_action']}")
         suffix = (" · " + " · ".join(flags)) if flags else ""
         lines.append(f"- [{tag}] {row['branch']} @ {row['head'][:10]} {row['path']}{suffix}")
-        if (row["handoff"] or {}).get("status") == "blocked":
+        if row["kind"] == "merged_dirty":
+            lines.append("    先保护并核对未提交改动，工作树干净后重新扫描。")
+        elif row["kind"] not in {"merged", "done"} and (row["handoff"] or {}).get("status") == "blocked":
             lines.append(f"    尾注：{blocked_details(row['handoff'])}")
         if row["kind"] == "manual_merge":
             lines.append(f"    人工核对 PR 和主线后：--receive {task} --head {row['head']} --action merge-check --next-owner main")
@@ -582,7 +593,7 @@ def render_text(data: dict) -> str:
         lines.append(f"  收口命令：--receive {nxt['task']} --head {nxt['head']} --action {nxt['action']} --next-owner <下一负责人> --note <结果>")
         if nxt.get("stop_point"):
             lines.append(f"  停止点：{nxt['stop_point']}")
-    elif active or data["card_errors"] or data["counts"].get("invalid"):
+    elif active or data["card_errors"] or data["counts"].get("invalid") or data["counts"].get("merged_dirty"):
         lines.append("先核对在途任务和交接证据，不能仅凭空队列开启下一项。")
     else:
         lines.append("暂无可派交接。核对用户目标、未完承诺与阻塞条件；新任务须有明确授权和任务卡。")

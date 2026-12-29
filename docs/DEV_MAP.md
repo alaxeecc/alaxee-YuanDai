@@ -100,7 +100,7 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
-| 结果优先的开发流程 | 🔄 | [决策 0028](decisions/0028-outcome-delivery.md) · [决策 0029](decisions/0029-workflow-dispatch.md) · [排期](PRIORITIES.md) · [任务卡与收尾](COORDINATION.md)；主窗口恢复及交接时用 `scripts/workflow_next.py` 核对在途卡、尾注和合入证据，先收尾再选题。 |
+| 结果优先的开发流程 | 🔄 | [决策 0028](decisions/0028-outcome-delivery.md) · [决策 0029](decisions/0029-workflow-dispatch.md) · [排期](PRIORITIES.md) · [任务卡与收尾](COORDINATION.md)；主窗口恢复及交接时用 `scripts/workflow_next.py` 核对在途卡、尾注和合入证据，先收尾再选题。[#473 已合入](tasks/WORKFLOW-FOLLOWUP.md)，[旧阻塞尾注与跨会话恢复](tasks/MERGED-RECOVERY.md)跟进中。 |
 | 2026-12-20 工作区整理与 GitHub 同步 | ✅ | 整理分支 `chore/organize-20261220`：组合版 56 个文件提交 `a0cda9c`；忽略 `.worker-call-baseline/`；目录分工、未纳入项与回滚见 [`docs/WORKSPACE_ORGANIZATION.md`](WORKSPACE_ORGANIZATION.md) |
 
 ---

@@ -1,19 +1,19 @@
 task: WORKFLOW-FOLLOWUP
-status: blocked
+status: done
 owner: main
 branch: fix/workflow-followup-20261229
 next_owner: main
-next_action: 四项复审已通过；先取得 L3 隔离长验证授权并执行完整验证，合并另等明确授权
-stop_point: 本轮仅授权修复、提交、推送、更新 PR #473 和复审；未授权 L3 长验证、合并或启动 P1.3
-trigger: 用户明确授权 L3 验证或新的复审反馈
-blocked_by: 四项修复已通过复审和快测；等待 L3 长验证授权，合并另等明确授权
+next_action: #473 已合入并核验 a59adfc，不重复派审或合并；恢复时核对本卡、PR 与 Git，旧尾注的等待条件已解除
+stop_point: 用户授权的 #473 合并及核验已完成，保留分支，不发布、不启动 P1.3
+trigger: 合入证据失效或交付分支出现新差异时重查
+blocked_by:
 authorized: true
 
 验收：主窗口看得见未收尾项，能在 worker 返回或会话恢复时继续处理；不自动激活未授权任务。核对合入要能经受 main 前进、回退与脏树；不能凭回执标志或空队列宣称完成。回退：保留主线版本，人工核对原卡和 Git 证据；保留既有回执。
 
 用户确认的[分工](../COORDINATION.md)：用户定方向、做重要决定、体验结果；主窗口在授权内持续推进。验收场景：新窗口只收到「继续开发远黛」，能自行说清还欠什么、可做什么、何处须停。此次只验证开发交接。P1.3 仍是[候选](../PRIORITIES.md)，须用户另行确认范围后才能开始。
 
-**PR #473 后续**（2026-12-29）：`e597b9a` 为最新提交。此前完整测试超时、未进入 UI 阶段；`tests/test_magnitude_engine.py:361` 在旧提交和主线 `9b7eb58` 上均能复现失败。最新 L3 尚无通过证据。
+**PR #473 后续**（2026-12-29）：代码复审提交 `e597b9a`，PR 提交 `fc14a43`。此前全测约 599 秒时中断，未进入 UI 阶段；`tests/test_magnitude_engine.py:361` 在旧提交和主线 `9b7eb58` 上均能复现失败。
 
 - 本地修复五类交接错误：继承旧尾注时保留新任务的未提交现场；防止相同工作重复续派；无尾注时仅凭唯一、已授权的独立交付分支和 Git 证据人工收尾；拒绝主工作区及主线自证；完整显示阻塞原因与重查条件。实现边界见[协同手册 §8](../COORDINATION.md#8-收口即续派主窗口负责)。
 - `d9ba290` 新增 6 个交接回归用例：修正前 5 失败、1 通过。`e597b9a` 增加 5 个主线误收尾反例和 1 个独立快进交付正例：修正前 5 失败、1 通过。
@@ -21,9 +21,17 @@ authorized: true
 - 最新四个测试文件合计 118 passed；`tests/outcome_smoke.py` 12/12，零跳过；`scripts/context_audit.py --check` 和差异检查通过。无尾注专项 8 项通过，含拒绝错误回执、主线分支与授权反例。
 - 代码复审提交 `e597b9a` 的 GitHub PR fast：447 passed、25 skipped，合成 12/12。对应合并预演提交 `a1d36a97a06e397737665de69502f49717427b36` 的 tree `cb5126f4e9a8c0d2978d47e9d493e92282466f29`，与本地代码验证树一致。其后只补任务卡与检查点，无运行代码变化；主线 `9b7eb58edf83fc3152e2d3b70f37c4da0faf91dc` 未变。
 - 干净 Git 克隆中，无原会话和本机回执，扫描仍能找回本卡、分支及停止点。原 dispatch 回执未修改。
-- L3 完整验证没有同树通过记录。此前约 81% 超时、未进入 UI；基线复现的单项失败也未在新树解决。本轮没有重跑 L3。
+- 在同一冻结树上，系统 Python 3.12.10 的首次健康检查在假模型就绪后才发出，返回 200；项目 `.venv` 的 Python 3.14.10 在加载期收到 503，就绪后收到 200。原测试假定请求一定早于后台加载完成，仍有时序风险。未改引擎、断言或跳过规则。
 
-**当前交接**：PR #473 的代码修正已更新，最后一项独立复审和最新 `fast` 通过；本轮仅追加状态记录。PR 保持打开，未合并。接下来需用户明确授权运行耗时较长的隔离 L3 验证；先冻结含状态记录的最终合并树再验。合并需另外授权。P1.3 未启动。
+**隔离验证通过（2026-12-29）**：[PR #473](https://github.com/alaxeecc/alaxee-YuanDai/pull/473) 的 `9b7eb58` + `fc14a43`，GitHub 合并预演 `08a9427`，树 `12c275a51afbea8dd40c033eaaa52b24347eb3ef`。本地合并预演、验证前后文件树与 GitHub 一致。[该提交的 fast](https://github.com/alaxeecc/alaxee-YuanDai/actions/runs/52531808755/job/162526908984) 已通过。
+
+- Windows、项目 `.venv` Python 3.14.10，22:03:40–22:29:57 +08:00，L3 `python -B scripts/verify.py --ui`（`tests + UI`）退出码 0。pytest 3195 通过、68 跳过，模型启动用例通过。复核跳过原因：33 项平台或命令环境限制、31 项缺少本地 Supabase 模拟服务依赖、4 项缺少 pandas、cv2 或 docx。云端记忆仅检查界面，未验证实际云服务。
+- 网页自检 88/88，1280、760、390、320 px 写操作交互、布局及状态文案均为 0 异常；界面体检 0 错误、0 提醒。236 张截图可解码，未逐张人工验收。隔离交互日志出现一次 `WinError 10054`，单独复跑四档交互通过，未再出现。应用日志显示测试夹具拦截外部 DNS。
+- [PR 验证记录](https://github.com/alaxeecc/alaxee-YuanDai/pull/473)与本机验证账本已按树复查。两次运行均已核对无残留子进程。
+
+**合入核验（2026-12-29 22:45:55 UTC+8）**：用户明确授权后，[#473](https://github.com/alaxeecc/alaxee-YuanDai/pull/473) 已 squash 合入 [`a59adfc`](https://github.com/alaxeecc/alaxee-YuanDai/commit/a59adfc016c4eca8d2f83de893e3caa4f7f11be7)。`git fetch origin main` 后核对远端 SHA、唯一父提交 `9b7eb58`、13 个文件的完整差异与上方验证树，均一致。按合并提交查询 L3 账本通过。原分支保留，未触发 `trigger-release`，未启动 P1.3。
+
+**恢复提示**：分支 `fc14a43` 的旧尾注保留了当时等待 L3 的 `blocked`。[#474 后续修正](MERGED-RECOVERY.md)已将两份收尾记录备份并转入新工作树。在原分支干净后核对 `aggregate-patch-equivalent`，对 `fc14a43` 和主线 `a59adfc` 写入本机 `merge-check`。新进程确认 `done`，此前 6 条回执保留。换机缺回执时按 PR 和 Git 证据重新核对。
 
 原本地证据（2026-12-29，基线 `9b7eb58`）：
 
