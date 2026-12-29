@@ -5,9 +5,9 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
-## 2026-12-29 · 恢复时先核对在途工作
+## 2026-12-30 · 已验证合入后的交接恢复
 
-- 当前交接见 [MERGED-RECOVERY](docs/tasks/MERGED-RECOVERY.md) 和 [#474](https://github.com/alaxeecc/alaxee-YuanDai/issues/474)。原交付分支已核对合入并写入本机回执。新环境缺回执时先核对 Git 证据，避免重派旧任务。新修复未获合并授权。
+- [#475](https://github.com/alaxeecc/alaxee-YuanDai/pull/475) 已按授权 squash 合入 `be6b26b`，主线与 L3 已验树一致。旧阻塞尾注不再遮住已核实的交付。独立克隆缺回执时先提示核验，核验后重启未重复派工。见 [MERGED-RECOVERY](docs/tasks/MERGED-RECOVERY.md) 和 [#474](https://github.com/alaxeecc/alaxee-YuanDai/issues/474)。
 - [WORKFLOW-FOLLOWUP](docs/tasks/WORKFLOW-FOLLOWUP.md) 的 [PR #473](https://github.com/alaxeecc/alaxee-YuanDai/pull/473) 已按授权 squash 合入 `a59adfc`，远端 `main` 与验证树一致。独立复审、GitHub fast 与 L3 通过（pytest 3195 通过、68 跳过，网页自检 88/88）。保留分支，未发布，P1.3 未启动。长期方向见[优先级](docs/PRIORITIES.md)：同一个远黛，陪伴与办事同等重要，成长要有实际结果。
 - #471（`d837346`）和 #472（`9b7eb58`）此前已核验。旧扫描漏判多提交 squash，主窗口又把空队列当成选题许可。[事故复盘](docs/postmortems/2026-12-29-workflow-followup.md) · [恢复步骤](docs/COORDINATION.md#8-收口即续派主窗口负责)。
 
