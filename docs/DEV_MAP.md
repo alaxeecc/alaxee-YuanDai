@@ -94,7 +94,7 @@ flowchart TD
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
 | 雨中黄昏 · 第 7 格静帧工作流 | 🔄 | 12-16 [07-A/B/C](../design/yuandai/look/comfy/rain-07/README.md)静态检查不代表出图成功。07-A 实跑 20 步后全灰；[VAE 隔离对照](../design/yuandai/look/comfy/rain-07/vae-control.png)26 份解码未复现，含 BF16 原尺寸整图、FP32 显卡方图分块。未重跑采样，根因未定。 |
-| 远黛角色素材生产（场景/视频前置） | 🔄 | 只盘点主人指定的 `lora_dataset/`、`kr1_reviewed/`。分类总表见[素材目录](../design/yuandai/look/ASSET_CATALOG_2026-12-28.md)、[逐图审查](../design/yuandai/look/ASSET_AUDIT_2026-12-28.md)、[生产登记](../design/yuandai/look/ASSET_PRODUCTION_REGISTER.md)；19 张已选脸、5 张已登记脸部角度参考、13 张来源/诊断输入（7a14 右向正侧待审批优先候选，d030 次选留档）、11 张修复生效图（新增 `head_left.png`、`b9023…png`）。3 张 `head_*` 为有效头部结构参考；两张左右 3/4 仅作角度参考，不定义身份、不入训；7a14 右向正侧候选待审批，d030 次选留档。现有 `00099` 暂作正面全身比例参考；3/4 全身生成图已撤下、不作候选。已清理 93 个重复副本文件。50 图矩阵停止；训练集未改。 |
+| 远黛角色素材生产（场景/视频前置） | 🔄 | 12-29 集成预检：生成与建模工具可运行；训练环境、匹配控制权重和可绑定人体网格仍未就绪。新增身体图已获准作轮廓参考，不定版、不训练。下一步先选定底模并核验控制输入与人体网格，再做单角度测试；不先训练。 |
 | 4090 / 旧 Kolors LoRA | ⏸ | **不租新卡、不新训**是主人的明确裁定；历史上同时存在 “617 训完待下载” 和权重表 “未训练” 两种说法。工作区及本机未找到可验证的匹配 Kolors 权重或成功标记；当前状态记“待核”，不宣称旧训练已成功或未做。[模型清单](../design/yuandai/appearance/models/MANIFEST.md) |
 | KR1 人脸选片与素材归档 | ⏸ | [本地选片册](../design/yuandai/look/kr1_index.html)；[资产总账](../design/yuandai/look/ASSET_MANIFEST_2026-12-26.md)；[现行清单](../design/yuandai/look/lora_dataset.md)；19 张后续候选已逐张审完；11 张修复版已登记；新增[正面人脸输入对照](../design/yuandai/look/KR1_FACE_CHECK_2026-12-27.png)与[逐图审查记录](../design/yuandai/look/ASSET_AUDIT_2026-12-28.md)，并记下 `00099` 使用的 face input 与身份主锚不是同一文件。基准仍为 `pick_kr_1_face`；按当前材料无需重做已有脸或替换锚点。 |
 
