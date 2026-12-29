@@ -16,7 +16,8 @@ authorized: true
 **PR #473 后续**（2026-12-29）：`b430009` 的 GitHub 快测通过，独立审查提出四项问题。原全测超时，未进入 UI 阶段；`tests/test_magnitude_engine.py:361` 在该提交和主线 `9b7eb58` 上均能复现失败。
 
 - 本地修正：继承旧尾注时找回未提交的工作并阻止错派；同一份改动只续派一次；无尾注时凭明确分支和 Git 证据人工收尾；同时显示阻塞原因与重查条件。操作边界见[协同手册 §8](../COORDINATION.md#8-收口即续派主窗口负责)。
-- [新增 6 个回归用例](../../tests/test_workflow_next.py)，修正前 5 失败、1 通过，修正后全部通过。下列四个测试文件合计 112 项通过，`tests/outcome_smoke.py` 12/12，入口检查和 `git diff --check` 通过。扫描 23 棵工作树，原回执未变。新提交的复审与快测结果见 [PR #473](https://github.com/alaxeecc/alaxee-YuanDai/pull/473)，本轮未跑 L3。
+- `d9ba290` [新增 6 个回归用例](../../tests/test_workflow_next.py)，修正前 5 失败、1 通过，修正后全部通过。下列四个测试文件合计 112 项通过，`tests/outcome_smoke.py` 12/12，入口检查和 `git diff --check` 通过。扫描 23 棵工作树，原回执未变。
+- [复审反馈](https://github.com/alaxeecc/alaxee-YuanDai/pull/473#issuecomment-8186635184)：无尾注时，主线可能给自身作合入证明。已排除主工作区和主线分支，增加 5 个拒绝用例和 1 个快进合入正例。无尾注专项 8 项通过。最新复审与快测见 [PR #473](https://github.com/alaxeecc/alaxee-YuanDai/pull/473)，本轮未跑 L3。
 
 原本地证据（2026-12-29，基线 `9b7eb58`）：
 

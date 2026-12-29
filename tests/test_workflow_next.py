@@ -428,6 +428,50 @@ def test_no_handoff_allows_only_explicit_verified_merge_check(tmp_path):
     assert reopened["active_work"][0]["state"] == "check-branch" and not reopened["counts"].get("done")
 
 
+@pytest.mark.parametrize("branch,main_ref,primary", [
+    ("main", "main", True),
+    ("task/local", "main", True),
+    ("main", "origin/main", False),
+    ("team/stable", "refs/heads/team/stable", False),
+    ("team/stable", "origin/team/stable", False),
+])
+def test_no_handoff_rejects_primary_and_mainline_even_with_same_head(tmp_path, branch, main_ref, primary):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", branch=branch)
+    _git(repo, "add", "docs/tasks/P1.2.md")
+    _git(repo, "commit", "-m", "project state, no delivery")
+    head = _git(repo, "rev-parse", "HEAD")
+    if branch != "main":
+        _git(repo, "branch", branch)
+    if primary:
+        _git(repo, "switch", branch)
+    else:
+        _git(repo, "switch", "-c", "local")
+        _git(repo, "worktree", "add", str(tmp_path / "second"), branch)
+    if main_ref.startswith("origin/"):
+        _git(repo, "update-ref", f"refs/remotes/{main_ref}", head)
+
+    dispatch = tmp_path / "dispatch.json"
+    args = ["--repo", str(repo), "--main-ref", main_ref, "--dispatch-file", str(dispatch),
+            "--receive", "P1.2", "--head", head, "--action", "merge-check", "--next-owner", "main"]
+    assert wf.main(args) == 2 and not dispatch.exists()
+    wf.save_dispatch(dispatch, [], task="P1.2", head=head, action="merge-check", next_owner="main",
+                     note="旧版本的错误回执", merge_verified=True, merge_sha=head)
+    data = wf.inspect_repo(repo, main_ref, dispatch_path=dispatch)
+    assert not data["counts"].get("manual_merge") and not data["counts"].get("done")
+    assert not data["next_action"] and data["active_work"][0]["state"] == "check-branch"
+    assert "--action merge-check" not in wf.render_text(data)
+
+
+def test_no_handoff_allows_separate_delivery_branch_after_fast_forward(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", branch="task/worker")
+    wt = _add_worktree(repo, tmp_path, "worker", None)
+    _git(repo, "merge", "--ff-only", "task/worker")
+    assert _git(repo, "rev-parse", "main") == _git(wt, "rev-parse", "HEAD")
+    _cli_merge_check(repo, wt, tmp_path / "dispatch.json")
+
+
 def test_no_handoff_never_guesses_card_or_overrides_authorization(tmp_path):
     repo = _repo(tmp_path)
     wt = _add_worktree(repo, tmp_path, "worker", None)

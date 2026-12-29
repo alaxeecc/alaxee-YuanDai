@@ -421,9 +421,11 @@ def _action_for(row: dict) -> str:
     return "inspect"
 
 
-def check_unregistered_merge(row: dict, card: dict, main_sha: str, dispatch: list[dict]) -> None:
+def check_unregistered_merge(row: dict, card: dict, main_sha: str, main_branch: str, dispatch: list[dict]) -> None:
     """只允许人工核对有明确归属的无尾注交付，不把它放入派工队列。"""
-    if (row["kind"] not in {"primary", "unregistered"} or row["handoff"] or row["handoff_error"]
+    # 主线自身总满足祖先检查。按工作区和分支排除，保留快进后与主线同 SHA 的交付分支。
+    if (row["kind"] != "unregistered" or row["branch"] in {"main", main_branch}
+            or row["handoff"] or row["handoff_error"]
             or row["dirty"] or not card["authorized"] or card["status"] not in {"review", "done"}):
         return
     p, head = Path(row["path"]), row["head"]
@@ -440,6 +442,9 @@ def check_unregistered_merge(row: dict, card: dict, main_sha: str, dispatch: lis
 def inspect_repo(repo: Path, main_ref: str = "origin/main", *, dispatch_path: Path | None = None) -> dict:
     repo = repo.resolve()
     main_sha = git(repo, "rev-parse", main_ref).stdout.strip()
+    ref = git(repo, "rev-parse", "--symbolic-full-name", "--verify", main_ref).stdout.strip()
+    main_branch = (ref.removeprefix("refs/remotes/").partition("/")[2] if ref.startswith("refs/remotes/")
+                   else ref.removeprefix("refs/heads/"))
     main_tree = git(repo, "rev-parse", f"{main_sha}^{{tree}}").stdout.strip()
     worktrees = parse_worktrees(git(repo, "worktree", "list", "--porcelain").stdout)
     main_path = worktrees[0].get("path") if worktrees else None
@@ -475,7 +480,7 @@ def inspect_repo(repo: Path, main_ref: str = "origin/main", *, dispatch_path: Pa
         if branch and branch != "(detached)":
             pinned = [r for r in rows if r["branch"] == branch]
             if len(pinned) == 1 and sum(c.get("branch") == branch for c in cards.values()) == 1:
-                check_unregistered_merge(pinned[0], card, main_sha, dispatch or [])
+                check_unregistered_merge(pinned[0], card, main_sha, main_branch, dispatch or [])
         # 没有明确分支时，同一任务出现多份交接必须由主窗口核对归属。
         matches = matching_workers(rows, card)
         if len(matches) > 1:

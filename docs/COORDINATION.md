@@ -116,7 +116,7 @@ YD-Handoff: {"task":"P1.2","status":"review","owner":"p12","next_owner":"main","
 - `active`：续派原负责人/原会话，不另开重复实现；脏树先保护，不覆盖他人未提交改动。
 - `blocked`：不派工，保留 `blocked_by` 与触发条件，把实现位让给下一项已授权工作；当前任务卡的 `blocked` 覆盖旧 HEAD 上的 `review/active`，解阻后先更新卡再派。
 - `merged` / `done_unmerged`：核实 Git 祖先、逐提交等价或 squash 的完整差异，核对 PR、主线 SHA 和已验树。缺证据就保留待核对，不靠相同标题、最终树或 `done` 尾注关单。
-- `manual_merge`：无尾注时，限已授权的 `review` / `done` 卡、唯一对应的干净分支和已核实的合入证据。主窗口核对 PR、完整 HEAD 和主线树后，按提示手动写 `merge-check` 回执并更新原卡。没有匹配工作树时，先从 PR 找回原分支和提交，不能用当前主线代替交付分支。冲突或无效尾注须先核对归属。
+- `manual_merge`：无尾注时，限已授权的 `review` / `done` 卡、唯一对应的干净交付分支和已核实的合入证据。排除主工作区、`main` 和 `--main-ref` 指定的主线分支；快进合入后，独立交付分支与主线同 SHA 仍可核对。主窗口核对 PR、完整 HEAD 和主线树后，按提示手动写 `merge-check` 回执并更新原卡。没有匹配工作树时，先从 PR 找回原分支和提交。冲突或无效尾注须先核对归属。
 - `next_action` 为空：查 `card_errors`、`active_work` 和阻塞卡。`handled` 要找回审查或执行结果；无匹配时查原负责人和实际分支。先确认副作用和未提交内容，再决定续派。若承诺漏登，先补卡。只有已交付或明确阻塞，才回到[选题顺序](PRIORITIES.md)。
 
 实际处理后追加参数 `--receive <task> --head <完整 HEAD> --action <review|resume|merge-check> --next-owner <下一负责人> --note <结果>`。按扫描建议填写动作。未提交时的 `resume` 回执记录分支、暂存区和未提交内容的摘要，不保存文件内容。原样重扫只核对结果，内容改变或恢复干净后重新判断；无法核对时拒写回执。提前核对合入只留下未核验记录。`merge-check` 绑定核验时的完整主线 SHA；只有工作树干净、该 SHA 仍在当前主线且两处都能证明已合入，扫描才报 `done`。
