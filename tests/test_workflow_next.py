@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from scripts import workflow_next as wf
 
 
@@ -99,6 +101,51 @@ def test_dirty_review_recommends_resume_not_merge(tmp_path):
     assert row["dirty"] and row["kind"] == "review_dirty"
     assert data["next_action"]["kind"] == "review_dirty"
     assert "续派原负责人" in data["next_action"]["next_action"]
+
+
+@pytest.mark.parametrize("status", ["review", "active"])
+def test_dirty_resume_receipt_tracks_the_actual_changes(tmp_path, status):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", status=status, branch="task/dirty")
+    wt = _add_worktree(repo, tmp_path, "dirty", _handoff(status=status))
+    head = _git(wt, "rev-parse", "HEAD")
+    dispatch = tmp_path / "dispatch.json"
+    args = ["--repo", str(repo), "--main-ref", "main", "--dispatch-file", str(dispatch), "--json"]
+    receive = [*args, "--receive", "P1.2", "--head", head, "--action", "resume", "--next-owner", "p12"]
+    tracked = wt / "base.txt"
+    draft = wt / "new folder" / "draft file.txt"
+    draft.parent.mkdir()
+    draft.write_text("draft-A", encoding="utf-8")
+    # 旧回执没有记录这份未提交的改动，不能消费本次续派。
+    wf.save_dispatch(dispatch, [], task="P1.2", head=head, action="resume", next_owner="old", note="旧回执")
+    assert wf.inspect_repo(repo, "main", dispatch_path=dispatch)["next_action"]["action"] == "resume"
+    assert wf.main(receive) == 0
+    after = json.loads(subprocess.check_output([sys.executable, "-I", "-B", "-X", "utf8", wf.__file__, *args]))
+    assert not after["actionable"] and after["next_action"] is None
+    pending, = after["active_work"]
+    assert pending["dirty"] and pending["next_owner"] == "p12" and pending["state"] == "check-receipt"
+    assert wf.main(receive) == 2
+    assert "draft-A" not in dispatch.read_text(encoding="utf-8")
+
+    # 路径、文件数与长度都不变时，内容变化仍须重新处理。
+    draft.write_text("draft-B", encoding="utf-8")
+    assert wf.inspect_repo(repo, "main", dispatch_path=dispatch)["next_action"]["action"] == "resume"
+    tracked.write_text("index-A", encoding="utf-8")
+    _git(wt, "add", "base.txt")
+    tracked.write_text("local-A", encoding="utf-8")
+    assert wf.main(receive) == 0
+    tracked.write_text("local-B", encoding="utf-8")
+    assert wf.inspect_repo(repo, "main", dispatch_path=dispatch)["next_action"]["action"] == "resume"
+    assert wf.main(receive) == 0
+    tracked.write_text("index-B", encoding="utf-8")
+    _git(wt, "add", "base.txt")
+    tracked.write_text("local-B", encoding="utf-8")
+    assert wf.inspect_repo(repo, "main", dispatch_path=dispatch)["next_action"]["action"] == "resume"
+    assert wf.main(receive) == 0
+    _git(wt, "restore", "--staged", "--worktree", "base.txt")
+    draft.rename(tmp_path / "saved.txt")
+    clean = wf.inspect_repo(repo, "main", dispatch_path=dispatch)
+    assert clean["next_action"]["kind"] == ("review" if status == "review" else "resume")
 
 
 def test_receive_receipt_stops_recommending_same_head_until_new_commit(tmp_path):
@@ -330,6 +377,74 @@ def test_active_card_without_handoff_survives_restart_and_blocks_new_direction(t
     assert restarted["active_work"][0]["dirty"] and not Path(restarted["dispatch_path"]).exists()
 
 
+def test_new_branch_keeps_dirty_location_despite_inherited_handoff(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "OLD", status="done")
+    _git(repo, "commit", "--allow-empty", "-m", "past\n\nYD-Handoff: " + json.dumps(_handoff(task="OLD")))
+    _card(repo, "NOW", status="active", branch="task/new")
+    wt = tmp_path / "new"
+    _git(repo, "worktree", "add", "-b", "task/new", str(wt))
+    (wt / "unfinished.txt").write_text("work in progress", encoding="utf-8")
+    data = wf.inspect_repo(repo, "main")
+    current, = data["active_work"]
+    assert current["task"] == "NOW" and current["state"] == "worker-check-needed"
+    assert current["dirty"] and Path(current["worktree"]) == wt
+    assert current["head"] == _git(wt, "rev-parse", "HEAD")
+    assert not data["actionable"] and data["next_action"] is None
+    row = next(r for r in data["worktrees"] if r["branch"] == "task/new")
+    assert row["kind"] == "blocked" and row["card_error"]
+    assert wf.main(["--repo", str(repo), "--main-ref", "main", "--receive", "NOW", "--head", current["head"],
+                    "--action", "merge-check", "--next-owner", "main"]) == 2
+
+
+def test_no_handoff_allows_only_explicit_verified_merge_check(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", branch="task/worker")
+    wt = _add_worktree(repo, tmp_path, "worker", None)
+    head = _git(wt, "rev-parse", "HEAD")
+    dispatch = tmp_path / "dispatch.json"
+    args = ["--repo", str(repo), "--main-ref", "main", "--dispatch-file", str(dispatch),
+            "--receive", "P1.2", "--next-owner", "main", "--head"]
+    assert wf.main([*args, head, "--action", "merge-check"]) == 2
+    _git(repo, "merge", "--squash", "task/worker")
+    _git(repo, "commit", "-m", "integrate without footer")
+    assert wf.main([*args, head, "--action", "review"]) == 2
+    assert wf.main([*args, head[:10], "--action", "merge-check"]) == 2
+    assert not dispatch.exists()
+    pending = wf.inspect_repo(repo, "main", dispatch_path=dispatch)
+    assert not pending["actionable"] and pending["next_action"] is None
+    assert "merge-check" in wf.render_text(pending)
+    _cli_merge_check(repo, wt, dispatch)
+    done = wf.inspect_repo(repo, "main", dispatch_path=dispatch)
+    assert done["counts"]["done"] == 1 and not done["active_work"] and not done["next_action"]
+    _git(wt, "config", "status.showUntrackedFiles", "no")  # 本地显示偏好不能掩盖未交付内容。
+    (wt / "draft").write_text("more work", encoding="utf-8")
+    dirty = wf.inspect_repo(repo, "main", dispatch_path=dispatch)
+    assert dirty["active_work"][0]["dirty"] and not dirty["next_action"]
+    assert wf.main([*args, head, "--action", "merge-check"]) == 2
+    (wt / "draft").rename(tmp_path / "saved")
+    _git(repo, "reset", "--hard", "HEAD~1")
+    reopened = wf.inspect_repo(repo, "main", dispatch_path=dispatch)
+    assert reopened["active_work"][0]["state"] == "check-branch" and not reopened["counts"].get("done")
+
+
+def test_no_handoff_never_guesses_card_or_overrides_authorization(tmp_path):
+    repo = _repo(tmp_path)
+    wt = _add_worktree(repo, tmp_path, "worker", None)
+    _git(repo, "merge", "--ff-only", "task/worker")
+    args = ["--repo", str(repo), "--main-ref", "main", "--receive", "P1.2", "--next-owner", "main",
+            "--head", _git(wt, "rev-parse", "HEAD"), "--action", "merge-check"]
+    for status, authorized, branch in [("review", True, ""), ("review", True, "task/other"),
+                                       ("review", False, "task/worker"), ("blocked", True, "task/worker"),
+                                       ("queued", True, "task/worker"), ("active", True, "task/worker")]:
+        _card(repo, "P1.2", status=status, authorized=authorized, branch=branch)
+        assert wf.main(args) == 2
+    _card(repo, "P1.2", branch="task/worker")
+    _card(repo, "OTHER", branch="task/worker")
+    assert wf.main(args) == 2
+    assert not wf.default_dispatch_path(repo).exists()
+
+
 def test_authorized_active_card_without_worker_is_visible_not_silently_dropped(tmp_path):
     repo = _repo(tmp_path)
     _card(repo, "P1.2", status="active", authorized=True)
@@ -440,6 +555,22 @@ def test_card_blocked_overrides_review_handoff(tmp_path):
     row = next(r for r in data["worktrees"] if (r.get("handoff") or {}).get("task") == "P1.2")
     assert row["kind"] == "blocked" and data["next_action"] is None
     assert not any(r["kind"] == "review" for r in data["worktrees"])
+
+
+def test_blocked_text_preserves_both_reasons_and_recheck_triggers(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "WAIT", status="blocked")
+    card = repo / "docs/tasks/WAIT.md"
+    card.write_text(card.read_text(encoding="utf-8") + "blocked_by: 缺少确认\n", encoding="utf-8")
+    _add_worktree(repo, tmp_path, "wait", _handoff(task="WAIT", status="blocked", trigger="外部检查返回"))
+    _card(repo, "LATER", status="blocked")
+    _add_worktree(repo, tmp_path, "later", _handoff(task="LATER", status="blocked", blocked_by="等待依赖", trigger="依赖就绪"))
+    data = wf.inspect_repo(repo, "main")
+    text = wf.render_text(data)
+    wait = next(line for line in text.splitlines() if line.startswith("[blocked] WAIT"))
+    assert "缺少确认" in wait and "user-approved" in wait
+    assert "外部检查返回" in text and "等待依赖" in text and "依赖就绪" in text
+    assert not data["active_work"] and not data["next_action"]
 
 
 def test_task_card_requires_explicit_valid_authorization_and_no_duplicate_fields(tmp_path):

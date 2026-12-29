@@ -2,14 +2,17 @@
 
 默认只读工作树、任务卡和回执；不提交、不推送、不合并、不唤醒会话。
 - 已结束的 worker 在最后一条提交正文写 YD-Handoff JSON；旧 worktree 没有尾注只报告，不派工。
-- 主窗口用 --receive 写本地回执，同一 HEAD 不重复建议已处理动作。
+- 主窗口用 --receive 写本地回执，同一 HEAD 和未提交内容不重复建议已处理动作。
 - 任务卡 `docs/tasks/<id>.md` 只保留本任务的授权、角色、停止点；已完成结果由当前工作证明，不靠历史永久截断。
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -31,6 +34,7 @@ LABELS = {
     "resume_dirty": "续派同一负责人（有未提交改动）",
     "resume": "续派同一负责人（仍为 active）",
     "merged": "已确认合入 main，待回写 done",
+    "manual_merge": "无尾注，待人工核对合入",
     "done_unmerged": "标记 done 但没有可核验的合入证据",
     "invalid": "交接尾注无效",
     "unregistered": "未登记交接尾注",
@@ -130,20 +134,22 @@ def active_work(cards: dict[str, dict], rows: list[dict]) -> list[dict]:
         matches = matching_workers(rows, card) or [r for r in rows if r["kind"] == "primary" and matches_card(r, card)]
         next_owner = card["next_owner"]
         if matches:
-            if len(matches) != 1 or matches[0]["kind"] not in {"handled", "primary", "review", "resume"}:
+            if len(matches) != 1 or matches[0]["kind"] not in {"handled", "primary", "review", "resume", "manual_merge"}:
                 continue
             row = matches[0]
             if row["kind"] == "handled":
                 state = "check-receipt"
                 next_owner = row["received_owner"]
+            elif row["kind"] == "manual_merge":
+                state = "check-merge"
             else:
                 state = "check-branch" if row["kind"] == "primary" else "check-handoff"
         else:
-            matches = [r for r in rows if r["branch"] != "(detached)" and r["branch"] == card.get("branch")
-                       and r["kind"] in {"unregistered", "primary"} and not r["handoff"]]
+            # 新工作树的第一个提交可能沿用别的任务的尾注。仍须找回本卡指定的现场。
+            matches = [r for r in rows if r["branch"] != "(detached)" and r["branch"] == card.get("branch")]
             row = matches[0] if len(matches) == 1 else None
             state = "check-branch" if row else "missing-worker"
-        if row and row["dirty"]:
+        if row and row["dirty"] and state != "check-receipt":
             state = "worker-check-needed"
         result.append({"task": task, "status": card["status"], "owner": card["owner"],
                        "next_owner": next_owner,
@@ -205,16 +211,58 @@ def load_dispatch(path: Path) -> list[dict] | None:
 
 def save_dispatch(path: Path, rows: list[dict], *, task: str, head: str, action: str,
                   next_owner: str, note: str, merge_verified: bool = False,
-                  merge_sha: str = "", merge_reason: str = "") -> list[dict]:
+                  merge_sha: str = "", merge_reason: str = "", dirty_fingerprint: str = "") -> list[dict]:
     """主窗口确认已处理后写本地回执；merge-check 必须绑定当时可见的合入证据。"""
     rows = [r for r in rows if not (r["task"] == task and r["head"] == head and r["action"] == action)]
     rows.append({"task": task, "head": head, "action": action,
                  "next_owner": next_owner, "note": note,
                  "merge_verified": bool(merge_verified), "merge_sha": merge_sha,
                  "merge_reason": merge_reason})
+    if dirty_fingerprint:
+        rows[-1]["dirty_fingerprint"] = dirty_fingerprint
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return rows
+
+
+def dirty_fingerprint(p: Path, branch: str) -> str:
+    """绑定分支、暂存对象和未暂存内容。无法可靠比对时不消费回执。"""
+    try:
+        raw = subprocess.check_output(
+            ["git", "status", "--porcelain=v2", "-z", "--no-renames", "--untracked-files=all"],
+            cwd=p, stderr=subprocess.PIPE,
+        )
+        if not raw:
+            return ""
+        digest = hashlib.sha256(os.fsencode(branch) + b"\0" + raw)
+        for record in raw.rstrip(b"\0").split(b"\0"):
+            if record.startswith(b"? "):
+                name = record[2:]
+            elif record.startswith(b"1 "):
+                # v2 普通记录包含索引 blob ID。未暂存文件的内容要单独核对。
+                fields = record.split(b" ", 8)
+                xy, sub, name = fields[1], fields[2], fields[8]
+                if sub != b"N...":
+                    return ""
+                if xy[1:] in (b".", b"D"):
+                    continue
+            else:
+                return ""  # 冲突等特殊状态交人工处理。
+            file = p / os.fsdecode(name)
+            mode = file.lstat().st_mode
+            content = hashlib.sha256()
+            if stat.S_ISLNK(mode):
+                content.update(os.fsencode(os.readlink(file)))
+            elif stat.S_ISREG(mode):
+                with file.open("rb") as stream:
+                    for chunk in iter(lambda: stream.read(65536), b""):
+                        content.update(chunk)
+            else:
+                return ""
+            digest.update(content.digest())
+        return digest.hexdigest()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
 
 
 def merge_evidence(p: Path, head: str, main_sha: str) -> tuple[bool, str]:
@@ -278,7 +326,7 @@ def inspect_worktree(path: str, *, main_sha: str,
         head = git(p, "rev-parse", "HEAD").stdout.strip()
         tree = git(p, "rev-parse", "HEAD^{tree}").stdout.strip()
         branch = git(p, "branch", "--show-current").stdout.strip()
-        status = git(p, "status", "--porcelain").stdout.splitlines()
+        status = git(p, "status", "--porcelain", "--untracked-files=normal").stdout.splitlines()
         subject = git(p, "log", "-1", "--format=%s").stdout.strip()
         body = git(p, "log", "-1", "--format=%B").stdout
     except Exception as exc:
@@ -299,7 +347,13 @@ def inspect_worktree(path: str, *, main_sha: str,
     task = str((handoff or {}).get("task", "")).strip()
     card = (cards or {}).get(task) if task else None
     card_error = ""
-    if task and card is None:
+    conflict = task and branch and any(
+        c.get("branch") == branch and c["task"] != task for c in (cards or {}).values()
+    )
+    if conflict:
+        card = None  # 不能把新分支的改动续派给旧尾注的负责人。
+        card_error = "分支已由其他任务卡指定，请核对继承的尾注"
+    elif task and card is None:
         card_error = f"找不到任务卡 docs/tasks/{task}.md"
     elif card and card.get("branch") and card["branch"] != branch:
         card_error = "交接分支与任务卡不符"
@@ -317,6 +371,8 @@ def inspect_worktree(path: str, *, main_sha: str,
         kind = "invalid"
     elif handoff is None:
         kind = "unregistered"
+    elif conflict:
+        kind = "blocked"
     elif card is None:
         kind = "invalid"
     elif (not card["authorized"] or card["status"] in {"queued", "blocked"} or handoff["status"] == "blocked"
@@ -326,13 +382,16 @@ def inspect_worktree(path: str, *, main_sha: str,
         kind = "invalid"
     elif dirty:
         kind = "review_dirty" if handoff["status"] == "review" else "resume_dirty"
+        fingerprint = receipt.get("dirty_fingerprint")
+        if receipt.get("action") == "resume" and fingerprint and fingerprint == dirty_fingerprint(p, branch or "(detached)"):
+            kind = "handled"
     elif merged:
         kind = "done" if verified_receipt(p, head, main_sha, receipt) else "merged"
     elif card["status"] == "done" or handoff["status"] == "done":
         kind = "done_unmerged"
     else:
         kind = "review" if handoff["status"] == "review" else "resume"
-        if receipt.get("action") == kind:
+        if receipt.get("action") == kind and not receipt.get("dirty_fingerprint"):
             kind = "handled"
 
     result = base
@@ -353,13 +412,29 @@ def _action_for(row: dict) -> str:
         return "review"
     if row["kind"] in {"review_dirty", "resume_dirty", "resume"}:
         return "resume"
-    if row["kind"] in {"merged", "done_unmerged"}:
+    if row["kind"] in {"merged", "manual_merge", "done_unmerged"}:
         return "merge-check"
     if row["kind"] == "invalid":
         return "fix-handoff"
     if row["kind"] == "missing":
         return "prune-worktree"
     return "inspect"
+
+
+def check_unregistered_merge(row: dict, card: dict, main_sha: str, dispatch: list[dict]) -> None:
+    """只允许人工核对有明确归属的无尾注交付，不把它放入派工队列。"""
+    if (row["kind"] not in {"primary", "unregistered"} or row["handoff"] or row["handoff_error"]
+            or row["dirty"] or not card["authorized"] or card["status"] not in {"review", "done"}):
+        return
+    p, head = Path(row["path"]), row["head"]
+    merged, reason = merge_evidence(p, head, main_sha)
+    if not merged:
+        return
+    receipt = next((d for d in reversed(dispatch) if d["task"] == card["task"] and d["head"] == head), {})
+    kind = "done" if verified_receipt(p, head, main_sha, receipt) else "manual_merge"
+    row.update(kind=kind, label=LABELS[kind], card=card, merged=True, merge_reason=reason,
+               received_action=receipt.get("action", ""), received_head=receipt.get("head", ""),
+               received_owner=receipt.get("next_owner", ""))
 
 
 def inspect_repo(repo: Path, main_ref: str = "origin/main", *, dispatch_path: Path | None = None) -> dict:
@@ -394,8 +469,14 @@ def inspect_repo(repo: Path, main_ref: str = "origin/main", *, dispatch_path: Pa
         ))
     priority_file = repo / "docs" / "PRIORITIES.md"
     priorities = parse_priorities(priority_file.read_text(encoding="utf-8")) if priority_file.exists() else []
-    # 没有明确分支时，同一任务出现多份交接必须由主窗口核对归属。
     for task, card in cards.items():
+        # 无尾注的人工核对要求任务卡和实际工作树一一对应。
+        branch = card.get("branch")
+        if branch and branch != "(detached)":
+            pinned = [r for r in rows if r["branch"] == branch]
+            if len(pinned) == 1 and sum(c.get("branch") == branch for c in cards.values()) == 1:
+                check_unregistered_merge(pinned[0], card, main_sha, dispatch or [])
+        # 没有明确分支时，同一任务出现多份交接必须由主窗口核对归属。
         matches = matching_workers(rows, card)
         if len(matches) > 1:
             card_errors.append(f"{task} 对应多个工作树，请核实任务卡 branch")
@@ -439,6 +520,11 @@ def inspect_repo(repo: Path, main_ref: str = "origin/main", *, dispatch_path: Pa
     }
 
 
+def blocked_details(fields: dict) -> str:
+    return "；".join(f"{label}：{fields[key]}" for key, label in (("blocked_by", "阻塞原因"), ("trigger", "重查条件"))
+                    if fields.get(key))
+
+
 def render_text(data: dict) -> str:
     lines = [
         f"主线调度 · {data['main_ref']} {data['main_sha'][:12]} · tree {data['main_tree'][:12]}",
@@ -448,7 +534,7 @@ def render_text(data: dict) -> str:
         "",
     ]
     for row in data["worktrees"]:
-        task = (row["handoff"] or {}).get("task", "")
+        task = (row["handoff"] or row["card"] or {}).get("task", "")
         tag = f"{row['kind']} {task}".strip()
         flags = []
         if row["dirty"]:
@@ -463,13 +549,15 @@ def render_text(data: dict) -> str:
             flags.append(f"已回执:{row['received_action']}")
         suffix = (" · " + " · ".join(flags)) if flags else ""
         lines.append(f"- [{tag}] {row['branch']} @ {row['head'][:10]} {row['path']}{suffix}")
-        if row["kind"] == "blocked" and (row["handoff"] or {}).get("blocked_by"):
-            lines.append(f"    尾注阻塞：{row['handoff']['blocked_by']}")
+        if (row["handoff"] or {}).get("status") == "blocked":
+            lines.append(f"    尾注：{blocked_details(row['handoff'])}")
+        if row["kind"] == "manual_merge":
+            lines.append(f"    人工核对 PR 和主线后：--receive {task} --head {row['head']} --action merge-check --next-owner main")
     for error in data.get("card_errors", []):
         lines.append(f"配置问题：{error}")
     for card in data["cards"].values():
         if not card["authorized"] or card["status"] in {"blocked", "queued"}:
-            reason = card.get("blocked_by") or card["trigger"]
+            reason = blocked_details(card)
             label = card["status"] if card["authorized"] else "未授权"
             branch = f" @ {card['branch']}" if card.get("branch") else ""
             lines.append(f"[{label}] {card['task']} / {card['owner']}{branch}：{reason}；不派工。")
@@ -533,7 +621,8 @@ def main(argv: list[str] | None = None) -> int:
             current = load_dispatch(dispatch_file) or []
             before = inspect_repo(repo, args.main_ref, dispatch_path=dispatch_file)
             target = next((row for row in before["worktrees"]
-                           if row["head"] == args.head and row["path"] in before["actionable"]
+                           if row["head"] == args.head
+                           and (row["path"] in before["actionable"] or row["kind"] == "manual_merge")
                            and row["card"]["task"] == args.receive), None)
             if not target:
                 print("workflow_next: 无匹配的可处理交接，请重新扫描", file=sys.stderr)
@@ -544,13 +633,20 @@ def main(argv: list[str] | None = None) -> int:
             if args.action not in expected:
                 print(f"workflow_next: 回执 action={args.action} 与当前 {target['kind']} 所需 {','.join(sorted(expected))} 不符", file=sys.stderr)
                 return 2
-            verified = args.action == "merge-check" and target["kind"] == "merged"
+            verified = args.action == "merge-check" and target["kind"] in {"merged", "manual_merge"}
+            fingerprint = ""
+            if args.action == "resume" and target["dirty"]:
+                fingerprint = dirty_fingerprint(Path(target["path"]), target["branch"])
+                if not fingerprint:
+                    print("workflow_next: 无法核对未提交改动，请检查工作树后重试", file=sys.stderr)
+                    return 2
             save_dispatch(
                 dispatch_file, current, task=args.receive, head=args.head,
                 action=args.action, next_owner=args.next_owner, note=args.note,
                 merge_verified=verified,
                 merge_sha=before["main_sha"] if verified else "",
                 merge_reason=target["merge_reason"] if verified else "",
+                dirty_fingerprint=fingerprint,
             )
         data = inspect_repo(repo, args.main_ref, dispatch_path=dispatch_file)
     except Exception as exc:

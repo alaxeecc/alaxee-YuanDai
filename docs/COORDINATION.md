@@ -108,7 +108,7 @@ CI `fast` 保持路径限定、只读最小权限、动作钉提交、依赖锁�
 YD-Handoff: {"task":"P1.2","status":"review","owner":"p12","next_owner":"main","next_action":"审阅软偏好基线并决定是否合并","blocked_by":"","trigger":"user-approved","stop_point":"本地基线交付，不改运行行为"}
 ```
 
-尾注只用 `active` / `blocked` / `review` / `done`；`queued` 只用于卡。`blocked` 写 `blocked_by` 和重查条件。双尾注无效。缺卡、未授权、排队或阻塞只报告。多棵工作树交接同一任务时，先核对并在卡上指定唯一分支。`unregistered` 只表示当前提交没有尾注，任务仍按卡核对；不猜归属，不直接派工。
+尾注只用 `active` / `blocked` / `review` / `done`；`queued` 只用于卡。`blocked` 写 `blocked_by` 和重查条件 `trigger`，扫描时分别显示。双尾注无效。缺卡、未授权、排队或阻塞只报告。多棵工作树交接同一任务时，先核对并在卡上指定唯一分支。没有尾注或继承了其他任务的旧尾注时，按卡上分支找回工作树和未提交改动，禁止凭分支派工。
 
 主窗口按脚本输出处理，并用 `--receive` 写本地处理回执（默认落 Git 公共目录 `.git/yd-dispatch.json`，不进产品代码，不改历史提交）：
 
@@ -116,9 +116,10 @@ YD-Handoff: {"task":"P1.2","status":"review","owner":"p12","next_owner":"main","
 - `active`：续派原负责人/原会话，不另开重复实现；脏树先保护，不覆盖他人未提交改动。
 - `blocked`：不派工，保留 `blocked_by` 与触发条件，把实现位让给下一项已授权工作；当前任务卡的 `blocked` 覆盖旧 HEAD 上的 `review/active`，解阻后先更新卡再派。
 - `merged` / `done_unmerged`：核实 Git 祖先、逐提交等价或 squash 的完整差异，核对 PR、主线 SHA 和已验树。缺证据就保留待核对，不靠相同标题、最终树或 `done` 尾注关单。
+- `manual_merge`：无尾注时，限已授权的 `review` / `done` 卡、唯一对应的干净分支和已核实的合入证据。主窗口核对 PR、完整 HEAD 和主线树后，按提示手动写 `merge-check` 回执并更新原卡。没有匹配工作树时，先从 PR 找回原分支和提交，不能用当前主线代替交付分支。冲突或无效尾注须先核对归属。
 - `next_action` 为空：查 `card_errors`、`active_work` 和阻塞卡。`handled` 要找回审查或执行结果；无匹配时查原负责人和实际分支。先确认副作用和未提交内容，再决定续派。若承诺漏登，先补卡。只有已交付或明确阻塞，才回到[选题顺序](PRIORITIES.md)。
 
-实际处理后追加参数 `--receive <task> --head <完整 HEAD> --action <review|resume|merge-check> --next-owner <下一负责人> --note <结果>`。按扫描建议填写动作。普通回执仅对匹配的动作去重；提前核对合入只留下未核验记录。合入、新提交或脏树触发重查。`merge-check` 绑定核验时的完整主线 SHA；只有工作树干净、该 SHA 仍在当前主线且两处都能证明已合入，扫描才报 `done`。
+实际处理后追加参数 `--receive <task> --head <完整 HEAD> --action <review|resume|merge-check> --next-owner <下一负责人> --note <结果>`。按扫描建议填写动作。未提交时的 `resume` 回执记录分支、暂存区和未提交内容的摘要，不保存文件内容。原样重扫只核对结果，内容改变或恢复干净后重新判断；无法核对时拒写回执。提前核对合入只留下未核验记录。`merge-check` 绑定核验时的完整主线 SHA；只有工作树干净、该 SHA 仍在当前主线且两处都能证明已合入，扫描才报 `done`。
 
 **换开发工具**：打开原工作树；换机器时先取得含最新任务卡的分支。新工具若不自动读 `AGENTS.md`，给它一句话：「先读根目录 AGENTS.md 和 PROJECT_STATE.md 顶部，按协同手册第 8 节核对在途任务和 PR，在已有授权内继续。」可用 Git 和 Python 时运行上方扫描命令，否则先按卡查分支、实际差异和 PR。新克隆不带本机回执、未提交文件、会话与后台任务。找不到回执时先查已有成果和执行状态，避免重复操作。
 
