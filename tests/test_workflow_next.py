@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 from scripts import workflow_next as wf
@@ -26,13 +27,13 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _card(repo: Path, task: str, status: str = "review", authorized: bool = True):
+def _card(repo: Path, task: str, status: str = "review", authorized: bool = True, *, branch: str = ""):
     folder = repo / "docs" / "tasks"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{task}.md").write_text(
         f"task: {task}\nstatus: {status}\nowner: t\nnext_owner: main\n"
         f"next_action: 审阅并决定是否合并\nstop_point: 本地基线\n"
-        f"trigger: user-approved\nauthorized: {str(authorized).lower()}\n",
+        f"trigger: user-approved\nauthorized: {str(authorized).lower()}\nbranch: {branch}\n",
         encoding="utf-8",
     )
 
@@ -113,6 +114,8 @@ def test_receive_receipt_stops_recommending_same_head_until_new_commit(tmp_path)
     assert second["next_action"] is None
     row = next(r for r in second["worktrees"] if (r.get("handoff") or {}).get("task") == "P1.2")
     assert row["kind"] == "handled" and row["received_action"] == "review"
+    pending, = second["active_work"]
+    assert pending["state"] == "check-receipt" and pending["next_owner"] == "reviewer"
 
 
 def test_squash_merge_is_detected_without_ancestor(tmp_path):
@@ -132,8 +135,11 @@ def test_squash_merge_is_detected_without_ancestor(tmp_path):
     _git(repo, "commit", "-m", "later main change")
     data = wf.inspect_repo(repo, main_ref="main")
     row = next(r for r in data["worktrees"] if Path(r["path"]).name == "squash")
-    assert row["merged"] and row["merge_reason"] in {"patch-equivalent", "tree-equal-subject"}
-    assert row["kind"] == "done"
+    assert row["merged"] and row["merge_reason"] == "patch-equivalent"
+    assert data["next_action"]["action"] == "merge-check"  # done 尾注不能代替核验。
+    dispatch = tmp_path / "dispatch.json"
+    _cli_merge_check(repo, wt, dispatch)
+    assert wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)["counts"]["done"] == 1
 
 
 def test_unrelated_same_tree_is_not_marked_done(tmp_path):
@@ -146,6 +152,137 @@ def test_unrelated_same_tree_is_not_marked_done(tmp_path):
     data = wf.inspect_repo(repo, main_ref="main")
     row = next(r for r in data["worktrees"] if Path(r["path"]).name == "empty")
     assert not row["merged"] and row["kind"] == "done_unmerged"
+
+
+def _multi_commit_review(repo: Path, tmp_path: Path, *, sync_main: bool = False) -> Path:
+    _card(repo, "P1.2")
+    wt = _add_worktree(repo, tmp_path, "review", None)
+    if sync_main:
+        (repo / "base.txt").write_text("upstream", encoding="utf-8")
+        _git(repo, "commit", "-am", "upstream change")
+        _git(wt, "merge", "--no-ff", "main", "-m", "sync main")
+    (wt / "finish.txt").write_text("finish", encoding="utf-8")
+    _git(wt, "add", "finish.txt")
+    _git(wt, "commit", "-m", "finish review\n\nYD-Handoff: " + json.dumps(_handoff(), ensure_ascii=False))
+    return wt
+
+
+def _cli_merge_check(repo: Path, wt: Path, dispatch: Path):
+    assert wf.main(["--repo", str(repo), "--main-ref", "main", "--dispatch-file", str(dispatch),
+                    "--receive", "P1.2", "--head", _git(wt, "rev-parse", "HEAD"), "--action", "merge-check",
+                    "--next-owner", "main", "--note", "核对合入", "--json"]) == 0
+    checked = wf.load_dispatch(dispatch)[-1]
+    assert checked["merge_verified"] is True and checked["merge_sha"] == _git(repo, "rev-parse", "main")
+
+
+def test_multicommit_squash_resurfaces_after_main_advances_and_reopens_on_rewind(tmp_path):
+    repo = _repo(tmp_path)
+    wt = _multi_commit_review(repo, tmp_path)
+    dispatch = tmp_path / "dispatch.json"
+    wf.save_dispatch(dispatch, [], task="P1.2", head=_git(wt, "rev-parse", "HEAD"), action="review",
+                     next_owner="reviewer", note="已派审")
+    _git(repo, "merge", "--squash", "task/review")
+    _git(repo, "commit", "-m", "deliver feature (#471)")
+    (repo / "base.txt").write_text("later", encoding="utf-8")
+    _git(repo, "commit", "-am", "later main change")
+
+    data = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    row = next(r for r in data["worktrees"] if Path(r["path"]) == wt)
+    assert row["kind"] == "merged" and row["merged"]
+    assert data["next_action"]["action"] == "merge-check"
+    _cli_merge_check(repo, wt, dispatch)
+    done = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    assert done["counts"].get("done") == 1 and done["next_action"] is None
+
+    _git(repo, "reset", "--hard", "HEAD~2")
+    reopened = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    assert reopened["next_action"]["kind"] == "review"
+
+
+def test_squash_with_unrelated_main_change_before_merge(tmp_path):
+    repo = _repo(tmp_path)
+    wt = _multi_commit_review(repo, tmp_path)
+    (repo / "base.txt").write_text("upstream", encoding="utf-8")
+    _git(repo, "commit", "-am", "upstream")
+    _git(repo, "merge", "--squash", "task/review")
+    _git(repo, "commit", "-m", "squash")
+    data = wf.inspect_repo(repo, main_ref="main")
+    assert data["main_tree"] != _git(wt, "rev-parse", "HEAD^{tree}")
+    assert data["next_action"]["kind"] == "merged"
+
+
+def test_multicommit_squash_after_unrelated_main_change_and_partial_pick_is_rejected(tmp_path):
+    repo = _repo(tmp_path)
+    wt = _multi_commit_review(repo, tmp_path)
+    base = _git(repo, "rev-parse", "main")
+    _git(repo, "cherry-pick", "task/review~1")
+    partial = wf.inspect_repo(repo, main_ref="main")
+    row = next(r for r in partial["worktrees"] if Path(r["path"]) == wt)
+    assert not row["merged"] and row["kind"] == "review"
+
+    _git(repo, "reset", "--hard", base)
+    (repo / "base.txt").write_text("upstream", encoding="utf-8")
+    _git(repo, "commit", "-am", "upstream")
+    _git(repo, "merge", "--squash", "task/review")
+    _git(repo, "commit", "-m", "unrelated subject")
+    data = wf.inspect_repo(repo, main_ref="main")
+    row = next(r for r in data["worktrees"] if Path(r["path"]) == wt)
+    assert row["kind"] == "merged" and row["merge_reason"] == "aggregate-patch-equivalent"
+
+
+def test_synced_squash_stays_verified_after_main_advances_but_not_when_dirty(tmp_path):
+    repo = _repo(tmp_path)
+    wt = _multi_commit_review(repo, tmp_path, sync_main=True)
+    dispatch = tmp_path / "dispatch.json"
+    _git(repo, "merge", "--squash", "task/review")
+    _git(repo, "commit", "-m", "deliver feature (#472)")
+    _cli_merge_check(repo, wt, dispatch)
+    (repo / "base.txt").write_text("later", encoding="utf-8")
+    _git(repo, "commit", "-am", "later main change")
+    data = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    row = next(r for r in data["worktrees"] if Path(r["path"]) == wt)
+    assert row["kind"] == "done" and row["merged"] and data["next_action"] is None
+
+    (wt / "finish.txt").write_text("late edit", encoding="utf-8")
+    dirty = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    assert dirty["next_action"]["kind"] == "review_dirty"
+
+
+def test_partial_pick_and_unrelated_same_tree_do_not_prove_squash(tmp_path):
+    repo = _repo(tmp_path)
+    wt = _multi_commit_review(repo, tmp_path)
+    _git(repo, "cherry-pick", "task/review~1")
+    partial = wf.inspect_repo(repo, main_ref="main")
+    assert partial["next_action"]["kind"] == "review"
+
+    # 最终树碰巧相同，但没有一个提交包含完整差异，第二个补丁也不等价。
+    (repo / "base.txt").write_text("other", encoding="utf-8")
+    _git(repo, "commit", "-am", "other work")
+    _git(repo, "restore", "--source=task/review", "--staged", "--worktree", "base.txt", "finish.txt")
+    _git(repo, "commit", "-m", "finish review")  # 同树同主题也不能替代完整补丁。
+    assert _git(repo, "rev-parse", "HEAD^{tree}") == _git(wt, "rev-parse", "HEAD^{tree}")
+    data = wf.inspect_repo(repo, main_ref="main")
+    row = next(r for r in data["worktrees"] if Path(r["path"]) == wt)
+    assert not row["merged"] and row["kind"] == "review"
+
+
+def test_forged_verified_receipt_for_unrelated_main_sha_cannot_close_later_merge(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2")
+    wt = _add_worktree(repo, tmp_path, "review", _handoff())
+    dispatch = tmp_path / "dispatch.json"
+    wf.save_dispatch(dispatch, [], task="P1.2", head=_git(wt, "rev-parse", "HEAD"), action="merge-check",
+                     next_owner="main", note="伪造核验", merge_verified=True, merge_sha=_git(repo, "rev-parse", "main"))
+    # 该 SHA 仍在 main 历史里，但核验当时并不包含任务。
+    _git(repo, "merge", "--no-ff", "task/review", "-m", "merge review")
+    data = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    row = next(r for r in data["worktrees"] if Path(r["path"]) == wt)
+    assert row["kind"] == "merged" and data["next_action"]["action"] == "merge-check"
+
+    for ref in ("main", "HEAD", data["main_sha"][:8]):
+        wf.save_dispatch(dispatch, [], task="P1.2", head=row["head"], action="merge-check",
+                         next_owner="main", note="可移动引用或短 SHA", merge_verified=True, merge_sha=ref)
+        assert wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)["next_action"]["kind"] == "merged"
 
 
 def test_missing_registered_worktree_does_not_break_scan(tmp_path):
@@ -174,6 +311,77 @@ def test_priority_table_order_is_parsed():
     assert [x["id"] for x in wf.parse_priorities(text)] == ["P0", "P1.2"]
 
 
+def test_active_card_without_handoff_survives_restart_and_blocks_new_direction(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", status="active", branch="task/worker")
+    wt = _add_worktree(repo, tmp_path, "worker", None)
+    _add_worktree(repo, tmp_path, "stale", _handoff())  # 旧分支不能遮住卡指定的新分支。
+    data = wf.inspect_repo(repo, main_ref="main")
+
+    assert data["next_action"] is None
+    active, = data["active_work"]
+    assert active["task"] == "P1.2" and active["state"] == "check-branch"
+    assert Path(active["worktree"]) == wt and active["head"] == _git(wt, "rev-parse", "HEAD")
+    assert "不能仅凭空队列开启下一项" in wf.render_text(data)
+    (wt / "unfinished").write_text("draft", encoding="utf-8")
+    cmd = [sys.executable, "-I", "-B", "-X", "utf8", wf.__file__, "--repo", str(repo), "--main-ref", "main", "--json"]
+    restarted = json.loads(subprocess.check_output(cmd))
+    assert restarted["next_action"] is None and restarted["active_work"][0]["state"] == "worker-check-needed"
+    assert restarted["active_work"][0]["dirty"] and not Path(restarted["dispatch_path"]).exists()
+
+
+def test_authorized_active_card_without_worker_is_visible_not_silently_dropped(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", status="active", authorized=True)
+    _add_worktree(repo, tmp_path, "unrelated", None)
+    data = wf.inspect_repo(repo, main_ref="main")
+
+    assert data["next_action"] is None
+    active, = data["active_work"]
+    assert active["state"] == "missing-worker" and active["worktree"] == ""
+    assert "没有匹配的工作树" in wf.render_text(data)
+
+
+def test_unauthorized_and_blocked_cards_are_not_resumed(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "BLOCKED", status="active", authorized=False)
+    _card(repo, "WAIT", status="blocked", authorized=True)
+    _card(repo, "QUEUE", status="queued", authorized=True)
+    _add_worktree(repo, tmp_path, "queue", _handoff(task="QUEUE"))
+    data = wf.inspect_repo(repo, main_ref="main")
+
+    assert data["active_work"] == []
+    assert data["next_action"] is None and not data["card_errors"]
+    text = wf.render_text(data)
+    assert "WAIT" in text and "BLOCKED" in text and "QUEUE" in text
+
+
+def test_waiting_card_cannot_bank_a_verified_receipt(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2", status="blocked")
+    wt = _add_worktree(repo, tmp_path, "worker", _handoff())
+    _git(repo, "merge", "--no-ff", "task/worker", "-m", "integrate")
+    dispatch = tmp_path / "dispatch.json"
+    assert wf.main(["--repo", str(repo), "--main-ref", "main", "--dispatch-file", str(dispatch),
+                    "--receive", "P1.2", "--head", _git(wt, "rev-parse", "HEAD"), "--action", "merge-check",
+                    "--next-owner", "main"]) == 2
+    assert not dispatch.exists()
+    _card(repo, "P1.2")
+    assert wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)["next_action"]["kind"] == "merged"
+
+
+def test_duplicate_handoffs_do_not_dispatch_two_owners(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2")
+    _add_worktree(repo, tmp_path, "first", _handoff())
+    _add_worktree(repo, tmp_path, "second", _handoff())
+    data = wf.inspect_repo(repo, main_ref="main")
+    assert data["next_action"] is None and data["card_errors"]
+    _card(repo, "P1.2", branch="task/second")
+    data = wf.inspect_repo(repo, main_ref="main")
+    assert data["next_action"]["branch"] == "task/second" and len(data["actionable"]) == 1
+
+
 def test_task_card_is_required_and_receipt_consumes_same_head(tmp_path):
     repo = _repo(tmp_path)
     _card(repo, "P1.2", authorized=True)
@@ -188,6 +396,40 @@ def test_task_card_is_required_and_receipt_consumes_same_head(tmp_path):
     assert second["next_action"] is None
     row = next(r for r in second["worktrees"] if (r.get("handoff") or {}).get("task") == "P1.2")
     assert row["kind"] == "handled"
+    assert second["active_work"][0]["state"] == "check-receipt"
+    assert "先核对在途任务" in wf.render_text(second)
+
+
+def test_restart_prefers_receipted_worker_over_primary_with_same_handoff(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2")
+    _git(repo, "commit", "--allow-empty", "-m", "old\n\nYD-Handoff: " + json.dumps(_handoff()))
+    wt = _add_worktree(repo, tmp_path, "review", _handoff())
+    head = _git(wt, "rev-parse", "HEAD")
+    args = ["--repo", str(repo), "--main-ref", "main", "--json"]
+    assert wf.main([*args, "--receive", "P1.2", "--head", head, "--action", "review",
+                    "--next-owner", "reviewer"]) == 0
+    data = json.loads(subprocess.check_output([sys.executable, "-I", "-B", "-X", "utf8", wf.__file__, *args]))
+    assert data["next_action"] is None and not data["card_errors"]
+    pending, = data["active_work"]
+    assert pending["state"] == "check-receipt" and pending["next_owner"] == "reviewer"
+    assert pending["head"] == head and Path(pending["worktree"]) == wt
+
+
+def test_wrong_receipt_action_cannot_hide_review_handoff(tmp_path):
+    repo = _repo(tmp_path)
+    _card(repo, "P1.2")
+    wt = _add_worktree(repo, tmp_path, "review", _handoff())
+    dispatch = tmp_path / "dispatch.json"
+    head = _git(wt, "rev-parse", "HEAD")
+    assert wf.main(["--repo", str(repo), "--main-ref", "main", "--dispatch-file", str(dispatch),
+                    "--receive", "P1.2", "--head", head, "--action", "resume", "--next-owner", "worker"]) == 2
+    assert not dispatch.exists()
+    wf.save_dispatch(dispatch, [], task="P1.2", head=head, action="resume", next_owner="worker", note="错误类型")
+    data = wf.inspect_repo(repo, main_ref="main", dispatch_path=dispatch)
+    row = next(r for r in data["worktrees"] if Path(r["path"]) == wt)
+    assert row["kind"] == "review" and data["next_action"]["kind"] == "review"
+    assert data["active_work"][0]["next_owner"] == "main"
 
 
 def test_card_blocked_overrides_review_handoff(tmp_path):

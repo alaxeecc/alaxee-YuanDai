@@ -5,6 +5,11 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2026-12-29 · 恢复时先核对在途工作
+
+- [WORKFLOW-FOLLOWUP](docs/tasks/WORKFLOW-FOLLOWUP.md) 已完成本地验证，用户批准提交、推送并创建 PR。交接时按卡上分支核对 PR 及检查结果；未授权合并，P1.3 未启动。长期方向见[优先级](docs/PRIORITIES.md)：同一个远黛，陪伴与办事同等重要，成长要有实际结果。
+- #471（`d837346`）和 #472（`9b7eb58`）此前已核验。旧扫描漏判多提交 squash，主窗口又把空队列当成选题许可。[事故复盘](docs/postmortems/2026-12-29-workflow-followup.md) · [恢复步骤](docs/COORDINATION.md#8-收口即续派主窗口负责)。
+
 ## 2026-12-28 · 主线收口即续派（流程控制）
 
 - 用户反馈：并发窗口完成一轮后停止、开发过程乱，下一步总要用户点名。补出缺的执行闭环：worker 用 YD-Handoff 尾注交接；主线在返回/合并/回合结束前扫描并续派、复审或改派，不把窗口结束当任务结束。
