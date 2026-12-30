@@ -2774,14 +2774,19 @@ def _friendly_error(e: Exception) -> str:
 
 def _done_event(result, t0: float) -> dict:
     """一个任务结束时推给网页的消息（打字聊天和语音对话共用）。"""
+    cards = files_api.cards(getattr(result, "files", None) or [])
+    progress = dict(getattr(result, "progress", None) or {})
+    # 交付状态只来自已经形成文件卡片的实际文件，回答文字不参与判断。
+    # 前端失败回执依此保留此前已经交付的文件，未交付时也必须有明确的空数组。
+    progress["delivered_documents"] = [card["path"] for card in cards]
     return {"type": "done", "ok": result.ok, "answer": result.answer, "error": result.error,
             "model_calls": result.model_calls, "tool_calls": result.tool_calls,
             "verify_calls": result.verify_calls, "task_id": result.task_id,
             "status": result.status, "resumable": result.status in RESUMABLE,
             "verification": result.verification, "gesture": getattr(result, "gesture", ""),
-            "media": getattr(result, "media", None) or {}, "progress": getattr(result, "progress", None),
+            "media": getattr(result, "media", None) or {}, "progress": progress,
             "stats": getattr(result, "stats", None) or {},
-            "files": files_api.cards(getattr(result, "files", None) or []),
+            "files": cards,
             "seconds": round(time.time() - t0, 1)}
 
 

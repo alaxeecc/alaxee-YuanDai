@@ -2495,6 +2495,7 @@ function clearDock() {
 }
 
 function handleEvent(turn, ev) {
+  if (ev.type === "task" && ev.resumed) turn.resumedTask = ev.task_id;
   if (ev.type === "reading") { showReading(turn, ev); return; }
   if (ev.type === "added") { markAdded(ev.text); return; }
   if (ev.type === "pulse") { showPulse(turn, ev); return; }   // 读着的时候也会来：别把“还要多久”那条拿掉
@@ -2595,20 +2596,85 @@ function handleEvent(turn, ev) {
     Object.values(turn.tools).forEach(endTool);
     unpinPlan(turn);
     setThinking(turn, false);
+    const files = ev.ok ? ev.files : ev.files?.filter(f => ev.progress?.delivered_documents?.includes(f.path));
+    // done 没有轮次或时间。只在本对话内比较同一任务的回执，续办由请求或 task.resumed 标明。
+    const id = ev.task_id;
+    let offerResume = !!(ev.resumable && id);
+    if (typeof id === "string" && id && ev.status) {
+      const row = turn.row;
+      if (row.dataset.receiptId === id && row.dataset.receiptStatus === "completed" && ev.status === "paused") return;
+      const rows = [...$("#messages").querySelectorAll(".msg.assistant")];
+      const prior = rows.filter(r => r.dataset.receiptId === id);
+      const resumed = turn.resumedTask === id && rows.indexOf(row) > rows.indexOf(prior.at(-1));
+      const removeEmpty = r => {
+        if ([...r.children].every(c => c.classList.contains("who") || (c.classList.contains("steps") && !c.childElementCount))) r.remove();
+      };
+      // 明确续办可再次得到相同结果。重开后只有早于当前暂停的历史完成才参与比对。
+      const receipt = JSON.stringify(ev);
+      let replay = prior.some(r => r.receipts?.has(receipt));
+      const latest = prior.at(-1);
+      if (!resumed && ev.ok && ev.status === "completed" && latest?.dataset.receiptStatus === "paused") {
+        const result = JSON.stringify([ev.answer, (files || []).map(f => f.path), ev.media || {}]);
+        replay ||= prior.some(r => r.historyResult === result &&
+          (latest.resumedPause || latest.historyTime > r.historyTime));
+      }
+      const stalePause = ev.status === "paused" && prior.some(r => r.dataset.receiptStatus === "completed");
+      if (!resumed && (replay || stalePause)) {
+        removeEmpty(row);
+        return;
+      }
+      if (offerResume && ev.status === "paused" && !resumed) {
+        // 同一请求只保留首个暂停入口和原因。跨请求若缺轮次，保留不同回执，共用已有入口。
+        const active = prior.find(r => r.dataset.receiptStatus === "paused" && r.querySelector(".resume-btn"));
+        if (active === row) {
+          row.receipts.add(receipt);
+          const shown = new Set([...row.querySelectorAll(".file-open")].map(link => link.dataset.path));
+          const added = files?.filter(f => !shown.has(f.path));
+          if (added?.length) row.append(fileCards(added));
+          return;
+        }
+        offerResume = !active;
+      }
+      row.receipts ??= new Set();
+      row.resumedPause = ev.status === "paused" && resumed;
+      if ((ev.ok && ev.status === "completed") || row.resumedPause) {
+        for (const old of prior) {
+          if (old.dataset.receiptStatus !== "paused") continue;
+          // 旧行可能随按钮一起移除，保留已见回执，防止迟到旧原因再次出现。
+          if (row.resumedPause && old.receipts) {
+            for (const seen of old.receipts) row.receipts.add(seen);
+          }
+          old.querySelector(":scope > .answer.err")?.remove();
+          const cards = old.querySelector(":scope > .file-cards");
+          if (cards) {
+            for (const card of cards.querySelectorAll(".file-card")) {
+              if (files?.some(f => f.path === card.querySelector(".file-open").dataset.path)) card.remove();
+            }
+            if (!cards.childElementCount) cards.remove();
+          }
+          if (old !== row) removeEmpty(old);
+        }
+      }
+      row.dataset.receiptId = id;
+      row.dataset.receiptStatus = ev.status;
+      row.receipts.add(receipt);
+    }
+    turn.unread = ev.unread || [];
+    turn.endedOk = !!ev.ok;
     if (ev.ok) dropDraft(turn); else keepCutDraft(turn);
     setAnswer(turn, ev.answer || ev.error, !ev.ok, ev.media);
     if (ev.ok && ev.media && ev.media.voice && ev.media.voice.autoplay) {     // 刚发来的语音条：自动放（以前的不放）
       const note = [...turn.row.querySelectorAll(".voice-note")].pop();
       if (note && note.autoPlay) note.autoPlay();
     }
-    if (ev.ok && ev.files && ev.files.length) turn.row.append(fileCards(ev.files));
+    if (files?.length) turn.row.append(fileCards(files));
     if (ev.ok && turn.checks && turn.checks.length) turn.row.append(checksCard(turn.checks));
     if (turn.verdict) turn.row.append(turn.verdict);
     if (ev.ok && (ev.stats || ev.seconds != null)) {
       turn.row.append(runStats(ev.stats || {}, ev.seconds));
       if (ev.stats?.local && ev.stats.model !== brainLabel()) brainNowTick();
     }
-    if (ev.resumable && ev.task_id) {
+    if (offerResume) {
       addResumeButton(turn, ev.status, ev.task_id, turn.goal);
     }
   }
@@ -2726,7 +2792,11 @@ async function streamTurn(url, body, turn) {
         for (const line of chunk.split("\n")) {
           if (!line.startsWith("data: ")) continue;
           const ev = JSON.parse(line.slice(6));
-          if (ev.type === "done") { gotDone = true; turn.unread = ev.unread || []; turn.endedOk = !!ev.ok; }
+          if (ev.type === "done") gotDone = true;
+          else if (gotDone) {
+            if (ev.type === "added") markAdded(ev.text);
+            continue;  // 同一请求结束后的迟到进度不能重新点亮“正在想”
+          }
           setThinking(turn, ev.type !== "done");
           handleEvent(turn, ev);
         }
@@ -2938,7 +3008,7 @@ async function resumeTask(taskId, goal) {
     showView("chat");
     addUser("继续任务" + (goal ? "：" + goal : ""));
     const turn = addAssistant();
-    turn.goal = goal; turn.isResume = true;
+    turn.goal = goal; turn.isResume = true; turn.resumedTask = taskId;
     sent = true;
     const result = await streamTurn(`/api/tasks/${encodeURIComponent(taskId)}/resume`, {}, turn);
     if (!result.gotDone && !result.rejected) {
@@ -3022,27 +3092,59 @@ function clearMessages() {
 }
 
 async function loadHistory(snapshot = null) {
+  const request = ++historyReq;
   const revision = chatViewRevision;
   const r = snapshot || await api("/api/history");
   if (!r || !Array.isArray(r.messages) || typeof r.chat_id !== "string") throw new Error("对话记录不完整");
   if (!snapshot) {
-    if (revision !== chatViewRevision || chatTransitionPending || chatTransitionUncertain || running || voice.on || voiceStarting) return false;
+    if (request !== historyReq || revision !== chatViewRevision || chatTransitionPending || chatTransitionUncertain || running || voice.on || voiceStarting) return false;
     clearMessages();
   }
   if (currentChat !== r.chat_id) closeMemoryUsage();
   chatViewRevision++; chatListRevision++;
   currentChat = r.chat_id || "";
-  r.messages.forEach((m, i) => {
+  // 历史成功回复通常省略 status。只有同任务且时间严格更新的成功记录才能取代暂停。
+  const completedAt = new Map();
+  for (const m of r.messages) {
+    if (m.role !== "assistant" || m.proactive || !m.task_id || m.error || m.resumable || (m.status && m.status !== "completed")) continue;
+    if (Number.isFinite(m.t)) completedAt.set(m.task_id, Math.max(completedAt.get(m.task_id) ?? -Infinity, m.t));
+  }
+  // 先确定可见记录，末条续办入口及其前一句都以过滤后的同一序列为准。
+  const seen = new Set();
+  const messages = r.messages.filter(m => {
+    if (m.role !== "assistant" || m.proactive || !m.task_id || !Number.isFinite(m.t)) return true;
+    if (m.error && m.status === "paused" && completedAt.get(m.task_id) > m.t) return false;
+    const receipt = JSON.stringify(m);
+    if (seen.has(receipt)) return false;
+    seen.add(receipt);
+    return true;
+  });
+  messages.forEach((m, i) => {
     if (m.role === "user") { const row = addUser(m.content, !!m.voice, m.images, m.files); if (m.heard) markHeard(row, m.heard); }
     else if (m.role === "assistant" && m.proactive) addProactive(m.content, m.proactive.id, !!m.proactive.reminder);
     else if (m.role === "assistant" && m.error) {
       // 没做成的那一轮：照样显示你说的话和原因；是这段对话的最后一条时，还能接着做
       const turn = addAssistant(m.content, true);
-      if (m.resumable && m.task_id && i === r.messages.length - 1) {
-        addResumeButton(turn, m.status, m.task_id, r.messages[i - 1] ? r.messages[i - 1].content : "");
+      if (m.task_id && m.status === "paused") {
+        turn.row.dataset.receiptId = m.task_id;
+        turn.row.dataset.receiptStatus = m.status;
+        if (Number.isFinite(m.t)) turn.row.historyTime = m.t;
+      }
+      if (m.files?.length) turn.row.append(fileCards(m.files.map(cardOf)));
+      if (m.resumable && m.task_id && i === messages.length - 1) {
+        addResumeButton(turn, m.status, m.task_id, messages[i - 1]?.content || "");
       }
     } else if (m.role === "assistant") {
       const turn = addAssistant(m.content, false, m.media);
+      if (m.task_id && !m.resumable && (!m.status || m.status === "completed")) {
+        turn.row.dataset.receiptId = m.task_id;
+        turn.row.dataset.receiptStatus = "completed";
+        if (Number.isFinite(m.t)) {
+          turn.row.historyTime = m.t;
+          turn.row.historyResult = JSON.stringify([m.content,
+            (m.files || []).map(f => typeof f === "string" ? f : f.path), m.media || {}]);
+        }
+      }
       if (m.files && m.files.length) turn.row.append(fileCards(m.files.map(cardOf)));
       if (m.checks && m.checks.length) turn.row.append(checksCard(m.checks));
       if (m.stats) turn.row.append(runStats(m.stats));
@@ -9371,7 +9473,7 @@ async function refreshCostLine() {
 }
 
 // ================================================================ 以前的对话（左边栏）
-let currentChat = "", chatListRevision = 0, chatViewRevision = 0, chatTransitionPending = false, chatTransitionUncertain = false;
+let currentChat = "", chatListRevision = 0, chatViewRevision = 0, historyReq = 0, chatTransitionPending = false, chatTransitionUncertain = false;
 function chatTransitionControls() {
   const blocked = chatTransitionPending || chatTransitionUncertain;
   $("#new-chat").disabled = blocked;
