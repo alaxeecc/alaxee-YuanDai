@@ -51,6 +51,7 @@ from .tasks import (ANSWERED, COMPLETED, FAILED, PARTIAL, PAUSED, RESUMABLE, STA
                     TaskStore, new_task_id)
 from .tools import ToolRegistry
 from . import document_delivery
+from .api.files import cards as file_cards
 from .usage import as_purpose
 from .verify import FAIL, PASS, UNKNOWN_OUTCOME, UNSURE, VERDICT_TEXT, verify
 
@@ -2902,6 +2903,8 @@ class Agent:
         # call：电话里说的（回答边写边念）；media：这句发出去的语音条 / 表情包 / 图（没录成的原因也在）。
         # 以前云端只有文字，他说“消息不发语音条了”时查不出是电话里说的、还是语音条没录成（2026-12-03）
         media = {k: (v if k == "voice_failed" else True) for k, v in (result.media or {}).items()}
+        result.progress = dict(result.progress or {})
+        result.progress["delivered_documents"] = [card["path"] for card in file_cards(result.files)]
         if not result.stats:
             result.stats = self._stats_brief(result)
         try:

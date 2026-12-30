@@ -187,6 +187,28 @@ def test_chat_stream_with_tool_call(env):
     assert c.get("/api/history").json()["messages"] == []
 
 
+def test_chat_done_and_task_event_report_written_file(env):
+    c, st = env["client"], env["state"]
+    save(c, env["work"])
+    st.agent.llm = MockLLM([
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "write-report", "name": "write_file",
+             "arguments": {"path": "report.txt", "content": "verified report"}}]},
+        {"role": "assistant", "content": "报告已交付。", "tool_calls": []},
+        {"role": "assistant", "content": '{"verdict": "pass", "reason": "文件已核验", "problems": []}'},
+    ])
+
+    events = _sse(c, "/api/chat", {"message": "写一份报告"})
+    done = events[-1]
+    delivered = str(env["work"] / "report.txt")
+    assert (env["work"] / "report.txt").read_text(encoding="utf-8") == "verified report"
+    assert [card["path"] for card in done["files"]] == [delivered]
+    assert done["progress"]["delivered_documents"] == [delivered]
+    completed = next(event for event in st.tasks.events(done["task_id"])
+                     if event["type"] == "task.completed")
+    assert completed["data"]["progress"]["delivered_documents"] == [delivered]
+
+
 def test_chat_can_be_stopped(env):
     c, st = env["client"], env["state"]
     st.stop_event.set()

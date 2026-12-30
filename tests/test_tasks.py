@@ -62,6 +62,8 @@ def test_task_has_id_ordered_events_and_meta(settings):
     assert e0["schema"] == "yuandai.task_event/0.1" and e0["event_id"] == f"{r.task_id}:1"
     assert e0["session_id"] == agent.session_id and e0["actor"] == "user"
     assert all(e["task_id"] == r.task_id for e in events)
+    completed = next(e for e in events if e["type"] == "task.completed")
+    assert completed["data"]["progress"]["delivered_documents"] == [str(settings.working_dir / "a.txt")]
 
     meta = agent.tasks.meta(r.task_id)
     assert meta["status"] == COMPLETED and meta["goal"] == "写一个 a.txt"

@@ -57,3 +57,14 @@ def test_done_event_failure_keeps_previously_delivered_file(tmp_path: Path):
 
     assert event["files"][0]["path"] == str(delivered)
     assert event["progress"]["delivered_documents"] == [str(delivered)]
+
+
+def test_done_event_reports_only_existing_file_cards(tmp_path: Path):
+    delivered = tmp_path / "partial.xlsx"
+    delivered.write_bytes(b"delivered")
+    missing = tmp_path / "not-delivered.docx"
+
+    event = _done_event(_result(ok=False, files=[str(delivered), str(missing)]), 0)
+
+    assert [card["path"] for card in event["files"]] == [str(delivered)]
+    assert event["progress"]["delivered_documents"] == [str(delivered)]
