@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
+from . import memory_trial
 from .memory import ACTIVE, EPISODE, KINDS, LESSON, MERGE_MARK, Memory, NEGATED, as_him, merged_into, normalize
 from .usage import as_purpose
 
@@ -104,8 +105,23 @@ def check_group(group: dict, by_id: dict[str, Memory], used: set[str],
         return "合并后太长"
     if any(normalize(content) == normalize(m.content) for m in olds):
         return "合并后和其中一条一样"       # 其实是“这条包含了其他几条”，交给模型下次再看
-    if not keeps_details([m.content for m in olds], content):
+    parts = [m.content for m in olds]
+    trial = memory_trial.enabled("C3")
+    details = memory_trial.without_quantities if trial else str
+    if not keeps_details([details(part) for part in parts], details(content)):
         return "合并后丢了数字或名字"
+    if trial:
+        from .checkup import mark
+        projects = {memory_trial.project(part) for part in parts}
+        if memory_trial.quantity_conflict(parts, content, merging=True):
+            reason = "合并的数量或对应对象有变化"
+            mark(None, "memory_merge", "skipped", reason)
+            return reason
+        if projects != {memory_trial.project(content)} or memory_trial.conflict(parts, content):
+            reason = "合并的项目、条件或否定范围冲突"
+            mark(None, "memory_merge", "skipped", reason)
+            return reason
+        mark(None, "memory_merge", "used")
     return olds, content
 
 

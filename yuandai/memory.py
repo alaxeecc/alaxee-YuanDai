@@ -30,6 +30,8 @@ from dataclasses import dataclass, field, asdict, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from . import memory_trial
+
 if TYPE_CHECKING:
     from .turn_memory import TurnMemory
 
@@ -628,7 +630,7 @@ class FileMemoryService:
             return []
         scored = []
         from .memory_cues import annotate
-        for m in annotate(list(self._load()), self.cues):
+        for m in annotate(warehouse_candidates(self._load(), query), self.cues):
             if m.status != ACTIVE:
                 continue
             text = _search_text(m)
@@ -989,6 +991,31 @@ PROMPT_BUDGET = 3000        # 系统提示里给记忆的字数上限（大约 8
 DENIED_LIMIT = 8            # 最多列出几条“你否定过的”
 
 
+# “东仓库存”指东仓，“查看仓库”和“查看持仓”没有点名。
+_WAREHOUSE = re.compile(r"([\w-]{1,12}?仓)(?!库(?!存)|储|位|鼠)")
+_WAREHOUSE_PREFIX = re.compile(r"^(?:请|帮我|我想|查阅|查询|查看|查|一下|汇总|统计|对比|比较|和|与|在|按)+")
+_UNNAMED_WAREHOUSE = re.compile(r"(?:各|所有|全部|本|每|持|建|开|平|加|减|清|补)?仓")
+
+
+def _warehouse_names(text: str) -> set[str]:
+    names = set()
+    for label in _WAREHOUSE.findall(text):
+        name = _WAREHOUSE_PREFIX.sub("", label.rpartition("项目")[2])
+        if not _UNNAMED_WAREHOUSE.fullmatch(name):
+            names.add(name)
+    return names
+
+
+def warehouse_candidates(memories: list[Memory], query: str) -> list[Memory]:
+    """只按本轮点名的仓筛选。无仓名的通用规则保留，混仓旧记录须整条在范围内。"""
+    if "仓" not in query:
+        return memories
+    requested = _warehouse_names(query)
+    if not requested:
+        return memories
+    return [m for m in memories if _warehouse_names(m.content) <= requested]
+
+
 def _search_text(m: Memory) -> str:
     """按关键词找的时候在哪些字里找：原文、标签，加上后台模型补的“什么时候用得上”（memory_cues.py：
     他说“帮我填这张表”，记忆写的是“身份证号和手机号”，原文一个字不重合，补的那句里有“填表”）。"""
@@ -1038,7 +1065,8 @@ def keyword_scores(memories: list[Memory], query: str) -> dict[str, float]:
     return out
 
 
-def rank_memories(memories: list[Memory], query: str, meaning=None, *, local_context: str = '') -> tuple[list[tuple[Memory, float]], str]:
+def rank_memories(memories: list[Memory], query: str, meaning=None, *, local_context: str = '',
+                  min_similarity: float | None = None) -> tuple[list[tuple[Memory, float]], str]:
     """按和这句话的相关程度排序：[(记忆, 分数)]，以及用的方法（"meaning+keyword" / "keyword"）。
 
     有向量服务（meaning.MeaningIndex）时，关键词排名和意思排名用 RRF 融合；没有或出错时只按关键词。
@@ -1048,6 +1076,8 @@ def rank_memories(memories: list[Memory], query: str, meaning=None, *, local_con
     sims = None
     if meaning is not None and memories and (query or "").strip():
         sims = meaning.similarities(query, [(m.id, m.content) for m in memories])
+        if sims and min_similarity is not None:
+            sims = {mid: score for mid, score in sims.items() if score >= min_similarity}
     if sims:
         kw_rank = sorted(kw, key=lambda k: kw[k], reverse=True)
         sem_rank = sorted(sims, key=lambda k: sims[k], reverse=True)
@@ -1073,17 +1103,24 @@ def select_for_prompt(memories: list[Memory], query: str, budget: int = PROMPT_B
     先放“常记着的事”（core：memory_core.CoreIndex.pick 挑好的，已经限了字数），
     剩下的字数按“和这句话的相关程度（关键词 + 意思）→ 喜好习惯和关于你的事 → 越新越优先”挑选。
     否定过的只列最近几条，用来提醒“别再这样认为/别再这样猜”；被新说法替代的（以前的情况）另算几条。"""
+    trial = memory_trial.enabled("D2")
+    if trial:
+        memories = memory_trial.scoped(memories, query, local_context)
     active = [m for m in memories if m.status == ACTIVE]
     newer = superseded_ids(memories)
     denied_all = [m for m in memories if is_denied(m)]
     denied = sorted([m for m in denied_all if m.id not in newer][-DENIED_LIMIT:]
                     + [m for m in denied_all if m.id in newer][-DENIED_LIMIT:], key=lambda m: m.created_at)
+    if trial and not re.search(r"以前|曾经|历史|旧版|旧表|更正前|原来", query):
+        denied = [m for m in denied if m.id not in newer or not memory_trial.project(m.content)]
     if sum(len(m.content) + 30 for m in active) <= budget:
         return sorted(active, key=lambda m: m.created_at), denied
     live = {m.id for m in active}
     chosen = [m for m in core or [] if m.id in live]
     used = sum(len(m.content) + 30 for m in chosen)
     picked = {m.id for m in chosen}
+    if trial:
+        return memory_trial.pack(active, chosen, query, local_context, meaning, budget, newer), denied
     ranked, _ = rank_memories([m for m in active if m.id not in picked], query, meaning, local_context=local_context)
     for m, _score in ranked:
         cost = len(m.content) + 30
@@ -1107,6 +1144,8 @@ def select_lessons(memories: list[Memory], query: str, budget: int = LESSON_BUDG
                    stats: dict[str, dict] | None = None, *, local_context: str = '') -> list[Memory]:
     """优先选与当前请求相关的方法。兼容旧调用的 stats 只统计入选，不能证明方法有效。"""
     lessons = [m for m in memories if m.kind == LESSON and m.status == ACTIVE]
+    if memory_trial.enabled("D2"):
+        lessons = memory_trial.scoped(lessons, query, local_context)
     if sum(len(m.content) + 30 for m in lessons) <= budget:
         return sorted(lessons, key=lambda m: m.created_at)
     ranked, _ = rank_memories(lessons, query, meaning, local_context=local_context)
@@ -1127,7 +1166,10 @@ def select_episodes(memories: list[Memory], query: str, budget: int = EPISODE_BU
                     now: float | None = None, *, local_context: str = '') -> list[Memory]:
     """放进系统提示的“聊过的事”：最近几次总放；这句话说到的那几天（“上周三聊了什么”，给了 now 才认）的先放；
     其余按和这句话的相关程度挑，放到字数上限为止。按时间排。"""
-    eps = sorted((m for m in memories if m.kind == EPISODE and m.status == ACTIVE), key=lambda m: m.created_at)
+    eps = [m for m in memories if m.kind == EPISODE and m.status == ACTIVE]
+    if memory_trial.enabled("D2"):
+        eps = memory_trial.scoped(eps, query, local_context)
+    eps.sort(key=lambda m: m.created_at)
     if sum(len(m.content) + 20 for m in eps) <= budget:
         return eps
     chosen = eps[-EPISODE_RECENT:]
@@ -1285,6 +1327,8 @@ KNOWLEDGE_MIN = 0.5     # BM25 分数下限：对齐以前“出现 ≥2 次”�
 def select_knowledge(memories: list[Memory], query: str, limit: int = KNOWLEDGE_LIMIT) -> list[Memory]:
     """她在网上学会的（knowledge）：和这句话有关的几条（按关键词），没关系的不带。"""
     known = [m for m in memories if m.kind == KNOWLEDGE and m.status == ACTIVE]
+    if memory_trial.enabled("D2"):
+        known = memory_trial.scoped(known, query)
     if not known or not query:
         return []
     scores = keyword_scores(known, query)

@@ -958,16 +958,18 @@ class Agent:
         self.last_turn_memory = cognition.TurnMemory(failure='unavailable', focus=focus.snapshot())
         self._memory_state_lines = {}
         try:
-            memories = self.memory.list_all()
+            all_memories = self.memory.list_all()
         except Exception as e:  # noqa: BLE001 — 记忆文件坏了也不能影响对话，但要留下痕迹（以前悄悄当成没有记忆）
             # 不向任务日志转录异常正文（路径、凭据或坏行原文）。
             reason = '磁盘坏了或文件不可读' if isinstance(e, OSError) else '记忆内容不可读'
             self.last_memory_cap = {"outcome": "failed", "why": f"读不出记忆：{type(e).__name__}，{reason}"}
             return "", []
-        for m in memories:
+        for m in all_memories:
             (self._active_memory_ids if m.status == "active" else self._inactive_memory_ids).add(m.id)
-        from .memory import NOT_ABOUT_HIM
+        from .memory import NOT_ABOUT_HIM, warehouse_candidates
         from .memory_cues import annotate
+        # 先收窄候选，常记、预算内全选和旧背景复用都不能带回其他仓的记录。
+        memories = warehouse_candidates(all_memories, query)
         annotate(memories, getattr(self, "cues", None))
         facts = [m for m in memories if m.kind not in NOT_ABOUT_HIM]
         # 当前问题保持原样。只有承接同一话题时才用历史辅助本地排序。
@@ -994,7 +996,7 @@ class Agent:
             turn = cognition.TurnMemory(tuple(cognition.Decision(m.id, 'reference', 'fallback') for m in chosen),
                                         failure=type(exc).__name__, focus=focus.snapshot())
         self.last_reply_limit = turn.limit
-        superseded = superseded_ids(memories)
+        superseded = superseded_ids(all_memories)
         text = format_memory_prompt(chosen, denied + denied_lessons, total, lessons, episodes=episodes,
                                     total_episodes=total_eps, superseded=superseded, turn=turn, now=now)
         # 她自己说过的喜好、看法、答应他的事（selfhood.py）：放在最前面，先是“她是谁”，再是“她记得他什么”
@@ -1030,7 +1032,7 @@ class Agent:
         self._memory_state_lines = state_lines
         self.last_memory_cap = {"outcome": "used" if picked else "skipped",
                                 "references": self.last_turn_memory.references(memories, superseded),
-                                **({} if picked else {"why": "还没有记忆" if not memories else "没有和这句话有关的"}),
+                                **({} if picked else {"why": "还没有记忆" if not all_memories else "没有和这句话有关的"}),
                                 "total": len(self._active_memory_ids), "chosen": len(chosen),
                                 "lessons": len(lessons), "episodes": len(episodes),
                                 "own": len(mine), "knowledge": len(known), "chars": len(text)}

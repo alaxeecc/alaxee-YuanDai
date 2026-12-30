@@ -11,8 +11,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from . import memory_trial
 from .memory import (NOT_ABOUT_HIM, as_him, in_ranges, past_ranges, strip_dates, KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, stated_near, FileMemoryService, Memory,
-                     negation_reason, rank_memories, day_label, _tokenize)
+                     negation_reason, rank_memories, day_label, _tokenize, warehouse_candidates)
 from .tools import Tool, ToolRegistry
 
 # 不该进长期记忆的东西：密码、各种 Key / Token（PI 契约 §2.1）
@@ -40,7 +41,7 @@ def evidence_issue(messages: list[str], quote: str) -> str:
     from .memory import normalize
     key = normalize(quote)
     if not key:
-        return "缺少原话"
+        return "原话为空，待核实" if memory_trial.enabled("A2") else "缺少原话"
     for index in reversed(range(len(messages))):
         text = messages[index]
         if key not in normalize(text):
@@ -52,7 +53,13 @@ def evidence_issue(messages: list[str], quote: str) -> str:
             return "转述或假设"
         if _JOKE.search(scope) or (index + 1 < len(messages) and _JOKE.fullmatch(messages[index + 1].strip())):
             return "玩笑或已撤回"
+        if memory_trial.enabled("A2"):
+            following = messages[index + 1] if index + 1 < len(messages) else ""
+            if memory_trial.uncertain(scope, key, following):
+                return "原话范围或意图待核实"
         return ""
+    if memory_trial.enabled("A2") and not memory_trial.paraphrase(messages, quote):
+        return "原话不符，待核实"
     return "缺少原话"
 
 
@@ -73,6 +80,14 @@ def remember(memory: FileMemoryService, content: str, kind: str = "other", said_
     if looks_secret(content) or looks_secret(evidence):
         return "没有记：里面像是密码或密钥，这类内容不进长期记忆。网站账号密码用 save_login 存进他的云端密码本。", None
     kind = kind if kind in KINDS else "other"
+    if memory_trial.enabled("A2") and via in ("auto", "agent") and kind not in NOT_ABOUT_HIM and not replaces:
+        name = memory_trial.project(evidence)
+        if name and memory_trial.project(content) != name:
+            return memory_trial.hold("候选缺少原话中的项目限定"), None
+        if memory_trial.quantity_conflict([evidence], content):
+            return memory_trial.hold("数量或对应对象与原话不符"), None
+        if evidence and memory_trial.conflict([evidence], content):
+            return memory_trial.hold("原话与候选的条件或否定不一致"), None
     if kind == LESSON:
         said_by_user = False      # 学到的方法是她自己总结的；用户的原话放在 evidence
         if not str(evidence or "").strip():
@@ -118,6 +133,16 @@ def correct(memory: FileMemoryService, memory_id: str, reason: str, new_content:
         return "错误：请去掉敏感信息，并把新说法控制在 300 字以内", None
     if replacement and not re.search(r"[^\W_]", replacement):
         return "错误：新说法缺少正文", None
+    if memory_trial.enabled("A2") and via in ("auto", "agent"):
+        name = memory_trial.project(old.content) or memory_trial.project(old.evidence)
+        if name and (name not in reason or (replacement and name != memory_trial.project(replacement))):
+            return memory_trial.hold("更正的项目范围待核实"), None
+        if not replacement and memory_trial.unsafe_withdrawal(old.content, evidence or reason):
+            return memory_trial.hold("撤回的仓区或数量待核实"), None
+        if replacement and memory_trial.quantity_conflict([evidence or reason], replacement, old=old.content):
+            return memory_trial.hold("更正的数量或对应对象待核实"), None
+        if replacement and memory_trial.conflict([evidence or reason], replacement):
+            return memory_trial.hold("更正与原话的条件或否定不一致"), None
     if replacement:
         negate = getattr(memory, 'negate_for_replacement', None) or memory.negate
     else:
@@ -149,10 +174,12 @@ def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEA
     except Exception as e:  # noqa: BLE001
         return f"错误：记忆读不出来：{type(e).__name__}"
     from .memory_cues import annotate
-    annotate(all_mem, getattr(memory, "cues", None))      # 后台模型补的“什么时候用得上”也算进关键词
-    active = [m for m in all_mem if m.status == ACTIVE]
+    if memory_trial.enabled("D2"):
+        all_mem = memory_trial.scoped(all_mem, query)
+    candidates = warehouse_candidates(all_mem, query)
+    annotate(candidates, getattr(memory, "cues", None))      # 后台模型补的“什么时候用得上”也算进关键词
     # 有效的和否定过的一起排：否定过的只有排进前几名才列出来（提醒“这条不再成立”）
-    ranked, method = rank_memories(all_mem, query, meaning)
+    ranked, method = rank_memories(candidates, query, meaning)
     top = [m for m, score in ranked if score > 0][:limit]
     hits = [m for m in top if m.status == ACTIVE]
     denied = [m for m in top if is_denied(m)][:3]
@@ -165,7 +192,8 @@ def search(memory: FileMemoryService, query: str, meaning=None, limit: int = SEA
     else:
         why = "（按意思 + 关键词找，按相关程度排，不一定每条都相关）"
     if not hits and not denied:
-        return f"没有找到和“{query}”相关的记忆{why}。共 {len(active)} 条有效记忆。"
+        total = sum(m.status == ACTIVE for m in all_mem)
+        return f"没有找到和“{query}”相关的记忆{why}。共 {total} 条有效记忆。"
     if on_found is not None and hits:
         try:            # 提示里没放、她得自己找的：常找的以后就常记着（memory_core）。只算最相关的前两条
             on_found([m.id for m in hits[:2] if m.kind not in NOT_ABOUT_HIM])

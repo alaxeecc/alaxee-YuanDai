@@ -99,6 +99,59 @@ def test_prompt_has_everything_when_small_and_picks_relevant_when_large(mem):
     assert len(chosen) == 5                                     # 放得下就全放，不靠关键词
 
 
+@pytest.mark.parametrize("query,expected", [
+    ("东仓丙区、东仓丁区 汇总", {"east", "rule"}),
+    ("西仓丙区、西仓丁区 汇总", {"west", "rule"}),
+    ("请汇总东仓库存 丁区", {"east", "rule"}),
+    ("查一下新东仓丁区 汇总", {"new", "rule"}),
+    ("南仓丁区 汇总", {"rule"}),
+    ("丙区、丁区 汇总", {"east", "west", "new", "mixed", "rule"}),
+    ("各仓丁区 汇总", {"east", "west", "new", "mixed", "rule"}),
+    ("东仓、西仓丁区 汇总", {"east", "west", "mixed", "rule"}),
+])
+def test_warehouse_retrieval(settings, mem, query, expected):
+    records = {"east": "东仓丙区8件，东仓丁区9件", "west": "西仓丙区61件，丁区29件",
+               "new": "新东仓丁区4件", "mixed": "东仓丙区8件，西仓丁区29件", "rule": "按区域汇总"}
+    for mid, text in records.items():
+        mem.add(Memory(id=mid, content=text))
+    agent = Agent(settings, MockLLM([]), ToolRegistry(settings), mem)
+    prompt, picked = agent.memory_prompt(query)
+    result = agent.tools.call("search_memory", {"query": query})
+    assert {m.id for m in picked} == expected
+    assert {r["id"] for r in agent.last_memory_cap["references"]} == expected
+    assert {m.id for m in mem.search(query)} == expected
+    for mid in records:
+        assert (f"[{mid}]" in prompt) == (mid in expected)
+        assert (f"[{mid}]" in result) == (mid in expected)
+
+
+def test_warehouse_miss_does_not_report_an_empty_store(settings, mem):
+    mem.add(Memory(content="西仓库存按月汇总"))
+    agent = Agent(settings, MockLLM([]), ToolRegistry(settings), mem)
+    assert agent.memory_prompt("东仓库存") == ("", [])
+    assert agent.last_memory_cap["why"] == "没有和这句话有关的"
+    assert "共 1 条有效记忆" in agent.tools.call("search_memory", {"query": "东仓库存"})
+
+
+def test_generic_warehouse_and_financial_terms_do_not_scope_search(mem):
+    mem.add(Memory(content="西仓库存按月汇总"))
+    mem.add(Memory(content="股票持仓按月汇总"))
+    for query in ("仓库 汇总", "查看持仓 汇总", "所有仓 汇总"):
+        assert len(mem.search(query)) == 2
+    assert all("西仓" not in m.content for m in mem.search("东仓库存 汇总"))
+
+
+def test_warehouse_change_drops_previous_background(settings, mem):
+    mem.add(Memory(content="西仓丙组61件，丁组29件"))
+    mem.add(Memory(content="东仓丙组8件，丁组9件"))
+    agent = Agent(settings, MockLLM([say("收到。"), say("收到。")]), ToolRegistry(settings), mem)
+    agent.chat("查阅「西仓」的组别库存")
+    agent.chat("查阅「东仓」的组别库存")
+    first, second = map(_prompt, agent.llm.calls)
+    assert "丙组61件" in first and "丙组8件" not in first
+    assert "丙组8件" in second and "丙组61件" not in second
+
+
 # ---------------------------------------------------------------- 对话里记住 / 纠正
 
 
