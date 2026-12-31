@@ -18,6 +18,10 @@ from __future__ import annotations
 import json
 import re
 import time
+from contextvars import ContextVar
+from typing import NamedTuple
+
+from .memory import _warehouse_names
 
 RECALL_TOOL = "task_recall"
 CHUNK = 6000            # 一次取回最多多少字
@@ -111,8 +115,12 @@ def steps(messages: list[dict]) -> list[dict]:
         elif m.get("role") == "tool":
             cid = str(m.get("tool_call_id") or "")
             name, args = calls.get(cid, ("", {}))
-            out.append({"n": len(out) + 1, "id": cid, "name": name, "args": args,
-                        "content": str(m.get("content") or ""), "index": i})
+            item = {"n": len(out) + 1, "id": cid, "name": name, "args": args,
+                    "content": str(m.get("content") or ""), "index": i}
+            for key in ("_warehouse", "_recall"):
+                if key in m:
+                    item[key] = m[key]
+            out.append(item)
     return out
 
 
@@ -141,12 +149,20 @@ def _read(s: dict, offset: int, where: str) -> str:
     return head + part + more
 
 
-def _hits(items: list[dict], terms: list[str], where: str, task: str = "") -> list[tuple[float, str]]:
+class _Hit(NamedTuple):
+    score: float
+    line: str
+    source: dict
+
+
+def _hits(items: list[dict], terms: list[str], where: str, task: str, *, current: bool = False) -> list[_Hit]:
     """在一组步骤的原文里找：几个词都在同一段里的排前面；一个都原样找不到时按意思（两字片段）找。"""
-    found: list[tuple[float, str]] = []
+    found: list[_Hit] = []
     for s in items:
         if s["name"] == RECALL_TOOL or not s["content"]:
             continue
+        source = {"task": task, "step": s["n"], "warehouses": sorted(_original_scope(s))}
+        ref = f"step={s['n']}" + (f", task={task}" if not current else "")
         c = s["content"]
         low = c.lower()
         exact = [t for t in terms if t.lower() in low]
@@ -161,14 +177,13 @@ def _hits(items: list[dict], terms: list[str], where: str, task: str = "") -> li
                 snip = " ".join(piece[a:a + SNIP].split())
                 miss = [t for t in terms if t not in got]
                 tag = f"（没中：{'、'.join(miss)}）" if miss else ""
-                ref = f"step={s['n']}" + (f", task={task}" if task else "")
-                found.append((len(got) / len(terms), f"- {where}第 {s['n']} 步 {_label(s)}，第 {start + a} 字附近{tag}"
-                                                     f"【{ref}】：{snip}"))
+                line = f"- {where}第 {s['n']} 步 {_label(s)}，第 {start + a} 字附近{tag}【{ref}】：{snip}"
+                found.append(_Hit(len(got) / len(terms), line, source))
         else:
             for cover, start, piece in best_passages(c, " ".join(terms), limit=2):
-                ref = f"step={s['n']}" + (f", task={task}" if task else "")
-                found.append((cover * 0.9, f"- {where}第 {s['n']} 步 {_label(s)}，第 {start} 字附近（意思相近，"
-                                           f"重合 {int(cover * 100)}%）【{ref}】：{' '.join(piece[:SNIP].split())}"))
+                line = (f"- {where}第 {s['n']} 步 {_label(s)}，第 {start} 字附近（意思相近，"
+                        f"重合 {int(cover * 100)}%）【{ref}】：{' '.join(piece[:SNIP].split())}")
+                found.append(_Hit(cover * 0.9, line, source))
     return found
 
 
@@ -180,31 +195,154 @@ def _terms(query: str) -> list[str]:
     return out[:5]
 
 
-def _warehouse_scoped(items: list[dict], query: str) -> list[dict]:
-    """按查询里点名的仓筛原文步骤，通用记录保留，混仓记录排除。"""
-    if "仓" not in query:
-        return items
-    from .memory import _warehouse_names
+def _warehouse_scope(items: list[dict], query: str, goal: str) -> set[str]:
+    """只从本任务已完成的召回调用和目标继承范围，旧检查点按调用顺序恢复。"""
+    requested = _warehouse_names(query)
+    if requested:
+        return requested
+    for item in reversed(items):
+        if item["name"] == RECALL_TOOL:
+            if "_recall" in item:
+                return set(item["_recall"]["scope"])
+            previous = _warehouse_names(str(item["args"].get("query") or ""))
+            if previous:
+                return previous
+    return _warehouse_names(goal)
 
+
+def _original_scope(item: dict) -> set[str]:
+    """仅对旧记录的整条原文补算仓区。召回片段另用来源元数据。"""
+    if "_warehouse" in item:
+        return set(item["_warehouse"])
+    text = item["content"]
+    return _warehouse_names(text) if "仓" in text else set()
+
+
+def _warehouse_scoped(items: list[dict], query: str) -> list[dict]:
     requested = _warehouse_names(query)
     if not requested:
         return items
-    return [item for item in items if _warehouse_names(item.get("content", "")) <= requested]
+    return [s for s in items if s["name"] != RECALL_TOOL and _original_scope(s) <= requested]
 
 
-def _read_scoped(item: dict, offset: int, where: str, query: str) -> str:
-    """取回单步原文前沿用查询的仓区范围，避免 step 绕过 query 的隔离。"""
-    if not _warehouse_scoped([item], query):
-        return f"错误：{where}第 {item['n']} 步的原文不在“{query}”点名的仓区范围内。"
+def _source_scope(items: list[dict], item: dict, task: str, store, goal: str | None) -> set[str] | None:
+    """结果生成时的范围和原步骤的范围都必须满足。旧检查点沿 task + step 追溯。"""
+    required = set()
+    seen = set()
+    while item["name"] == RECALL_TOOL:
+        if "_recall" in item:
+            meta = item["_recall"]
+            required.update(meta["scope"])
+            for source in meta["sources"]:
+                if source["warehouses"] is None:
+                    return None
+                required.update(source["warehouses"])
+            return required
+        key = (task, item["n"])
+        if key in seen:
+            return None
+        seen.add(key)
+        args = item["args"]
+        before = items[:item["n"] - 1]
+        if goal is None:
+            meta = getattr(store, "meta", lambda _: None)(task)
+            goal = (meta or {}).get("goal") or ""
+        generated = _warehouse_scope(before, str(args.get("query") or ""), goal)
+        required.update(generated)
+        if not args.get("step"):
+            return required if generated else None
+        source = str(args.get("task") or "").strip() or task
+        if source == task:
+            items = before
+        else:
+            if store is None:
+                return None
+            task = source
+            items = steps((store.checkpoint(task) or {}).get("messages") or [])
+            goal = None
+        try:
+            n = int(args["step"])
+        except (TypeError, ValueError):
+            return None
+        if not 1 <= n <= len(items):
+            return None
+        item = items[n - 1]
+    return required | _original_scope(item)
+
+
+def tool_message(call_id: str, content: str, metadata: dict | None) -> dict:
+    """仓区信息只存检查点，工具协议和原文不变。"""
+    message = {"role": "tool", "tool_call_id": call_id, "content": content}
+    if metadata:
+        message["_recall"] = metadata
+    elif metadata is None and "仓" in content and (names := _warehouse_names(content)):
+        message["_warehouse"] = sorted(names)
+    return message
+
+
+def scoped_context(messages: list[dict], task: str, store, goal: str) -> tuple[list[dict], set[str]]:
+    """压缩前替换越界结果，保留调用配对、步号和完整检查点。"""
+    items = steps(messages)
+    scope = _warehouse_scope(items, "", goal)
+    if not scope and not any("_warehouse" in item or "_recall" in item for item in items):
+        return messages, scope
+    view = list(messages)
+    for item in items:
+        index = item["index"]
+        message = view[index]
+        if scope:
+            required = _source_scope(items, item, task, store, goal)
+            if required is None or not required <= scope:
+                # 检查员也用这份视图，保留程序判定工具失败或结果不明的前缀。
+                status = next((p for p in ("错误", "【结果不明】") if item["content"].startswith(p)), "")
+                message = {**message, "content": status + "（此步骤的原文不在当前仓区范围内。）"}
+        if "_warehouse" in message or "_recall" in message:
+            message = {k: v for k, v in message.items() if k not in ("_warehouse", "_recall")}
+        view[index] = message
+    return view, scope
+
+
+def _read_scoped(items: list[dict], step: int, offset: int, task: str, store, goal: str | None,
+                 metadata: dict, *, history: bool) -> str:
+    try:
+        n = int(step)
+    except (TypeError, ValueError):
+        n = 0
+    if not 1 <= n <= len(items):
+        if history:
+            return f"错误：任务 {task} 只有 {len(items)} 步。"
+        return f"错误：这次任务只有 {len(items)} 步（步号写在摘要和省略处）。"
+    item = items[n - 1]
+    where = f"以前的任务 {task} " if history else "这次任务"
+    scope = set(metadata["scope"])
+    required = _source_scope(items, item, task, store, goal)
+    if scope and (required is None or not required <= scope):
+        return f"错误：{where}第 {n} 步的原文不在“{'、'.join(metadata['scope'])}”点名的仓区范围内。"
+    metadata["sources"].append({"task": task, "step": n,
+                                "warehouses": sorted(required) if required is not None else None})
     return _read(item, offset, where)
 
 
-def recall(messages: list[dict], args: dict, store=None, current_task: str = "") -> str:
+def _hit_lines(hits: list[_Hit], metadata: dict | None, limit: int = HITS) -> list[str]:
+    """只登记实际返回的命中，避免按相同步号误绑到另一任务。"""
+    selected = hits[:limit]
+    if metadata is not None:
+        metadata["sources"].extend(hit.source for hit in selected)
+    return [hit.line for hit in selected]
+
+
+def recall(messages: list[dict], args: dict, store=None, current_task: str = "", *, goal: str = "",
+           metadata: dict | None = None) -> str:
     """task_recall 的实现。messages：这次任务完整的消息（不是发给模型的那份）；store：TaskStore（找以前的任务）。"""
     step = args.get("step")
     query = str(args.get("query") or "").strip()
     task = str(args.get("task") or "").strip()
     offset = args.get("offset") or 0
+    now = steps(messages)
+    if metadata is None:
+        metadata = {}
+    metadata.update(scope=sorted(_warehouse_scope(now, query, goal)), sources=[])
+    scope = "、".join(metadata["scope"])
     if task and task != current_task:
         if store is None:
             return "错误：现在翻不了以前的任务。"
@@ -213,25 +351,15 @@ def recall(messages: list[dict], args: dict, store=None, current_task: str = "")
         if not old:
             return f"错误：找不到任务 {task} 的记录（编号对吗？用 query 再找一次）。"
         if step:
-            s = next((x for x in old if x["n"] == int(step)), None)
-            if s is None:
-                return f"错误：任务 {task} 只有 {len(old)} 步。"
-            return _read_scoped(s, offset, f"以前的任务 {task} ", query)
+            return _read_scoped(old, step, offset, task, store, None, metadata, history=True)
         if query:
-            scoped = _warehouse_scoped(old, query)
-            hits = sorted(_hits(scoped, _terms(query), f"任务 {task} ", task), key=lambda x: -x[0])[:HITS]
-            return "\n".join(h for _, h in hits) if hits else f"任务 {task} 的原文里没有找到“{query}”。"
+            scoped = _warehouse_scoped(old, scope)
+            hits = sorted(_hits(scoped, _terms(query), f"任务 {task} ", task), key=lambda x: -x.score)
+            return "\n".join(_hit_lines(hits, metadata)) if hits else f"任务 {task} 的原文里没有找到“{query}”。"
         return f"任务 {task} 有 {len(old)} 步：\n" + "\n".join(f"{x['n']}. {_label(x)}（{len(x['content'])} 字）"
                                                          for x in old[:60])
-    now = steps(messages)
     if step:
-        try:
-            s = next((x for x in now if x["n"] == int(step)), None)
-        except (TypeError, ValueError):
-            s = None
-        if s is None:
-            return f"错误：这次任务只有 {len(now)} 步（步号写在摘要和省略处）。"
-        return _read_scoped(s, offset, "这次任务", query)
+        return _read_scoped(now, step, offset, current_task, store, goal, metadata, history=False)
     if not query:
         lines = [f"这次任务做过的 {len(now)} 步（原文都还在；按 step 取回，或用 query 在里面找）："]
         lines += [f"{x['n']}. {_label(x)}（{len(x['content'])} 字）" for x in now if x["name"] != RECALL_TOOL][-80:]
@@ -241,16 +369,16 @@ def recall(messages: list[dict], args: dict, store=None, current_task: str = "")
             lines += [f"- task={m.get('task_id')}：{' '.join(str(m.get('goal') or '').split())[:60]}" for m in sent]
         return "\n".join(lines)
     terms = _terms(query)
-    scoped = _warehouse_scoped(now, query)
-    hits = sorted(_hits(scoped, terms, "这次任务"), key=lambda x: -x[0])[:HITS]
+    scoped = _warehouse_scoped(now, scope)
+    hits = sorted(_hits(scoped, terms, "这次任务", current_task, current=True), key=lambda x: -x.score)
     if hits:
-        return f"在这次任务读过的原文里找“{query}”：\n" + "\n".join(h for _, h in hits) + \
+        return f"在这次任务读过的原文里找“{query}”：\n" + "\n".join(_hit_lines(hits, metadata)) + \
             "\n（要整段原文：task_recall 带上 step，长的用 offset 接着读）"
-    sent = child_hits(store, current_task, terms, query=query) if store is not None and current_task else []
+    sent = child_hits(store, current_task, terms, query=scope, metadata=metadata) if store is not None and current_task else []
     if sent:                                   # 派出去查的助手读过的（research.py）：原文存在子任务里
         return (f"在这次任务派出去查时读过的原文里找“{query}”：\n" + "\n".join(sent) +
                 "\n（取回整段原文：task_recall 带上 task 和 step）")
-    earlier = earlier_hits(store, terms, current_task, query=query) if store is not None else []
+    earlier = earlier_hits(store, terms, current_task, query=scope, metadata=metadata) if store is not None else []
     if earlier:
         return (f"这次任务里没有“{query}”；以前做过的任务里有：\n" + "\n".join(earlier) +
                 "\n（取回原文：task_recall 带上 task 和 step）")
@@ -258,27 +386,29 @@ def recall(messages: list[dict], args: dict, store=None, current_task: str = "")
             "确实没有就别说成原文里有的。")
 
 
-def child_hits(store, parent: str, terms: list[str], limit: int = HITS, query: str = "") -> list[str]:
+def child_hits(store, parent: str, terms: list[str], limit: int = HITS, query: str = "",
+               *, metadata: dict | None = None) -> list[str]:
     """这个任务派出去查的那几次（research.py 的子任务）读过的原文里找。"""
-    return [x[1] for x in _child_found(store, parent, terms, query)[:limit]]
+    return _hit_lines(_child_found(store, parent, terms, query), metadata, limit)
 
 
-def _child_found(store, parent: str, terms: list[str], query: str = "") -> list[tuple[float, str]]:
+def _child_found(store, parent: str, terms: list[str], query: str = "") -> list[_Hit]:
     children = getattr(store, "children", None)
     if children is None:
         return []
-    found: list[tuple[float, str]] = []
+    found: list[_Hit] = []
     for meta in children(parent):
         tid = meta.get("task_id") or ""
         items = steps((store.checkpoint(tid) or {}).get("messages") or [])
         goal = " ".join(str(meta.get("goal") or "").split())[:40]
         found += _hits(_warehouse_scoped(items, query), terms, f"任务 {tid}（{goal}）", tid)
-    found.sort(key=lambda x: -x[0])
+    found.sort(key=lambda x: -x.score)
     return found
 
 
-def earlier_hits(store, terms: list[str], current_task: str = "", limit: int = HITS, query: str = "") -> list[str]:
-    found: list[tuple[float, float, str]] = []
+def earlier_hits(store, terms: list[str], current_task: str = "", limit: int = HITS, query: str = "",
+                 *, metadata: dict | None = None) -> list[str]:
+    found: list[tuple[float, _Hit]] = []
     for meta in store.list(limit=EARLIER_TASKS):
         tid = meta.get("task_id") or ""
         if not tid or tid == current_task or not int(meta.get("tool_calls") or 0):
@@ -289,14 +419,13 @@ def earlier_hits(store, terms: list[str], current_task: str = "", limit: int = H
             continue
         when = time.strftime("%m-%d", time.localtime(float(meta.get("created") or 0)))
         goal = " ".join(str(meta.get("goal") or "").split())[:40]
-        for score, line in _hits(_warehouse_scoped(items, query), terms, f"任务 {tid}（{when}，“{goal}”）", tid):
-            found.append((score, float(meta.get("created") or 0), line))
-        for score, line in _child_found(store, tid, terms, query):   # 那次派出去查时读过的
-            found.append((score, float(meta.get("created") or 0), line))
+        hits = _hits(_warehouse_scoped(items, query), terms, f"任务 {tid}（{when}，“{goal}”）", tid)
+        hits += _child_found(store, tid, terms, query)
+        found.extend((float(meta.get("created") or 0), hit) for hit in hits)
         if len(found) >= limit * 3:
             break
-    found.sort(key=lambda x: (-x[0], -x[1]))
-    return [x[2] for x in found[:limit]]
+    found.sort(key=lambda x: (-x[1].score, -x[0]))
+    return _hit_lines([hit for _, hit in found[:limit]], metadata, limit)
 
 
 TOOL_DESCRIPTION = (
@@ -319,13 +448,17 @@ PARAMETERS = {
 }
 
 
-def register(registry, get_messages, store=None, get_task=lambda: "") -> None:
+def register(registry, get_messages, store=None, get_task=lambda: "", get_goal=lambda: "") -> ContextVar:
     from .tools import Tool
+    # 仅本次同步派发收集来源，避免在工具参数、返回正文或其他并发任务中暴露内部字段。
+    metadata = ContextVar("recall_metadata", default=None)
     registry.register(Tool(
         name=RECALL_TOOL,
         description=TOOL_DESCRIPTION,
         parameters=PARAMETERS,
-        fn=lambda **a: recall(get_messages() or [], a, store, get_task() or ""),
+        fn=lambda **a: recall(get_messages() or [], a, store, get_task() or "",
+                              goal=get_goal() or "", metadata=metadata.get()),
         read_only=True,
         bookkeeping=True,      # 只读她自己的任务记录，不改任何东西
     ))
+    return metadata

@@ -19,7 +19,7 @@ from typing import Any, Callable
 from .config import Settings
 from .documents import MAX_FILES
 from .context import Compactor, default_budget, default_share
-from .recall import RECALL_TOOL, register as register_recall
+from .recall import RECALL_TOOL, register as register_recall, scoped_context, steps as recall_steps, tool_message
 from .expressive import maybe_media, media_at_start, split_media
 from .hearing import note as heard_note
 from .gestures import _LINE as GESTURE_LINE, CLOSERS as STAGE_CLOSERS, OPENERS as STAGE_OPENERS, split_gesture, stage_at_start
@@ -768,11 +768,13 @@ class Agent:
         # 翻原文（recall.py）：眼前剪短、收成摘要的，原文都在任务记录里，她用 task_recall 一字不差取回 / 在里面找
         self._task_messages: list[dict] = []
         self._background_spans: list[tuple[int, int, int, int]] | None = None
-        register_recall(self.tools, lambda: self._task_messages, self.tasks,
-                        lambda: getattr(self.tools, "task_id", "") or "")
+        self._active_run: TaskRun | None = None
+        self._recall_metadata = register_recall(
+            self.tools, lambda: self._task_messages, self.tasks,
+            lambda: self._active_run.task_id if self._active_run else "",
+            lambda: self._active_run.meta.get("goal") if self._active_run else "")
         # 派出去查（research.py）：要读好几个网页的，交给一个只有搜索 / 读网页的助手，用干净的上下文查，只交回报告
         from .research import Research, register as register_research
-        self._active_run: TaskRun | None = None
 
         def _research_event(type_: str, **data) -> None:
             if self._active_run is not None:
@@ -903,6 +905,10 @@ class Agent:
     def reset(self) -> None:
         """开始新对话：清空会话上下文（长期记忆不受影响）。"""
         self._history.clear()
+        self._task_messages = []
+        self._active_run = None
+        self._compactor = None
+        self._context_scope_key = None
         self._window_key = self._window_start = None
         self.last_turn_memory = cognition.TurnMemory()
         self.last_reply_limit = 0
@@ -1419,6 +1425,7 @@ class Agent:
             self.tools.opened, self.tools.opened_for = set(), self.session_id
         self.tools.task_id = run.task_id              # 工作台（workbench.py）：这个任务的副本、留底按任务记
         self._active_run = run                        # 派出去查（research.py）完了记一条在这个任务里
+        self._task_messages = messages               # 翻原文读本任务完整记录，不能用发给模型的剪短版
         self._escalated = False
         self.speak_while_writing = voice
         from .updates import running as _version
@@ -1812,6 +1819,7 @@ class Agent:
             run.update(reference_only=True)
         self.tools.task_id = task_id                  # 接着做：还用这个任务原来的副本
         self._active_run = run
+        self._task_messages = messages                # 补跑中断的只读调用前就要指向本任务
         run.event("task.resumed", actor="user", previous_status=previous)
         led.note(UNDERSTAND, resumed=previous, interjected=bool(interjection) or None)
         emit(StepRecord("task", {"task_id": task_id, "resumed": True, "goal": meta.get("goal", "")}))
@@ -2035,6 +2043,7 @@ class Agent:
                    stopped: Callable[[], bool] = lambda: False) -> str:
         """做一个工具调用，结果放进 messages。返回工具原本的结果（不含附加的提醒，用来判断有没有原地打转）。"""
         name, args = tc["name"], tc.get("arguments", {})
+        recall_meta = {} if name == RECALL_TOOL else None
         result.tool_calls += 1
         emit(StepRecord("tool_call", {"name": name, "id": tc.get("id", ""), "arguments": args}))
         run.event("tool.called", name=name, call_id=tc.get("id", ""), arguments=_clip_args(args),
@@ -2063,6 +2072,12 @@ class Agent:
                 tool_result = f"没有记：{issue}。请先向本人核实，不能改成猜测重试。"
             else:
                 tool_result = self.tools.call(name, args)
+        elif name == RECALL_TOOL:
+            token = self._recall_metadata.set(recall_meta)
+            try:
+                tool_result = self.tools.call(name, args)
+            finally:
+                self._recall_metadata.reset(token)
         elif name == PLAN_TOOL or self.tools.is_bookkeeping(name):
             tool_result = self.tools.call(name, args)       # 只改远黛自己的记录，很快，不用另开线程
         else:
@@ -2145,7 +2160,7 @@ class Agent:
             tool_result += self._obstacle_note(run, name, raw)
             tool_result += self._cause_clue(run, name, args, raw)
             tool_result += self._moment_note(run, name, args, raw, result)
-        messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_result})
+        messages.append(tool_message(tc.get("id", ""), tool_result, recall_meta))
         if name == "load_skill" and tool_result.startswith(SKILL_TAG) and self._library() is not None:
             skill = self._library().get(str(args.get("name", "")))
             if skill is not None:
@@ -2205,7 +2220,18 @@ class Agent:
             tools = "、".join(sorted(self.tools.lazy_groups()))
         except Exception:  # noqa: BLE001
             tools = ""
-        prompt = back.prompt(goal, plan, tools)
+        scoped, scope = scoped_context(messages, run.task_id, self.tasks, goal)
+        if scope:
+            # 退一步看也会把先前结果的开头发给模型，按本轮范围重建这段摘要。
+            recent = [s for s in recall_steps(scoped)
+                      if s["name"] != PLAN_TOOL and not self.tools.is_bookkeeping(s["name"])]
+            review = sb.StepBack()
+            for item in recent[-back.since:]:
+                review.add(item["name"], item["args"], item["content"])
+            review.total = back.total
+            prompt = review.prompt(goal, plan, tools)
+        else:
+            prompt = back.prompt(goal, plan, tools)
         emit(StepRecord("model", {"text": f"做了一段了，请 {who} 退一步看看还该不该这么做", "model": who, "kind": "stepback"}))
         try:
             how, text = wait_for(lambda: as_purpose(getattr(self, "purpose", "") or "退一步看",
@@ -2246,11 +2272,15 @@ class Agent:
 
     def _context_view(self, run: TaskRun, llm, messages: list[dict]) -> list[dict]:
         """发给模型的那一份：太长时把较早的工具结果剪短（context.py）。任务记录本身不动。"""
+        scoped, scope_key = scoped_context(messages, run.task_id, self.tasks, run.meta.get("goal") or "")
+        if getattr(self, "_context_scope_key", None) != scope_key:
+            self._compactor = None
+            self._context_scope_key = scope_key
         comp = getattr(self, "_compactor", None)
         if comp is None:
             comp = self._compactor = Compactor(int(getattr(self.settings, "context_chars", 0) or 0)
                                                or default_budget(llm), share=default_share(llm))
-        view = comp.view(messages)
+        view = comp.view(scoped)
         for ev in comp.take_events():
             run.event("context.compacted", **ev)
         return view
@@ -2627,7 +2657,6 @@ class Agent:
              result: RunResult | None = None, history_goal: str | None = None, *, reference: str = '') -> RunResult:
         result = result or RunResult(answer="", task_id=run.task_id)
         reference_only = bool(reference or run.meta.get('reference_only'))
-        self._task_messages = messages                   # task_recall 读的是这一份（完整的），不是发给模型的那份
         self._stats, self._stats_t0 = new_stats(), time.time()   # 这一句问模型时读写各多少、多快（回答下面那行）
         self._swap = ""                                          # 这一句答的时候换过模型：第一次换的原因（回答下面出事才有的提示）
         self._echo_retried = False
@@ -2795,9 +2824,10 @@ class Agent:
                 emit(StepRecord("verifying", {}))
                 checker = self.verify_llm or self._current_llm()
                 t_check = time.perf_counter()
+                evidence, _ = scoped_context(messages, run.task_id, self.tasks, goal)
                 how, v = wait_for(lambda: thinking(self._think_mode(True), lambda: as_purpose(
                                       getattr(self, "purpose", "") or "检查", lambda: verify(
-                                      checker, goal, messages, answer, self.settings.working_dir,
+                                      checker, goal, evidence, answer, self.settings.working_dir,
                                       read_only=self.tools.is_read_only,
                                       use_model=self.settings.verify != "off",
                                       requirements=self._plan.requirements if self.planning else None,
