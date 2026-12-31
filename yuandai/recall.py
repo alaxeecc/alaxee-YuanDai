@@ -192,6 +192,13 @@ def _warehouse_scoped(items: list[dict], query: str) -> list[dict]:
     return [item for item in items if _warehouse_names(item.get("content", "")) <= requested]
 
 
+def _read_scoped(item: dict, offset: int, where: str, query: str) -> str:
+    """取回单步原文前沿用查询的仓区范围，避免 step 绕过 query 的隔离。"""
+    if not _warehouse_scoped([item], query):
+        return f"错误：{where}第 {item['n']} 步的原文不在“{query}”点名的仓区范围内。"
+    return _read(item, offset, where)
+
+
 def recall(messages: list[dict], args: dict, store=None, current_task: str = "") -> str:
     """task_recall 的实现。messages：这次任务完整的消息（不是发给模型的那份）；store：TaskStore（找以前的任务）。"""
     step = args.get("step")
@@ -209,7 +216,7 @@ def recall(messages: list[dict], args: dict, store=None, current_task: str = "")
             s = next((x for x in old if x["n"] == int(step)), None)
             if s is None:
                 return f"错误：任务 {task} 只有 {len(old)} 步。"
-            return _read(s, offset, f"以前的任务 {task} ")
+            return _read_scoped(s, offset, f"以前的任务 {task} ", query)
         if query:
             scoped = _warehouse_scoped(old, query)
             hits = sorted(_hits(scoped, _terms(query), f"任务 {task} ", task), key=lambda x: -x[0])[:HITS]
@@ -224,7 +231,7 @@ def recall(messages: list[dict], args: dict, store=None, current_task: str = "")
             s = None
         if s is None:
             return f"错误：这次任务只有 {len(now)} 步（步号写在摘要和省略处）。"
-        return _read(s, offset, "这次任务")
+        return _read_scoped(s, offset, "这次任务", query)
     if not query:
         lines = [f"这次任务做过的 {len(now)} 步（原文都还在；按 step 取回，或用 query 在里面找）："]
         lines += [f"{x['n']}. {_label(x)}（{len(x['content'])} 字）" for x in now if x["name"] != RECALL_TOOL][-80:]

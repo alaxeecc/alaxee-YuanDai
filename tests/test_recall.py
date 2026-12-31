@@ -144,6 +144,14 @@ def test_recall_current_task_keeps_same_warehouse_and_drops_cross_warehouse():
     assert "西仓丁区有 29 件" not in got
 
 
+def test_recall_current_step_keeps_same_warehouse_and_drops_cross_warehouse():
+    msgs = _warehouse_messages("东仓丁区有 9 件", "西仓丁区有 29 件")
+    same = recall(msgs, {"step": 1, "query": "东仓 丁区"})
+    cross = recall(msgs, {"step": 2, "query": "东仓 丁区"})
+    assert "东仓丁区有 9 件" in same
+    assert "西仓丁区有 29 件" not in same and "西仓丁区有 29 件" not in cross
+
+
 def test_recall_child_task_keeps_same_warehouse_and_drops_cross_warehouse(tmp_path):
     store = TaskStore(tmp_path / "tasks")
     parent = store.start("查仓区")
@@ -155,6 +163,19 @@ def test_recall_child_task_keeps_same_warehouse_and_drops_cross_warehouse(tmp_pa
     assert "西仓丁区有 29 件" not in got
 
 
+def test_recall_child_step_keeps_same_warehouse_and_drops_cross_warehouse(tmp_path):
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("查仓区")
+    child = store.start_child(parent.task_id, "查东仓")
+    child.checkpoint(_warehouse_messages("东仓丁区有 9 件", "西仓丁区有 29 件"))
+    child.update(tool_calls=2)
+    messages = _warehouse_messages("没有结果")
+    same = recall(messages, {"task": child.task_id, "step": 1, "query": "东仓 丁区"}, store, parent.task_id)
+    cross = recall(messages, {"task": child.task_id, "step": 2, "query": "东仓 丁区"}, store, parent.task_id)
+    assert "东仓丁区有 9 件" in same
+    assert "西仓丁区有 29 件" not in same and "西仓丁区有 29 件" not in cross
+
+
 def test_recall_history_task_keeps_same_warehouse_and_drops_cross_warehouse(tmp_path):
     store = TaskStore(tmp_path / "tasks")
     old = store.start("以前查仓区")
@@ -164,6 +185,19 @@ def test_recall_history_task_keeps_same_warehouse_and_drops_cross_warehouse(tmp_
     got = recall(_warehouse_messages("没有结果"), {"query": "东仓 丁区"}, store, now.task_id)
     assert old.task_id in got and "东仓丁区有 9 件" in got
     assert "西仓丁区有 29 件" not in got
+
+
+def test_recall_history_step_keeps_same_warehouse_and_drops_cross_warehouse(tmp_path):
+    store = TaskStore(tmp_path / "tasks")
+    old = store.start("以前查仓区")
+    old.checkpoint(_warehouse_messages("东仓丁区有 9 件", "西仓丁区有 29 件"))
+    old.update(tool_calls=2)
+    now = store.start("现在查仓区")
+    messages = _warehouse_messages("没有结果")
+    same = recall(messages, {"task": old.task_id, "step": 1, "query": "东仓 丁区"}, store, now.task_id)
+    cross = recall(messages, {"task": old.task_id, "step": 2, "query": "东仓 丁区"}, store, now.task_id)
+    assert "东仓丁区有 9 件" in same
+    assert "西仓丁区有 29 件" not in same and "西仓丁区有 29 件" not in cross
 
 
 def test_best_passages_prefers_the_matching_section():
