@@ -101,8 +101,8 @@ flowchart TD
 
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
-| 结果优先的开发流程 | 🔄 | [决策 0028](decisions/0028-outcome-delivery.md) · [决策 0029](decisions/0029-workflow-dispatch.md) · [排期](PRIORITIES.md) · [任务卡与收尾](COORDINATION.md)；主窗口恢复及交接时用 `scripts/workflow_next.py` 核对在途卡、尾注和合入证据，先收尾再选题。[#473 已合入](tasks/WORKFLOW-FOLLOWUP.md)，[旧阻塞尾注与跨会话恢复](tasks/MERGED-RECOVERY.md)跟进中。 |
-| 主线语义整合 | 🔄 | [本轮证据](evidence/MAINLINE-INTEGRATION-1231.md)；已完成两仓取数、范围切换清理、记忆试行和失败回执状态接线。文档交付守卫复用 `c88ac8e` 现有实现，网页 L3 与真实服务仍待后续验证。 |
+| 结果优先的开发流程 | 🔄 | [决策 0028](decisions/0028-outcome-delivery.md) · [决策 0029](decisions/0029-workflow-dispatch.md) · [排期](PRIORITIES.md) · [任务卡与收尾](COORDINATION.md)；主窗口恢复及交接时用 `scripts/workflow_next.py` 核对在途卡、尾注和合入证据，先收尾再选题。[#473 已合入](tasks/WORKFLOW-FOLLOWUP.md)，[MERGED-RECOVERY](tasks/MERGED-RECOVERY.md) 在当前主线仍为 `review`；[#476](https://github.com/alaxeecc/alaxee-YuanDai/pull/476) 是旧基线冲突 Draft，其分支 `done` 不作为主线完成证据。 |
+| 主线语义整合 | 🔄 | [本轮证据](evidence/MAINLINE-INTEGRATION-1231.md)；PR #482 已合入 `a1bc02dc`，PR #488 已合入 `c13616ad`，当前主树 `963c2d77`，#488 GitHub fast check 成功。旧仓区续读未修复态改作历史；浏览器 L3 本地重放入口保留，真实模型、云端、生产服务与云同步告警脱敏字段对账仍待验证。v1.9.6 发布证据来自 `alaxeecc/yuandai-releases`，主仓 `gh release list` 不含该版本。 |
 | 2026-12-20 工作区整理与 GitHub 同步 | ✅ | 整理分支 `chore/organize-20261220`：组合版 56 个文件提交 `a0cda9c`；忽略 `.worker-call-baseline/`；目录分工、未纳入项与回滚见 [`docs/WORKSPACE_ORGANIZATION.md`](WORKSPACE_ORGANIZATION.md) |
 
 ---

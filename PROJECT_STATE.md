@@ -5,6 +5,14 @@
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
 
+## 2027-01-01 · 主线收口与发布分仓核对
+
+- 当前隔离候选基于 `origin/main` `c13616ad`，主树为 `963c2d77`。PR [#482](https://github.com/alaxeecc/alaxee-YuanDai/pull/482) 已合入 `a1bc02dc`；PR [#488](https://github.com/alaxeecc/alaxee-YuanDai/pull/488) 已合入 `c13616ad`，其 GitHub fast check 成功。
+- 当前候选复核：`python -I -B -X utf8 -m pytest -q -p no:cacheprovider tests/test_guards.py -k dev_map` 退出码 0，HTML 同步专项 `5 passed`；`python -m pytest -q -p no:cacheprovider tests/test_context_contracts.py tests/test_guards.py tests/test_no_console_window.py tests/test_workflow_next.py` 退出码 0，守门回归 `144 passed`。#488 fast 记录保留 `outcome_smoke` `12 passed` 及守门步骤 `458 passed / 25 skipped`；候选文档未发现另一组有独立命令和退出码支持的测试数字。
+- #488 已处理仓区续读隔离。旧卡片里“仓区续读未修复”的当前态改作历史记录，不把合入扩大解释为真实模型、云端、生产服务或 L3 已验证。浏览器 L3 仍保留 `python -B scripts/verify.py --ui` 这一稳定本地重放入口；云同步告警继续只按脱敏原始字段等待对账，真实云服务与生产服务仍未验证。
+- v1.9.6 的发布证据属于 [`alaxeecc/yuandai-releases`](https://github.com/alaxeecc/yuandai-releases/releases/tag/v1.9.6)。主仓库的 `gh release list` 不含 `v1.9.6`，不能用主仓发布列表替代分仓证据。
+- PR [#476](https://github.com/alaxeecc/alaxee-YuanDai/pull/476) 仍是旧基线冲突的 Draft，分支上的 `done` 不等于当前主线完成。主线 [`MERGED-RECOVERY`](docs/tasks/MERGED-RECOVERY.md) 继续保持 `review`，待主线卡本身更新后再改变状态。
+
 ## 2026-12-29 · 恢复时先核对在途工作
 
 - 当前交接见 [MERGED-RECOVERY](docs/tasks/MERGED-RECOVERY.md) 和 [#474](https://github.com/alaxeecc/alaxee-YuanDai/issues/474)。原交付分支已核对合入并写入本机回执。新环境缺回执时先核对 Git 证据，避免重派旧任务。新修复未获合并授权。
