@@ -180,6 +180,18 @@ def _terms(query: str) -> list[str]:
     return out[:5]
 
 
+def _warehouse_scoped(items: list[dict], query: str) -> list[dict]:
+    """按查询里点名的仓筛原文步骤，通用记录保留，混仓记录排除。"""
+    if "仓" not in query:
+        return items
+    from .memory import _warehouse_names
+
+    requested = _warehouse_names(query)
+    if not requested:
+        return items
+    return [item for item in items if _warehouse_names(item.get("content", "")) <= requested]
+
+
 def recall(messages: list[dict], args: dict, store=None, current_task: str = "") -> str:
     """task_recall 的实现。messages：这次任务完整的消息（不是发给模型的那份）；store：TaskStore（找以前的任务）。"""
     step = args.get("step")
@@ -199,7 +211,8 @@ def recall(messages: list[dict], args: dict, store=None, current_task: str = "")
                 return f"错误：任务 {task} 只有 {len(old)} 步。"
             return _read(s, offset, f"以前的任务 {task} ")
         if query:
-            hits = sorted(_hits(old, _terms(query), f"任务 {task} ", task), key=lambda x: -x[0])[:HITS]
+            scoped = _warehouse_scoped(old, query)
+            hits = sorted(_hits(scoped, _terms(query), f"任务 {task} ", task), key=lambda x: -x[0])[:HITS]
             return "\n".join(h for _, h in hits) if hits else f"任务 {task} 的原文里没有找到“{query}”。"
         return f"任务 {task} 有 {len(old)} 步：\n" + "\n".join(f"{x['n']}. {_label(x)}（{len(x['content'])} 字）"
                                                          for x in old[:60])
@@ -221,15 +234,16 @@ def recall(messages: list[dict], args: dict, store=None, current_task: str = "")
             lines += [f"- task={m.get('task_id')}：{' '.join(str(m.get('goal') or '').split())[:60]}" for m in sent]
         return "\n".join(lines)
     terms = _terms(query)
-    hits = sorted(_hits(now, terms, "这次任务"), key=lambda x: -x[0])[:HITS]
+    scoped = _warehouse_scoped(now, query)
+    hits = sorted(_hits(scoped, terms, "这次任务"), key=lambda x: -x[0])[:HITS]
     if hits:
         return f"在这次任务读过的原文里找“{query}”：\n" + "\n".join(h for _, h in hits) + \
             "\n（要整段原文：task_recall 带上 step，长的用 offset 接着读）"
-    sent = child_hits(store, current_task, terms) if store is not None and current_task else []
+    sent = child_hits(store, current_task, terms, query=query) if store is not None and current_task else []
     if sent:                                   # 派出去查的助手读过的（research.py）：原文存在子任务里
         return (f"在这次任务派出去查时读过的原文里找“{query}”：\n" + "\n".join(sent) +
                 "\n（取回整段原文：task_recall 带上 task 和 step）")
-    earlier = earlier_hits(store, terms, current_task) if store is not None else []
+    earlier = earlier_hits(store, terms, current_task, query=query) if store is not None else []
     if earlier:
         return (f"这次任务里没有“{query}”；以前做过的任务里有：\n" + "\n".join(earlier) +
                 "\n（取回原文：task_recall 带上 task 和 step）")
@@ -237,12 +251,12 @@ def recall(messages: list[dict], args: dict, store=None, current_task: str = "")
             "确实没有就别说成原文里有的。")
 
 
-def child_hits(store, parent: str, terms: list[str], limit: int = HITS) -> list[str]:
+def child_hits(store, parent: str, terms: list[str], limit: int = HITS, query: str = "") -> list[str]:
     """这个任务派出去查的那几次（research.py 的子任务）读过的原文里找。"""
-    return [x[1] for x in _child_found(store, parent, terms)[:limit]]
+    return [x[1] for x in _child_found(store, parent, terms, query)[:limit]]
 
 
-def _child_found(store, parent: str, terms: list[str]) -> list[tuple[float, str]]:
+def _child_found(store, parent: str, terms: list[str], query: str = "") -> list[tuple[float, str]]:
     children = getattr(store, "children", None)
     if children is None:
         return []
@@ -251,12 +265,12 @@ def _child_found(store, parent: str, terms: list[str]) -> list[tuple[float, str]
         tid = meta.get("task_id") or ""
         items = steps((store.checkpoint(tid) or {}).get("messages") or [])
         goal = " ".join(str(meta.get("goal") or "").split())[:40]
-        found += _hits(items, terms, f"任务 {tid}（{goal}）", tid)
+        found += _hits(_warehouse_scoped(items, query), terms, f"任务 {tid}（{goal}）", tid)
     found.sort(key=lambda x: -x[0])
     return found
 
 
-def earlier_hits(store, terms: list[str], current_task: str = "", limit: int = HITS) -> list[str]:
+def earlier_hits(store, terms: list[str], current_task: str = "", limit: int = HITS, query: str = "") -> list[str]:
     found: list[tuple[float, float, str]] = []
     for meta in store.list(limit=EARLIER_TASKS):
         tid = meta.get("task_id") or ""
@@ -268,9 +282,9 @@ def earlier_hits(store, terms: list[str], current_task: str = "", limit: int = H
             continue
         when = time.strftime("%m-%d", time.localtime(float(meta.get("created") or 0)))
         goal = " ".join(str(meta.get("goal") or "").split())[:40]
-        for score, line in _hits(items, terms, f"任务 {tid}（{when}，“{goal}”）", tid):
+        for score, line in _hits(_warehouse_scoped(items, query), terms, f"任务 {tid}（{when}，“{goal}”）", tid):
             found.append((score, float(meta.get("created") or 0), line))
-        for score, line in _child_found(store, tid, terms):   # 那次派出去查时读过的
+        for score, line in _child_found(store, tid, terms, query):   # 那次派出去查时读过的
             found.append((score, float(meta.get("created") or 0), line))
         if len(found) >= limit * 3:
             break
