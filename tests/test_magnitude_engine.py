@@ -225,8 +225,9 @@ def _free_port() -> int:
 class FakeMagnitude:
     """假的 magnitude serve（/health、/inference/v1/chat/completions）和 CLI（models list / load / stop……）。"""
 
-    def __init__(self, mid: str, assess_after=1, load_after=1, fail_load=""):
+    def __init__(self, mid: str, assess_after=1, load_after=1, fail_load="", list_gate=None):
         self.mid, self.assess_after, self.load_after, self.fail_load = mid, assess_after, load_after, fail_load
+        self.list_gate = list_gate
         self.cli_calls: list[list[str]] = []
         self.bodies: list[dict] = []
         self.lists = 0
@@ -284,6 +285,8 @@ class FakeMagnitude:
         args = cmd[1:]
         self.cli_calls.append(args)
         if args[:2] == ["models", "list"]:
+            if self.list_gate is not None:
+                self.list_gate.wait()
             self.lists += 1
             entry = {"modelId": self.mid, "storageBytes": 1, "drafterPending": False,
                      "servingState": {"_tag": "Assessed", "assessment": {"_tag": "Fits"}} if self.lists > self.assess_after
@@ -350,7 +353,8 @@ def _model(tmp_path) -> Path:
 def test_magproc_starts_serve_loads_the_model_and_forwards(tmp_path, fast):
     model = _model(tmp_path)
     mid = "local:qwen4-q4_k_m:" + mag.local_hash([model])
-    fake = FakeMagnitude(mid, assess_after=2, load_after=2)
+    list_gate = threading.Event()
+    fake = FakeMagnitude(mid, assess_after=2, load_after=2, list_gate=list_gate)
     popen = _Popen(fake)
     log = open(tmp_path / "brain.log", "w", encoding="utf-8")
     port, killed = _free_port(), []
@@ -359,6 +363,7 @@ def test_magproc_starts_serve_loads_the_model_and_forwards(tmp_path, fast):
     try:
         assert popen.calls == [["/x/0.3.20/magnitude", "serve"]] and p.pid == 777
         assert httpx.get(f"http://127.0.0.1:{port}/health").status_code == 503     # 还在评估 / 加载
+        list_gate.set()
         assert _wait(lambda: p.ready), p.why
         assert p.poll() is None and p.mid == mid and p.ctx_used == 49152 and p.mtp_used
         calls = fake.cli_calls
@@ -377,6 +382,7 @@ def test_magproc_starts_serve_loads_the_model_and_forwards(tmp_path, fast):
         got = (tmp_path / "brain.log").read_text(encoding="utf-8")
         assert got.count("       eval time = 2976.70 ms / 64 tokens") == 2, got      # 不流式、流式各记一次（_note_live 认）
     finally:
+        list_gate.set()
         p.terminate()
         log.close()
     assert ["models", "stop", mid] in fake.cli_calls and killed == [777]
