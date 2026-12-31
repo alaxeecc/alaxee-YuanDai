@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from yuandai.config import Settings
 from yuandai.context import Compactor, SEGMENT_SHARE_CLOUD, default_share, total_size
 from yuandai.recall import RECALL_TOOL, best_passages, recall, steps
@@ -269,6 +271,279 @@ def test_real_problems_are_not_rechecked_away(tmp_path):
 
 
 # ---------- 整个流程 ----------
+
+EAST = "东仓丁区有 9 件。" + "甲" * 6000 + "甲表末行"
+WEST = "西仓丁区有 29 件。" + "乙" * 6000 + "乙表末行"
+
+
+def _recall_agent(tmp_path):
+    from yuandai.agent import Agent
+    from yuandai.models import MockLLM
+    from yuandai.tools import Tool
+
+    settings = Settings(working_dir=tmp_path, data_dir=tmp_path / "data", verify="off", model="mock")
+    agent = Agent(settings, llm=MockLLM([]))
+    agent.tools.register(Tool("read_record", "读合成记录", {"type": "object", "properties": {"n": {"type": "integer"}}},
+                              lambda n: (EAST, WEST)[n - 1], read_only=True))
+    return agent
+
+
+def _script(*calls):
+    return [{"role": "assistant", "tool_calls": [{"id": f"c{i}", "name": name, "arguments": args}]}
+            for i, (name, args) in enumerate(calls)] + [{"content": "核对完毕。"}]
+
+
+def _assert_hidden(views, record):
+    for view in views:
+        wire = json.dumps(view, ensure_ascii=False)
+        assert all("_recall" not in m and "_warehouse" not in m for m in view)
+        for marker in (record[:10], record[30:50], record[-4:]):
+            assert marker not in wire, marker
+
+
+@pytest.mark.parametrize("source", ["current", "child", "history"])
+def test_agent_recall_inherits_warehouse_for_step_and_offset(tmp_path, source):
+    agent = _recall_agent(tmp_path)
+    target = {}
+
+    def prepare(event):
+        if event.kind != "task":
+            return
+        reads = []
+        if source == "current":
+            reads = [("read_record", {"n": 1}), ("read_record", {"n": 2})]
+        else:
+            store = agent.tasks
+            other = store.start_child(event.data["task_id"], "分表") if source == "child" else store.start("旧表")
+            other.checkpoint(_warehouse_messages(EAST, WEST))
+            other.update(tool_calls=2)
+            target["task"] = other.task_id
+        requests = [
+            {"query": "东仓 丁区"}, dict(target, step=1), dict(target, step=1, offset=6000), dict(target, step=2),
+            {"query": "西仓 丁区"}, dict(target, step=2), dict(target, step=2, offset=6000), dict(target, step=1),
+            dict(target, step=1, offset=6000), {"query": "丁区"},
+            {"query": "东仓 西仓 丁区"}, dict(target, step=1), dict(target, step=2),
+        ]
+        if target:
+            # 当前第 3 步是从子任务或历史任务取回的第 1 步尾段。
+            requests.extend([{"step": 3}, {"query": "西仓 丁区"}, {"step": 3}])
+        calls = reads + [(RECALL_TOOL, args) for args in requests]
+        agent.llm.script = _script(*calls)
+
+    result = agent.chat("核对两份记录", on_step=prepare)
+    assert result.ok
+    records = steps(agent.tasks.checkpoint(result.task_id)["messages"])
+    recalled = [s for s in records if s["name"] == RECALL_TOOL]
+    origin = {"task": target.get("task", result.task_id), "step": 1, "warehouses": ["东仓"]}
+    assert recalled[0]["_recall"]["sources"] == recalled[2]["_recall"]["sources"] == [origin]
+    assert recalled[1]["args"] == dict(target, step=1)
+    assert recalled[2]["args"] == dict(target, step=1, offset=6000)
+    assert recalled[3]["args"] == dict(target, step=2)
+    out = [s["content"] for s in recalled]
+    for i, same, other in [(0, EAST, WEST), (4, WEST, EAST)]:
+        assert same[:10] in out[i] and other[:10] not in out[i]
+        assert same[:6000] in out[i + 1] and "offset=6000" in out[i + 1]
+        assert same[6000:] in out[i + 2] and "到头了" in out[i + 2]
+        assert "仓区范围" in out[i + 3] and other[:10] not in out[i + 3]
+    assert "仓区范围" in out[8] and EAST[6000:] not in out[8]
+    assert WEST[:10] in out[9] and EAST[:10] not in out[9]
+    assert EAST[:10] in out[10] and WEST[:10] in out[10]
+    assert EAST[:6000] in out[11] and WEST[:6000] in out[12]
+    views = agent.llm.calls[-len(recalled):]
+    _assert_hidden(views[:4], WEST)
+    _assert_hidden(views[4:10], EAST)
+    assert EAST[:10] in views[10][-1]["content"] and WEST[:10] in views[10][-1]["content"]
+    if target:
+        assert "甲表末行" in out[13]
+        assert "仓区范围" in out[15] and "甲表末行" not in out[15]
+        _assert_hidden(views[14:], EAST)
+
+
+@pytest.mark.parametrize("source", ["current", "history"])
+def test_agent_recall_rechecks_tail_source_after_switch(tmp_path, source):
+    agent = _recall_agent(tmp_path)
+    first = [("read_record", {"n": 1}), ("read_record", {"n": 2}),
+             (RECALL_TOOL, {"query": "东仓 丁区"}), (RECALL_TOOL, {"step": 1}),
+             (RECALL_TOOL, {"step": 1, "offset": 6000})]
+    target = {}
+    if source == "history":
+        agent.llm.script = _script(*first)
+        old = agent.chat("核对两份记录")
+        assert old.ok
+        target["task"] = old.task_id
+        first = []
+    requests = [
+        dict(target, query="西仓 丁区"), dict(target, step=2), dict(target, step=2, offset=6000),
+        dict(target, step=1), dict(target, step=1, offset=6000),
+        dict(target, step=5), dict(target, step=5, offset=6000), dict(target, step=3),
+        dict(target, query="东仓 丁区"), dict(target, step=3), dict(target, step=5),
+    ]
+    agent.llm.script = _script(*first, *((RECALL_TOOL, args) for args in requests))
+    result = agent.chat("核对记录")
+    assert result.ok
+    original = steps(agent.tasks.checkpoint(target.get("task", result.task_id))["messages"])
+    assert original[4]["args"] == {"step": 1, "offset": 6000}
+    assert "甲表末行" in original[4]["content"] and "东仓" not in original[4]["content"]
+    records = steps(agent.tasks.checkpoint(result.task_id)["messages"])[-len(requests):]
+    assert [s["args"] for s in records] == requests
+    assert WEST[:6000] in records[1]["content"] and WEST[6000:] in records[2]["content"]
+    views = agent.llm.calls[-len(requests):]
+    for record, view in zip(records[3:8], views[3:8]):
+        replay = next(m for m in reversed(view) if m.get("role") == "tool")
+        assert replay["tool_call_id"] == record["id"] and replay["content"] == record["content"]
+        assert "仓区范围" in replay["content"]
+        assert "甲表末行" not in replay["content"] and EAST[:10] not in replay["content"]
+    _assert_hidden(views[:8], EAST)
+    _assert_hidden(views[8:], WEST)
+    assert EAST[:10] in records[-2]["content"]
+    assert "甲表末行" in records[-1]["content"]
+
+
+@pytest.mark.parametrize("source", ["current", "history"])
+def test_agent_recall_rereads_inherited_query_only_in_its_original_scope(tmp_path, source):
+    agent = _recall_agent(tmp_path)
+    first = [("read_record", {"n": 1}), ("read_record", {"n": 2}),
+             (RECALL_TOOL, {"query": "东仓 丁区"}), (RECALL_TOOL, {"query": "丁区"}),
+             (RECALL_TOOL, {"step": 4})]
+    target = {}
+    if source == "history":
+        agent.llm.script = _script(*first)
+        old = agent.chat("核对两份记录")
+        assert old.ok
+        target["task"] = old.task_id
+        first = []
+    requests = [
+        dict(target, query="东仓 丁区"), dict(target, step=4), dict(target, step=1, offset=6000),
+        dict(target, query="西仓 丁区"), dict(target, step=4), dict(target, step=5),
+        dict(target, step=2, offset=6000), dict(target, query="东仓 丁区"), dict(target, step=4),
+    ]
+    agent.llm.script = _script(*first, *((RECALL_TOOL, args) for args in requests))
+    result = agent.chat("核对记录")
+    assert result.ok
+    original = steps(agent.tasks.checkpoint(target.get("task", result.task_id))["messages"])
+    assert [r["args"] for r in original[3:5]] == [{"query": "丁区"}, {"step": 4}]
+    assert all(EAST[:10] in r["content"] and WEST[:10] not in r["content"] for r in original[3:5])
+    records = steps(agent.tasks.checkpoint(result.task_id)["messages"])[-len(requests):]
+    assert [s["args"] for s in records] == requests
+    assert EAST[:10] in records[1]["content"] and "甲表末行" in records[2]["content"]
+    assert all("仓区范围" in r["content"] and EAST[:10] not in r["content"] for r in records[4:6])
+    assert "乙表末行" in records[6]["content"] and EAST[:10] in records[-1]["content"]
+    views = agent.llm.calls[-len(requests):]
+    _assert_hidden(views[3:7], EAST)
+    _assert_hidden(views[7:], WEST)
+    assert EAST[:10] in views[-1][-1]["content"]
+
+
+def test_agent_recall_filters_before_folding_and_verifying(tmp_path, monkeypatch):
+    from yuandai.models import MockLLM
+
+    agent = _recall_agent(tmp_path)
+    agent.settings.context_chars = 8000
+    agent.settings.verify = "on"
+    agent.verify_llm = MockLLM([{"content": '{"verdict":"pass","problems":[]}'}])
+    before_fold = []
+    compact = Compactor.view
+
+    def capture(self, messages, ids=None):
+        if ids is None:
+            before_fold.append(list(messages))
+        return compact(self, messages, ids)
+
+    monkeypatch.setattr(Compactor, "view", capture)
+    agent.llm.script = _script(("read_record", {"n": 1}), ("read_record", {"n": 2}),
+                               (RECALL_TOOL, {"query": "东仓 丁区"}), (RECALL_TOOL, {"step": 1}),
+                               (RECALL_TOOL, {"step": 1, "offset": 6000}),
+                               (RECALL_TOOL, {"query": "西仓 丁区"}), (RECALL_TOOL, {"step": 5}),
+                               (RECALL_TOOL, {"step": 2, "offset": 6000}))
+    result = agent.chat("核对两份记录")
+    assert result.ok and len(before_fold) == len(agent.llm.calls) == 9
+    assert any(e["type"] == "context.compacted" and e["data"].get("folded")
+               for e in agent.tasks.events(result.task_id))
+    assert "甲表末行" in before_fold[5][-1]["content"]
+    for views in (before_fold, agent.llm.calls):
+        _assert_hidden(views[3:6], WEST)
+        _assert_hidden(views[6:], EAST)
+        assert "乙表末行" in views[-1][-1]["content"]
+    assert len(agent.verify_llm.calls) == 1
+    _assert_hidden(agent.verify_llm.calls, EAST)
+    assert WEST[:10] in agent.verify_llm.calls[0][-1]["content"]
+
+
+def test_agent_recall_switch_filters_stepback_and_unscoped_tail(tmp_path):
+    from yuandai.models import MockLLM
+
+    agent = _recall_agent(tmp_path)
+    agent.settings.cost = {"stepback_every": 3}
+    agent.strong_llm = MockLLM([{"content": "判断：继续"}])
+    agent.llm.script = _script(("read_record", {"n": 1}), ("read_record", {"n": 2}),
+                               (RECALL_TOOL, {"step": 1, "offset": 6000}), (RECALL_TOOL, {"query": "西仓 丁区"}),
+                               (RECALL_TOOL, {"step": 3}), ("read_record", {"n": 2}))
+    result = agent.chat("核对两份记录")
+    assert result.ok
+    assert "甲表末行" in agent.llm.calls[3][-1]["content"]
+    assert "仓区范围" in agent.llm.calls[5][-1]["content"]
+    _assert_hidden(agent.llm.calls[4:], EAST)
+    assert len(agent.strong_llm.calls) == 1
+    _assert_hidden(agent.strong_llm.calls, EAST)
+    assert WEST[:10] in agent.strong_llm.calls[0][0]["content"]
+
+
+def test_agent_recall_legacy_checkpoint_uses_original_query_order(tmp_path):
+    agent = _recall_agent(tmp_path)
+    old = agent.tasks.start("核对记录")
+    messages = _warehouse_messages(EAST, WEST)
+    for n, args in enumerate([{"query": "东仓 丁区"}, {"query": "丁区"}, {"step": 1, "offset": 6000},
+                              {"query": "西仓 丁区"}], 3):
+        messages.append({"role": "assistant", "tool_calls": [{"id": str(n), "name": RECALL_TOOL,
+                                                               "arguments": args}]})
+        messages.append({"role": "tool", "tool_call_id": str(n), "content": recall(messages, args)})
+    old.checkpoint(messages)
+    target = {"task": old.task_id}
+    requests = [dict(target, query="西仓 丁区"), dict(target, step=4), dict(target, step=5),
+                dict(target, query="东仓 丁区"), dict(target, step=4), dict(target, step=5)]
+    agent.llm.script = _script(*((RECALL_TOOL, args) for args in requests))
+    assert agent.chat("核对记录").ok
+    assert all("仓区范围" in view[-1]["content"] for view in agent.llm.calls[2:4])
+    _assert_hidden(agent.llm.calls[1:4], EAST)
+    _assert_hidden(agent.llm.calls[4:], WEST)
+    assert EAST[:10] in agent.llm.calls[-2][-1]["content"]
+    assert "甲表末行" in agent.llm.calls[-1][-1]["content"]
+
+
+def test_agent_recall_warehouse_is_local_to_one_task(tmp_path):
+    agent = _recall_agent(tmp_path)
+    agent.llm.script = _script(("read_record", {"n": 2}), (RECALL_TOOL, {"step": 1}))
+    first = agent.chat("查东仓丁区")
+    assert first.ok and "仓区范围" in steps(agent.tasks.checkpoint(first.task_id)["messages"])[-1]["content"]
+    target = {"task": first.task_id, "step": 1}
+    agent.llm.script = _script((RECALL_TOOL, target), (RECALL_TOOL, {"query": "东仓"}), (RECALL_TOOL, target))
+    second = agent.chat("另查第一份记录")
+    assert second.ok and first.task_id != second.task_id
+    records = steps(agent.tasks.checkpoint(second.task_id)["messages"])
+    assert WEST[:6000] in records[0]["content"] and "仓区范围" in records[-1]["content"]
+    _assert_hidden(agent.llm.calls[-2:], WEST)
+    agent.reset()
+    assert WEST[:6000] in agent.tools.call(RECALL_TOOL, target)
+
+
+def test_agent_recall_resumes_scope_from_task_checkpoint(tmp_path):
+    agent = _recall_agent(tmp_path)
+    agent.settings.max_steps = 3
+    agent.llm.script = _script(("read_record", {"n": 1}), ("read_record", {"n": 2}), (RECALL_TOOL, {"query": "东仓"}))
+    paused = agent.chat("核对记录")
+    assert paused.status == "paused"
+    agent.reset()
+    agent.settings.max_steps = 6
+    agent.llm.script = _script((RECALL_TOOL, {"step": 1, "offset": 6000}), (RECALL_TOOL, {"step": 2}),
+                               (RECALL_TOOL, {"query": "西仓 丁区"}), (RECALL_TOOL, {"step": 4}),
+                               (RECALL_TOOL, {"step": 2, "offset": 6000}))
+    assert agent.resume(paused.task_id).ok
+    records = steps(agent.tasks.checkpoint(paused.task_id)["messages"])
+    assert EAST[6000:] in records[3]["content"] and "仓区范围" in records[4]["content"]
+    assert "仓区范围" in records[6]["content"] and WEST[6000:] in records[7]["content"]
+    _assert_hidden(agent.llm.calls[-6:-3], WEST)
+    _assert_hidden(agent.llm.calls[-3:], EAST)
+
 
 def test_agent_registers_recall_and_reads_back_from_the_full_record(tmp_path):
     from yuandai.agent import Agent
