@@ -8,6 +8,7 @@
 ## 2027-01-01 · 主线收口与发布分仓核对
 
 - 当前隔离候选基于 `origin/main` `c13616ad`，主树为 `963c2d77`。PR [#482](https://github.com/alaxeecc/alaxee-YuanDai/pull/482) 已合入 `a1bc02dc`；PR [#488](https://github.com/alaxeecc/alaxee-YuanDai/pull/488) 已合入 `c13616ad`，其 GitHub fast check 成功。
+- 文档收口 PR [#489](https://github.com/alaxeecc/alaxee-YuanDai/pull/489) 已公开合入 `main`，合并提交为 `c28773ec8d1ac3a9c0c84317fc7cf4bf7ef7750e`，合并后的 `main` tree 为 `bc6815223807e1798cbafaec13ec634365774fae`。GitHub item 112（PR [#112](https://github.com/alaxeecc/alaxee-YuanDai/pull/112)）已是 `MERGED`，合并提交为 `b73174528e34abd2d0cc284bf0753b62ccbaf177`，本次仅回写状态，不改该项。
 - 当前候选复核：`python -I -B -X utf8 -m pytest -q -p no:cacheprovider tests/test_guards.py -k dev_map` 退出码 0，HTML 同步专项 `5 passed`；`python -m pytest -q -p no:cacheprovider tests/test_context_contracts.py tests/test_guards.py tests/test_no_console_window.py tests/test_workflow_next.py` 退出码 0，守门回归 `144 passed`。#488 fast 记录保留 `outcome_smoke` `12 passed` 及守门步骤 `458 passed / 25 skipped`；候选文档未发现另一组有独立命令和退出码支持的测试数字。
 - #488 已处理仓区续读隔离。旧卡片里“仓区续读未修复”的当前态改作历史记录，不把合入扩大解释为真实模型、云端、生产服务或 L3 已验证。浏览器 L3 仍保留 `python -B scripts/verify.py --ui` 这一稳定本地重放入口；云同步告警继续只按脱敏原始字段等待对账，真实云服务与生产服务仍未验证。
 - v1.9.6 的发布证据属于 [`alaxeecc/yuandai-releases`](https://github.com/alaxeecc/yuandai-releases/releases/tag/v1.9.6)。主仓库的 `gh release list` 不含 `v1.9.6`，不能用主仓发布列表替代分仓证据。
