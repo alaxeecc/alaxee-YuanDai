@@ -118,7 +118,7 @@ def test_stop_during_a_tool_then_resume_checks_first(settings):
     note = llm.calls[-2][-1]
     assert note["role"] == "user" and note["content"].startswith("【继续】") and "slow_job" in note["content"]
     assert "先用只读的方式检查" in note["content"]
-    assert agent.tasks.meta(r.task_id)["progress"] is None
+    assert agent.tasks.meta(r.task_id)["progress"] == {"delivered_documents": []}
 
 
 # ---------------------------------------------------------------- 超时
