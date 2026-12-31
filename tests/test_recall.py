@@ -128,6 +128,44 @@ def test_recall_searches_earlier_tasks_when_this_one_has_nothing(tmp_path):
     assert DEEP in read and "以前的任务" in read
 
 
+def _warehouse_messages(*records: str) -> list[dict]:
+    calls = [{"id": f"w{i}", "type": "function",
+              "function": {"name": "read_file", "arguments": json.dumps({"path": f"warehouse-{i}.txt"})}}
+             for i in range(len(records))]
+    return ([{"role": "user", "content": "查仓区"}, {"role": "assistant", "content": "", "tool_calls": calls}]
+            + [{"role": "tool", "tool_call_id": f"w{i}", "content": text}
+               for i, text in enumerate(records)])
+
+
+def test_recall_current_task_keeps_same_warehouse_and_drops_cross_warehouse():
+    msgs = _warehouse_messages("东仓丁区有 9 件", "西仓丁区有 29 件")
+    got = recall(msgs, {"query": "东仓 丁区"})
+    assert "东仓丁区有 9 件" in got
+    assert "西仓丁区有 29 件" not in got
+
+
+def test_recall_child_task_keeps_same_warehouse_and_drops_cross_warehouse(tmp_path):
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("查仓区")
+    child = store.start_child(parent.task_id, "查东仓")
+    child.checkpoint(_warehouse_messages("东仓丁区有 9 件", "西仓丁区有 29 件"))
+    child.update(tool_calls=2)
+    got = recall(_warehouse_messages("没有结果"), {"query": "东仓 丁区"}, store, parent.task_id)
+    assert child.task_id in got and "东仓丁区有 9 件" in got
+    assert "西仓丁区有 29 件" not in got
+
+
+def test_recall_history_task_keeps_same_warehouse_and_drops_cross_warehouse(tmp_path):
+    store = TaskStore(tmp_path / "tasks")
+    old = store.start("以前查仓区")
+    old.checkpoint(_warehouse_messages("东仓丁区有 9 件", "西仓丁区有 29 件"))
+    old.update(tool_calls=2)
+    now = store.start("现在查仓区")
+    got = recall(_warehouse_messages("没有结果"), {"query": "东仓 丁区"}, store, now.task_id)
+    assert old.task_id in got and "东仓丁区有 9 件" in got
+    assert "西仓丁区有 29 件" not in got
+
+
 def test_best_passages_prefers_the_matching_section():
     text = _readme(0)
     hits = best_passages(text, "最近七天新增的不删，超了按权重淘汰")
