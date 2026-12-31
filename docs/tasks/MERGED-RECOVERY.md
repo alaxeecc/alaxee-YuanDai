@@ -27,4 +27,5 @@ authorized: true
 
 - PR [#475](https://github.com/alaxeecc/alaxee-YuanDai/pull/475) 已合入 `be6b26b`，但当前主线仍保留本卡的 `review` 快照，不能从其他分支的回执或任务卡状态推断本卡已完成。
 - PR [#476](https://github.com/alaxeecc/alaxee-YuanDai/pull/476) 是旧基线冲突的 OPEN Draft。其分支把本卡写成 `done`，该状态不代表当前主线完成，也不修改该 PR。
+- 文档收口 PR [#489](https://github.com/alaxeecc/alaxee-YuanDai/pull/489) 已公开合入 `main`，合并提交为 `c28773ec8d1ac3a9c0c84317fc7cf4bf7ef7750e`，合并后的 `main` tree 为 `bc6815223807e1798cbafaec13ec634365774fae`。GitHub item 112（PR [#112](https://github.com/alaxeecc/alaxee-YuanDai/pull/112)）保持 `MERGED`，本次只更新进度记录。
 - 浏览器 L3 的稳定本地重放入口为 `python -B scripts/verify.py --ui`。真实模型、云端、生产服务仍未验证；云同步告警须等脱敏原始字段对账。
