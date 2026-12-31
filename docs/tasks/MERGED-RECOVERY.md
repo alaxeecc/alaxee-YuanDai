@@ -4,7 +4,7 @@ owner: main
 branch: fix/workflow-merged-recovery-20261229
 base_sha: a59adfc016c4eca8d2f83de893e3caa4f7f11be7
 next_owner: main
-next_action: 先查 PR #475 的复审、快测和新克隆结果，按当前提交核对未决事项，合并另等授权
+next_action: 保持 review，按当前主线核对 PR #475 的合入证据；PR #476 是旧基线 Draft，不能用其分支 done 改写本卡状态
 stop_point: 限扫描器、回归、交接文档与 GitHub 进度同步；保留原分支，不合并新 PR、不发布、不启动 P1.3
 trigger: 收到独立审查、快测结果或新的交接冲突
 blocked_by:
@@ -21,4 +21,10 @@ authorized: true
 - 第一轮隔离会话在独立克隆中放入扫描器、检查点和任务卡后，只读找回 #473 合入证据与 #474 现场、负责人和停止点。第二轮另建隔离仓，仅从 GitHub 获取修复与原交付分支，没有本机回执、手工复制卡片或改动。接手时找回 #475 的审查任务；加入原交付分支后，#473 可从 `merged` 经核验转为 `done`。新进程找回独立审查收尾回执，没有重复派审。三棵树均保持干净。
 - 换机先取得含本卡的分支。只克隆基线 `a59adfc` 会读到旧卡。要重查 #473，需在独立工作树检出 `fix/workflow-followup-20261229`，从持有最新卡的工作树运行 `python -I -B -X utf8 scripts/workflow_next.py`。核对原 PR 与 Git 后才能补本机回执。新克隆不会带来未提交文件或后台进程。
 
-若出现误收尾，保留收尾记录与回执，恢复基线扫描器，按 PR 与 Git 人工核对旧尾注。当前修复未合入，#473 的 L3 仅对应原验证树。
+历史记录（2026-12-30 合入前）：若出现误收尾，保留收尾记录与回执，恢复基线扫描器，按 PR 与 Git 人工核对旧尾注。当时修复尚未合入，#473 的 L3 仅对应原验证树。
+
+## 当前主线状态 · 2027-01-01
+
+- PR [#475](https://github.com/alaxeecc/alaxee-YuanDai/pull/475) 已合入 `be6b26b`，但当前主线仍保留本卡的 `review` 快照，不能从其他分支的回执或任务卡状态推断本卡已完成。
+- PR [#476](https://github.com/alaxeecc/alaxee-YuanDai/pull/476) 是旧基线冲突的 OPEN Draft。其分支把本卡写成 `done`，该状态不代表当前主线完成，也不修改该 PR。
+- 浏览器 L3 的稳定本地重放入口为 `python -B scripts/verify.py --ui`。真实模型、云端、生产服务仍未验证；云同步告警须等脱敏原始字段对账。
