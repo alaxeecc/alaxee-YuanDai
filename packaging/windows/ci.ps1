@@ -24,10 +24,10 @@ Pop-Location
 # 先只报告跑了三次：v2026.1204.1800 Windows 上 10 个失败、v1855 剩 2 个、v1919 全过（1365 passed）。从这以后没全过就不出安装包，
 # 结果写进构建的提示里（开发者用 GitHub 接口看得到）。只装核心组件，语音、摄像头这类可选组件没装的测试自己跳过。
 $TestsBlock = $true
-# 紧急情况（要修的就是打包脚本本身、测试连着挂）：在公开仓库的 build.yml 里设 YUANDAI_SKIP_TESTS=1，提交说明里写清为什么。
-# 跳过会留一条 warning，不会悄悄过去。（这一段和下面“装组件失败也算”是豆包 #264 的做法，12-05 合进来）
+# 发布门禁不能通过环境变量绕过。即使需要修门禁脚本本身，也必须让构建失败并留下明确原因。
 if ($env:YUANDAI_SKIP_TESTS -eq "1") {
-  Write-Host "::warning title=这次没跑发布前测试::YUANDAI_SKIP_TESTS=1，直接做安装包"
+  Write-Host "::error title=不允许跳过发布前测试::YUANDAI_SKIP_TESTS=1 不能绕过发布前测试"
+  throw "YUANDAI_SKIP_TESTS=1 不允许绕过发布前测试；请移除该环境变量后重试"
 } else {
 Push-Location $src
 $ErrorActionPreference = "Continue"
