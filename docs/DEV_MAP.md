@@ -41,6 +41,7 @@ flowchart TD
     H --> H1["✅ 12-08 第二轮梳理 66d3c0c"]
     H --> H2["🔄 结果优先的开发流程<br/>决策 0028"]
     H --> H3["🔄 主线语义整合<br/>docs/evidence/MAINLINE-INTEGRATION-1231.md"]
+    H --> H4["🔄 阶段一数据边界冻结<br/>docs/architecture/PHASE1_DATA_BOUNDARIES.md"]
 
     classDef root fill:#2b1b2b,stroke:#e8a0c4,color:#f7e6ef,stroke-width:2px;
 ```
@@ -103,6 +104,7 @@ flowchart TD
 |---|---|---|
 | 结果优先的开发流程 | 🔄 | [决策 0028](decisions/0028-outcome-delivery.md) · [决策 0029](decisions/0029-workflow-dispatch.md) · [决策 0030](decisions/0030-acceptance-loop.md) · [排期](PRIORITIES.md) · [任务卡与收尾](COORDINATION.md) · [验收闭环](VERIFICATION.md#验收闭环开发前冻结反例)；主窗口恢复及交接时用 `scripts/workflow_next.py` 核对在途卡、尾注和合入证据，先收尾再选题。[#473 已合入](tasks/WORKFLOW-FOLLOWUP.md)，[MERGED-RECOVERY](tasks/MERGED-RECOVERY.md) 在当前主线仍为 `review`；[#476](https://github.com/alaxeecc/alaxee-YuanDai/pull/476) 是旧基线冲突 Draft，其分支 `done` 不作为主线完成证据。 |
 | 主线语义整合 | 🔄 | [本轮证据](evidence/MAINLINE-INTEGRATION-1231.md)；PR #482 已合入 `a1bc02dc`，PR #488 已合入 `c13616ad`，PR #489 已合入 `c28773ec8d1ac3a9c0c84317fc7cf4bf7ef7750e`，当前主树 `bc6815223807e1798cbafaec13ec634365774fae`，#488 GitHub fast check 成功。GitHub item 112（PR #112）保持 `MERGED`。旧仓区续读未修复态改作历史；浏览器 L3 本地重放入口保留，真实模型、云端、生产服务与云同步告警脱敏字段对账仍待验证。v1.9.6 发布证据来自 `alaxeecc/yuandai-releases`，主仓 `gh release list` 不含该版本。 |
+| 阶段一数据边界冻结 | 🔄 | [`PHASE1_DATA_BOUNDARIES`](architecture/PHASE1_DATA_BOUNDARIES.md)：冻结 Identity、Turn、Task、Event、ToolCall、ToolResult、VerificationEvidence、MemoryProposal、KnowledgeView、Grant、Scope 和撤回状态的边界、权威关系与兼容迁移顺序；本阶段只做文档和本地检查，不接入运行路径。 |
 | 2026-12-20 工作区整理与 GitHub 同步 | ✅ | 整理分支 `chore/organize-20261220`：组合版 56 个文件提交 `a0cda9c`；忽略 `.worker-call-baseline/`；目录分工、未纳入项与回滚见 [`docs/WORKSPACE_ORGANIZATION.md`](WORKSPACE_ORGANIZATION.md) |
 
 ---
