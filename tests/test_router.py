@@ -160,6 +160,90 @@ def test_weak_models_go_to_the_back_but_his_first_choice_stays_first(health):
     assert resp["_route"]["used"] == "deepseek-v4-flash" and resp["_route"]["model"] == "deepseek-v4-flash"
 
 
+def test_busy_provider_is_skipped_and_falls_back_without_calling_it():
+    calls = []
+
+    class Fake:
+        def __init__(self, name):
+            self.name = name
+            self.settings = SimpleNamespace(model=name, base_url=f"http://{name}", api_key="")
+
+        def chat(self, messages, tools=None):
+            calls.append(self.name)
+            return {"role": "assistant", "content": self.name, "tool_calls": []}
+
+    class Gate:
+        def check(self, kind, client):
+            return "provider busy" if client.name == "busy" else ""
+
+    llm = RoutedLLM([("busy", Fake("busy")), ("ready", Fake("ready"))], gate=Gate())
+    resp = llm.chat([{"role": "user", "content": "在吗"}])
+
+    assert calls == ["ready"]
+    assert resp["content"] == "ready" and resp["_route"]["used"] == "ready"
+
+
+def test_fallback_counts_one_model_step_and_failure_recovery_keeps_counters(tmp_path):
+    class Fake:
+        def __init__(self, name, fail=False):
+            self.name, self.fail, self.calls = name, fail, 0
+            self.settings = SimpleNamespace(model=name, base_url=f"http://{name}", api_key="")
+
+        def chat(self, messages, tools=None):
+            self.calls += 1
+            if self.fail:
+                raise RuntimeError(f"{self.name} unavailable")
+            return {"role": "assistant", "content": self.name, "tool_calls": []}
+
+    first, fallback = Fake("first", fail=True), Fake("fallback", fail=True)
+    llm = RoutedLLM([("first", first), ("fallback", fallback)])
+    agent = _agent(tmp_path, llm)
+
+    failed = agent.chat("第一次")
+    assert not failed.ok and failed.status == "failed" and failed.model_calls == 0
+    failed_meta = agent.tasks.meta(failed.task_id)
+    assert failed_meta["status"] == "failed" and failed_meta["model_calls"] == 0
+    failed_events = agent.tasks.events(failed.task_id)
+    assert [e for e in failed_events if e["type"] == "model.failed"]
+    assert [e for e in failed_events if e["type"] == "task.failed"]
+    assert not [e for e in agent.tasks.events(failed.task_id) if e["type"] == "model.responded"]
+    assert llm.used == "" and llm.switched == ""
+
+    fallback.fail = False
+    recovered = agent.chat("第二次")
+    assert recovered.ok and recovered.status == "completed" and recovered.answer == "fallback"
+    assert recovered.model_calls == 1
+    recovered_meta = agent.tasks.meta(recovered.task_id)
+    assert recovered_meta["status"] == "completed" and recovered_meta["model_calls"] == 1
+    fallback_events = [e for e in agent.tasks.events(recovered.task_id) if e["type"] == "model.fallback"]
+    assert len(fallback_events) == 1 and fallback_events[0]["data"]["model"] == "fallback"
+    responded = [e for e in agent.tasks.events(recovered.task_id) if e["type"] == "model.responded"]
+    assert len(responded) == 1 and responded[0]["data"]["model"] == "fallback"
+    assert responded[0]["data"]["tries"] == 2
+
+
+def test_route_outcome_state_is_cleared_before_a_new_failed_request():
+    class Fake:
+        def __init__(self, name, fail=False):
+            self.name, self.fail = name, fail
+            self.settings = SimpleNamespace(model=name, base_url=f"http://{name}", api_key="")
+
+        def chat(self, messages, tools=None):
+            if self.fail:
+                raise RuntimeError(f"{self.name} down")
+            return {"role": "assistant", "content": self.name, "tool_calls": []}
+
+    first, second = Fake("first", fail=True), Fake("second")
+    llm = RoutedLLM([("first", first), ("second", second)])
+    assert llm.chat([])["content"] == "second"
+    assert llm.used == "second" and llm.switched
+
+    second.fail = True
+    with pytest.raises(RuntimeError, match="first down"):
+        llm.chat([])
+    assert llm.used == "" and llm.switched == "" and llm.notice == ""
+
+
 # ---------------------------------------------------------------- 要紧 / 复杂的换更强的
 
 def _agent(tmp_path, main, strong=None):
