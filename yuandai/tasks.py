@@ -90,6 +90,19 @@ STATUS_TEXT = {
     PAUSED: "暂停", INTERRUPTED: "被中断", TIMED_OUT: "超时", PARTIAL: "部分完成", DISMISSED: "不做了",
 }
 
+EVENT_STATUS = {
+    "task.started": RUNNING,
+    "task.resumed": RUNNING,
+    "task.interrupted": INTERRUPTED,
+    "task.completed": COMPLETED,
+    "task.failed": FAILED,
+    "task.stopped": STOPPED,
+    "task.paused": PAUSED,
+    "task.timed_out": TIMED_OUT,
+    "task.partial": PARTIAL,
+    "task.dismissed": DISMISSED,
+}
+
 _SECRET_KEY = re.compile(r"(api[_-]?key|token|secret|password|passwd|authorization|cookie)", re.I)
 # 各家密钥的样子（12-07：他把 InstaBox 的 API Key（ibk_…）和 SSH 登录用的 ibssh_…（用户名本身就是凭证）贴给她，
 # 原样进了任务记录和云端——以前只认 sk- 和 Bearer）
@@ -231,7 +244,7 @@ class TaskRun:
         except OSError:
             return False
 
-    def update(self, **fields) -> None:
+    def update(self, **fields) -> bool:
         self.meta.update(fields)
         self.meta["updated"] = time.time()
         self.meta["last_seq"] = self.seq
@@ -243,9 +256,21 @@ class TaskRun:
                         int(self.meta.get("delegate_rounds", 0)),
                         int(current.get("delegate_rounds", 0)),
                     )
+                self.meta.pop("meta_write_pending", None)
                 _write_atomic(self.dir / "meta.json", self.meta)
-        except OSError:
-            pass
+            return True
+        except OSError as exc:
+            self.meta["meta_write_pending"] = True
+            self.event("task.meta_write_failed", status=self.meta.get("status"),
+                       error=type(exc).__name__, last_seq=self.seq)
+            return False
+
+    def call_totals(self, model_calls: int = 0, tool_calls: int = 0,
+                    verify_calls: int = 0) -> tuple[int, int]:
+        return (
+            int(self.meta.get("model_calls", 0) or 0) + int(model_calls or 0) + int(verify_calls or 0),
+            int(self.meta.get("tool_calls", 0) or 0) + int(tool_calls or 0),
+        )
 
 
 class _DelegateRound:
@@ -349,7 +374,10 @@ class TaskStore:
     def recover(self) -> list[str]:
         """启动时调用：上次没结束的任务（远黛被关闭或崩溃）标记为“被中断”，之后可以继续。"""
         found = []
-        for meta in self.list(limit=0):
+        for task_id, raw in self._raw_metas():
+            meta = self._reconcile_meta(task_id, raw)
+            if meta.get("parent"):
+                continue
             if meta.get("status") == RUNNING and meta.get("pid") != os.getpid():
                 run = TaskRun(self, meta["task_id"], meta, seq=self._last_seq(meta["task_id"]))
                 run.event("task.interrupted", reason="远黛在任务进行中被关闭或意外退出")
@@ -361,7 +389,10 @@ class TaskStore:
         """远黛开着、但已经没有任务在跑时：还显示“进行中”的任务（线程意外退出等）标成“被中断”，
         不然它会一直挂在“正在做”里，停不掉也继续不了。只在确认没有任务在跑时调用。"""
         found, now = [], time.time()
-        for meta in self.list(limit=0):
+        for task_id, raw in self._raw_metas():
+            meta = self._reconcile_meta(task_id, raw)
+            if meta.get("parent"):
+                continue
             if meta.get("status") == RUNNING and now - float(meta.get("updated") or 0) > older_than:
                 run = TaskRun(self, meta["task_id"], meta, seq=self._last_seq(meta["task_id"]))
                 run.event("task.interrupted", reason="任务已经没有在运行了（可能中途出错退出）")
@@ -389,17 +420,92 @@ class TaskStore:
             last = max(last, int(ev.get("seq", 0)))
         return last
 
-    def meta(self, task_id: str) -> dict | None:
-        if not re.fullmatch(r"[A-Za-z0-9\-]+", task_id or ""):
-            return None
+    def _read_meta(self, task_id: str) -> dict | None:
         try:
             data = json.loads((self.root / task_id / "meta.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return None
         return data if isinstance(data, dict) else None
 
+    def _raw_metas(self):
+        if not self.root.exists():
+            return
+        for directory in self.root.iterdir():
+            if not directory.is_dir():
+                continue
+            data = self._read_meta(directory.name)
+            if data is not None:
+                yield directory.name, data
+
+    def _event_snapshot(self, task_id: str) -> tuple[str | None, dict | None, int, int, int]:
+        status, status_event = None, None
+        status_seq = latest_seq = failure_seq = 0
+        for event in self.events(task_id):
+            try:
+                seq = int(event.get("seq", 0))
+            except (TypeError, ValueError):
+                continue
+            latest_seq = max(latest_seq, seq)
+            if event.get("type") == "task.meta_write_failed":
+                failure_seq = max(failure_seq, seq)
+            next_status = EVENT_STATUS.get(event.get("type"))
+            if next_status is not None and seq >= status_seq:
+                status, status_event, status_seq = next_status, event, seq
+        return status, status_event, status_seq, latest_seq, failure_seq
+
+    def _effective_meta(self, task_id: str, raw: dict) -> dict:
+        status, status_event, status_seq, latest_seq, failure_seq = self._event_snapshot(task_id)
+        try:
+            last_seq = int(raw.get("last_seq", 0) or 0)
+        except (TypeError, ValueError):
+            last_seq = 0
+        pending = latest_seq > last_seq and (status != raw.get("status") or failure_seq > last_seq)
+        if not pending:
+            return raw
+
+        effective = dict(raw)
+        if status is not None:
+            effective["status"] = status
+        if status_event and status in {COMPLETED, FAILED, STOPPED, PAUSED, INTERRUPTED, TIMED_OUT, PARTIAL,
+                                       DISMISSED} and status_seq > last_seq:
+            data = status_event.get("data")
+            if isinstance(data, dict):
+                for field in ("answer", "error", "progress", "verification"):
+                    if field in data:
+                        effective[field] = data[field]
+                if "total_model_calls" in data:
+                    effective["model_calls"] = data["total_model_calls"]
+                if "total_tool_calls" in data:
+                    effective["tool_calls"] = data["total_tool_calls"]
+        effective["last_seq"] = latest_seq
+        effective["updated"] = time.time()
+        effective["meta_write_pending"] = True
+        return effective
+
+    def _reconcile_meta(self, task_id: str, raw: dict) -> dict:
+        effective = self._effective_meta(task_id, raw)
+        if not effective.get("meta_write_pending"):
+            return effective
+        try:
+            with _file_lock(self.root / task_id / ".delegate-round.lock"):
+                current = self._read_meta(task_id) or raw
+                effective = self._effective_meta(task_id, current)
+                if not effective.get("meta_write_pending"):
+                    return effective
+                effective.pop("meta_write_pending", None)
+                _write_atomic(self.root / task_id / "meta.json", effective)
+                return effective
+        except OSError:
+            return self._effective_meta(task_id, raw)
+
+    def meta(self, task_id: str) -> dict | None:
+        if not re.fullmatch(r"[A-Za-z0-9\-]+", task_id or ""):
+            return None
+        data = self._read_meta(task_id)
+        return self._effective_meta(task_id, data) if data is not None else None
+
     def events(self, task_id: str) -> list[dict]:
-        if self.meta(task_id) is None:
+        if not re.fullmatch(r"[A-Za-z0-9\-]+", task_id or "") or not (self.root / task_id).is_dir():
             return []
         out = []
         try:
@@ -495,6 +601,7 @@ def summarize(meta: dict) -> dict:
         "status": meta.get("status"),
         "status_text": STATUS_TEXT.get(meta.get("status"), meta.get("status")),
         "resumable": meta.get("status") in RESUMABLE,
+        "meta_write_pending": bool(meta.get("meta_write_pending")),
         "created": meta.get("created"),
         "updated": meta.get("updated"),
         "model": meta.get("model", ""),

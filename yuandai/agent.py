@@ -2963,18 +2963,32 @@ class Agent:
             from .checkup import fell_back
             fell_back("core.stages", e)
             stages, self._ledger = None, None
-        run.event(f"task.{status}", answer=result.answer[:2000], error=result.error[:2000],
-                  model_calls=result.model_calls, tool_calls=result.tool_calls, progress=result.progress,
-                  **({"call": True} if self.speak_while_writing else {}), **({"media": media} if media else {}),
-                  **({"stats": result.stats} if result.stats else {}),
-                  **({"checks": self._plan.check_summary()} if self.planning and self._plan.checks else {}))
+        v = result.verification
+        total_model_calls, total_tool_calls = run.call_totals(
+            result.model_calls, result.tool_calls, result.verify_calls)
+        terminal_event = {
+            "answer": result.answer[:2000], "error": result.error[:2000],
+            "model_calls": result.model_calls, "tool_calls": result.tool_calls,
+            "verify_calls": result.verify_calls,
+            "total_model_calls": total_model_calls, "total_tool_calls": total_tool_calls,
+            "progress": result.progress,
+            **({"call": True} if self.speak_while_writing else {}),
+            **({"media": media} if media else {}),
+            **({"stats": result.stats} if result.stats else {}),
+            **({"checks": self._plan.check_summary()} if self.planning and self._plan.checks else {}),
+        }
+        if v:
+            terminal_event["verification"] = {
+                "verdict": v["verdict"], "verdict_text": v["verdict_text"],
+                "reason": v["reason"], "problems": v["problems"],
+            }
+        run.event(f"task.{status}", **terminal_event)
         if stages and isinstance(result.stats, dict) and result.stats:
             result.stats["stages"] = stages            # 回答下面 ⓘ 里的分段（task.* 那条里不再带一份，core.stages 有）
-        v = result.verification
         run.update(
             status=status,
-            model_calls=int(run.meta.get("model_calls", 0)) + result.model_calls + result.verify_calls,
-            tool_calls=int(run.meta.get("tool_calls", 0)) + result.tool_calls,
+            model_calls=total_model_calls,
+            tool_calls=total_tool_calls,
             answer=result.answer[:2000],
             error=result.error[:2000],
             progress=result.progress,

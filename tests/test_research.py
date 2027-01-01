@@ -1,16 +1,21 @@
 """派出去查（research.py，12-07）：干净的上下文、只交回报告、照抄的原文程序核对、原文存在子任务里找得到、过程看得到、能停。"""
 from __future__ import annotations
 
+import json
 import threading
+import time
+
+import pytest
 
 from yuandai import research as rs
+import yuandai.tasks as task_module
 from yuandai.agent import Agent
 from yuandai.config import Settings
 from yuandai.memory import FileMemoryService
 from yuandai.models import MockLLM
 from yuandai.pulse import Pulse, bind
 from yuandai.recall import recall
-from yuandai.tasks import TaskStore
+from yuandai.tasks import FAILED, TaskStore
 from yuandai.tools import ToolRegistry
 
 PAGE = ("Qwen4-35B 发布说明\n发布日期：2026-11-20\nQwen4-35B 支持 262144 个 token 的上下文。\n"
@@ -77,6 +82,69 @@ def test_a_researcher_reports_back_with_quotes_checked_and_keeps_the_pages(tmp_p
     whole = recall([], {"task": kids[0]["task_id"], "step": 2}, store, parent.task_id)
     assert "发布日期：2026-11-20" in whole
     assert events and events[0][0] == "research.done" and events[0][1]["quotes"] == 2 and events[0][1]["unverified"] == 0
+
+
+@pytest.mark.parametrize("recovery", ["recover", "recover_stuck"])
+def test_research_child_terminal_write_failure_recovers_without_redispatch(tmp_path, monkeypatch, recovery):
+    reg, _log = web(tmp_path)
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("调研子任务写失败")
+    llm = MockLLM([
+        {"role": "assistant", "content": "", "tool_calls": [call(1, "web_search", query="Qwen4-35B")]},
+        {"role": "assistant", "content": "", "tool_calls": [call(2, "web_fetch", url=URL)]},
+        {"role": "assistant", "content": REPORT, "tool_calls": []},
+    ])
+    original = task_module._write_atomic
+
+    def fail_terminal(path, data):
+        if path.name == "meta.json" and data.get("status") in {"completed", "failed"}:
+            raise OSError("simulated child terminal meta write failure")
+        return original(path, data)
+
+    monkeypatch.setattr(task_module, "_write_atomic", fail_terminal)
+    rs.Research(reg, lambda: llm, store, lambda: parent.task_id)(question="Qwen4-35B")
+
+    child = store.children(parent.task_id)[0]
+    child_id = child["task_id"]
+    raw = json.loads((store.root / child_id / "meta.json").read_text(encoding="utf-8"))
+    assert raw["status"] == "running"
+    types = [event["type"] for event in store.events(child_id)]
+    assert "research.finished" in types and "task.completed" in types
+    assert "task.failed" not in types
+    effective = store.meta(child_id)
+    assert effective["status"] == "completed" and effective["meta_write_pending"] is True
+    assert effective["model_calls"] == 3 and effective["tool_calls"] == 2
+
+    raw["pid"] = -1
+    if recovery == "recover_stuck":
+        raw["updated"] = time.time() - 120
+    (store.root / child_id / "meta.json").write_text(json.dumps(raw), encoding="utf-8")
+    monkeypatch.setattr(task_module, "_write_atomic", original)
+    restarted = TaskStore(tmp_path / "tasks")
+    found = restarted.recover() if recovery == "recover" else restarted.recover_stuck(older_than=60)
+    assert found == []
+    repaired = restarted.meta(child_id)
+    assert repaired["status"] == "completed"
+    assert repaired["model_calls"] == 3 and repaired["tool_calls"] == 2
+    assert "meta_write_pending" not in repaired
+    assert "task.interrupted" not in [event["type"] for event in restarted.events(child_id)]
+
+
+def test_failed_research_child_has_failed_terminal_event(tmp_path):
+    reg, _log = web(tmp_path)
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("调研子任务失败")
+
+    class Broken:
+        def chat(self, *_args, **_kwargs):
+            raise RuntimeError("模型暂时失败")
+
+    rs.Research(reg, lambda: Broken(), store, lambda: parent.task_id)(question="Qwen4-35B")
+    child = store.children(parent.task_id)[0]
+    types = [event["type"] for event in store.events(child["task_id"])]
+    assert "research.finished" in types and "task.failed" in types
+    assert "task.completed" not in types
+    assert child["status"] == FAILED
 
 
 def test_made_up_urls_and_quotes_are_flagged():

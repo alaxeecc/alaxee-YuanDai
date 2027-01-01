@@ -347,10 +347,17 @@ class Research:
             got.update(report=report, check=stats, angle=angle, task=getattr(run, "task_id", ""), pages=len(r.pages))
             if run is not None:
                 try:
+                    status = "completed" if got["report"] and not got["failed"] else "failed"
+                    tool_calls = r.searches + r.reads
+                    total_model_calls, total_tool_calls = run.call_totals(r.model_calls, tool_calls)
                     run.event("research.finished", actor="researcher", **{k: v for k, v in got.items() if k != "report"},
                               report=report[:4000])
-                    run.update(status="completed" if got["report"] and not got["failed"] else "failed",
-                               answer=report[:2000], tool_calls=r.searches + r.reads, model_calls=r.model_calls)
+                    run.event(f"task.{status}", actor="researcher", answer=report[:2000],
+                              error=str(got["failed"] or "")[:2000], model_calls=r.model_calls,
+                              tool_calls=tool_calls, verify_calls=0,
+                              total_model_calls=total_model_calls, total_tool_calls=total_tool_calls)
+                    run.update(status=status, answer=report[:2000], tool_calls=total_tool_calls,
+                               model_calls=total_model_calls)
                 except Exception:  # noqa: BLE001
                     pass
             return got

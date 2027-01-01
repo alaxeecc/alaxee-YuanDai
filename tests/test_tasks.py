@@ -9,11 +9,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import yuandai.tasks as task_module
 from yuandai.agent import Agent
 from yuandai.config import Settings
 from yuandai.memory import FileMemoryService
 from yuandai.models import MockLLM
-from yuandai.tasks import (COMPLETED, INTERRUPTED, PAUSED, RUNNING, STOPPED, TaskStore, check_sequence,
+from yuandai.tasks import (COMPLETED, FAILED, INTERRUPTED, PAUSED, RUNNING, STOPPED, TaskStore, check_sequence,
                            redact)
 from yuandai.tools import ToolRegistry
 from yuandai.verify import UNKNOWN_OUTCOME, objective_checks, parse_verdict, trace_from_messages
@@ -64,6 +65,9 @@ def test_task_has_id_ordered_events_and_meta(settings):
     assert all(e["task_id"] == r.task_id for e in events)
     completed = next(e for e in events if e["type"] == "task.completed")
     assert completed["data"]["progress"]["delivered_documents"] == [str(settings.working_dir / "a.txt")]
+    assert completed["data"]["total_model_calls"] == 3
+    assert completed["data"]["total_tool_calls"] == 1
+    assert completed["data"]["verify_calls"] == 1
 
     meta = agent.tasks.meta(r.task_id)
     assert meta["status"] == COMPLETED and meta["goal"] == "写一个 a.txt"
@@ -115,6 +119,132 @@ def test_sequence_check_finds_gaps():
     evs = [{"seq": 1}, {"seq": 2}, {"seq": 4}, {"seq": 4}]
     problems = check_sequence(evs)
     assert len(problems) == 2
+
+
+@pytest.mark.parametrize(("event_type", "status"), [("task.completed", COMPLETED), ("task.failed", FAILED)])
+def test_terminal_event_recovers_meta_after_write_failure(settings, monkeypatch, event_type, status):
+    store = TaskStore(settings.data_dir / "tasks")
+    run = store.start("终态 meta 写入失败")
+    assert run.update(model_calls=5, tool_calls=3)
+    run.event(event_type, answer="结果", error="" if status == COMPLETED else "模型失败",
+              model_calls=2, tool_calls=1, verify_calls=1,
+              total_model_calls=8, total_tool_calls=4, progress={"done": ["一步"]})
+    original = task_module._write_atomic
+
+    def fail_meta(path, data):
+        if path.name == "meta.json":
+            raise OSError("simulated meta write failure")
+        return original(path, data)
+
+    monkeypatch.setattr(task_module, "_write_atomic", fail_meta)
+    assert not run.update(status=status, answer="结果", error="" if status == COMPLETED else "模型失败",
+                          model_calls=8, tool_calls=4, progress={"done": ["一步"]})
+
+    raw = json.loads((run.dir / "meta.json").read_text(encoding="utf-8"))
+    assert raw["status"] == RUNNING
+    assert store.meta(run.task_id)["status"] == status
+    assert store.meta(run.task_id)["model_calls"] == 8 and store.meta(run.task_id)["tool_calls"] == 4
+    assert store.meta(run.task_id)["meta_write_pending"] is True
+
+    raw["pid"] = -1
+    run.dir.joinpath("meta.json").write_text(json.dumps(raw), encoding="utf-8")
+    monkeypatch.setattr(task_module, "_write_atomic", original)
+    restarted = TaskStore(settings.data_dir / "tasks")
+    assert restarted.recover() == []
+    repaired = restarted.meta(run.task_id)
+    assert repaired["status"] == status
+    assert repaired["model_calls"] == 8 and repaired["tool_calls"] == 4
+    assert "meta_write_pending" not in repaired
+    assert [e["type"] for e in restarted.events(run.task_id)].count("task.interrupted") == 0
+
+    if status == COMPLETED:
+        agent, _ = make_agent(settings, [answer("不应再次派发"), PASS])
+        agent.tasks = restarted
+        with pytest.raises(ValueError):
+            agent.resume(run.task_id)
+
+
+def test_child_terminal_event_is_reconciled_without_recovery_dispatch(settings, monkeypatch):
+    store = TaskStore(settings.data_dir / "tasks")
+    parent = store.start("父任务")
+    child = store.start_child(parent.task_id, "子任务")
+    child.event("task.completed", answer="子任务完成", model_calls=1, tool_calls=0, progress={})
+    original = task_module._write_atomic
+
+    def fail_meta(path, data):
+        if path.name == "meta.json":
+            raise OSError("simulated child meta write failure")
+        return original(path, data)
+
+    monkeypatch.setattr(task_module, "_write_atomic", fail_meta)
+    assert not child.update(status=COMPLETED, answer="子任务完成", model_calls=1, tool_calls=0, progress={})
+    raw = json.loads(child.dir.joinpath("meta.json").read_text(encoding="utf-8"))
+    raw["pid"] = -1
+    child.dir.joinpath("meta.json").write_text(json.dumps(raw), encoding="utf-8")
+    monkeypatch.setattr(task_module, "_write_atomic", original)
+
+    restarted = TaskStore(settings.data_dir / "tasks")
+    assert restarted.recover() == []
+    assert restarted.meta(child.task_id)["status"] == COMPLETED
+    assert json.loads(child.dir.joinpath("meta.json").read_text(encoding="utf-8"))["status"] == COMPLETED
+    assert "task.interrupted" not in [e["type"] for e in restarted.events(child.task_id)]
+
+
+@pytest.mark.parametrize(("verify_calls", "expected_model_calls"), [(0, 7), (1, 8)])
+def test_terminal_event_recovery_preserves_cumulative_calls_and_verifier(
+        settings, monkeypatch, verify_calls, expected_model_calls):
+    store = TaskStore(settings.data_dir / "tasks")
+    run = store.start("跨轮累计计数")
+    assert run.update(model_calls=5, tool_calls=3)
+    run.event("task.completed", answer="完成", error="", model_calls=2, tool_calls=1,
+              verify_calls=verify_calls, total_model_calls=expected_model_calls, total_tool_calls=4,
+              progress={})
+    original = task_module._write_atomic
+
+    def fail_meta(path, data):
+        if path.name == "meta.json":
+            raise OSError("simulated meta write failure")
+        return original(path, data)
+
+    monkeypatch.setattr(task_module, "_write_atomic", fail_meta)
+    assert not run.update(status=COMPLETED, model_calls=expected_model_calls, tool_calls=4,
+                          answer="完成", progress={})
+
+    recovered = store.meta(run.task_id)
+    assert recovered["status"] == COMPLETED
+    assert recovered["model_calls"] == expected_model_calls and recovered["tool_calls"] == 4
+    assert recovered["meta_write_pending"] is True
+
+    raw = json.loads(run.dir.joinpath("meta.json").read_text(encoding="utf-8"))
+    raw["pid"] = -1
+    run.dir.joinpath("meta.json").write_text(json.dumps(raw), encoding="utf-8")
+    monkeypatch.setattr(task_module, "_write_atomic", original)
+    restarted = TaskStore(settings.data_dir / "tasks")
+    assert restarted.recover() == []
+    repaired = restarted.meta(run.task_id)
+    assert repaired["status"] == COMPLETED
+    assert repaired["model_calls"] == expected_model_calls and repaired["tool_calls"] == 4
+    assert "meta_write_pending" not in repaired
+    assert "task.interrupted" not in [e["type"] for e in restarted.events(run.task_id)]
+
+
+def test_historical_terminal_event_without_totals_does_not_replace_cumulative_counts(settings, monkeypatch):
+    store = TaskStore(settings.data_dir / "tasks")
+    run = store.start("历史事件计数")
+    assert run.update(model_calls=5, tool_calls=3)
+    run.event("task.failed", answer="失败", error="失败", model_calls=2, tool_calls=1, progress={})
+    original = task_module._write_atomic
+
+    def fail_meta(path, data):
+        if path.name == "meta.json":
+            raise OSError("simulated meta write failure")
+        return original(path, data)
+
+    monkeypatch.setattr(task_module, "_write_atomic", fail_meta)
+    assert not run.update(status=FAILED, model_calls=7, tool_calls=4, answer="失败", error="失败", progress={})
+    recovered = store.meta(run.task_id)
+    assert recovered["status"] == FAILED
+    assert recovered["model_calls"] == 5 and recovered["tool_calls"] == 3
 
 
 def test_partial_last_line_is_tolerated(settings):
