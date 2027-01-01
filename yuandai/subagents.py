@@ -301,11 +301,16 @@ class Delegate:
             got.update(goal=goal, tools=sorted(names), task=getattr(run, "task_id", ""))
             if run is not None:
                 try:
+                    status = "completed" if got["report"] and not got["failed"] else "failed"
+                    total_model_calls, total_tool_calls = run.call_totals(got["model_calls"], got["tool_calls"])
                     run.event("subagent.finished", actor="subagent",
                               **{k: v for k, v in got.items() if k != "report"}, report=got["report"][:4000])
-                    run.update(status="completed" if got["report"] and not got["failed"] else "failed",
-                               answer=got["report"][:2000], tool_calls=got["tool_calls"],
-                               model_calls=got["model_calls"])
+                    run.event(f"task.{status}", actor="subagent", answer=got["report"][:2000],
+                              error=str(got["failed"] or "")[:2000], model_calls=got["model_calls"],
+                              tool_calls=got["tool_calls"], verify_calls=0,
+                              total_model_calls=total_model_calls, total_tool_calls=total_tool_calls)
+                    run.update(status=status, answer=got["report"][:2000], tool_calls=total_tool_calls,
+                               model_calls=total_model_calls)
                 except Exception:  # noqa: BLE001
                     pass
             return got

@@ -1,13 +1,18 @@
 """分头干活的子代理（subagents.py，P0 并行子代理 12-08）：只读助手、并行跑、各交回短报告、轮数有界。"""
 from __future__ import annotations
 
+import json
 import threading
 import subprocess
 import sys
+import time
 from textwrap import dedent
 from pathlib import Path
 
+import pytest
+
 from yuandai import subagents as sa
+import yuandai.tasks as task_module
 from yuandai.agent import Agent
 from yuandai.config import Settings
 from yuandai.memory import FileMemoryService
@@ -84,6 +89,47 @@ def test_subtasks_run_in_parallel_readonly_and_report_back(tmp_path):
     assert events and events[0][0] == "delegate.done" and events[0][1]["parallel"] is True
 
 
+@pytest.mark.parametrize("recovery", ["recover", "recover_stuck"])
+def test_subagent_child_terminal_write_failure_recovers_without_redispatch(tmp_path, monkeypatch, recovery):
+    reg = reg_with(tmp_path)
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("助手子任务写失败")
+    original = task_module._write_atomic
+
+    def fail_terminal(path, data):
+        if path.name == "meta.json" and data.get("status") in {"completed", "failed"}:
+            raise OSError("simulated child terminal meta write failure")
+        return original(path, data)
+
+    monkeypatch.setattr(task_module, "_write_atomic", fail_terminal)
+    out = sa.Delegate(reg, lambda: ByGoal(), store, lambda: parent.task_id)(subtasks=[{"goal": "查甲"}])
+    assert "甲的数是 42" in out
+
+    child = store.children(parent.task_id)[0]
+    child_id = child["task_id"]
+    raw = json.loads((store.root / child_id / "meta.json").read_text(encoding="utf-8"))
+    assert raw["status"] == "running"
+    types = [event["type"] for event in store.events(child_id)]
+    assert "subagent.finished" in types and "task.completed" in types
+    effective = store.meta(child_id)
+    assert effective["status"] == "completed" and effective["meta_write_pending"] is True
+    assert effective["model_calls"] == 2 and effective["tool_calls"] == 1
+
+    raw["pid"] = -1
+    if recovery == "recover_stuck":
+        raw["updated"] = time.time() - 120
+    (store.root / child_id / "meta.json").write_text(json.dumps(raw), encoding="utf-8")
+    monkeypatch.setattr(task_module, "_write_atomic", original)
+    restarted = TaskStore(tmp_path / "tasks")
+    found = restarted.recover() if recovery == "recover" else restarted.recover_stuck(older_than=60)
+    assert found == []
+    repaired = restarted.meta(child_id)
+    assert repaired["status"] == "completed"
+    assert repaired["model_calls"] == 2 and repaired["tool_calls"] == 1
+    assert "meta_write_pending" not in repaired
+    assert "task.interrupted" not in [event["type"] for event in restarted.events(child_id)]
+
+
 def test_one_task_gets_at_most_two_rounds(tmp_path):
     reg = reg_with(tmp_path)
     fake = ByGoal()
@@ -158,6 +204,10 @@ def test_failed_delegate_does_not_consume_round(tmp_path):
     failed = sa.Delegate(reg, lambda: Broken(), store, lambda: parent.task_id)(subtasks=[{"goal": "甲"}])
     assert "中途出错" in failed
     assert store.meta(parent.task_id)["delegate_rounds"] == 0
+    child = store.children(parent.task_id)[0]
+    child_events = [event["type"] for event in store.events(child["task_id"])]
+    assert "subagent.finished" in child_events and "task.failed" in child_events
+    assert child["status"] == "failed"
     assert "甲的数" in sa.Delegate(reg, lambda: ByGoal(), store, lambda: parent.task_id)(
         subtasks=[{"goal": "甲"}])
     assert store.meta(parent.task_id)["delegate_rounds"] == 1
