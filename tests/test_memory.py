@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from yuandai.agent import Agent
 from yuandai.config import load_settings
-from yuandai.memory import ACTIVE, NEGATED, DeniedGuess, FileMemoryService, Memory, select_for_prompt
+from yuandai.memory import (ACTIVE, NEGATED, DeniedGuess, FileMemoryService, Memory, select_for_prompt,
+                            _warehouse_scope_evidence, warehouse_candidates)
 from yuandai.memory_keeper import MemoryKeeper
 from yuandai.memory_tools import correct, looks_secret, remember
 from yuandai.models import MockLLM
@@ -139,6 +140,32 @@ def test_generic_warehouse_and_financial_terms_do_not_scope_search(mem):
     for query in ("仓库 汇总", "查看持仓 汇总", "所有仓 汇总"):
         assert len(mem.search(query)) == 2
     assert all("西仓" not in m.content for m in mem.search("东仓库存 汇总"))
+
+
+def test_warehouse_evidence_only_scope_is_used_for_candidates():
+    memories = [
+        Memory(id="east", content="库存按月汇总", evidence="东仓的库存"),
+        Memory(id="west", content="库存按月汇总", evidence="西仓的库存"),
+    ]
+    assert {m.id for m in warehouse_candidates(memories, "东仓库存")} == {"east"}
+
+
+def test_warehouse_content_evidence_conflict_is_rejected():
+    conflict = Memory(id="conflict", content="东仓库存按月汇总", evidence="西仓的库存")
+    assert warehouse_candidates([conflict], "东仓库存") == []
+
+
+@pytest.mark.parametrize("persisted", [[], "", "unknown", ["unknown"]])
+def test_warehouse_scope_evidence_rejects_missing_or_invalid_persisted_scope(persisted):
+    assert _warehouse_scope_evidence("东仓库存按月汇总", persisted=persisted) is None
+
+
+def test_unspecified_warehouse_wording_does_not_scope_candidates():
+    memories = [
+        Memory(id="east", content="东仓库存按月汇总"),
+        Memory(id="west", content="西仓库存按月汇总"),
+    ]
+    assert {m.id for m in warehouse_candidates(memories, "仓库库存")} == {"east", "west"}
 
 
 def test_warehouse_change_drops_previous_background(settings, mem):

@@ -21,7 +21,7 @@ import time
 from contextvars import ContextVar
 from typing import NamedTuple
 
-from .memory import _warehouse_names
+from .memory import _warehouse_names, _warehouse_scope_evidence, _warehouse_scope_value
 
 RECALL_TOOL = "task_recall"
 CHUNK = 6000            # 一次取回最多多少字
@@ -161,7 +161,10 @@ def _hits(items: list[dict], terms: list[str], where: str, task: str, *, current
     for s in items:
         if s["name"] == RECALL_TOOL or not s["content"]:
             continue
-        source = {"task": task, "step": s["n"], "warehouses": sorted(_original_scope(s))}
+        scope = _original_scope(s)
+        if scope is None:
+            continue
+        source = {"task": task, "step": s["n"], "warehouses": sorted(scope)}
         ref = f"step={s['n']}" + (f", task={task}" if not current else "")
         c = s["content"]
         low = c.lower()
@@ -195,34 +198,145 @@ def _terms(query: str) -> list[str]:
     return out[:5]
 
 
-def _warehouse_scope(items: list[dict], query: str, goal: str) -> set[str]:
-    """只从本任务已完成的召回调用和目标继承范围，旧检查点按调用顺序恢复。"""
-    requested = _warehouse_names(query)
-    if requested:
+_MISSING = object()
+
+
+def _source_item(source: dict, items: list[dict], task: str, store):
+    source_task = str(source.get("task") or "").strip() or task
+    try:
+        step = int(source.get("step"))
+    except (TypeError, ValueError):
+        return None, source_task
+    source_items = items
+    if source_task != task:
+        if store is None:
+            return None, source_task
+        source_items = steps((store.checkpoint(source_task) or {}).get("messages") or [])
+    if not 1 <= step <= len(source_items):
+        return None, source_task
+    return source_items[step - 1], source_task
+
+
+def _persisted_scope(metadata: dict, items: list[dict] | None = None, task: str = "", store=None,
+                     *, include_sources: bool = False) -> set[str] | None:
+    """Normalize a persisted recall decision and verify each persisted source."""
+    if metadata.get("scope_known") is False:
+        return None
+    scope_present = "scope" in metadata
+    scope = _warehouse_scope_value(metadata.get("scope")) if scope_present else set()
+    if scope is None:
+        return None
+    source_scopes: list[set[str]] = []
+    for source in metadata.get("sources") or []:
+        if not isinstance(source, dict):
+            return None
+        if not str(source.get("task") or "").strip():
+            return None
+        raw = source.get("warehouses", _MISSING)
+        source_scope = _warehouse_scope_value(raw) if raw is not _MISSING else None
+        if raw is not _MISSING and (source_scope is None or not source_scope):
+            return None
+        source_item = None
+        if items is not None:
+            source_item, source_task = _source_item(source, items, task, store)
+            if source_item is None:
+                return None
+            if raw is _MISSING:
+                source_scope = _persisted_step_scope(source_item)
+            else:
+                actual_items = items if source_task == task else steps(
+                    (store.checkpoint(source_task) or {}).get("messages") or [])
+                actual = (_source_scope(actual_items, source_item, source_task, store, None)
+                          if source_item["name"] == RECALL_TOOL and "_recall" not in source_item
+                          else _original_scope(source_item))
+                if actual is None or (actual and actual != source_scope):
+                    return None
+        if source_scope is None:
+            return None
+        source_scopes.append(source_scope)
+        if scope_present and scope and source_scope and not source_scope <= scope:
+            return None
+    if (include_sources or not scope_present) and source_scopes:
+        scope = scope | set().union(*source_scopes)
+    return scope
+
+
+def _warehouse_scope(items: list[dict], query: str, goal: str, task: str = "", store=None) -> set[str] | None:
+    """Resolve one scope decision, preserving an explicit generic warehouse query."""
+    requested = _warehouse_names(query) if "仓" in query else set()
+    for item in items:
+        if item["name"] == RECALL_TOOL and "_recall" in item:
+            if _persisted_scope(item["_recall"], items, task, store) is None:
+                return None
+    if "仓" in query:
         return requested
     for item in reversed(items):
         if item["name"] == RECALL_TOOL:
             if "_recall" in item:
-                return set(item["_recall"]["scope"])
+                return _persisted_scope(item["_recall"], items, task, store)
             previous = _warehouse_names(str(item["args"].get("query") or ""))
+            if "仓" in str(item["args"].get("query") or ""):
+                return previous
             if previous:
                 return previous
     return _warehouse_names(goal)
 
 
-def _original_scope(item: dict) -> set[str]:
-    """仅对旧记录的整条原文补算仓区。召回片段另用来源元数据。"""
-    if "_warehouse" in item:
-        return set(item["_warehouse"])
-    text = item["content"]
-    return _warehouse_names(text) if "仓" in text else set()
+def _original_scope(item: dict) -> set[str] | None:
+    """Normalize the raw step's persisted and textual warehouse evidence."""
+    if item.get("name") == RECALL_TOOL and "_recall" in item:
+        return _persisted_scope(item["_recall"])
+    content = item.get("content", "")
+    if "_warehouse" not in item:
+        return set() if not _warehouse_names(content) else None
+    persisted = _warehouse_scope_value(item["_warehouse"])
+    if not persisted:
+        return None
+    return _warehouse_scope_evidence(content, persisted=persisted)
 
 
-def _warehouse_scoped(items: list[dict], query: str) -> list[dict]:
+def _persisted_step_scope(item: dict) -> set[str] | None:
+    """Backfill missing source scope only from scope already persisted on that step."""
+    if item.get("name") == RECALL_TOOL and "_recall" in item:
+        return _persisted_scope(item["_recall"]) or None
+    if "_warehouse" not in item:
+        return _original_scope(item)
+    persisted = _warehouse_scope_value(item["_warehouse"])
+    if not persisted:
+        return None
+    scope = _original_scope(item)
+    return scope if scope else None
+
+
+def _warehouse_scoped(items: list[dict], query: str | set[str] | None) -> list[dict]:
+    if isinstance(query, (set, frozenset)) or query is None:
+        return _warehouse_scoped_scope(items, query)
+    if "仓" not in query:
+        return _warehouse_scoped_scope(items, set())
     requested = _warehouse_names(query)
     if not requested:
-        return items
-    return [s for s in items if s["name"] != RECALL_TOOL and _original_scope(s) <= requested]
+        return _warehouse_scoped_scope(items, set())
+    return _warehouse_scoped_scope(items, requested)
+
+
+def _warehouse_scoped_scope(items: list[dict], scope: set[str] | None) -> list[dict]:
+    """Filter steps using the already resolved scope decision.
+
+    Unknown scope keeps generic steps available while dropping warehouse-bearing
+    or contradictory steps.
+    """
+    out = []
+    for item in items:
+        if item["name"] == RECALL_TOOL:
+            continue
+        source_scope = _original_scope(item)
+        if scope == set() and source_scope is not None:
+            out.append(item)
+        elif scope is None and source_scope == set():
+            out.append(item)
+        elif scope is not None and source_scope is not None and source_scope <= scope:
+            out.append(item)
+    return out
 
 
 def _source_scope(items: list[dict], item: dict, task: str, store, goal: str | None) -> set[str] | None:
@@ -231,13 +345,8 @@ def _source_scope(items: list[dict], item: dict, task: str, store, goal: str | N
     seen = set()
     while item["name"] == RECALL_TOOL:
         if "_recall" in item:
-            meta = item["_recall"]
-            required.update(meta["scope"])
-            for source in meta["sources"]:
-                if source["warehouses"] is None:
-                    return None
-                required.update(source["warehouses"])
-            return required
+            resolved = _persisted_scope(item["_recall"], items, task, store, include_sources=True)
+            return resolved
         key = (task, item["n"])
         if key in seen:
             return None
@@ -247,7 +356,9 @@ def _source_scope(items: list[dict], item: dict, task: str, store, goal: str | N
         if goal is None:
             meta = getattr(store, "meta", lambda _: None)(task)
             goal = (meta or {}).get("goal") or ""
-        generated = _warehouse_scope(before, str(args.get("query") or ""), goal)
+        generated = _warehouse_scope(before, str(args.get("query") or ""), goal, task, store)
+        if generated is None:
+            return None
         required.update(generated)
         if not args.get("step"):
             return required if generated else None
@@ -267,35 +378,54 @@ def _source_scope(items: list[dict], item: dict, task: str, store, goal: str | N
         if not 1 <= n <= len(items):
             return None
         item = items[n - 1]
-    return required | _original_scope(item)
+    leaf = _original_scope(item)
+    return None if leaf is None else required | leaf
 
 
 def tool_message(call_id: str, content: str, metadata: dict | None) -> dict:
     """仓区信息只存检查点，工具协议和原文不变。"""
     message = {"role": "tool", "tool_call_id": call_id, "content": content}
-    if metadata:
-        message["_recall"] = metadata
+    if metadata is not None:
+        normalized = dict(metadata)
+        scope = _persisted_scope(normalized)
+        normalized["scope"] = sorted(scope) if scope is not None else []
+        normalized["scope_known"] = scope is not None
+        sources = []
+        for source in normalized.get("sources") or []:
+            if not isinstance(source, dict):
+                continue
+            item = dict(source)
+            if "warehouses" in item:
+                source_scope = _warehouse_scope_value(item["warehouses"])
+                item["warehouses"] = sorted(source_scope) if source_scope is not None else None
+            sources.append(item)
+        normalized["sources"] = sources
+        message["_recall"] = normalized
     elif metadata is None and "仓" in content and (names := _warehouse_names(content)):
         message["_warehouse"] = sorted(names)
     return message
 
 
-def scoped_context(messages: list[dict], task: str, store, goal: str) -> tuple[list[dict], set[str]]:
+def scoped_context(messages: list[dict], task: str, store, goal: str) -> tuple[list[dict], set[str] | None]:
     """压缩前替换越界结果，保留调用配对、步号和完整检查点。"""
     items = steps(messages)
-    scope = _warehouse_scope(items, "", goal)
-    if not scope and not any("_warehouse" in item or "_recall" in item for item in items):
+    scope = _warehouse_scope(items, "", goal, task, store)
+    has_warehouse_evidence = any(
+        "_warehouse" in item or "_recall" in item or _warehouse_names(item.get("content", ""))
+        for item in items)
+    if not scope and not has_warehouse_evidence:
         return messages, scope
     view = list(messages)
     for item in items:
         index = item["index"]
         message = view[index]
-        if scope:
-            required = _source_scope(items, item, task, store, goal)
-            if required is None or not required <= scope:
-                # 检查员也用这份视图，保留程序判定工具失败或结果不明的前缀。
-                status = next((p for p in ("错误", "【结果不明】") if item["content"].startswith(p)), "")
-                message = {**message, "content": status + "（此步骤的原文不在当前仓区范围内。）"}
+        required = _source_scope(items, item, task, store, goal)
+        blocked = required is None or (scope is None and required != set()) or (
+            scope is not None and scope and not required <= scope)
+        if blocked:
+            # 检查员也用这份视图，保留程序判定工具失败或结果不明的前缀。
+            status = next((p for p in ("错误", "【结果不明】") if item["content"].startswith(p)), "")
+            message = {**message, "content": status + "（此步骤的原文不在当前仓区范围内。）"}
         if "_warehouse" in message or "_recall" in message:
             message = {k: v for k, v in message.items() if k not in ("_warehouse", "_recall")}
         view[index] = message
@@ -303,7 +433,7 @@ def scoped_context(messages: list[dict], task: str, store, goal: str) -> tuple[l
 
 
 def _read_scoped(items: list[dict], step: int, offset: int, task: str, store, goal: str | None,
-                 metadata: dict, *, history: bool) -> str:
+                 scope: set[str] | None, metadata: dict, *, history: bool) -> str:
     try:
         n = int(step)
     except (TypeError, ValueError):
@@ -314,8 +444,9 @@ def _read_scoped(items: list[dict], step: int, offset: int, task: str, store, go
         return f"错误：这次任务只有 {len(items)} 步（步号写在摘要和省略处）。"
     item = items[n - 1]
     where = f"以前的任务 {task} " if history else "这次任务"
-    scope = set(metadata["scope"])
     required = _source_scope(items, item, task, store, goal)
+    if required is None or (scope is None and required != set()):
+        return f"错误：{where}第 {n} 步的原文范围不明，不能按当前仓区范围取回。"
     if scope and (required is None or not required <= scope):
         return f"错误：{where}第 {n} 步的原文不在“{'、'.join(metadata['scope'])}”点名的仓区范围内。"
     metadata["sources"].append({"task": task, "step": n,
@@ -341,8 +472,10 @@ def recall(messages: list[dict], args: dict, store=None, current_task: str = "",
     now = steps(messages)
     if metadata is None:
         metadata = {}
-    metadata.update(scope=sorted(_warehouse_scope(now, query, goal)), sources=[])
-    scope = "、".join(metadata["scope"])
+    resolved_scope = _warehouse_scope(now, query, goal, current_task, store)
+    metadata.update(scope=sorted(resolved_scope) if resolved_scope is not None else [],
+                    scope_known=resolved_scope is not None, sources=[])
+    scope = resolved_scope
     if task and task != current_task:
         if store is None:
             return "错误：现在翻不了以前的任务。"
@@ -351,7 +484,7 @@ def recall(messages: list[dict], args: dict, store=None, current_task: str = "",
         if not old:
             return f"错误：找不到任务 {task} 的记录（编号对吗？用 query 再找一次）。"
         if step:
-            return _read_scoped(old, step, offset, task, store, None, metadata, history=True)
+            return _read_scoped(old, step, offset, task, store, None, scope, metadata, history=True)
         if query:
             scoped = _warehouse_scoped(old, scope)
             hits = sorted(_hits(scoped, _terms(query), f"任务 {task} ", task), key=lambda x: -x.score)
@@ -359,7 +492,7 @@ def recall(messages: list[dict], args: dict, store=None, current_task: str = "",
         return f"任务 {task} 有 {len(old)} 步：\n" + "\n".join(f"{x['n']}. {_label(x)}（{len(x['content'])} 字）"
                                                          for x in old[:60])
     if step:
-        return _read_scoped(now, step, offset, current_task, store, goal, metadata, history=False)
+        return _read_scoped(now, step, offset, current_task, store, goal, scope, metadata, history=False)
     if not query:
         lines = [f"这次任务做过的 {len(now)} 步（原文都还在；按 step 取回，或用 query 在里面找）："]
         lines += [f"{x['n']}. {_label(x)}（{len(x['content'])} 字）" for x in now if x["name"] != RECALL_TOOL][-80:]
