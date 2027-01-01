@@ -53,7 +53,6 @@ from . import diagnostics as diag
 from . import api_health
 from . import free_pool
 from . import routing
-from . import thinking_intensity
 from . import usage
 from . import voice as vc
 from .voice_calls import VoiceCalls, VoiceHandoff
@@ -88,7 +87,7 @@ from .api import memory as memory_api, task_detail as task_detail_api
 from .api import platforms as platforms_api
 from .api import workspace as workspace_api, permissions as permissions_api
 from .api import files as files_api
-from .api import model_groups as model_groups_api
+from .api import model_groups as model_groups_api, thinking_intensity as thinking_intensity_api
 from .api.common import LOCAL_HOSTS, check_base_url as _check_base_url, host_name as _host_name, mask as _mask
 from .model_trial import TRIAL_UNDO_ID, TrialHooks, undo_switch   # 试用/A-B 自动换/撤回：方法本体在 model_trial.py（server.py 只许变短）
 
@@ -3079,8 +3078,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "base_url": s.base_url,
                 "model": s.model,
                 "temperature": s.temperature,
-                "reasoning_intensity": s.reasoning_intensity,
-                "reasoning_intensity_status": thinking_intensity.status(s.base_url, s.model, s.reasoning_intensity),
+                **thinking_intensity_api.settings_fields(s),
                 "working_dir": str(s.working_dir),
                 "key_saved": bool(s.api_key),
                 "key_masked": _mask(s.api_key),
@@ -3170,8 +3168,7 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 _confirm("放宽权限：" + "、".join(looser))
             save_key()  # 确认被拒绝时不得提前写入 Key
             local["permissions"] = body.permissions.model_dump()
-            if body.reasoning_intensity in ("quick", "standard", "deep"):
-                local["reasoning_intensity"] = body.reasoning_intensity
+            thinking_intensity_api.apply_settings(local, body.reasoning_intensity)
             if body.verify is not None:
                 local["verify"] = "auto" if body.verify else "off"
             budget = {k: v for k, v in (local.get("budget") if isinstance(local.get("budget"), dict) else {}).items()
