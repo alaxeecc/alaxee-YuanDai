@@ -213,6 +213,7 @@ class Delegate:
         self.purpose_getter, self.local_getter = purpose_getter, local_getter
         self.events = events                   # 记一条事件到她这个任务（Agent 给 run.event）
         self._rounds: dict[str, int] = {}
+        self._round_lock = threading.Lock()
 
     def _allow(self) -> set[str]:
         out = set()
@@ -236,14 +237,35 @@ class Delegate:
         if llm is None:
             return "错误：现在没有能用的模型"
         key = self.task_getter() or "-"
-        used = self._rounds.get(key, 0)
-        if used >= MAX_ROUNDS:
-            return (f"错误：这件事已经派过 {MAX_ROUNDS} 轮了——先把拿到的用起来，"
-                    "还需要就自己接着做（每轮最多 3 个助手，钱要花在刀刃上）。")
-        self._rounds[key] = used + 1
-        if len(self._rounds) > ROUND_KEEP:
-            for k in list(self._rounds)[:len(self._rounds) - ROUND_KEEP]:
-                self._rounds.pop(k, None)
+        if self.store is not None and hasattr(self.store, "delegate_round"):
+            with self.store.delegate_round(key) as round_:
+                if not round_.allowed:
+                    return round_.error
+                results = self._dispatch(items, allow, llm)
+                if self._round_succeeded(results):
+                    round_.commit = True
+                return self._result(results)
+
+        with self._round_lock:
+            used = self._rounds.get(key, 0)
+            if used >= MAX_ROUNDS:
+                return (f"错误：这件事已经派过 {MAX_ROUNDS} 轮了——先把拿到的用起来，"
+                        "还需要就自己接着做（每轮最多 3 个助手，钱要花在刀刃上）。")
+            results = self._dispatch(items, allow, llm)
+            if self._round_succeeded(results):
+                self._rounds[key] = used + 1
+                if len(self._rounds) > ROUND_KEEP:
+                    for old_key in list(self._rounds)[:len(self._rounds) - ROUND_KEEP]:
+                        self._rounds.pop(old_key, None)
+            return self._result(results)
+
+    @staticmethod
+    def _round_succeeded(results: list[dict]) -> bool:
+        return any(r["report"] and not r["failed"] for r in results)
+
+    def _dispatch(self, items: list[dict], allow: set[str], llm: Any) -> list[dict]:
+        from . import pulse as pulse_mod
+
         pulse = pulse_mod.current()
         many = len(items) > 1
 
@@ -298,7 +320,7 @@ class Delegate:
                             tasks=[r["task"] for r in results])
             except Exception:  # noqa: BLE001
                 pass
-        return self._result(results)
+        return results
 
     def _child(self, goal: str):
         parent = self.task_getter() or ""
