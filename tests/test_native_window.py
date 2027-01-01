@@ -64,6 +64,8 @@ class FakeWebview:
 
 def _run(win: nw.NativeWindow, during):
     """在后台“开窗口”，during() 模拟用户 / 托盘的操作，最后等窗口真的关掉。"""
+    # 离线假窗口没有 WinForms，直接把测试回调当作窗口线程执行。
+    win.on_ui = lambda fn, **_kwargs: fn()
     t = threading.Thread(target=win.run, daemon=True)
     t.start()
     for _ in range(100):
@@ -221,11 +223,86 @@ def test_caption_colors_are_windows_colorrefs():
     assert nw.colorref((0xF3, 0xED, 0xE7)) == 0xE7EDF3
 
 
+def test_window_calls_use_ui_dispatch_and_stop_after_quit(tmp_path, monkeypatch):
+    from yuandai import window_frame
+
+    dispatched = []
+
+    def dispatch(form):
+        dispatched.append(form)
+        return lambda fn: fn()
+
+    monkeypatch.setattr(window_frame, "run_on", dispatch)
+    fake = FakeWebview()
+    win = nw.NativeWindow("http://x", tmp_path, webview_module=fake)
+    win.window = fake.create_window("远黛", "http://x")
+    win.window.native = object()
+
+    assert win.on_ui(lambda: "ok") == "ok"
+    assert dispatched == [win.window.native]
+    win.quit()
+    assert "destroy" in win.window.calls
+    assert win.on_ui(lambda: "late") is None
+
+
+def test_show_runs_post_show_handle_initialization_on_ui_thread(tmp_path, monkeypatch):
+    from yuandai import window_frame
+
+    class Handle:
+        def __init__(self):
+            self.threads = []
+
+        def ToInt64(self):
+            self.threads.append(threading.current_thread().name)
+            return 42
+
+    def dispatch(_form):
+        def call(fn):
+            result = []
+            errors = []
+
+            def invoke():
+                try:
+                    result.append(fn())
+                except BaseException as exc:  # pragma: no cover - test bridge
+                    errors.append(exc)
+
+            thread = threading.Thread(target=invoke, name="window-ui")
+            thread.start()
+            thread.join()
+            if errors:
+                raise errors[0]
+            return result[0] if result else None
+
+        return call
+
+    fake = FakeWebview()
+    win = nw.NativeWindow("http://x", tmp_path, webview_module=fake)
+    win.window = fake.create_window("远黛", "http://x")
+    handle = Handle()
+    win.window.native = type("Native", (), {"Handle": handle})()
+    win.save_placement = lambda: None
+    win._place = lambda _hwnd: None
+    win._icon_setup = lambda: None
+    win._watch_load = lambda: None
+    monkeypatch.setattr(nw, "unminimize", lambda _window: None)
+    monkeypatch.setattr(nw, "dark_caption", lambda _hwnd: True)
+    monkeypatch.setattr(window_frame, "run_on", dispatch)
+
+    caller = threading.Thread(target=win.show, name="tray-thread")
+    caller.start()
+    caller.join()
+
+    assert handle.threads and set(handle.threads) == {"window-ui"}
+    win.quit()
+
+
 def test_desktop_uses_own_window_and_tray_quit_closes_it(tmp_path, monkeypatch):
     """托盘里点“退出远黛”：窗口跟着关（用户反馈：以前退出了，窗口还开着）。"""
     fake = FakeWebview()
     monkeypatch.setattr(nw, "available", lambda: True)
     real = nw.NativeWindow
+    monkeypatch.setattr(real, "on_ui", lambda self, fn, **_kwargs: fn())
     monkeypatch.setattr(nw, "NativeWindow", lambda *a, **k: real(*a, webview_module=fake, **k))
     monkeypatch.setattr(desktop, "quit_mark", lambda: tmp_path / "quit-requested")
     d = desktop.Desktop()

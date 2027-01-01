@@ -195,12 +195,20 @@ class WindowApi:
         self._owner = owner          # NativeWindow：有 frame / window / on_ui
 
     def _frame(self) -> Frame | None:
+        if getattr(self._owner, "_quitting", False):
+            return None
         f = getattr(self._owner, "frame", None)
         return f if f is not None and f.installed else None
 
+    def _active(self) -> bool:
+        return not getattr(self._owner, "_quitting", False) and getattr(self._owner, "window", None) is not None
+
     def state(self) -> dict:
         f = self._frame()
-        return {"frameless": f is not None, "max": bool(f and f.is_max())}
+        if f is None:
+            return {"frameless": False, "max": False}
+        state = self._owner.on_ui(lambda: {"frameless": True, "max": bool(f.is_max())})
+        return state if isinstance(state, dict) else {"frameless": False, "max": False}
 
     def drag(self, edge: str = "caption") -> bool:
         f = self._frame()
@@ -210,21 +218,28 @@ class WindowApi:
 
     def minimize(self) -> None:
         w = self._owner.window
-        if w is not None:
-            w.minimize()
+        if self._active() and w is not None:
+            self._owner.on_ui(lambda: w.minimize())
 
     def toggle_max(self) -> dict:
         w, f = self._owner.window, self._frame()
-        if w is not None:
+        if not self._active() or w is None:
+            return {"frameless": False, "max": False}
+
+        def toggle() -> dict:
             if f is not None and f.is_max():
                 w.restore()
             else:
                 w.maximize()
-        return self.state()
+            return {"frameless": f is not None, "max": bool(f and f.is_max())}
+
+        state = self._owner.on_ui(toggle)
+        return state if isinstance(state, dict) else {"frameless": False, "max": False}
 
     def close(self) -> None:
         """和原来标题栏上的 × 一样：只是收起来（托盘里再打开）。"""
-        self._owner.hide_to_tray()
+        if self._active():
+            self._owner.hide_to_tray()
 
     def hotkey(self, on: bool = True) -> dict:
         """全局快捷键（Ctrl+Alt+空格 叫她接电话）开 / 关：页面按语音设置调。"""
@@ -237,12 +252,12 @@ class WindowApi:
     def pick_folder(self, start: str = "") -> str | None:
         """设置里“工作文件夹”的“选择文件夹…”：弹系统的选择框，返回选中的路径（取消 = ""；弹不出来 = None，页面换别的办法）。"""
         w = getattr(self._owner, "window", None)
-        if w is None:
+        if not self._active() or w is None:
             return None
         try:
             import webview  # type: ignore
             kind = getattr(getattr(webview, "FileDialog", None), "FOLDER", None) or getattr(webview, "FOLDER_DIALOG", 20)
-            got = w.create_file_dialog(kind, directory=start or "")
+            got = self._owner.on_ui(lambda: w.create_file_dialog(kind, directory=start or ""))
         except Exception:  # noqa: BLE001 — 弹不出来：页面换别的办法
             return None
         if not got:
