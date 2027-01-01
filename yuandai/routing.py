@@ -237,6 +237,12 @@ class RoutedLLM:
         from .router import guard, order, resume as resume_mod
         from .router.log import Trace, get_log
         from .usage import Blocked
+        # These fields describe this request's outcome.  Clear them before
+        # arranging the chain so a failed request cannot expose the previous
+        # successful model or fallback notice to the next request.
+        self.used = ""
+        self.switched = ""
+        self.notice = ""
         health = api_health.get_health()
         chars = 0
         if health is not None:

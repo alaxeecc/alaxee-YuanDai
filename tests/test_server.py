@@ -294,6 +294,25 @@ def test_settings_change_while_she_answers_applies_after_the_turn(env):
     st.turn_over()                                                            # 没有待换的：什么都不做
 
 
+def test_busy_switch_clears_task_state_when_the_new_model_is_applied(env):
+    c, st = env["client"], env["state"]
+    assert save(c, env["work"]).status_code == 200
+    old_agent = st.agent
+    token = st.claim_turn(resuming="old-task")
+    assert token is not None
+    from yuandai.agent import StepRecord
+    st.record_active_task(StepRecord("task", {"task_id": "old-task"}))
+
+    switched = c.post("/api/switch", json={"model": "deepseek-reasoner"})
+    assert switched.status_code == 200 and switched.json()["applied"] is False
+    assert st.agent is old_agent and st.active_task_id == "old-task" and st.reload_pending
+
+    st.turn_over(token)
+    assert not st.busy and st.active_job is None and st.active_task_id == ""
+    assert st.resuming_task_id == "" and not st.reload_pending
+    assert st.agent is not old_agent and st.settings.model == "deepseek-reasoner"
+
+
 def test_restore_and_switch_during_chat_keep_one_agent_until_saved(env, monkeypatch):
     """真实请求和会话存取；只替换模型、外部重连。流结束时轮末换实例可能还没做完。"""
     from concurrent.futures import ThreadPoolExecutor
