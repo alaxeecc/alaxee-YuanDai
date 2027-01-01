@@ -12,7 +12,8 @@ import pytest
 
 from yuandai.config import Settings
 from yuandai.context import Compactor, SEGMENT_SHARE_CLOUD, default_share, total_size
-from yuandai.recall import RECALL_TOOL, best_passages, recall, steps
+from yuandai.memory import _warehouse_names
+from yuandai.recall import RECALL_TOOL, best_passages, recall, scoped_context, steps
 from yuandai.tasks import TaskStore
 from yuandai.verify import _clauses, _dedupe, _evidence, _recheck_passages, verify
 
@@ -130,13 +131,17 @@ def test_recall_searches_earlier_tasks_when_this_one_has_nothing(tmp_path):
     assert DEEP in read and "以前的任务" in read
 
 
-def _warehouse_messages(*records: str) -> list[dict]:
+def _warehouse_messages(*records: str, persist_scope: bool = True) -> list[dict]:
     calls = [{"id": f"w{i}", "type": "function",
               "function": {"name": "read_file", "arguments": json.dumps({"path": f"warehouse-{i}.txt"})}}
              for i in range(len(records))]
-    return ([{"role": "user", "content": "查仓区"}, {"role": "assistant", "content": "", "tool_calls": calls}]
-            + [{"role": "tool", "tool_call_id": f"w{i}", "content": text}
-               for i, text in enumerate(records)])
+    messages = [{"role": "user", "content": "查仓区"}, {"role": "assistant", "content": "", "tool_calls": calls}]
+    for i, text in enumerate(records):
+        message = {"role": "tool", "tool_call_id": f"w{i}", "content": text}
+        if persist_scope and (names := _warehouse_names(text)):
+            message["_warehouse"] = sorted(names)
+        messages.append(message)
+    return messages
 
 
 def test_recall_current_task_keeps_same_warehouse_and_drops_cross_warehouse():
@@ -152,6 +157,323 @@ def test_recall_current_step_keeps_same_warehouse_and_drops_cross_warehouse():
     cross = recall(msgs, {"step": 2, "query": "东仓 丁区"})
     assert "东仓丁区有 9 件" in same
     assert "西仓丁区有 29 件" not in same and "西仓丁区有 29 件" not in cross
+
+
+def test_recall_missing_source_scope_uses_only_persisted_source_evidence(tmp_path):
+    store = TaskStore(tmp_path / "tasks")
+    old = store.start("以前查仓区")
+    records = _warehouse_messages("东仓丁区有 9 件", "西仓丁区有 29 件")
+    records[-2]["_warehouse"] = ["东仓"]
+    old.checkpoint(records)
+    old.update(tool_calls=2)
+    messages = _warehouse_messages("没有结果") + [
+        {"role": "assistant", "tool_calls": [{"id": "r", "name": RECALL_TOOL,
+                                                   "arguments": {"query": "东仓 丁区"}}]},
+        {"role": "tool", "tool_call_id": "r", "content": "东仓结果",
+         "_recall": {"scope": ["东仓"], "sources": [{"task": old.task_id, "step": 1}]}},
+    ]
+    metadata = {}
+    same = recall(messages, {"task": old.task_id, "step": 1}, store, "current")
+    cross = recall(messages, {"task": old.task_id, "step": 2}, store, "current", metadata=metadata)
+    assert "东仓丁区有 9 件" in same and "西仓丁区有 29 件" not in same
+    assert "仓区范围" in cross and "西仓丁区有 29 件" not in cross
+    assert metadata["scope"] == ["东仓"]
+
+
+def test_recall_persisted_scope_is_used_by_follow_up_step_reads():
+    messages = _warehouse_messages("东仓丁区有 9 件", "西仓丁区有 29 件") + [
+        {"role": "assistant", "tool_calls": [{"id": "r", "name": RECALL_TOOL,
+                                                   "arguments": {"query": "东仓 丁区"}}]},
+        {"role": "tool", "tool_call_id": "r", "content": "东仓结果",
+         "_recall": {"scope": ["东仓"], "sources": [{"task": "current", "step": 1,
+                                                        "warehouses": ["东仓"]}]}},
+    ]
+    got = recall(messages, {"step": 1}, current_task="current")
+    assert "东仓丁区有 9 件" in got and "西仓丁区有 29 件" not in got
+
+
+_MISSING_SOURCE_WAREHOUSES = object()
+
+
+def _persisted_source_case(tmp_path, source_kind, warehouses=_MISSING_SOURCE_WAREHOUSES,
+                           persist_source=True, conflict_source=False):
+    store = TaskStore(tmp_path / source_kind)
+    current_task = "current"
+    source_task = current_task
+    if source_kind == "child":
+        parent = store.start("查仓区")
+        current_task = parent.task_id
+        source = store.start_child(parent.task_id, "查东仓")
+        source_task = source.task_id
+        source_records = _warehouse_messages("东仓丁区有 9 件", "西仓丁区有 29 件",
+                                            persist_scope=persist_source)
+        if conflict_source:
+            source_records[-2]["_warehouse"] = ["西仓"]
+        source.checkpoint(source_records)
+        source.update(tool_calls=2)
+    elif source_kind == "history":
+        source = store.start("以前查仓区")
+        source_task = source.task_id
+        source_records = _warehouse_messages("东仓丁区有 9 件", "西仓丁区有 29 件",
+                                            persist_scope=persist_source)
+        if conflict_source:
+            source_records[-2]["_warehouse"] = ["西仓"]
+        source.checkpoint(source_records)
+        source.update(tool_calls=2)
+        current_task = store.start("现在查仓区").task_id
+    current_records = ("东仓丁区有 9 件", "西仓丁区有 29 件") if source_kind == "current" else ("没有结果",)
+    current_messages = _warehouse_messages(*current_records, persist_scope=persist_source)
+    if conflict_source and source_kind == "current":
+        current_messages[-2]["_warehouse"] = ["西仓"]
+    source = {"task": source_task, "step": 1}
+    if warehouses is not _MISSING_SOURCE_WAREHOUSES:
+        source["warehouses"] = warehouses
+    messages = current_messages + [
+        {"role": "assistant", "tool_calls": [{"id": "r", "name": RECALL_TOOL,
+                                                   "arguments": {"query": "东仓 丁区"}}]},
+        {"role": "tool", "tool_call_id": "r", "content": "东仓结果",
+         "_recall": {"scope": ["东仓"],
+                     "sources": [source]}},
+    ]
+    return store, messages, current_task, source_task
+
+
+@pytest.mark.parametrize("warehouses", [None, [], "unknown"])
+@pytest.mark.parametrize("source_kind", ["current", "child", "history"])
+def test_recall_rejects_explicit_unknown_persisted_source_scope(tmp_path, warehouses, source_kind):
+    store, messages, current_task, source_task = _persisted_source_case(tmp_path, source_kind, warehouses)
+    got = recall(messages, {"task": source_task, "step": 1}, store, current_task)
+    assert "东仓丁区有 9 件" not in got
+    assert "范围不明" in got
+
+
+@pytest.mark.parametrize("source_kind", ["current", "child", "history"])
+def test_recall_rejects_missing_persisted_source_scope_without_trusted_evidence(tmp_path, source_kind):
+    store, messages, current_task, source_task = _persisted_source_case(
+        tmp_path, source_kind, persist_source=False)
+    got = recall(messages, {"task": source_task, "step": 1}, store, current_task)
+    assert "东仓丁区有 9 件" not in got
+    assert "范围不明" in got
+
+
+def test_recall_content_evidence_conflict_is_rejected():
+    messages = _warehouse_messages("西仓丁区有 29 件")
+    messages[-1]["_warehouse"] = ["东仓"]
+    got = recall(messages, {"query": "东仓 丁区"})
+    assert "西仓丁区有 29 件" not in got and "没有找到" in got
+
+
+def test_recall_unspecified_warehouse_wording_does_not_scope_results():
+    messages = _warehouse_messages("东仓丁区有 9 件", "西仓丁区有 29 件")
+    got = recall(messages, {"query": "仓库 丁区"})
+    assert "东仓丁区有 9 件" in got and "西仓丁区有 29 件" in got
+
+
+@pytest.mark.parametrize("query", ["丁区", "仓库 丁区"])
+def test_recall_conflicting_record_is_rejected_for_unscoped_query(query):
+    messages = _warehouse_messages("东仓丁区有 9 件")
+    messages[-1]["_warehouse"] = ["西仓"]
+    got = recall(messages, {"query": query})
+    assert "东仓丁区有 9 件" not in got and "没有找到" in got
+
+
+@pytest.mark.parametrize("args", [
+    {"query": "丁区"},
+    {"query": "仓库 丁区"},
+    {"step": 1},
+    {"step": 1, "query": "丁区"},
+    {"step": 1, "query": "仓库 丁区"},
+])
+def test_recall_empty_scope_does_not_pass_conflict_for_step_or_context(args):
+    messages = _warehouse_messages("东仓丁区有 9 件")
+    messages[-1]["_warehouse"] = ["西仓"]
+    metadata = {}
+    got = recall(messages, args, current_task="current", metadata=metadata)
+    assert "东仓丁区有 9 件" not in got
+    assert metadata["sources"] == []
+    view, scope = scoped_context(messages, "current", None, "")
+    assert scope == set()
+    assert "东仓丁区有 9 件" not in view[-1]["content"]
+
+
+@pytest.mark.parametrize("warehouses", [None, [], "", "unknown", ["unknown"], ["西仓"]])
+@pytest.mark.parametrize("source_kind", ["current", "child", "history"])
+@pytest.mark.parametrize("query", ["东仓 丁区", "仓库 丁区"])
+def test_recall_invalid_persisted_sources_block_query_scope(
+    tmp_path, warehouses, source_kind, query
+):
+    store, messages, current_task, source_task = _persisted_source_case(
+        tmp_path, source_kind, warehouses, persist_source=False)
+    metadata = {}
+    got = recall(messages, {"query": query}, store, current_task, metadata=metadata)
+    assert "东仓丁区有 9 件" not in got
+    assert metadata["sources"] == []
+
+
+@pytest.mark.parametrize("source_kind", ["current", "child", "history"])
+def test_recall_invalid_persisted_sources_block_step_and_follow_up_reread(tmp_path, source_kind):
+    store, messages, current_task, source_task = _persisted_source_case(
+        tmp_path, source_kind, None, persist_source=False)
+    for args in (
+        {"task": source_task, "step": 1, "query": "东仓 丁区"},
+        {"task": source_task, "step": 1},
+    ):
+        metadata = {}
+        got = recall(messages, args, store, current_task, metadata=metadata)
+        assert "东仓丁区有 9 件" not in got
+        assert "范围不明" in got
+        assert metadata["sources"] == []
+
+
+@pytest.mark.parametrize("warehouses", [_MISSING_SOURCE_WAREHOUSES, None, [], "", "unknown",
+                                        ["unknown"], ["西仓"]])
+@pytest.mark.parametrize("source_kind", ["current", "child", "history"])
+def test_recall_scope_negative_matrix_rejects_query_step_reread_and_context(
+    tmp_path, warehouses, source_kind
+):
+    store, messages, current_task, source_task = _persisted_source_case(
+        tmp_path, source_kind, warehouses, persist_source=False)
+    for args in (
+        {"query": "东仓 丁区"},
+        {"query": "仓库 丁区"},
+        {"task": source_task, "step": 1},
+        {"task": source_task, "step": 1, "query": "东仓 丁区"},
+        {"task": source_task, "step": 1, "query": "仓库 丁区"},
+    ):
+        metadata = {}
+        got = recall(messages, args, store, current_task, metadata=metadata)
+        assert "东仓丁区有 9 件" not in got
+        assert metadata["sources"] == []
+    view, _scope = scoped_context(messages, current_task, store, "")
+    assert "东仓丁区有 9 件" not in json.dumps(view, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("source", [
+    {"step": 1, "warehouses": ["东仓"]},
+    {"task": "missing-task", "step": 1, "warehouses": ["东仓"]},
+])
+def test_recall_scope_negative_matrix_rejects_missing_or_unknown_source_task(tmp_path, source):
+    store = TaskStore(tmp_path / "tasks")
+    current = store.start("现在查仓区")
+    messages = _warehouse_messages("东仓丁区有 9 件", persist_scope=False) + [
+        {"role": "assistant", "tool_calls": [{"id": "r", "name": RECALL_TOOL,
+                                                   "arguments": {"query": "东仓 丁区"}}]},
+        {"role": "tool", "tool_call_id": "r", "content": "东仓结果",
+         "_recall": {"scope": ["东仓"], "sources": [source]}},
+    ]
+    for args in (
+        {"query": "东仓 丁区"},
+        {"query": "仓库 丁区"},
+        {"task": source.get("task") or current.task_id, "step": 1},
+        {"task": source.get("task") or current.task_id, "step": 1, "query": "东仓 丁区"},
+    ):
+        metadata = {}
+        got = recall(messages, args, store, current.task_id, metadata=metadata)
+        assert "东仓丁区有 9 件" not in got
+        assert metadata["sources"] == []
+    view, _scope = scoped_context(messages, current.task_id, store, "")
+    assert "东仓丁区有 9 件" not in json.dumps(view, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("source_kind", ["current", "child", "history"])
+def test_recall_scope_negative_matrix_rejects_content_scope_conflict(
+    tmp_path, source_kind
+):
+    store, messages, current_task, source_task = _persisted_source_case(
+        tmp_path, source_kind, ["东仓"], persist_source=True, conflict_source=True)
+    for args in (
+        {"query": "东仓 丁区"},
+        {"query": "仓库 丁区"},
+        {"task": source_task, "step": 1},
+        {"task": source_task, "step": 1, "query": "东仓 丁区"},
+    ):
+        metadata = {}
+        got = recall(messages, args, store, current_task, metadata=metadata)
+        assert "东仓丁区有 9 件" not in got
+        assert metadata["sources"] == []
+    view, _scope = scoped_context(messages, current_task, store, "")
+    assert "东仓丁区有 9 件" not in json.dumps(view, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("source_kind", ["current", "child", "history"])
+def test_recall_query_words_cannot_restore_unpersisted_warehouse_scope(tmp_path, source_kind):
+    store = TaskStore(tmp_path / source_kind)
+    if source_kind == "current":
+        current_task = "current"
+        source_task = current_task
+        messages = _warehouse_messages("东仓丁区有 9 件", persist_scope=False)
+    elif source_kind == "child":
+        parent = store.start("查仓区")
+        current_task = parent.task_id
+        child = store.start_child(parent.task_id, "查东仓")
+        source_task = child.task_id
+        child.checkpoint(_warehouse_messages("东仓丁区有 9 件", persist_scope=False))
+        child.update(tool_calls=1)
+        messages = _warehouse_messages("没有结果", persist_scope=False)
+    else:
+        old = store.start("以前查仓区")
+        source_task = old.task_id
+        old.checkpoint(_warehouse_messages("东仓丁区有 9 件", persist_scope=False))
+        old.update(tool_calls=1)
+        current_task = store.start("现在查仓区").task_id
+        messages = _warehouse_messages("没有结果", persist_scope=False)
+    for args in ({"query": "东仓 丁区"}, {"query": "仓库 丁区"}):
+        metadata = {}
+        got = recall(messages, args, store, current_task, metadata=metadata)
+        assert "东仓丁区有 9 件" not in got
+        assert metadata["sources"] == []
+    for args in ({"task": source_task, "step": 1},
+                 {"task": source_task, "step": 1, "query": "东仓 丁区"}):
+        metadata = {}
+        got = recall(messages, args, store, current_task, metadata=metadata)
+        assert "东仓丁区有 9 件" not in got
+        assert metadata["sources"] == []
+    view, _scope = scoped_context(messages, current_task, store, "")
+    assert "东仓丁区有 9 件" not in json.dumps(view, ensure_ascii=False)
+
+
+def test_recall_query_rejects_an_earlier_invalid_persisted_recall():
+    messages = _warehouse_messages("东仓丁区有 9 件")
+    messages += [
+        {"role": "assistant", "tool_calls": [{"id": "bad", "name": RECALL_TOOL,
+                                                   "arguments": {"query": "东仓 丁区"}}]},
+        {"role": "tool", "tool_call_id": "bad", "content": "错误结果",
+         "_recall": {"scope": ["东仓"],
+                     "sources": [{"task": "current", "step": 1, "warehouses": None}]}},
+        {"role": "assistant", "tool_calls": [{"id": "good", "name": RECALL_TOOL,
+                                                   "arguments": {"query": "东仓 丁区"}}]},
+        {"role": "tool", "tool_call_id": "good", "content": "东仓结果",
+         "_recall": {"scope": ["东仓"],
+                     "sources": [{"task": "current", "step": 1, "warehouses": ["东仓"]}]}},
+    ]
+    metadata = {}
+    got = recall(messages, {"query": "东仓 丁区"}, current_task="current", metadata=metadata)
+    assert "东仓丁区有 9 件" not in got
+    assert metadata["sources"] == []
+
+
+def test_recall_missing_source_task_blocks_query_scope(tmp_path):
+    store = TaskStore(tmp_path / "tasks")
+    messages = _warehouse_messages("没有结果") + [
+        {"role": "assistant", "tool_calls": [{"id": "r", "name": RECALL_TOOL,
+                                                   "arguments": {"query": "东仓 丁区"}}]},
+        {"role": "tool", "tool_call_id": "r", "content": "东仓结果",
+         "_recall": {"scope": ["东仓"],
+                     "sources": [{"task": "missing-task", "step": 1, "warehouses": None}]}},
+    ]
+    metadata = {}
+    got = recall(messages, {"query": "东仓 丁区"}, store, "current", metadata=metadata)
+    assert "东仓丁区有 9 件" not in got
+    assert metadata["sources"] == []
+
+
+def test_scoped_context_rejects_conflicting_warehouse_evidence():
+    messages = _warehouse_messages("东仓丁区有 9 件")
+    messages[-1]["_warehouse"] = ["西仓"]
+    view, scope = scoped_context(messages, "task", None, "")
+    assert scope == set()
+    assert "东仓丁区有 9 件" not in view[-1]["content"]
+    assert "不在当前仓区范围" in view[-1]["content"]
 
 
 def test_recall_child_task_keeps_same_warehouse_and_drops_cross_warehouse(tmp_path):

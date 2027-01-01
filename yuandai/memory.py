@@ -1006,6 +1006,51 @@ def _warehouse_names(text: str) -> set[str]:
     return names
 
 
+def _warehouse_scope_value(value) -> set[str] | None:
+    """Normalize persisted warehouse names, rejecting malformed or unknown values."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return set()
+        names = _warehouse_names(text)
+        return names or None
+    if isinstance(value, (list, tuple, set)):
+        names: set[str] = set()
+        for item in value:
+            part = _warehouse_scope_value(item)
+            if part is None:
+                return None
+            names.update(part)
+        return names
+    return None
+
+
+def _warehouse_scope_evidence(content: str = "", evidence: str = "", persisted=None) -> set[str] | None:
+    """Return one normalized scope from content, evidence, and persisted metadata.
+
+    An empty set means the text is generic or has no warehouse scope.  ``None`` means
+    the available evidence is malformed or contradictory and must be rejected.
+    """
+    scopes: list[set[str]] = []
+    content_scope = _warehouse_names(content)
+    if content_scope:
+        scopes.append(content_scope)
+    evidence_scope = _warehouse_names(evidence)
+    if evidence_scope:
+        scopes.append(evidence_scope)
+    if persisted is not None:
+        persisted_scope = _warehouse_scope_value(persisted)
+        if persisted_scope is None or not persisted_scope:
+            return None
+        scopes.append(persisted_scope)
+    if not scopes:
+        return set()
+    first = scopes[0]
+    return first if all(scope == first for scope in scopes[1:]) else None
+
+
 def warehouse_candidates(memories: list[Memory], query: str) -> list[Memory]:
     """只按本轮点名的仓筛选。无仓名的通用规则保留，混仓旧记录须整条在范围内。"""
     if "仓" not in query:
@@ -1013,7 +1058,9 @@ def warehouse_candidates(memories: list[Memory], query: str) -> list[Memory]:
     requested = _warehouse_names(query)
     if not requested:
         return memories
-    return [m for m in memories if _warehouse_names(m.content) <= requested]
+    return [m for m in memories
+            if (scope := _warehouse_scope_evidence(m.content, m.evidence)) is not None
+            and scope <= requested]
 
 
 def _search_text(m: Memory) -> str:
