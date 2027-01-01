@@ -33,6 +33,7 @@ import httpx
 from . import api_health, net
 from . import usage as usage_mod
 from .config import Settings
+from .thinking_intensity import resolve as resolve_thinking_intensity
 
 
 class LLM(Protocol):
@@ -709,6 +710,20 @@ def current_thinking() -> bool | None:
     return getattr(_think, "flag", None)
 
 
+def reasoning_intensity(level: str | None, fn: Callable[[], Any]) -> Any:
+    """在一次请求里附带通用思考强度意图。None 表示不改变调用方上下文。"""
+    prev = getattr(_think, "intensity", None)
+    _think.intensity = level
+    try:
+        return fn()
+    finally:
+        _think.intensity = prev
+
+
+def current_reasoning_intensity() -> str | None:
+    return getattr(_think, "intensity", None)
+
+
 def vendor_headers(base_url: str) -> dict:
     """个别服务要的额外请求头。Kilo 不填 Key 也给免费模型，但要像它自己的编辑器插件那样报上名字（同 magpie 的 kilo.go）。"""
     host = (urlparse(base_url or "").hostname or "").lower()
@@ -1220,6 +1235,9 @@ class OpenAICompatibleClient:
         flag = current_thinking()
         if self.settings.model == "yuandai-brain":
             wait_for_foreground()
+        intensity = current_reasoning_intensity()
+        if intensity is not None:
+            payload.update(resolve_thinking_intensity(self.settings.base_url, self.settings.model, intensity).params)
         if flag is not None and self.local and not self._no_think_switch:
             # llama.cpp（LocModel、LM Studio、远黛自己运行的本机大脑都是它）认这个：这一句想不想，不用去软件里点开关。
             # 想多久不限（以前按“他能等多久”算上限，写得慢的模型上限是 0，一句都不想；想超了把想的扔掉直接答——
