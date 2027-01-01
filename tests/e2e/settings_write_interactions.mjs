@@ -228,13 +228,14 @@ export async function auditWriteInteractions(page, width) {
   }));
 
   issues.push(...await runSuite(page, width, '试听语音', async () => {
-    const old = { api };
+    const old = { api, Audio: window.Audio };
     const btn = document.querySelector('#v-note-test');
     const res = document.querySelector('#v-note-result');
     const calls = [], pending = [], problems = [];
     const tick = () => new Promise((r) => setTimeout(r, 0));
     const settle = async () => { await tick(); await tick(); };
     const oldRes = { text: res.textContent, cls: res.className, busy: res.dataset.busy };
+    window.Audio = class { async play() {} };
     api = (path, body, ...args) => path === '/api/voice/note-test'
       ? new Promise((resolve, reject) => { calls.push({ path, body }); pending.push({ resolve, reject }); })
       : old.api(path, body, ...args);
@@ -261,11 +262,16 @@ export async function auditWriteInteractions(page, width) {
       if (!res.className.includes('ok')) problems.push('成功后结果没有成功样式');
       if (btn.disabled) problems.push('成功后按钮仍禁用');
       if (res.dataset.busy) problems.push('成功后 busy 标记没有清除');
+      window.Audio = class { async play() { throw new Error('模拟拒绝播放'); } };
+      btn.click();
+      pending.shift().resolve({ ok: true, seconds: 2, file: 'mock.wav' });
+      await settle();
+      if (!res.textContent.includes('播放失败') || !res.classList.contains('neg')) problems.push('播放被拒后未提示播放失败');
       return problems;
     } finally {
       while (pending.length) pending.shift().reject(new Error('模拟：测试结束'));
       await tick();
-      api = old.api; btn.disabled = false;
+      api = old.api; window.Audio = old.Audio; btn.disabled = false;
       res.textContent = oldRes.text; res.className = oldRes.cls;
       if (oldRes.busy === undefined) delete res.dataset.busy; else res.dataset.busy = oldRes.busy;
     }
