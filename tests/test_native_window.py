@@ -23,7 +23,7 @@ class FakeWindow:
         self.calls: list[str] = []
         self.destroyed = threading.Event()
         self.events = type("E", (), {})()
-        for name in ("closing", "shown", "loaded"):
+        for name in ("before_show", "closing", "shown", "loaded"):
             setattr(self.events, name, Event())
 
     def show(self):
@@ -243,6 +243,8 @@ def test_window_calls_use_ui_dispatch_and_stop_after_quit(tmp_path, monkeypatch)
     win.quit()
     assert "destroy" in win.window.calls
     assert win.on_ui(lambda: "late") is None
+    assert win.evaluate_js("window.late") is None
+    assert "js window.late" not in win.window.calls
 
 
 def test_show_runs_post_show_handle_initialization_on_ui_thread(tmp_path, monkeypatch):
@@ -294,6 +296,210 @@ def test_show_runs_post_show_handle_initialization_on_ui_thread(tmp_path, monkey
     caller.join()
 
     assert handle.threads and set(handle.threads) == {"window-ui"}
+    win.quit()
+
+
+def test_caption_hide_uses_window_ui_handle(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from yuandai import window_frame
+
+    class Handle:
+        def __init__(self):
+            self.threads = []
+
+        def ToInt64(self):
+            self.threads.append(threading.current_thread().name)
+            return 42
+
+    class InstalledFrame:
+        installed = False
+
+        def __init__(self, hwnd):
+            self.hwnd = hwnd
+
+        def install(self):
+            self.installed = True
+            return True
+
+    fake = FakeWebview()
+    win = nw.NativeWindow("http://x", tmp_path, webview_module=fake)
+    win.window = fake.create_window("远黛", "http://x")
+    handle = Handle()
+    win.window.native = SimpleNamespace(Handle=handle)
+    monkeypatch.setattr(window_frame, "Frame", InstalledFrame)
+
+    def dispatch(fn, **_kwargs):
+        result = []
+
+        def invoke():
+            result.append(fn())
+
+        thread = threading.Thread(target=invoke, name="window-ui")
+        thread.start()
+        thread.join()
+        return result[0] if result else None
+
+    monkeypatch.setattr(win, "on_ui", dispatch)
+    caller = threading.Thread(target=lambda: win.on_ui(win._hide_caption), name="tray-thread")
+    caller.start()
+    caller.join()
+    assert handle.threads == ["window-ui"]
+    assert win.frame is not None and win.frame.installed
+    win.quit()
+
+
+def test_tray_wake_reapplies_caption_before_and_after_restore(tmp_path, monkeypatch):
+    fake = FakeWebview()
+    win = nw.NativeWindow("http://x", tmp_path, webview_module=fake)
+    win.window = fake.create_window("远黛", "http://x")
+    win.window.native = object()
+    steps = []
+
+    win._hide_caption = lambda: steps.append("caption")
+    win._on_shown = lambda: steps.append("shown")
+    monkeypatch.setattr(nw, "unminimize", lambda _window: steps.append("unminimize"))
+    monkeypatch.setattr(win, "on_ui", lambda fn, **_kwargs: fn())
+
+    win.show()
+
+    assert steps == ["caption", "unminimize", "caption", "shown"]
+
+
+def test_shown_event_marshals_handle_initialization_to_window_ui(tmp_path, monkeypatch):
+    class Handle:
+        def __init__(self):
+            self.threads = []
+
+        def ToInt64(self):
+            self.threads.append(threading.current_thread().name)
+            return 42
+
+    fake = FakeWebview()
+    win = nw.NativeWindow("http://x", tmp_path, webview_module=fake)
+    win.window = fake.create_window("远黛", "http://x")
+    win.window.native = type("Native", (), {"Handle": Handle()})()
+    win._place = lambda _hwnd: None
+    win._icon_setup = lambda: None
+    win._watch_load = lambda: None
+    monkeypatch.setattr(nw, "dark_caption", lambda _hwnd: True)
+
+    def dispatch(fn, **_kwargs):
+        result = []
+
+        def invoke():
+            result.append(fn())
+
+        thread = threading.Thread(target=invoke, name="window-ui")
+        thread.start()
+        thread.join()
+        return result[0] if result else None
+
+    monkeypatch.setattr(win, "on_ui", dispatch)
+    caller = threading.Thread(target=win._on_shown_event, name="shown-callback")
+    caller.start()
+    caller.join()
+
+    assert win.window.native.Handle.threads and set(win.window.native.Handle.threads) == {"window-ui"}
+    win.quit()
+
+
+def test_loaded_room_probe_does_not_dispatch_evaluate_js_to_window_ui(tmp_path, monkeypatch):
+    fake = FakeWebview()
+    win = nw.NativeWindow("http://x", tmp_path, webview_module=fake)
+    win.window = fake.create_window("远黛", "http://x")
+    win._await_room = True
+    ui_calls = []
+    js_calls = []
+    paint_calls = []
+    win.window.evaluate_js = lambda script, callback: js_calls.append((script, callback, threading.current_thread().name))
+
+    def dispatch(fn, **_kwargs):
+        ui_calls.append(threading.current_thread().name)
+        result = []
+
+        def invoke():
+            result.append(fn())
+
+        thread = threading.Thread(target=invoke, name="window-ui")
+        thread.start()
+        thread.join()
+        return result[0] if result else None
+
+    monkeypatch.setattr(win, "on_ui", dispatch)
+    win._prepare_paint = lambda: paint_calls.append(threading.current_thread().name)
+
+    callback_thread = threading.Thread(target=win._on_loaded, name="loaded-callback")
+    callback_thread.start()
+    callback_thread.join()
+
+    assert ui_calls == ["loaded-callback"]
+    assert paint_calls == ["window-ui"]
+    assert js_calls[0][0] == "Promise.resolve(window.yuandaiRoomReady || false)"
+    assert js_calls[0][2] == "loaded-callback"
+    win.quit()
+
+
+def test_caption_hide_replaces_frame_for_a_new_window_handle(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from yuandai import window_frame
+
+    class Handle:
+        def __init__(self):
+            self.threads = []
+
+        def ToInt64(self):
+            self.threads.append(threading.current_thread().name)
+            return 84
+
+    class InstalledFrame:
+        def __init__(self, hwnd):
+            self.hwnd = hwnd
+            self.installed = True
+            self.refreshed = False
+
+        def refresh(self):
+            self.refreshed = True
+            return True
+
+        def install(self):
+            return True
+
+    fake = FakeWebview()
+    win = nw.NativeWindow("http://x", tmp_path, webview_module=fake)
+    win.window = fake.create_window("远黛", "http://x")
+    handle = Handle()
+    win.window.native = SimpleNamespace(Handle=handle)
+    stale = InstalledFrame(42)
+    win.frame = stale
+    created = []
+
+    class NewFrame(InstalledFrame):
+        def __init__(self, hwnd):
+            created.append(hwnd)
+            super().__init__(hwnd)
+
+    monkeypatch.setattr(window_frame, "Frame", NewFrame)
+
+    def dispatch(fn, **_kwargs):
+        result = []
+
+        def invoke():
+            result.append(fn())
+
+        thread = threading.Thread(target=invoke, name="window-ui")
+        thread.start()
+        thread.join()
+        return result[0] if result else None
+
+    monkeypatch.setattr(win, "on_ui", dispatch)
+    caller = threading.Thread(target=lambda: win.on_ui(win._hide_caption), name="tray-thread")
+    caller.start()
+    caller.join()
+
+    assert stale.refreshed is False
+    assert created == [84]
+    assert win.frame.hwnd == 84
+    assert handle.threads == ["window-ui"]
     win.quit()
 
 
