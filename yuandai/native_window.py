@@ -282,7 +282,7 @@ class NativeWindow:
         if before is not None and os.environ.get("YUANDAI_WINDOW_CAPTION") != "1":
             before += self._hide_caption           # 窗口第一次显示之前（窗口自己的线程里）就把标题栏藏掉，不闪一下
         self.window.events.closing += self._on_closing
-        self.window.events.shown += self._on_shown
+        self.window.events.shown += self._on_shown_event
         self.window.events.loaded += self._on_loaded
         for name in ("moved", "resized", "maximized", "restored"):     # 拖动、改大小停下一秒后记下位置
             ev = getattr(self.window.events, name, None)
@@ -316,8 +316,10 @@ class NativeWindow:
         if self._starting:
             self.on_ui(self._finish_paint)
         def show_window() -> bool:
+            self._hide_caption()
             w.show()
             unminimize(w)
+            self._hide_caption()
             if self.hwnd is None:
                 self._on_shown()
             return True
@@ -330,7 +332,7 @@ class NativeWindow:
     def _switch(self, mode: str) -> None:
         try:
             script = f"window.yuandaiOpen && window.yuandaiOpen({json.dumps(mode)})"
-            self.on_ui(lambda: self.window.evaluate_js(script))
+            self.evaluate_js(script)
         except Exception as e:  # noqa: BLE001 — 页面还没准备好：就停在原来的样子，不影响别的
             print(f"切到“{mode}”没成功：{type(e).__name__}: {e}", flush=True)
 
@@ -372,14 +374,24 @@ class NativeWindow:
 
     # -- 没有标题栏（12-03 他说标题栏要隐藏，换成相近的颜色也不行）
     def _hide_caption(self) -> None:
+        if os.environ.get("YUANDAI_WINDOW_CAPTION") == "1":
+            return
         try:
             from .window_frame import Frame
-            frame = Frame(int(self.window.native.Handle.ToInt64()))
+            hwnd = int(self.window.native.Handle.ToInt64())
+            if self.frame is not None and self.frame.installed and self.frame.hwnd == hwnd:
+                if self.frame.refresh():
+                    return
+            frame = Frame(hwnd)
             if frame.install():
                 self.frame = frame
                 print("远黛的窗口：标题栏藏起来了（拖动、最小化 / 最大化 / 关闭在页面右上角）", flush=True)
         except Exception as e:  # noqa: BLE001 — 藏不掉就留着原来的标题栏
             print(f"标题栏没能藏起来（照常能用）：{type(e).__name__}: {e}", flush=True)
+
+    def _on_shown_event(self) -> None:
+        """pywebview 的 shown 事件在后台回调线程执行，初始化必须回窗口线程。"""
+        self.on_ui(self._on_shown)
 
     def _run_on_window(self, fn: Callable[[Any], Any], *, allow_quitting: bool = False) -> Any:
         with self._ui_lock:
@@ -402,13 +414,14 @@ class NativeWindow:
         return self._run_on_window(lambda _window: fn(), allow_quitting=allow_quitting)
 
     def evaluate_js(self, script: str, callback: Callable[[Any], None] | None = None) -> Any:
-        """把页面脚本调用投递到窗口线程，并在退出后安全丢弃。"""
-        window = self.window
-        if window is None:
-            return None
-        return self.on_ui(
-            lambda: window.evaluate_js(script, callback) if callback is not None else window.evaluate_js(script)
-        )
+        """从调用线程调用页面脚本，避免阻塞窗口线程等待 WebView2 的结果。"""
+        with self._window_lock:
+            window = self.window
+            if window is None or self._quitting:
+                return None
+        if callback is None:
+            return window.evaluate_js(script)
+        return window.evaluate_js(script, callback)
 
     # -- 12-03 他说：最大化以后鼠标在界面上完全看不见。这边测不到他的电脑：最大化后看几次系统里的光标
     #    （显不显示、是不是空的、指着的是不是页面那个窗口），记进日志和云端（ui.cursor），开发者照着查。一次运行最多看 3 回
@@ -522,6 +535,7 @@ class NativeWindow:
                     self._room_timer.daemon = True
                     self._room_timer.start()
                 return
+        self._hide_caption()
         if self.hwnd is None:
             try:
                 self.hwnd = int(self.window.native.Handle.ToInt64())
@@ -575,13 +589,11 @@ class NativeWindow:
         if self._await_room:
             try:
                 self.on_ui(self._prepare_paint)
-                self.on_ui(lambda: self.window.evaluate_js(
-                    "Promise.resolve(window.yuandaiRoomReady || false)", self._reveal_room
-                ))
+                self.evaluate_js("Promise.resolve(window.yuandaiRoomReady || false)", self._reveal_room)
             except Exception:  # WebView2 脚本桥尚不可用，仍要让用户看到窗口
                 self._reveal_room(False)
         elif not self._styled:
-            self._on_shown()
+            self.on_ui(self._on_shown)
         if not self._mic_hooked:
             self._mic_hooked = allow_local_media(self.window, self.url)
 

@@ -155,6 +155,17 @@ class Frame:
             self.installed = False
         return self.installed
 
+    def refresh(self) -> bool:
+        """窗口重新显示或恢复后，重新计算客户区，让已安装的无标题栏样式继续生效。"""
+        if sys.platform != "win32" or not self.installed:
+            return False
+        try:
+            import ctypes
+            ctypes.windll.user32.SetWindowPos(self.hwnd, None, 0, 0, 0, 0, SWP_FLAGS)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def _max_inset(self) -> int:
         import ctypes
         user32 = ctypes.windll.user32

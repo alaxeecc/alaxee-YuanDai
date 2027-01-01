@@ -154,6 +154,24 @@ def test_frame_install_is_a_no_op_off_windows():
     assert wf.Frame(123).install() in (True, False)
 
 
+def test_installed_frame_can_refresh_after_window_restore(monkeypatch):
+    import ctypes
+
+    calls = []
+
+    class User32:
+        def SetWindowPos(self, *args):
+            calls.append(args)
+
+    monkeypatch.setattr(wf.sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=User32()), raising=False)
+    frame = wf.Frame(123)
+    frame.installed = True
+
+    assert frame.refresh() is True
+    assert calls == [(123, None, 0, 0, 0, 0, wf.SWP_FLAGS)]
+
+
 def test_native_window_hides_caption_before_first_show(tmp_path):
     class Ev(list):
         def __iadd__(self, fn):
