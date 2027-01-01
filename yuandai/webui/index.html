@@ -602,6 +602,14 @@
               <span>温度 <b id="temp-value">0.7</b> <small class="hint">数值越低，回答越一致；越高，措辞和内容变化越大。</small></span>
               <input id="f-temperature" type="range" min="0" max="1.5" step="0.1" value="0.7">
             </label>
+            <label class="field">
+              <span>思考强度 <small id="reasoning-intensity-status" class="hint"></small></span>
+              <select id="f-reasoning-intensity">
+                <option value="quick">快速</option>
+                <option value="standard">标准</option>
+                <option value="deep">深度</option>
+              </select>
+            </label>
             <!-- 工作目录搬到了 能力 → 文件与权限 最上面的“工作文件夹”（12-06 他：藏在这里找不到、改不了） -->
           </details>
         </div>

@@ -82,11 +82,13 @@ class Worker:
 
     def __init__(self, llm, tools, brief: str, allow: set[str], *, log: Callable[[str], None] = lambda _l: None,
                  alive: Callable[[], None] = lambda: None, stopped: Callable[[], bool] = lambda: False,
-                 run=None, think: bool | None = True, purpose: str = ""):
+                 run=None, think: bool | None = True, purpose: str = "",
+                 reasoning_level_getter: Callable[[], str] = lambda: "standard"):
         self.llm, self.tools, self.brief, self.allow = llm, tools, brief, allow
         self.log, self.alive, self.stopped = log, alive, stopped
         self.run = run                       # 子任务记录（TaskRun）；None = 不记
         self.think, self.purpose = think, purpose
+        self.reasoning_level_getter = reasoning_level_getter
         self.messages: list[dict] = []
         self.tool_calls_n = 0
         self.model_calls = 0
@@ -100,7 +102,7 @@ class Worker:
         return out
 
     def _ask(self, tools: list[dict] | None) -> dict:
-        from .models import StreamAbandoned, chat_with, thinking
+        from .models import StreamAbandoned, chat_with, reasoning_intensity, thinking
         from .usage import as_purpose
 
         def alive() -> None:
@@ -113,7 +115,8 @@ class Worker:
         go = (lambda: as_purpose(self.purpose, call)) if self.purpose else call
         self.model_calls += 1
         try:
-            return thinking(self.think, go)
+            level = self.reasoning_level_getter() or "standard"
+            return thinking(self.think, lambda: reasoning_intensity(level, go))
         except StreamAbandoned as e:
             raise Stop() from e
 
@@ -207,10 +210,12 @@ class Delegate:
 
     def __init__(self, tools, llm_getter: Callable[[], Any], store=None, task_getter: Callable[[], str] = lambda: "",
                  purpose_getter: Callable[[], str] = lambda: "", local_getter: Callable[[], bool] = lambda: False,
-                 events: Callable[..., None] | None = None):
+                 events: Callable[..., None] | None = None,
+                 reasoning_level_getter: Callable[[], str] = lambda: "standard"):
         self.tools = tools
         self.llm_getter, self.store, self.task_getter = llm_getter, store, task_getter
         self.purpose_getter, self.local_getter = purpose_getter, local_getter
+        self.reasoning_level_getter = reasoning_level_getter
         self.events = events                   # 记一条事件到她这个任务（Agent 给 run.event）
         self._rounds: dict[str, int] = {}
 
@@ -268,7 +273,8 @@ class Delegate:
             names = (want & allow) if want else allow
             run = self._child(goal)
             w = Worker(llm, self.tools, goal, names, log=logger(goal[:12]), alive=alive, stopped=stopped,
-                       run=run, purpose=purpose)
+                       run=run, purpose=purpose,
+                       reasoning_level_getter=self.reasoning_level_getter)
             got = w.go()
             got.update(goal=goal, tools=sorted(names), task=getattr(run, "task_id", ""))
             if run is not None:

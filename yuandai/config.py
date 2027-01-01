@@ -72,6 +72,8 @@ class Settings:
     # 本机模型想不想（思考模式）：auto = 她按情况定（聊天不想、要动脑和做事时想）；on / off = 一直想 / 一直不想；
     # server = 不管，跟着模型程序自己的设置。只对本机模型（llama.cpp 一类）起作用
     thinking: str = "auto"
+    # 通用请求的思考强度。它独立于本机模型的 thinking 布尔开关。
+    reasoning_intensity: str = "standard"
     # 远黛自己运行的本机大脑（local_brain.py）：模型文件、引擎、参数；enabled 才会启动
     brain: BrainConf = field(default_factory=BrainConf)
     # 上网（net.py）：auto = 自己找代理（Clash 等），国内直连、国外走代理；off = 都直连；manual = 用 proxy 这个代理
@@ -356,6 +358,9 @@ def load_settings(
         network=net_resolve(raw.get("network")),
         thinking=(str(raw.get("thinking") or "auto").lower() if str(raw.get("thinking") or "auto").lower()
                   in ("auto", "on", "off", "server") else "auto"),
+        reasoning_intensity=(str(raw.get("reasoning_intensity") or "standard").lower()
+                             if str(raw.get("reasoning_intensity") or "standard").lower()
+                             in ("quick", "standard", "deep") else "standard"),
         meaning=meaning_resolve(raw.get("meaning"), env),
         routes=routing_resolve(raw, env, clean_customs(raw.get("custom_providers"))),
         cost=cost_resolve(raw.get("cost")),

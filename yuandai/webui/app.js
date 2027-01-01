@@ -439,7 +439,7 @@ function modelProviderForm() {
     model: $("#f-model").value, key: $("#f-api-key").value };
 }
 function modelSharedForm() {
-  return Object.fromEntries(["f-temperature", "p-shell", "p-skill-scripts", "p-verify", "p-stall", "p-evolve", "p-read-out", "p-write-out"]
+  return Object.fromEntries(["f-temperature", "f-reasoning-intensity", "p-shell", "p-skill-scripts", "p-verify", "p-stall", "p-evolve", "p-read-out", "p-write-out"]
     .map((id) => { const e = $("#" + id); return [id, e.type === "checkbox" ? e.checked : e.value]; }));
 }
 function modelProviderDirty() { return modelProviderBaseline !== null && JSON.stringify(modelProviderForm()) !== modelProviderBaseline; }
@@ -460,9 +460,32 @@ function invalidateModelList() {
 }
 for (const id of ["f-base-url", "f-api-key"]) $("#" + id).addEventListener("input", () => {
   invalidateModelList(); invalidateModelTest();
+  if (id === "f-base-url") refreshReasoningIntensityStatus();
 });
 $("#f-name").addEventListener("input", invalidateModelTest);
-$("#f-model").addEventListener("input", () => { modelNameRevision++; invalidateModelTest(); });
+$("#f-model").addEventListener("input", () => {
+  modelNameRevision++; invalidateModelTest(); refreshReasoningIntensityStatus();
+});
+
+function renderReasoningIntensityStatus(status) {
+  const intensity = status || {};
+  const supported = (intensity.supported || []).map((x) => ({quick: "快速", standard: "标准", deep: "深度"}[x] || x));
+  $("#reasoning-intensity-status").textContent = intensity.capability
+    ? (intensity.fallback ? `${intensity.reason}；支持：${supported.join("、")}` : `当前生效：${({quick: "快速", standard: "标准", deep: "深度"}[intensity.effective] || intensity.effective)}；支持：${supported.join("、")}`)
+    : intensity.reason || "未读取当前模型能力";
+}
+
+function refreshReasoningIntensityStatus() {
+  const current = $("#f-base-url").value.trim().replace(/\/+$/, "");
+  const model = $("#f-model").value.trim();
+  const saved = state.settings || {};
+  const savedBase = String(saved.base_url || "").trim().replace(/\/+$/, "");
+  if (current !== savedBase || model !== String(saved.model || "").trim()) {
+    $("#reasoning-intensity-status").textContent = "";
+    return;
+  }
+  renderReasoningIntensityStatus(saved.reasoning_intensity_status);
+}
 
 function selectProvider(id, userClicked) {
   if (userClicked && id === selectedProvider) return;
@@ -507,6 +530,7 @@ function selectProvider(id, userClicked) {
     $("#f-api-key").placeholder = "服务不要求 Key 时留空";
     keyHint.textContent = p.group === "local" ? `请先在电脑上打开 ${p.name.replace("（本机）", "")} 并加载一个模型。` : "";
   }
+  refreshReasoningIntensityStatus();
   modelProviderBaseline = JSON.stringify(modelProviderForm());
   if (userClicked && (p.key_saved || !p.needs_key) && $("#f-base-url").value) fetchModels(true);
 }
@@ -516,6 +540,7 @@ function fillSettings(force = false) {
   const s = state.settings;
   $("#f-temperature").value = s.temperature;
   $("#temp-value").textContent = s.temperature;
+  $("#f-reasoning-intensity").value = s.reasoning_intensity || "standard";
   $("#p-shell").checked = s.permissions.allow_shell;
   $("#p-skill-scripts").checked = !!s.permissions.allow_skill_scripts;
   $("#p-verify").checked = s.verify !== false;
@@ -692,7 +717,7 @@ function renderSettingsModels() {
     current: $("#f-model").value.trim(),
     filter: $("#settings-model-search").value,
     chip: settingsChip,
-    onPick: (m) => { $("#f-model").value = m.id; modelNameRevision++; invalidateModelTest(); renderSettingsModels(); },
+    onPick: (m) => { $("#f-model").value = m.id; modelNameRevision++; invalidateModelTest(); refreshReasoningIntensityStatus(); renderSettingsModels(); },
   });
 }
 $("#settings-model-search").addEventListener("input", renderSettingsModels);
@@ -1350,6 +1375,7 @@ async function saveSettings(stay = false, use = true) {
   const body = {
     ...probeBody(),
     temperature: parseFloat($("#f-temperature").value),
+    reasoning_intensity: $("#f-reasoning-intensity").value,
     verify: $("#p-verify").checked,
     stall_minutes: Math.max(3, Math.min(60, parseInt($("#p-stall").value, 10) || 10)),
     evolve_rate: ["fast", "normal", "slow", "off"].includes($("#p-evolve").value) ? $("#p-evolve").value : "fast",

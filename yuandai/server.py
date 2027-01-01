@@ -53,6 +53,7 @@ from . import diagnostics as diag
 from . import api_health
 from . import free_pool
 from . import routing
+from . import thinking_intensity
 from . import usage
 from . import voice as vc
 from .voice_calls import VoiceCalls, VoiceHandoff
@@ -2524,6 +2525,7 @@ class SettingsIn(BaseModel):
     # False = 只保存（接口、Key 记下，选的模型记成这家的“上次选的”），她现在用的模型不变（12-06 他：只想保存不想使用）
     use: bool = True
     temperature: float = Field(0.7, ge=0, le=2)
+    reasoning_intensity: str | None = None   # quick / standard / deep，None = 不改
     api_key: str = ""          # 留空表示沿用已保存的 Key
     working_dir: str = ""
     permissions: Permissions = Permissions()
@@ -3077,6 +3079,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 "base_url": s.base_url,
                 "model": s.model,
                 "temperature": s.temperature,
+                "reasoning_intensity": s.reasoning_intensity,
+                "reasoning_intensity_status": thinking_intensity.status(s.base_url, s.model, s.reasoning_intensity),
                 "working_dir": str(s.working_dir),
                 "key_saved": bool(s.api_key),
                 "key_masked": _mask(s.api_key),
@@ -3166,6 +3170,8 @@ def create_app(state: AppState | None = None, allow_any_host: bool = False,
                 _confirm("放宽权限：" + "、".join(looser))
             save_key()  # 确认被拒绝时不得提前写入 Key
             local["permissions"] = body.permissions.model_dump()
+            if body.reasoning_intensity in ("quick", "standard", "deep"):
+                local["reasoning_intensity"] = body.reasoning_intensity
             if body.verify is not None:
                 local["verify"] = "auto" if body.verify else "off"
             budget = {k: v for k, v in (local.get("budget") if isinstance(local.get("budget"), dict) else {}).items()

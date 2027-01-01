@@ -29,7 +29,7 @@ from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, 
 from .memory_tools import register_memory_tools
 from . import dialog_focus, turn_memory as cognition
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
-                     foreground_turn, inherit_foreground, new_stats, stats_brief, stats_live, with_progress,
+                     foreground_turn, inherit_foreground, new_stats, reasoning_intensity, stats_brief, stats_live, with_progress,
                      with_stats)
 from .later import TOOL_NAME as LATER_TOOL, backed as later_backed, guard_prompt, promised_ahead
 from .honesty import CLAIM_TAIL, EVIDENCE_TAIL, claim_prompt, claimed_work, evidence_prompt, tool_kind, unbacked
@@ -54,6 +54,7 @@ from . import document_delivery
 from .api.files import cards as file_cards
 from .usage import as_purpose
 from .verify import FAIL, PASS, UNKNOWN_OUTCOME, UNSURE, VERDICT_TEXT, verify
+from .thinking_intensity import INTENTS
 
 SYSTEM_PROMPT = """你是远黛（Yuandai）。
 
@@ -784,14 +785,15 @@ class Agent:
             return is_local_url(getattr(getattr(self._current_llm(), "settings", None), "base_url", "") or "")
         register_research(self.tools, Research(
             self.tools, lambda: self._current_llm(), self.tasks, lambda: getattr(self.tools, "task_id", "") or "",
-            purpose_getter=lambda: getattr(self, "purpose", "") or "", local_getter=_research_local, events=_research_event))
+            purpose_getter=lambda: getattr(self, "purpose", "") or "", local_getter=_research_local, events=_research_event,
+            reasoning_level_getter=lambda: self._reasoning_level([], False)))
         # 分头干活（subagents.py，P0 并行子代理 12-08）：1–3 个只读助手独立上下文并行跑、各交回短报告；
         # research 是它的“只查网页”特例（带原文核对）。助手不给动手工具，一个任务最多派 2 轮。
         from .subagents import Delegate, register as register_delegate
         register_delegate(self.tools, Delegate(
             self.tools, lambda: self._current_llm(), self.tasks, lambda: getattr(self.tools, "task_id", "") or "",
             purpose_getter=lambda: getattr(self, "purpose", "") or "", local_getter=_research_local,
-            events=_research_event))
+            events=_research_event, reasoning_level_getter=lambda: self._reasoning_level([], False)))
         # 主动提议的历史和去重（propose.py，P1 Proposal 规矩 12-08）：拒绝过的不再提，除非说清变了什么
         from .propose import ProposalStore, Propose, register as register_propose
         register_propose(self.tools, Propose(ProposalStore(settings.data_dir)))
@@ -2234,8 +2236,11 @@ class Agent:
             prompt = back.prompt(goal, plan, tools)
         emit(StepRecord("model", {"text": f"做了一段了，请 {who} 退一步看看还该不该这么做", "model": who, "kind": "stepback"}))
         try:
-            how, text = wait_for(lambda: as_purpose(getattr(self, "purpose", "") or "退一步看",
-                                                    lambda: sb.ask(thinker, prompt)), self.model_deadline(), stopped)
+            how, text = wait_for(
+                lambda: thinking(self._think_mode(True), lambda: reasoning_intensity(
+                    "deep", lambda: as_purpose(getattr(self, "purpose", "") or "退一步看",
+                                                lambda: sb.ask(thinker, prompt)))),
+                self.model_deadline(), stopped)
         except Exception as e:  # noqa: BLE001 — 看不了就照旧做，不能拖住任务
             how, text = f"{type(e).__name__}: {str(e)[:200]}", ""
         verdict = back.take(text if how == "ok" and isinstance(text, str) else "")
@@ -2353,6 +2358,20 @@ class Agent:
                 if not self.tools.is_bookkeeping(name):
                     used = True
         return "任务" if used else "聊天"
+
+    def _reasoning_intent(self, messages: list[dict], verification: bool = False) -> str:
+        """给通用思考强度注册表的内部意图，不改旧 thinking/路由语义。"""
+        if verification or getattr(self, "purpose", "") == "检查":
+            return "verification"
+        if getattr(self, "purpose", "") or self._used_real_tools(messages) or self._plan.open_steps():
+            return "task"
+        return "chat"
+
+    def _reasoning_level(self, messages: list[dict], verification: bool = False) -> str:
+        configured = getattr(self.settings, "reasoning_intensity", "standard")
+        if configured in ("quick", "standard", "deep"):
+            return configured
+        return INTENTS[self._reasoning_intent(messages, verification)]
 
     def _route_by_grade(self, run: TaskRun, messages: list[dict], emit=None) -> None:
         """按这件事难不难、要不要紧选模型（router/grade.py；12-05 他：重要的、复杂的交给更强的模型）。
@@ -2576,6 +2595,7 @@ class Agent:
         purpose = self._purpose(messages)
         wanted = self._wants_thinking(messages)
         flag = self._think_mode(wanted)
+        intensity = self._reasoning_level(messages)
         self._spoken_this_step = spoken is not None
         retry_fresh = getattr(self, "_fresh_next", False)
         self._fresh_next = False
@@ -2596,10 +2616,10 @@ class Agent:
 
         def ask():
             # with_scope：这段对话 5 分钟内刚用过的那个模型先上（routing 粘住同一个：缓存热，口气也不会一句一变）
-            call = lambda: with_scope(self.session_id, lambda: thinking(flag, lambda: as_purpose(  # noqa: E731
+            call = lambda: with_scope(self.session_id, lambda: thinking(flag, lambda: reasoning_intensity(intensity, lambda: as_purpose(  # noqa: E731
                 purpose, lambda: chat_with(llm, messages, tools,
                                            on_text if (spoken is not None or draft is not None) else None,
-                                           on_reasoning=on_reasoning if think is not None else None, on_alive=alive))))
+                                           on_reasoning=on_reasoning if think is not None else None, on_alive=alive)))))
             go = (lambda: fresh(call)) if retry_fresh else call
             acc = getattr(self, "_stats", None)
             return with_stats(acc, lambda: with_progress(on_progress, go)) if acc is not None else with_progress(on_progress, go)
@@ -2825,13 +2845,13 @@ class Agent:
                 checker = self.verify_llm or self._current_llm()
                 t_check = time.perf_counter()
                 evidence, _ = scoped_context(messages, run.task_id, self.tasks, goal)
-                how, v = wait_for(lambda: thinking(self._think_mode(True), lambda: as_purpose(
+                how, v = wait_for(lambda: thinking(self._think_mode(True), lambda: reasoning_intensity("deep", lambda: as_purpose(
                                       getattr(self, "purpose", "") or "检查", lambda: verify(
                                       checker, goal, evidence, answer, self.settings.working_dir,
                                       read_only=self.tools.is_read_only,
                                       use_model=self.settings.verify != "off",
                                       requirements=self._plan.requirements if self.planning else None,
-                                      criteria=criteria))),
+                                      criteria=criteria)))),
                                   self.model_deadline(), stopped)
                 if how != "ok":       # 检查被停止或卡住：回答照样给，标明没检查完
                     why = "你点了停止" if how == "stopped" else f"{_minutes(self.model_deadline())}没有结果"
