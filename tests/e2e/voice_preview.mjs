@@ -33,7 +33,7 @@ class Element {
   }
 }
 
-function fixture({ rejectPlay = null, noPlayPromise = false, fetchImpl, apiImpl = async () => ({}) } = {}) {
+function fixture({ rejectPlay = null, playPromise = null, noPlayPromise = false, fetchImpl, apiImpl = async () => ({}) } = {}) {
   const elements = new Map();
   const audios = [];
   const revoked = [];
@@ -51,6 +51,7 @@ function fixture({ rejectPlay = null, noPlayPromise = false, fetchImpl, apiImpl 
     play() {
       this.playCalls += 1;
       if (noPlayPromise) return undefined;
+      if (playPromise) return playPromise;
       return rejectPlay ? Promise.reject(rejectPlay) : Promise.resolve();
     }
 
@@ -166,6 +167,22 @@ test("main preview marks a play result without a promise as unknown", async () =
   assert.match(rig.elements.get("v-result").textContent, /未确认：播放结果未确认/);
   assert.doesNotMatch(rig.elements.get("v-result").className, /neg/);
   assert.equal(rig.audios[0].playCalls, 1);
+});
+
+test("generated voice preview waits for playback before showing success", async () => {
+  let resolvePlay;
+  const playPromise = new Promise(resolve => { resolvePlay = resolve; });
+  const rig = fixture({ playPromise, apiImpl: async path => {
+    assert.equal(path, "/api/voice/note-test");
+    return { ok: true, seconds: 1, file: "offline.wav" };
+  } });
+  const run = rig.elements.get("v-note-test").click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(rig.elements.get("v-note-result").textContent, "正在生成试听语音…");
+  resolvePlay();
+  await run;
+  assert.equal(rig.elements.get("v-note-result").textContent, "已生成试听语音（1 秒）");
+  assert.match(rig.elements.get("v-note-result").className, /ok/);
 });
 
 test("generated voice preview reports playback rejection", async () => {

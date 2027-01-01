@@ -8219,12 +8219,13 @@ $("#v-note-test").addEventListener("click", async () => {
   try {
     const r = await api("/api/voice/note-test", {});
     if (!r.ok) { res.textContent = "没录成：" + r.error; res.className = "test-result neg"; return; }
-    res.textContent = `已生成试听语音（${r.seconds} 秒）`; res.className = "test-result ok";
     try { await playPreviewAudio(new Audio("/api/media/" + r.file)); }
     catch (e) {
       res.textContent = `已生成试听语音，但${e.unknown ? "播放结果未确认" : "播放失败"}：${e.message}`;
       res.className = e.unknown ? "test-result" : "test-result neg";
+      return;
     }
+    res.textContent = `已生成试听语音（${r.seconds} 秒）`; res.className = "test-result ok";
   } catch (e) { res.textContent = "没录成：" + e.message; res.className = "test-result neg"; }
   finally { btn.disabled = false; delete res.dataset.busy; }
 });
