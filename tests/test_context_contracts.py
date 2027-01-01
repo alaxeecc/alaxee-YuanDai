@@ -77,6 +77,27 @@ def test_outcome_smoke_is_part_of_fast_and_matches_the_guide():
                for step in steps)
 
 
+def test_acceptance_loop_is_documented_and_wired_into_template():
+    """验收闭环必须留在协同手册、验收说明和 PR 模板里，不能只靠一次口头约定。"""
+    verification = _rel("docs/VERIFICATION.md").read_text(encoding="utf-8")
+    coordination = _rel("docs/COORDINATION.md").read_text(encoding="utf-8")
+    template = _rel(".github/pull_request_template.md").read_text(encoding="utf-8")
+
+    for needle in (
+        "风险面和入口矩阵", "冻结反例", "定向回归", "完整冻结矩阵", "必要门禁",
+        "只安排一次独立复核", "不得重复常规测试", "文件范围和正向行为",
+        "失败反例必须进入永久回归", "只允许新类别回到规则设计",
+    ):
+        assert needle in verification, f"docs/VERIFICATION.md 缺少验收闭环规则：{needle}"
+
+    assert "VERIFICATION.md#验收闭环开发前冻结反例" in coordination
+    for needle in ("风险面和入口矩阵", "一次独立复核", "永久回归", "新类别"):
+        assert needle in coordination, f"docs/COORDINATION.md 缺少验收闭环入口：{needle}"
+
+    for needle in ("冻结矩阵与自验", "独立复核", "失败反例已进入永久回归", "只有新类别回到规则设计"):
+        assert needle in template, f"PR 模板缺少验收闭环字段：{needle}"
+
+
 def test_entry_links_resolve():
     for rel in list(audit.BUDGETS) + [
         "memory/README.md", "skills/README.md", "docs/REPO_MAP.md",
