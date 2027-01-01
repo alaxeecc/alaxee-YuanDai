@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import threading
+import subprocess
+import sys
+from textwrap import dedent
+from pathlib import Path
 
 from yuandai import subagents as sa
 from yuandai.agent import Agent
@@ -89,6 +93,117 @@ def test_one_task_gets_at_most_two_rounds(tmp_path):
     assert "甲的数" in first and "乙的数" in second
     third = tool(subtasks=[{"goal": "甲"}])
     assert third.startswith("错误：") and "派过 2 轮" in third
+
+
+def test_delegate_round_budget_survives_new_delegate_and_store(tmp_path):
+    reg = reg_with(tmp_path)
+    first_store = TaskStore(tmp_path / "tasks")
+    parent = first_store.start("跨实例续接")
+
+    def make_tool():
+        return sa.Delegate(reg, lambda: ByGoal(), TaskStore(tmp_path / "tasks"), lambda: parent.task_id)
+
+    assert "甲的数" in make_tool()(subtasks=[{"goal": "甲"}])
+    assert "乙的数" in make_tool()(subtasks=[{"goal": "乙"}])
+    assert make_tool()(subtasks=[{"goal": "丙"}]).startswith("错误：")
+    assert TaskStore(tmp_path / "tasks").meta(parent.task_id)["delegate_rounds"] == 2
+
+    # Agent/TaskStore 重建后的普通任务写回不能把已提交的预算覆盖掉。
+    parent.update(answer="续接后的主任务写回")
+    assert first_store.meta(parent.task_id)["delegate_rounds"] == 2
+
+
+def test_delegate_round_budget_survives_process_restart(tmp_path):
+    code = dedent("""
+        from pathlib import Path
+        import sys
+        from yuandai import subagents as sa
+        from yuandai.tasks import TaskStore
+        from tests.test_subagents import reg_with, ByGoal
+
+        root = Path(sys.argv[1])
+        phase = sys.argv[2]
+        reg = reg_with(root)
+        store = TaskStore(root / "tasks")
+        if phase == "start":
+            parent = store.start("进程重启")
+            sa.Delegate(reg, lambda: ByGoal(), store, lambda: parent.task_id)(subtasks=[{"goal": "甲"}])
+            (root / "task_id").write_text(parent.task_id, encoding="utf-8")
+            print(store.meta(parent.task_id)["delegate_rounds"])
+        else:
+            task_id = (root / "task_id").read_text(encoding="utf-8")
+            out = sa.Delegate(reg, lambda: ByGoal(), store, lambda: task_id)(subtasks=[{"goal": "乙"}])
+            print(store.meta(task_id)["delegate_rounds"], out.startswith("错误："))
+    """)
+    root = str(tmp_path)
+
+    def run(phase):
+        return subprocess.run([sys.executable, "-c", code, root, phase], cwd=Path(__file__).parents[1],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    assert run("start") == "1"
+    assert run("continue") == "2 False"
+    assert run("continue") == "2 True"
+
+
+def test_failed_delegate_does_not_consume_round(tmp_path):
+    reg = reg_with(tmp_path)
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("失败后重试")
+
+    class Broken:
+        def chat(self, *_args, **_kwargs):
+            raise RuntimeError("模型暂时失败")
+
+    failed = sa.Delegate(reg, lambda: Broken(), store, lambda: parent.task_id)(subtasks=[{"goal": "甲"}])
+    assert "中途出错" in failed
+    assert store.meta(parent.task_id)["delegate_rounds"] == 0
+    assert "甲的数" in sa.Delegate(reg, lambda: ByGoal(), store, lambda: parent.task_id)(
+        subtasks=[{"goal": "甲"}])
+    assert store.meta(parent.task_id)["delegate_rounds"] == 1
+
+
+def test_delegate_round_lock_serializes_instances(tmp_path):
+    reg = reg_with(tmp_path)
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("并发派发")
+    tools = [sa.Delegate(reg, lambda: ByGoal(), TaskStore(tmp_path / "tasks"), lambda: parent.task_id)
+             for _ in range(2)]
+    gate = threading.Barrier(2)
+    outputs = []
+
+    def call(tool, goal):
+        gate.wait()
+        outputs.append(tool(subtasks=[{"goal": goal}]))
+
+    threads = [threading.Thread(target=call, args=(tool, goal)) for tool, goal in zip(tools, ("甲", "乙"))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(outputs) == 2 and all("的数是 42" in output for output in outputs)
+    assert store.meta(parent.task_id)["delegate_rounds"] == 2
+    assert sa.Delegate(reg, lambda: ByGoal(), store, lambda: parent.task_id)(
+        subtasks=[{"goal": "丙"}]).startswith("错误：")
+
+
+def test_delegate_rejects_missing_completed_and_failed_tasks(tmp_path):
+    reg = reg_with(tmp_path)
+    store = TaskStore(tmp_path / "tasks")
+
+    missing = sa.Delegate(reg, lambda: ByGoal(), store, lambda: "missing-task")(
+        subtasks=[{"goal": "甲"}])
+    assert missing.startswith("错误：找不到任务")
+    assert not (tmp_path / "tasks" / "missing-task").exists()
+
+    for status in ("completed", "failed"):
+        run = store.start(status)
+        run.update(status=status)
+        out = sa.Delegate(reg, lambda: ByGoal(), store, lambda: run.task_id)(
+            subtasks=[{"goal": "乙"}])
+        assert out.startswith("错误：") and store.meta(run.task_id)["status"] == status
+        assert store.meta(run.task_id)["delegate_rounds"] == 0
 
 
 def test_asking_for_a_write_tool_gets_readonly_only(tmp_path):

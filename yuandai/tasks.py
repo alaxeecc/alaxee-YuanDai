@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import contextlib
+import errno
 import json
 import os
 import re
@@ -22,6 +24,51 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = "yuandai.task_event/0.1"
+
+
+_TASK_LOCKS: dict[str, threading.Lock] = {}
+_TASK_LOCKS_GUARD = threading.Lock()
+
+
+def _thread_lock(path: Path) -> threading.Lock:
+    key = str(path)
+    with _TASK_LOCKS_GUARD:
+        return _TASK_LOCKS.setdefault(key, threading.Lock())
+
+
+@contextlib.contextmanager
+def _file_lock(path: Path):
+    """同一任务的读改写锁，跨线程和跨进程都有效。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _thread_lock(path):
+        with path.open("a+b") as handle:
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"\0")
+                handle.flush()
+            handle.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                while True:
+                    try:
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError as exc:
+                        if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                            raise
+                        time.sleep(0.05)
+                try:
+                    yield
+                finally:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 RUNNING = "running"
 COMPLETED = "completed"
@@ -189,9 +236,24 @@ class TaskRun:
         self.meta["updated"] = time.time()
         self.meta["last_seq"] = self.seq
         try:
-            _write_atomic(self.dir / "meta.json", self.meta)
+            with _file_lock(self.dir / ".delegate-round.lock"):
+                current = self.store.meta(self.task_id)
+                if current is not None:
+                    self.meta["delegate_rounds"] = max(
+                        int(self.meta.get("delegate_rounds", 0)),
+                        int(current.get("delegate_rounds", 0)),
+                    )
+                _write_atomic(self.dir / "meta.json", self.meta)
         except OSError:
             pass
+
+
+class _DelegateRound:
+    def __init__(self, allowed: bool, error: str = "", used: int = 0):
+        self.allowed = allowed
+        self.error = error
+        self.used = used
+        self.commit = False
 
 
 class TaskStore:
@@ -208,7 +270,8 @@ class TaskStore:
         now = time.time()
         meta = {"task_id": task_id, "goal": goal, "session_id": session_id, "status": RUNNING,
                 "created": now, "updated": now, "model": model, "pid": os.getpid(),
-                "model_calls": 0, "tool_calls": 0, "runs": 1, "verification": None, "answer": ""}
+                "model_calls": 0, "tool_calls": 0, "runs": 1, "delegate_rounds": 0,
+                "verification": None, "answer": ""}
         run = TaskRun(self, task_id, meta)
         run.update()
         return run
@@ -227,10 +290,46 @@ class TaskStore:
         task_id = f"{parent}-{kind}{n}"
         now = time.time()
         meta = {"task_id": task_id, "goal": goal, "parent": parent, "status": RUNNING, "created": now, "updated": now,
-                "pid": os.getpid(), "model_calls": 0, "tool_calls": 0, "runs": 1, "verification": None, "answer": ""}
+                "pid": os.getpid(), "model_calls": 0, "tool_calls": 0, "runs": 1, "delegate_rounds": 0,
+                "verification": None, "answer": ""}
         run = TaskRun(self, task_id, meta)
         run.update()
         return run
+
+    @contextlib.contextmanager
+    def delegate_round(self, task_id: str):
+        """为一个任务串行执行一轮 delegate，成功后才持久化消耗。"""
+        if not re.fullmatch(r"[A-Za-z0-9\-]+", task_id or ""):
+            yield _DelegateRound(False, "错误：没有有效的 task_id，不能派发助手")
+            return
+        if self.meta(task_id) is None:
+            yield _DelegateRound(False, f"错误：找不到任务 {task_id}，不能派发助手")
+            return
+
+        lock_path = self.root / task_id / ".delegate-round.lock"
+        with _file_lock(lock_path):
+            meta = self.meta(task_id)
+            if meta is None:
+                yield _DelegateRound(False, f"错误：找不到任务 {task_id}，不能派发助手")
+                return
+            if meta.get("status") != RUNNING:
+                status = STATUS_TEXT.get(meta.get("status"), meta.get("status") or "未知状态")
+                yield _DelegateRound(False, f"错误：这个任务{status}，不能继续派发助手")
+                return
+            used = int(meta.get("delegate_rounds", 0))
+            if used >= 2:
+                yield _DelegateRound(False, "错误：这件事已经派过 2 轮了——先把拿到的用起来，还需要就自己接着做（每轮最多 3 个助手，钱要花在刀刃上）。")
+                return
+
+            round_ = _DelegateRound(True, used=used)
+            try:
+                yield round_
+            finally:
+                if round_.commit:
+                    latest = self.meta(task_id) or meta
+                    latest["delegate_rounds"] = used + 1
+                    latest["updated"] = time.time()
+                    _write_atomic(self.root / task_id / "meta.json", latest)
 
     def children(self, parent: str) -> list[dict]:
         """这个任务派出去做的那几件（按先后）。"""
