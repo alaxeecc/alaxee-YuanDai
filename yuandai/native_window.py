@@ -219,6 +219,8 @@ class NativeWindow:
         self._starting = self._await_room
         self._room_timer: threading.Timer | None = None
         self._reveal_lock = threading.Lock()
+        self._window_lock = threading.RLock()
+        self._ui_lock = threading.RLock()
         self.hwnd: int | None = None           # 窗口句柄：卡顿记录（desktop.HangWatch）用来问窗口还响不响应
         self.placed = False                    # 放回上次的位置了没有（只在第一次显示时放）
         self.frame = None                      # window_frame.Frame：标题栏藏起来了（拖动、三个按钮在页面里）
@@ -313,20 +315,22 @@ class NativeWindow:
                 self._room_timer.cancel()
         if self._starting:
             self.on_ui(self._finish_paint)
-        try:
+        def show_window() -> bool:
             w.show()
-        except Exception as e:  # noqa: BLE001
-            print(f"窗口拿不出来：{type(e).__name__}: {e}", flush=True)
+            unminimize(w)
+            if self.hwnd is None:
+                self._on_shown()
+            return True
+
+        if self.on_ui(show_window) is None:
             return
-        unminimize(w)
-        if self.hwnd is None:
-            self._on_shown()
         if mode:
             threading.Thread(target=self._switch, args=(mode,), daemon=True, name="window-mode").start()
 
     def _switch(self, mode: str) -> None:
         try:
-            self.window.evaluate_js(f"window.yuandaiOpen && window.yuandaiOpen({json.dumps(mode)})")
+            script = f"window.yuandaiOpen && window.yuandaiOpen({json.dumps(mode)})"
+            self.on_ui(lambda: self.window.evaluate_js(script))
         except Exception as e:  # noqa: BLE001 — 页面还没准备好：就停在原来的样子，不影响别的
             print(f"切到“{mode}”没成功：{type(e).__name__}: {e}", flush=True)
 
@@ -347,13 +351,14 @@ class NativeWindow:
         def go() -> None:
             try:
                 self.show()
-                self.window.evaluate_js("window.yuandaiCall && window.yuandaiCall('hotkey')")
+                self.evaluate_js("window.yuandaiCall && window.yuandaiCall('hotkey')")
             except Exception as e:  # noqa: BLE001
                 print(f"快捷键没接上：{type(e).__name__}: {e}", flush=True)
         threading.Thread(target=go, daemon=True, name="hotkey-call").start()
 
     def quit(self) -> None:
-        self._quitting = True
+        with self._window_lock:
+            self._quitting = True
         if self._room_timer is not None:
             self._room_timer.cancel()
         if self.hotkey is not None:
@@ -361,11 +366,9 @@ class NativeWindow:
         self.save_placement()
         # 关闭原生窗口后服务可能还在收尾，卡顿检查不能继续向失效句柄发消息。
         self.hwnd = None
-        if self.window is not None:
-            try:
-                self.window.destroy()
-            except Exception:  # noqa: BLE001
-                pass
+        w = self.window
+        if w is not None:
+            self.on_ui(lambda: w.destroy(), allow_quitting=True)
 
     # -- 没有标题栏（12-03 他说标题栏要隐藏，换成相近的颜色也不行）
     def _hide_caption(self) -> None:
@@ -378,14 +381,34 @@ class NativeWindow:
         except Exception as e:  # noqa: BLE001 — 藏不掉就留着原来的标题栏
             print(f"标题栏没能藏起来（照常能用）：{type(e).__name__}: {e}", flush=True)
 
-    def on_ui(self, fn: Callable[[], Any]) -> Any:
+    def _run_on_window(self, fn: Callable[[Any], Any], *, allow_quitting: bool = False) -> Any:
+        with self._ui_lock:
+            with self._window_lock:
+                window = self.window
+                if window is None or (self._quitting and not allow_quitting):
+                    return None
+                form = getattr(window, "native", None)
+            if form is None:
+                return None
+            from .window_frame import run_on
+            try:
+                return run_on(form)(lambda: fn(window))
+            except Exception as e:  # noqa: BLE001
+                print(f"窗口操作没成功：{type(e).__name__}: {e}", flush=True)
+                return None
+
+    def on_ui(self, fn: Callable[[], Any], *, allow_quitting: bool = False) -> Any:
         """在窗口自己的线程里做一件事（页面右上角的按钮、顶上拖动从别的线程调过来）。"""
-        from .window_frame import run_on
-        try:
-            return run_on(self.window.native)(fn)
-        except Exception as e:  # noqa: BLE001
-            print(f"窗口操作没成功：{type(e).__name__}: {e}", flush=True)
+        return self._run_on_window(lambda _window: fn(), allow_quitting=allow_quitting)
+
+    def evaluate_js(self, script: str, callback: Callable[[Any], None] | None = None) -> Any:
+        """把页面脚本调用投递到窗口线程，并在退出后安全丢弃。"""
+        window = self.window
+        if window is None:
             return None
+        return self.on_ui(
+            lambda: window.evaluate_js(script, callback) if callback is not None else window.evaluate_js(script)
+        )
 
     # -- 12-03 他说：最大化以后鼠标在界面上完全看不见。这边测不到他的电脑：最大化后看几次系统里的光标
     #    （显不显示、是不是空的、指着的是不是页面那个窗口），记进日志和云端（ui.cursor），开发者照着查。一次运行最多看 3 回
@@ -455,7 +478,9 @@ class NativeWindow:
                 from . import paths
                 paths.close_splash()
         self.save_placement()
-        threading.Thread(target=self.window.hide, daemon=True).start()
+        w = self.window
+        if w is not None:
+            self.on_ui(lambda: w.hide(), allow_quitting=False)
 
     # -- 窗口事件
     def _on_closing(self) -> bool | None:
@@ -550,7 +575,9 @@ class NativeWindow:
         if self._await_room:
             try:
                 self.on_ui(self._prepare_paint)
-                self.window.evaluate_js("Promise.resolve(window.yuandaiRoomReady || false)", self._reveal_room)
+                self.on_ui(lambda: self.window.evaluate_js(
+                    "Promise.resolve(window.yuandaiRoomReady || false)", self._reveal_room
+                ))
             except Exception:  # WebView2 脚本桥尚不可用，仍要让用户看到窗口
                 self._reveal_room(False)
         elif not self._styled:

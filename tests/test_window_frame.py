@@ -1,6 +1,11 @@
 """远黛窗口没有标题栏（window_frame.py）：页面右上角的三个按钮、顶上拖动。真窗口只在 Windows 上有，这里测逻辑。"""
 from __future__ import annotations
 
+import itertools
+import sys
+import threading
+from types import SimpleNamespace
+
 import pytest
 
 from yuandai import native_window as nw
@@ -82,6 +87,67 @@ def test_buttons_minimize_toggle_and_close_only_hides():
     api.close()
     assert o.window.calls == ["min", "max", "restore"]
     assert o.hidden == 1                                                # × 只是收起来，远黛照常在
+
+
+def test_snapshot_calls_are_serialized_and_return_complete_state():
+    class SnapshotOwner(Owner):
+        def __init__(self, frame):
+            super().__init__(frame)
+            self._lock = threading.Lock()
+
+        def on_ui(self, fn):
+            with self._lock:
+                return fn()
+
+    owner = SnapshotOwner(FakeFrame())
+    api = wf.WindowApi(owner)
+    results = []
+    errors = []
+    operations = itertools.count()
+
+    def read_or_toggle():
+        try:
+            operation = next(operations)
+            results.append(api.state() if operation % 2 else api.toggle_max())
+        except Exception as exc:  # pragma: no cover - regression guard
+            errors.append(exc)
+
+    threads = [threading.Thread(target=read_or_toggle) for _ in range(24)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert not errors
+    assert len(results) == 24
+    assert all(set(row) == {"frameless", "max"} for row in results)
+
+
+def test_window_api_ignores_calls_after_owner_started_quitting():
+    owner = Owner(FakeFrame())
+    owner._quitting = True
+    api = wf.WindowApi(owner)
+
+    api.minimize()
+    assert api.toggle_max() == {"frameless": False, "max": False}
+    assert api.state() == {"frameless": False, "max": False}
+    assert owner.window.calls == []
+
+
+def test_window_api_file_dialog_is_dispatched_to_ui_thread(monkeypatch):
+    owner = Owner(FakeFrame())
+    owner.window.create_file_dialog = lambda kind, directory: [directory + "chosen"]
+    owner_dispatches = []
+
+    def dispatch(fn):
+        owner_dispatches.append(fn)
+        return fn()
+
+    owner.on_ui = dispatch
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(FOLDER=7)))
+
+    assert wf.WindowApi(owner).pick_folder("C:/start/") == "C:/start/chosen"
+    assert len(owner_dispatches) == 1
 
 
 def test_frame_install_is_a_no_op_off_windows():
