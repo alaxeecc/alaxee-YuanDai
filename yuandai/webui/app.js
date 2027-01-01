@@ -7637,6 +7637,23 @@ function stopPickAudio() {
   if (pickAudio) { pickAudio.pause(); URL.revokeObjectURL(pickAudio.src); pickAudio = null; }
 }
 
+async function playPreviewAudio(audio) {
+  try {
+    const pending = audio.play();
+    if (!pending || typeof pending.then !== "function") {
+      const err = new Error("播放结果未确认");
+      err.unknown = true;
+      throw err;
+    }
+    await pending;
+  } catch (e) {
+    if (e && e.unknown) throw e;
+    const err = new Error(e && e.message ? e.message : "播放未开始");
+    err.playback = true;
+    throw err;
+  }
+}
+
 async function playVoice(tts, voiceId, btn, result) {
   stopPickAudio();
   const old = btn.textContent;
@@ -7650,11 +7667,27 @@ async function playVoice(tts, voiceId, btn, result) {
       throw new Error(msg);
     }
     pickAudio = new Audio(URL.createObjectURL(await r.blob()));
-    await pickAudio.play().catch(() => {});
+    await playPreviewAudio(pickAudio);
     if (result) { result.textContent = ""; result.className = "test-result"; }
   } catch (e) {
-    if (result) { result.textContent = e.message; result.className = "test-result neg"; }
+    if (result) {
+      result.textContent = e.unknown ? `试听结果未确认：${e.message}` : e.playback ? `试听失败：${e.message}` : e.message;
+      result.className = `test-result${e.unknown ? "" : " neg"}`;
+    }
   } finally { btn.disabled = false; btn.textContent = old; }
+}
+
+async function playReferenceAudio(refId) {
+  stopPickAudio();
+  try {
+    const r = await fetch(`/api/voice/design/ref/${encodeURIComponent(refId)}`);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `放不了（${r.status}）`);
+    pickAudio = new Audio(URL.createObjectURL(await r.blob()));
+    await playPreviewAudio(pickAudio);
+  } catch (e) {
+    setVoiceResult(e.unknown ? `参考录音结果未确认：${e.message}` : e.playback ? `参考录音播放失败：${e.message}` : e.message,
+      e.unknown ? "" : "neg");
+  }
 }
 
 let localTtsNode = null, remoteHostBaseline = "", remoteHostDirty = false, remoteHostRevision = 0, remoteTtsPending = false, remoteTtsUncertain = false, remoteTtsChecked = false;
@@ -7764,15 +7797,7 @@ function renderVoicePick() {
       if (v.designed) {
         // 参考录音原样放：VoxCPM2 照你的描述、念你写的那句话录的就是这一段（她每句话都照着它的声音说）
         const raw = el("button", "ghost small", "▶ 参考录音"); raw.type = "button";
-        raw.addEventListener("click", async () => {
-          stopPickAudio();
-          try {
-            const r = await fetch(`/api/voice/design/ref/${encodeURIComponent(v.id.split(":")[1])}`);
-            if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `放不了（${r.status}）`);
-            pickAudio = new Audio(URL.createObjectURL(await r.blob()));
-            await pickAudio.play().catch(() => {});
-          } catch (e) { setVoiceResult(e.message, "neg"); }
-        });
+        raw.addEventListener("click", () => playReferenceAudio(v.id.split(":")[1]));
         more.append(raw);
       }
       const del = el("button", "ghost small voice-delete-action", "删掉"); del.type = "button";
@@ -8194,8 +8219,13 @@ $("#v-note-test").addEventListener("click", async () => {
   try {
     const r = await api("/api/voice/note-test", {});
     if (!r.ok) { res.textContent = "没录成：" + r.error; res.className = "test-result neg"; return; }
+    try { await playPreviewAudio(new Audio("/api/media/" + r.file)); }
+    catch (e) {
+      res.textContent = `已生成试听语音，但${e.unknown ? "播放结果未确认" : "播放失败"}：${e.message}`;
+      res.className = e.unknown ? "test-result" : "test-result neg";
+      return;
+    }
     res.textContent = `已生成试听语音（${r.seconds} 秒）`; res.className = "test-result ok";
-    new Audio("/api/media/" + r.file).play().catch(() => {});
   } catch (e) { res.textContent = "没录成：" + e.message; res.className = "test-result neg"; }
   finally { btn.disabled = false; delete res.dataset.busy; }
 });
@@ -8860,10 +8890,10 @@ $("#v-preview").addEventListener("click", async () => {
     const url = URL.createObjectURL(await r.blob());
     const a = new Audio(url);
     a.onended = () => URL.revokeObjectURL(url);
-    await a.play().catch(() => {});
+    await playPreviewAudio(a);
     setVoiceResult(hasVoiceDraft(VOICE_TTS_FIELDS) ? "正在播放试听（提交的设置已保存，新的修改尚未保存）。" : "正在播放试听（设置已保存）。", "ok");
   } catch (e) {
-    const definite = e && typeof e.status === "number" && e.status >= 400 && e.status < 500;
+    const definite = e && (e.playback || (typeof e.status === "number" && e.status >= 400 && e.status < 500));
     if (definite) {
       setVoiceResult(`试听失败：${e.message}`, "neg");
       toast(`试听失败：${e.message}`, true);
