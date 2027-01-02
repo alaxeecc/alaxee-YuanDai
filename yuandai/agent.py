@@ -26,7 +26,7 @@ from .gestures import _LINE as GESTURE_LINE, CLOSERS as STAGE_CLOSERS, OPENERS a
 from .memory import (EPISODE, LESSON, FileMemoryService, Memory, MemoryService, as_him, day_label, format_memory_prompt, week_calendar,
                      format_knowledge, is_denied, select_episodes, select_for_prompt, select_knowledge, select_lessons,
                      superseded_ids, _tokenize)
-from .memory_tools import register_memory_tools
+from .memory_tools import memory_action_receipt, memory_action_snapshot, register_memory_tools
 from . import dialog_focus, turn_memory as cognition
 from .models import (LLM, StreamAbandoned, chat_with, explain_error, fresh, is_local_url, thinking, to_wire_message,
                      foreground_turn, inherit_foreground, new_stats, reasoning_intensity, stats_brief, stats_live, with_progress,
@@ -1719,6 +1719,26 @@ class Agent:
         return run.checkpoint(messages, **extra)
 
     @staticmethod
+    def _memory_source_refs(run: TaskRun, name: str, call_id: str, messages: list[dict],
+                            receipt: dict | None = None, event_id: str = "",
+                            checkpoint_step: int | None = None) -> dict:
+        refs = {
+            "task_id": run.task_id,
+            "call_id": call_id,
+            "checkpoint_step": checkpoint_step if checkpoint_step is not None else len(recall_steps(messages)) + 1,
+            "operation": name,
+        }
+        if event_id:
+            refs["event_id"] = event_id
+        if receipt:
+            refs["memory_ids"] = list(receipt.get("memory_ids") or [])
+            refs["effect"] = str(receipt.get("effect") or "unknown")
+        else:
+            refs["memory_ids"] = []
+            refs["effect"] = "unknown"
+        return refs
+
+    @staticmethod
     def _legacy_backgrounds(messages: list[dict], goal: str, events: list[dict]) -> list[tuple[int, int, int, int]]:
         """旧版只存平展文本。先定位任务轮，只有这一轮后面才可能拼接本任务的补充。"""
         users = {}
@@ -1915,7 +1935,35 @@ class Agent:
                 args = {}
             if not isinstance(args, dict):
                 args = {}
-            if self.tools.is_read_only(name):
+            if name in ("remember", "correct_memory"):
+                receipt = memory_action_receipt(self.memory, name, args)
+                status = receipt["status"]
+                called_event_id = next((event.get("event_id", "") for event in reversed(self.tasks.events(task_id))
+                                        if event.get("type") == "tool.called"
+                                        and event.get("data", {}).get("call_id") == tc.get("id", "")), "")
+                source_refs = self._memory_source_refs(run, name, tc.get("id", ""), messages, receipt,
+                                                       called_event_id)
+                if status == "succeeded":
+                    content = "记忆动作已生效（已核对本地记忆，未重复写入）。"
+                elif status == "failed":
+                    content = "记忆动作未完成（已核对本地记忆，没有再次写入）。"
+                else:
+                    content = (f"{UNKNOWN_OUTCOME} 远黛执行这一步（{name}）时被中断，不知道它有没有生效。"
+                               "不要直接重做：先用只读的方式检查当前记忆状态，再决定是否需要重做。")
+                messages.append({"role": "tool", "tool_call_id": tc.get("id", ""), "content": content})
+                if status == "unknown":
+                    run.event('tool.unknown_outcome', name=name, call_id=tc.get('id', ''), status=status,
+                              source_refs=source_refs)
+                else:
+                    run.event('tool.reconciled', name=name, call_id=tc.get('id', ''), ok=status == "succeeded",
+                              status=status, source_refs=source_refs)
+                run.event("tool.finished", name=name, call_id=tc.get("id", ""), ok=status == "succeeded",
+                          unknown=status == "unknown", status=status, source_refs=source_refs,
+                          result_preview=content[:1000], result_chars=len(content), ms=0)
+                emit(StepRecord("tool_result", {"name": name, "id": tc.get("id", ""),
+                                                 "result_preview": content, "ms": 0}))
+                self._checkpoint(run, messages)
+            elif self.tools.is_read_only(name):
                 self._exec_tool(run, messages, {"id": tc.get("id", ""), "name": name,
                                                 "arguments": args},
                                 emit, result, stopped)
@@ -2102,10 +2150,13 @@ class Agent:
         name, args = tc["name"], tc.get("arguments", {})
         recall_meta = {} if name == RECALL_TOOL else None
         tool_status = ""
+        memory_before = memory_action_snapshot(self.memory) if name in ("remember", "correct_memory") else None
+        memory_receipt = None
+        checkpoint_step = len(recall_steps(messages)) + 1
         result.tool_calls += 1
         emit(StepRecord("tool_call", {"name": name, "id": tc.get("id", ""), "arguments": args}))
-        run.event("tool.called", name=name, call_id=tc.get("id", ""), arguments=_clip_args(args),
-                  read_only=self.tools.is_read_only(name))
+        called_event = run.event("tool.called", name=name, call_id=tc.get("id", ""), arguments=_clip_args(args),
+                                 read_only=self.tools.is_read_only(name))
         self.progress(f"→ 调用工具 {name}({_brief_args(args)})")
         t0 = time.time()
         if tc.get("arguments_error"):
@@ -2132,6 +2183,7 @@ class Agent:
             if issue and (name == "correct_memory" or args.get("said_by_user", True) or issue != "缺少原话"):
                 mark(run, "memory_evidence", "skipped", issue)
                 tool_result = f"没有记：{issue}。请先向本人核实，不能改成猜测重试。"
+                tool_status = "failed"
             else:
                 tool_result = self.tools.call(name, args)
         elif name == RECALL_TOOL:
@@ -2250,11 +2302,26 @@ class Agent:
                       summary=self._plan.check_summary())
             run.update(plan=plan)
             emit(StepRecord("plan", self._in_mind(plan)))
+        if name in ("remember", "correct_memory"):
+            memory_receipt = memory_action_receipt(self.memory, name, args, tool_result, memory_before, tool_status)
+            tool_status = memory_receipt["status"]
         tool_status, unknown = tool_finished_status(tool_result, tool_status)
-        self._ledger_tool(name, ok=not tool_result.startswith("错误") and not unknown)
-        run.event("tool.finished", name=name, call_id=tc.get("id", ""),
-                  ok=not tool_result.startswith("错误") and not unknown, unknown=unknown, status=tool_status,
-                  result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
+        ok = (tool_status == "succeeded" if memory_receipt is not None
+              else not tool_result.startswith("错误") and not unknown)
+        self._ledger_tool(name, ok=ok)
+        source_refs = None
+        if memory_receipt is not None:
+            source_refs = self._memory_source_refs(run, name, tc.get("id", ""), messages, memory_receipt,
+                                                   called_event.get("event_id", ""), checkpoint_step)
+        finished_data = {
+            "name": name, "call_id": tc.get("id", ""),
+            "ok": ok, "unknown": unknown,
+            "status": tool_status, "result_preview": tool_result[:1000],
+            "result_chars": len(tool_result), "ms": ms,
+        }
+        if source_refs is not None:
+            finished_data["source_refs"] = source_refs
+        run.event("tool.finished", **finished_data)
         bench = getattr(self.tools, "workbench", None)
         for type_, data in (bench.drain(run.task_id) if bench is not None else []):
             run.event("workbench." + type_, **data)       # 拿了副本 / 合并 / 检查没过：同步到云端，好算“怎么算成”

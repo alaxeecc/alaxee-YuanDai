@@ -15,7 +15,7 @@ from yuandai.config import load_settings
 from yuandai.memory import (ACTIVE, NEGATED, DeniedGuess, FileMemoryService, Memory, select_for_prompt,
                             _warehouse_scope_evidence, warehouse_candidates)
 from yuandai.memory_keeper import MemoryKeeper
-from yuandai.memory_tools import correct, looks_secret, remember
+from yuandai.memory_tools import correct, looks_secret, memory_action_receipt, remember
 from yuandai.models import MockLLM
 from yuandai.tools import ToolRegistry
 
@@ -193,6 +193,11 @@ def test_agent_remembers_without_triggering_the_checker(settings):
     assert len(llm.calls) == 2                       # 只是记东西，不多花一次“检查员”调用
     m = agent.memory.list_all()[0]
     assert (m.content, m.kind, m.source, m.via, m.evidence) == ("用户对花生过敏", "fact", "user_stated", "agent", "我对花生过敏")
+    finished = [e for e in agent.tasks.events(r.task_id) if e["type"] == "tool.finished"][-1]
+    refs = finished["data"]["source_refs"]
+    assert finished["data"]["status"] == "succeeded"
+    assert refs["task_id"] == r.task_id and refs["call_id"] == "c-remember"
+    assert refs["checkpoint_step"] == 1 and refs["memory_ids"] == [m.id]
 
     # 新对话（甚至重启）以后也带着
     agent2 = Agent(settings, MockLLM([say("好")]), ToolRegistry(settings), FileMemoryService(settings.memory_file))
@@ -236,6 +241,147 @@ def test_agent_corrects_memory_from_chat(settings):
     assert f"[{old.id}]" in _prompt(llm.calls[0])         # 编号在系统提示里，模型才能指认
     assert mem.get(old.id).status == NEGATED
     assert [m.content for m in mem.list_all() if m.status == ACTIVE] == ["用户住在杭州"]
+    finished = [e for e in agent.tasks.events(agent.history[-1]["task_id"]) if e["type"] == "tool.finished"][-1]
+    refs = finished["data"]["source_refs"]
+    assert finished["data"]["status"] == "succeeded"
+    assert refs["call_id"] == "c-correct_memory"
+    assert refs["memory_ids"] == [old.id, next(m.id for m in mem.list_all() if m.status == ACTIVE)]
+
+
+def test_correct_memory_success_content_can_contain_failure_words(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户喜欢吃辣", "preference", True, "我爱吃辣")
+    new_content = "用户希望保留‘错误’和‘没有记’这两个词"
+    reason = "我说错误和没有记只是要保留这些词"
+    llm = MockLLM([
+        call("correct_memory", memory_id=old.id, reason=reason, new_content=new_content),
+        say("好，已经记下了。"),
+    ])
+    agent = Agent(settings, llm, ToolRegistry(settings), mem)
+    result = agent.chat(reason)
+    assert result.ok
+    active = [m for m in mem.list_all() if m.status == ACTIVE]
+    assert [m.content for m in active] == [new_content]
+    finished = [e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "succeeded"
+    assert finished["data"]["ok"] is True
+
+
+@pytest.mark.parametrize("failure", ["；没有记：未写入新记忆", "；错误：写入失败", "；先没记：需要再核对"])
+def test_correct_receipt_recognizes_structured_failure_after_withdrawal(settings, failure):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户喜欢吃辣", "preference", True, "我爱吃辣")
+    _, replacement = correct(mem, old.id, "撤回旧说法")
+    assert replacement is None and mem.get(old.id).status == NEGATED
+
+    receipt = memory_action_receipt(
+        mem,
+        "correct_memory",
+        {"memory_id": old.id, "reason": "撤回旧说法", "new_content": "用户喜欢清淡"},
+        f"已否定 [{old.id}]：{old.content}（原文保留，用户可以在记忆页撤回）{failure}",
+    )
+
+    assert receipt["status"] == "failed"
+    assert receipt["memory_ids"] == [old.id]
+
+
+def test_correct_receipt_does_not_match_unlinked_active_replacement_before_withdrawal(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    _, unrelated = remember(mem, "用户住在杭州", "fact", True, "我在杭州")
+
+    receipt = memory_action_receipt(
+        mem,
+        "correct_memory",
+        {"memory_id": old.id, "reason": "拒绝这次更正", "new_content": "用户住在杭州"},
+        "错误：拒绝调用",
+    )
+
+    assert receipt["status"] == "failed"
+    assert receipt["memory_ids"] == [old.id]
+    assert unrelated.id not in receipt["memory_ids"]
+
+
+def test_correct_receipt_matches_truncated_withdrawal_reason(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户喜欢吃辣", "preference", True, "我爱吃辣")
+    reason = "撤回这条记忆的理由" * 30
+    msg, replacement = correct(mem, old.id, reason)
+    assert replacement is None and "已否定" in msg
+    assert mem.get(old.id).events[-1]["reason"] == reason[:200]
+
+    receipt = memory_action_receipt(
+        mem,
+        "correct_memory",
+        {"memory_id": old.id, "reason": reason},
+    )
+
+    assert receipt["status"] == "succeeded"
+    assert receipt["effect"] == "negated"
+
+
+def test_agent_correct_receipt_failure_beats_existing_replacement(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    assert mem.negate(old.id, "先撤回")
+    long_content = "用户住在杭州" * 51
+    replacement = Memory(content=long_content, kind="fact", source="user_stated")
+    mem.add(replacement)
+    llm = MockLLM([
+        call("correct_memory", memory_id=old.id, reason="替换旧说法", new_content=long_content),
+        say("这次没有完成。"),
+    ])
+    agent = Agent(settings, llm, ToolRegistry(settings), mem)
+
+    result = agent.chat("替换旧说法")
+
+    finished = [e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "failed"
+    assert finished["data"]["ok"] is False
+    assert finished["data"]["unknown"] is False
+    assert [m.id for m in mem.list_all() if m.status == ACTIVE] == [replacement.id]
+
+
+def test_agent_correct_receipt_missing_evidence_beats_existing_replacement(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    assert mem.negate(old.id, "先撤回")
+    _, replacement = remember(mem, "用户住在杭州", "fact", True, "我在杭州")
+    llm = MockLLM([
+        call("correct_memory", memory_id=old.id, reason="原话里没有这一句", new_content="用户住在杭州"),
+        say("这次没有完成。"),
+    ])
+    agent = Agent(settings, llm, ToolRegistry(settings), mem)
+
+    result = agent.chat("请处理一下")
+
+    finished = [e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "failed"
+    assert finished["data"]["ok"] is False
+    assert finished["data"]["unknown"] is False
+    assert [m.id for m in mem.list_all() if m.status == ACTIVE] == [replacement.id]
+
+
+def test_agent_correct_receipt_is_unknown_for_unrecorded_withdrawal_reason(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    assert mem.negate(old.id, "已有的撤回理由")
+    llm = MockLLM([
+        call("correct_memory", memory_id=old.id, reason="这次未记录", new_content=""),
+        say("先不确定。"),
+    ])
+    agent = Agent(settings, llm, ToolRegistry(settings), mem)
+
+    def unobserved_call(name, args):
+        assert name == "correct_memory"
+        return f"已否定 [{old.id}]：{old.content}（原文保留，用户可以在记忆页撤回）"
+
+    agent.tools.call = unobserved_call
+    result = agent.chat("这次未记录")
+
+    finished = [e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "unknown"
+    assert finished["data"]["ok"] is False
 
 
 # ---------------------------------------------------------------- 自动整理
@@ -489,6 +635,8 @@ def test_context_blocks_false_preferences_in_both_paths(settings):
         result = agent.chat(line)
         assert agent.history[-1]["task_id"] == result.task_id
         assert any(e["type"] == "cap.memory_evidence" for e in agent.tasks.events(result.task_id))
+        finished = [e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished"][-1]
+        assert finished["data"]["status"] == "failed" and finished["data"]["ok"] is False
         assert [m.content for m in mem.list_all() if m.status == ACTIVE] == [old.content]
         reply = {"memories": [{"content": quote, "evidence": quote, "kind": "preference"}],
                  "corrections": [{"memory_id": old.id, "reason": quote, "new_content": quote}],

@@ -13,6 +13,7 @@ import yuandai.tasks as task_module
 from yuandai.agent import Agent
 from yuandai.config import Settings
 from yuandai.memory import FileMemoryService
+from yuandai.memory_tools import correct, remember
 from yuandai.models import MockLLM
 from yuandai.tasks import (COMPLETED, FAILED, INTERRUPTED, PAUSED, RUNNING, STOPPED, TaskStore, check_sequence,
                            redact)
@@ -373,6 +374,86 @@ def test_interrupted_side_effect_call_is_not_redone(settings):
     types = [e["type"] for e in store.events(task_id)]
     assert types[:4] == ["task.started", "task.interrupted", "task.resumed", "tool.unknown_outcome"]
     assert any(c["name"].endswith("结果不明") for c in r.verification["checks"])
+
+
+def test_interrupted_remember_reconciles_existing_memory_without_duplicate(settings):
+    mem = FileMemoryService(settings.memory_file)
+    saved, memory = remember(mem, "用户对花生过敏", "fact", True, "我对花生过敏")
+    assert memory is not None and saved.startswith("已记住")
+    task_id = _crash_after_tool_call(settings, "remember", {
+        "content": "用户对花生过敏", "kind": "fact", "said_by_user": True, "evidence": "我对花生过敏",
+    })
+    store = TaskStore(settings.data_dir / "tasks")
+    store.recover()
+    agent, llm = make_agent(settings, [answer("已经记着了。"), PASS])
+    agent.memory = mem
+    agent.tasks = store
+    r = agent.resume(task_id)
+    assert r.ok
+    assert [m.id for m in mem.list_all() if m.status == "active"] == [memory.id]
+    events = store.events(task_id)
+    reconciled = next(e for e in events if e["type"] == "tool.reconciled")
+    finished = next(e for e in events if e["type"] == "tool.finished")
+    assert reconciled["data"]["ok"] is True
+    assert finished["data"]["status"] == "succeeded"
+    assert finished["data"]["source_refs"]["memory_ids"] == [memory.id]
+    assert not any(m["role"] == "tool" and m["content"].startswith(UNKNOWN_OUTCOME) for m in llm.calls[0])
+
+
+def test_interrupted_remember_without_observed_effect_stays_unknown(settings):
+    task_id = _crash_after_tool_call(settings, "remember", {
+        "content": "用户对花生过敏", "kind": "fact", "said_by_user": True, "evidence": "我对花生过敏",
+    })
+    store = TaskStore(settings.data_dir / "tasks")
+    store.recover()
+    agent, _ = make_agent(settings, [answer("先核对记忆状态。"), PASS])
+    agent.tasks = store
+    r = agent.resume(task_id)
+    assert r.ok
+    finished = [e for e in store.events(task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "unknown"
+    assert finished["data"]["source_refs"]["task_id"] == task_id
+
+
+def test_interrupted_correct_memory_reconciles_existing_replacement(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    _, new = correct(mem, old.id, "我搬到杭州了", "用户住在杭州")
+    assert new is not None
+    task_id = _crash_after_tool_call(settings, "correct_memory", {
+        "memory_id": old.id, "reason": "我搬到杭州了", "new_content": "用户住在杭州",
+    })
+    store = TaskStore(settings.data_dir / "tasks")
+    store.recover()
+    agent, _ = make_agent(settings, [answer("已经改好了。"), PASS])
+    agent.memory = mem
+    agent.tasks = store
+    r = agent.resume(task_id)
+    assert r.ok
+    assert [m.id for m in mem.list_all() if m.status == "active"] == [new.id]
+    finished = [e for e in store.events(task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "succeeded"
+    assert finished["data"]["source_refs"]["memory_ids"] == [old.id, new.id]
+
+
+def test_interrupted_correct_memory_reconciles_existing_unlinked_replacement(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    assert mem.negate(old.id, "用户已经搬走了")
+    _, new = remember(mem, "用户住在杭州", "fact", True, "我搬到杭州了")
+    task_id = _crash_after_tool_call(settings, "correct_memory", {
+        "memory_id": old.id, "reason": "我搬到杭州了", "new_content": "用户住在杭州",
+    })
+    store = TaskStore(settings.data_dir / "tasks")
+    store.recover()
+    agent, _ = make_agent(settings, [answer("已经改好了。"), PASS])
+    agent.memory = mem
+    agent.tasks = store
+    r = agent.resume(task_id)
+    assert r.ok
+    finished = [e for e in store.events(task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "succeeded"
+    assert finished["data"]["source_refs"]["memory_ids"] == [old.id, new.id]
 
 
 def test_interrupted_read_only_call_is_redone(settings):
