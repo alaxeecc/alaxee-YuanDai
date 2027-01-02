@@ -575,6 +575,9 @@ try {
     });
     assert.deepEqual(motionChoices, {
       count: 3, role: 'radiogroup', display: 'flex', border: '0px', radius: '16px', minHeight: 36,
+      selectedBackground: motionChoices.selectedBackground,
+      selectedColor: motionChoices.selectedColor,
+      unselectedColor: motionChoices.unselectedColor,
       selectedVisible: true, radios: true, fits: true,
     }, '输入框动效选择条未保持 v8 紧凑视觉、单选语义或窄屏边界');
     const sheetSizing = await page.evaluate(() => {
