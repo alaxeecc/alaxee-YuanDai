@@ -830,15 +830,7 @@ async function run(viewport, label, full) {
       await nav("settings", "voice");
       await waitFor(async () => (await page.$$("#v-stt option")).length > 0, 8000, "语音设置没有加载");
       expect(!(await visible("#voice-install")), "语音组件显示为没装好：" + (await text("#voice-install-text")));
-      // 识别和朗读分别设置，保存识别后再切回朗读。
-      await nav("settings", "voice-stt");
-      await page.select("#v-stt", "custom");
-      expect(await visible("#v-stt-url"), "选“其他”后没有出现接口地址");
-      await page.type("#v-stt-url", MODEL_BASE);
-      await page.type("#v-stt-model", "fake-asr");
-      await page.click("#v-stt-save");
-      await waitFor(async () => (await text("#v-stt-result")).includes("已保存"), 5000, "语音识别没保存：" + (await text("#v-stt-result")));
-      await nav("settings", "voice");
+      // 先把朗读切到测试接口，避免保存识别时默认的本机朗读在后台启动下载。
       await page.$eval("#voice-pick-card", (e) => e.scrollIntoView());
       await page.select("#v-tts", "custom");
       expect((await page.$$("#voice-pick .voice-row")).length === 0, "自定义语音合成不该显示声音列表");
@@ -848,7 +840,16 @@ async function run(viewport, label, full) {
       await page.type("#v-tts-voice-text", "v1");
       await page.click("#v-save");
       await waitFor(async () => (await text("#v-result")).includes("已保存"), 5000, "语音设置没保存：" + (await text("#v-result")));
-      expect((await text("#v-result")).trim() === "已保存", "保存后的提示不对：" + (await text("#v-result")));   // 文字第二批：只说结果
+      await nav("settings", "voice-stt");
+      await page.select("#v-stt", "custom");
+      expect(await visible("#v-stt-url"), "选“其他”后没有出现接口地址");
+      await page.type("#v-stt-url", MODEL_BASE);
+      await page.type("#v-stt-model", "fake-asr");
+      await page.click("#v-stt-save");
+      await waitFor(async () => (await text("#v-stt-result")).includes("已保存"), 5000, "语音识别没保存：" + (await text("#v-stt-result")));
+      await nav("settings", "voice");
+      await page.click("#v-save");
+      await waitFor(async () => (await text("#v-result")).trim() === "已保存", 5000, "保存后的提示不对：" + (await text("#v-result")));   // 文字第二批：只说结果
       await page.click("#v-preview");
       await waitFor(async () => (await text("#v-result")).includes("正在播放试听"), 15000, "试听失败：" + (await text("#v-result")));
       await page.select("#v-tts", "edge");
