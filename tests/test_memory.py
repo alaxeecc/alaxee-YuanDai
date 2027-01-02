@@ -320,6 +320,70 @@ def test_correct_receipt_matches_truncated_withdrawal_reason(settings):
     assert receipt["effect"] == "negated"
 
 
+def test_agent_correct_receipt_failure_beats_existing_replacement(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    assert mem.negate(old.id, "先撤回")
+    long_content = "用户住在杭州" * 51
+    replacement = Memory(content=long_content, kind="fact", source="user_stated")
+    mem.add(replacement)
+    llm = MockLLM([
+        call("correct_memory", memory_id=old.id, reason="替换旧说法", new_content=long_content),
+        say("这次没有完成。"),
+    ])
+    agent = Agent(settings, llm, ToolRegistry(settings), mem)
+
+    result = agent.chat("替换旧说法")
+
+    finished = [e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "failed"
+    assert finished["data"]["ok"] is False
+    assert finished["data"]["unknown"] is False
+    assert [m.id for m in mem.list_all() if m.status == ACTIVE] == [replacement.id]
+
+
+def test_agent_correct_receipt_missing_evidence_beats_existing_replacement(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    assert mem.negate(old.id, "先撤回")
+    _, replacement = remember(mem, "用户住在杭州", "fact", True, "我在杭州")
+    llm = MockLLM([
+        call("correct_memory", memory_id=old.id, reason="原话里没有这一句", new_content="用户住在杭州"),
+        say("这次没有完成。"),
+    ])
+    agent = Agent(settings, llm, ToolRegistry(settings), mem)
+
+    result = agent.chat("请处理一下")
+
+    finished = [e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "failed"
+    assert finished["data"]["ok"] is False
+    assert finished["data"]["unknown"] is False
+    assert [m.id for m in mem.list_all() if m.status == ACTIVE] == [replacement.id]
+
+
+def test_agent_correct_receipt_is_unknown_for_unrecorded_withdrawal_reason(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    assert mem.negate(old.id, "已有的撤回理由")
+    llm = MockLLM([
+        call("correct_memory", memory_id=old.id, reason="这次未记录", new_content=""),
+        say("先不确定。"),
+    ])
+    agent = Agent(settings, llm, ToolRegistry(settings), mem)
+
+    def unobserved_call(name, args):
+        assert name == "correct_memory"
+        return f"已否定 [{old.id}]：{old.content}（原文保留，用户可以在记忆页撤回）"
+
+    agent.tools.call = unobserved_call
+    result = agent.chat("这次未记录")
+
+    finished = [e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "unknown"
+    assert finished["data"]["ok"] is False
+
+
 # ---------------------------------------------------------------- 自动整理
 
 

@@ -263,13 +263,13 @@ def memory_action_receipt(memory: FileMemoryService, name: str, args: dict, resu
         if old is None:
             receipt["status"] = "failed" if not result or failure else "unknown"
             receipt["effect"] = "missing_target"
+        elif failure:
+            receipt["status"] = "failed"
+            receipt["effect"] = "partial" if old.status == NEGATED else "unchanged"
         elif old.status == NEGATED and ((not has_new and _reason_recorded(old, args.get("reason")))
                                         or (has_new and replacement is not None)):
             receipt["status"] = "succeeded"
             receipt["effect"] = "replaced" if replacement is not None else "negated"
-        elif failure:
-            receipt["status"] = "failed"
-            receipt["effect"] = "partial" if old.status == NEGATED else "unchanged"
         return receipt
 
     return receipt
