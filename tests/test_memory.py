@@ -193,6 +193,11 @@ def test_agent_remembers_without_triggering_the_checker(settings):
     assert len(llm.calls) == 2                       # 只是记东西，不多花一次“检查员”调用
     m = agent.memory.list_all()[0]
     assert (m.content, m.kind, m.source, m.via, m.evidence) == ("用户对花生过敏", "fact", "user_stated", "agent", "我对花生过敏")
+    finished = [e for e in agent.tasks.events(r.task_id) if e["type"] == "tool.finished"][-1]
+    refs = finished["data"]["source_refs"]
+    assert finished["data"]["status"] == "succeeded"
+    assert refs["task_id"] == r.task_id and refs["call_id"] == "c-remember"
+    assert refs["checkpoint_step"] == 1 and refs["memory_ids"] == [m.id]
 
     # 新对话（甚至重启）以后也带着
     agent2 = Agent(settings, MockLLM([say("好")]), ToolRegistry(settings), FileMemoryService(settings.memory_file))
@@ -236,6 +241,11 @@ def test_agent_corrects_memory_from_chat(settings):
     assert f"[{old.id}]" in _prompt(llm.calls[0])         # 编号在系统提示里，模型才能指认
     assert mem.get(old.id).status == NEGATED
     assert [m.content for m in mem.list_all() if m.status == ACTIVE] == ["用户住在杭州"]
+    finished = [e for e in agent.tasks.events(agent.history[-1]["task_id"]) if e["type"] == "tool.finished"][-1]
+    refs = finished["data"]["source_refs"]
+    assert finished["data"]["status"] == "succeeded"
+    assert refs["call_id"] == "c-correct_memory"
+    assert refs["memory_ids"] == [old.id, next(m.id for m in mem.list_all() if m.status == ACTIVE)]
 
 
 # ---------------------------------------------------------------- 自动整理
@@ -489,6 +499,8 @@ def test_context_blocks_false_preferences_in_both_paths(settings):
         result = agent.chat(line)
         assert agent.history[-1]["task_id"] == result.task_id
         assert any(e["type"] == "cap.memory_evidence" for e in agent.tasks.events(result.task_id))
+        finished = [e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished"][-1]
+        assert finished["data"]["status"] == "failed" and finished["data"]["ok"] is False
         assert [m.content for m in mem.list_all() if m.status == ACTIVE] == [old.content]
         reply = {"memories": [{"content": quote, "evidence": quote, "kind": "preference"}],
                  "corrections": [{"memory_id": old.id, "reason": quote, "new_content": quote}],

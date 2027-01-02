@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 from . import memory_trial
 from .memory import (NOT_ABOUT_HIM, as_him, in_ranges, past_ranges, strip_dates, KINDS, LESSON, EPISODE, TOOL_KINDS, ACTIVE, NEGATED, DeniedGuess, is_denied, stated_near, FileMemoryService, Memory,
-                     negation_reason, rank_memories, day_label, _tokenize, warehouse_candidates)
+                     negation_reason, rank_memories, day_label, _tokenize, warehouse_candidates, normalize)
 from .tools import Tool, ToolRegistry
 
 # 不该进长期记忆的东西：密码、各种 Key / Token（PI 契约 §2.1）
@@ -158,6 +158,94 @@ def correct(memory: FileMemoryService, memory_id: str, reason: str, new_content:
                             evidence or reason, via=via, replaces=old.id, created_at=created_at)
         msg += "；" + res
     return msg, new
+
+
+def memory_action_snapshot(memory: FileMemoryService) -> list[Memory] | None:
+    """读取本地记忆的可比较快照，不改变旧 Memory 文件形状。"""
+    try:
+        return memory.list_all()
+    except Exception:  # noqa: BLE001 — 证据读不出时不能把动作说成已生效
+        return None
+
+
+def _memory_id(value: Any) -> str:
+    return str(value or "").strip().strip("[]")
+
+
+def _memory_text(value: Any) -> str:
+    return normalize(" ".join(str(value or "").split()))
+
+
+def _memory_matches(rows: list[Memory], content: Any) -> list[Memory]:
+    key = _memory_text(content)
+    return [m for m in rows if key and _memory_text(m.content) == key]
+
+
+def _replacement(rows: list[Memory], old_id: str, content: Any) -> Memory | None:
+    key = _memory_text(content)
+    return next((m for m in rows if m.status == ACTIVE and m.replaces == old_id
+                 and key and _memory_text(m.content) == key), None)
+
+
+def _reason_recorded(old: Memory, reason: Any) -> bool:
+    key = _memory_text(reason)
+    return bool(key and any(_memory_text(e.get("reason")) == key for e in old.events if isinstance(e, dict)))
+
+
+def memory_action_receipt(memory: FileMemoryService, name: str, args: dict, result: str = "",
+                          before: list[Memory] | None = None) -> dict:
+    """把记忆工具结果收成短证据和状态，供 ToolResult 与恢复核对复用。
+
+    这里只返回编号、状态和动作摘要，不复制工具原文，也不写第二份记忆。
+    ``result`` 为空时表示恢复核对，只依据当前本地记忆判断。
+    """
+    after = memory_action_snapshot(memory)
+    receipt = {"status": "unknown", "memory_ids": [], "effect": "unknown", "operation": name}
+    if after is None:
+        receipt["effect"] = "memory_unreadable"
+        return receipt
+
+    if name == "remember":
+        matches = _memory_matches(after, args.get("content"))
+        active = next((m for m in matches if m.status == ACTIVE), None)
+        before_ids = {m.id for m in before} if before is not None else set()
+        if active is not None:
+            receipt["memory_ids"] = [active.id]
+        text = str(result or "")
+        if text.startswith(("错误", "没有记", "先没记")):
+            receipt["status"] = "failed"
+            receipt["effect"] = "unchanged"
+        elif result:
+            if active is not None and text.startswith(("已记住", "这条已经记着")):
+                receipt["status"] = "succeeded"
+                receipt["effect"] = "already_present" if active.id in before_ids else "added"
+        elif active is not None:
+            receipt["status"] = "succeeded"
+            receipt["effect"] = "already_present"
+        return receipt
+
+    if name == "correct_memory":
+        old_id = _memory_id(args.get("memory_id"))
+        old = next((m for m in after if m.id == old_id), None)
+        replacement = _replacement(after, old_id, args.get("new_content")) if old is not None else None
+        if old is not None:
+            receipt["memory_ids"].append(old.id)
+        if replacement is not None:
+            receipt["memory_ids"].append(replacement.id)
+        text = str(result or "")
+        if text.startswith(("错误", "没有记", "先没记")) or ("错误" in text or "没有记" in text):
+            receipt["status"] = "failed"
+            receipt["effect"] = "partial" if old is not None and old.status == NEGATED else "unchanged"
+        elif old is None:
+            receipt["status"] = "failed" if not result else "unknown"
+            receipt["effect"] = "missing_target"
+        elif old.status == NEGATED and (not str(args.get("new_content") or "").strip() and _reason_recorded(old, args.get("reason"))
+                                        or replacement is not None):
+            receipt["status"] = "succeeded"
+            receipt["effect"] = "replaced" if replacement is not None else "negated"
+        return receipt
+
+    return receipt
 
 
 SEARCH_LIMIT = 8
