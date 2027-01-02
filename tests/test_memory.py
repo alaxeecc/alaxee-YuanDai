@@ -248,6 +248,25 @@ def test_agent_corrects_memory_from_chat(settings):
     assert refs["memory_ids"] == [old.id, next(m.id for m in mem.list_all() if m.status == ACTIVE)]
 
 
+def test_correct_memory_success_content_can_contain_failure_words(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户喜欢吃辣", "preference", True, "我爱吃辣")
+    new_content = "用户希望保留‘错误’和‘没有记’这两个词"
+    reason = "我说错误和没有记只是要保留这些词"
+    llm = MockLLM([
+        call("correct_memory", memory_id=old.id, reason=reason, new_content=new_content),
+        say("好，已经记下了。"),
+    ])
+    agent = Agent(settings, llm, ToolRegistry(settings), mem)
+    result = agent.chat(reason)
+    assert result.ok
+    active = [m for m in mem.list_all() if m.status == ACTIVE]
+    assert [m.content for m in active] == [new_content]
+    finished = [e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "succeeded"
+    assert finished["data"]["ok"] is True
+
+
 # ---------------------------------------------------------------- 自动整理
 
 

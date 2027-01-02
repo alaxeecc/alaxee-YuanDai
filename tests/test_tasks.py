@@ -436,6 +436,26 @@ def test_interrupted_correct_memory_reconciles_existing_replacement(settings):
     assert finished["data"]["source_refs"]["memory_ids"] == [old.id, new.id]
 
 
+def test_interrupted_correct_memory_reconciles_existing_unlinked_replacement(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    assert mem.negate(old.id, "用户已经搬走了")
+    _, new = remember(mem, "用户住在杭州", "fact", True, "我搬到杭州了")
+    task_id = _crash_after_tool_call(settings, "correct_memory", {
+        "memory_id": old.id, "reason": "我搬到杭州了", "new_content": "用户住在杭州",
+    })
+    store = TaskStore(settings.data_dir / "tasks")
+    store.recover()
+    agent, _ = make_agent(settings, [answer("已经改好了。"), PASS])
+    agent.memory = mem
+    agent.tasks = store
+    r = agent.resume(task_id)
+    assert r.ok
+    finished = [e for e in store.events(task_id) if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "succeeded"
+    assert finished["data"]["source_refs"]["memory_ids"] == [old.id, new.id]
+
+
 def test_interrupted_read_only_call_is_redone(settings):
     (settings.working_dir / "n.txt").write_text("内容X", encoding="utf-8")
     task_id = _crash_after_tool_call(settings, "read_file", {"path": "n.txt"})

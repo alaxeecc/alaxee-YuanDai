@@ -183,8 +183,13 @@ def _memory_matches(rows: list[Memory], content: Any) -> list[Memory]:
 
 def _replacement(rows: list[Memory], old_id: str, content: Any) -> Memory | None:
     key = _memory_text(content)
-    return next((m for m in rows if m.status == ACTIVE and m.replaces == old_id
-                 and key and _memory_text(m.content) == key), None)
+    linked = next((m for m in rows if m.status == ACTIVE and m.replaces == old_id
+                   and key and _memory_text(m.content) == key), None)
+    if linked is not None:
+        return linked
+    # 旧记忆已经撤回时，本地已有同样的有效新说法也足以证明动作已经落地。
+    # 兼容手动写入或旧版本没有保存 replaces 的记忆，不要求新记录必须带链接。
+    return next((m for m in rows if m.status == ACTIVE and key and _memory_text(m.content) == key), None)
 
 
 def _reason_recorded(old: Memory, reason: Any) -> bool:
@@ -192,8 +197,21 @@ def _reason_recorded(old: Memory, reason: Any) -> bool:
     return bool(key and any(_memory_text(e.get("reason")) == key for e in old.events if isinstance(e, dict)))
 
 
+def _correct_failure_signal(text: str, old: Memory | None) -> bool:
+    """只识别 correct() 的结构化失败段，避免把记忆正文里的词当失败。"""
+    if text.startswith("错误："):
+        return True
+    if old is None:
+        return False
+    prefix = f"已否定 [{old.id}]：{old.content}"
+    if not text.startswith(prefix):
+        return False
+    tail = text[len(prefix):]
+    return tail.startswith(("；错误：", "；没有记：", "；先没记"))
+
+
 def memory_action_receipt(memory: FileMemoryService, name: str, args: dict, result: str = "",
-                          before: list[Memory] | None = None) -> dict:
+                          before: list[Memory] | None = None, status_hint: str = "") -> dict:
     """把记忆工具结果收成短证据和状态，供 ToolResult 与恢复核对复用。
 
     这里只返回编号、状态和动作摘要，不复制工具原文，也不写第二份记忆。
@@ -204,6 +222,7 @@ def memory_action_receipt(memory: FileMemoryService, name: str, args: dict, resu
     if after is None:
         receipt["effect"] = "memory_unreadable"
         return receipt
+    explicit_failure = status_hint == "failed"
 
     if name == "remember":
         matches = _memory_matches(after, args.get("content"))
@@ -212,7 +231,7 @@ def memory_action_receipt(memory: FileMemoryService, name: str, args: dict, resu
         if active is not None:
             receipt["memory_ids"] = [active.id]
         text = str(result or "")
-        if text.startswith(("错误", "没有记", "先没记")):
+        if explicit_failure or text.startswith(("错误", "没有记", "先没记")):
             receipt["status"] = "failed"
             receipt["effect"] = "unchanged"
         elif result:
@@ -233,16 +252,18 @@ def memory_action_receipt(memory: FileMemoryService, name: str, args: dict, resu
         if replacement is not None:
             receipt["memory_ids"].append(replacement.id)
         text = str(result or "")
-        if text.startswith(("错误", "没有记", "先没记")) or ("错误" in text or "没有记" in text):
-            receipt["status"] = "failed"
-            receipt["effect"] = "partial" if old is not None and old.status == NEGATED else "unchanged"
-        elif old is None:
-            receipt["status"] = "failed" if not result else "unknown"
+        failure = explicit_failure or _correct_failure_signal(text, old)
+        has_new = bool(str(args.get("new_content") or "").strip())
+        if old is None:
+            receipt["status"] = "failed" if not result or failure else "unknown"
             receipt["effect"] = "missing_target"
-        elif old.status == NEGATED and (not str(args.get("new_content") or "").strip() and _reason_recorded(old, args.get("reason"))
-                                        or replacement is not None):
+        elif old.status == NEGATED and ((not has_new and _reason_recorded(old, args.get("reason")))
+                                        or (has_new and replacement is not None)):
             receipt["status"] = "succeeded"
             receipt["effect"] = "replaced" if replacement is not None else "negated"
+        elif failure:
+            receipt["status"] = "failed"
+            receipt["effect"] = "partial" if old.status == NEGATED else "unchanged"
         return receipt
 
     return receipt

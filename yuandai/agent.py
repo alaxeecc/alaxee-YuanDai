@@ -2303,7 +2303,7 @@ class Agent:
             run.update(plan=plan)
             emit(StepRecord("plan", self._in_mind(plan)))
         if name in ("remember", "correct_memory"):
-            memory_receipt = memory_action_receipt(self.memory, name, args, tool_result, memory_before)
+            memory_receipt = memory_action_receipt(self.memory, name, args, tool_result, memory_before, tool_status)
             tool_status = memory_receipt["status"]
         tool_status, unknown = tool_finished_status(tool_result, tool_status)
         ok = (tool_status == "succeeded" if memory_receipt is not None
