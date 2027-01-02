@@ -225,7 +225,16 @@ body.mode-her[data-view=chat] #xi #composer:not([inert]) { pointer-events:auto; 
 #model-summary > :first-child,#flow-dock #view-settings .set-pane > .card:first-child { border-top:0; }
 #voice-card small:empty { display:none; }
 #view-settings .theme-pick:has(input[name=ui-motion]) { grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
-#view-settings .theme-opt:has(input[name=ui-motion]) { display:flex; justify-content:center; column-gap:6px; padding:9px 2px; }
+#view-settings .theme-opt:has(input[name=ui-motion]) {
+  display:flex; align-items:center; justify-content:center; column-gap:6px; min-height:36px; padding:7px 9px;
+  border:0; border-radius:16px; background:transparent; color:var(--quiet); box-shadow:none;
+  transition:color var(--ui),background var(--ui);
+}
+#view-settings .theme-opt:has(input[name=ui-motion]):hover { border-color:transparent; color:var(--tint); background:var(--chip); }
+#view-settings .theme-opt:has(input[name=ui-motion]):has(input:checked) {
+  border-color:transparent; color:var(--tint); background:var(--chip); box-shadow:none;
+}
+#view-settings .theme-opt:has(input[name=ui-motion]) input { flex:none; width:16px; height:16px; }
 #camera-to-hello { min-height:36px; }
 .flow-row { display:flex; width:100%; align-items:center; justify-content:space-between; gap:10px; text-align:left; padding:16px 0; border-top:1px solid var(--line); font-size:14px; font-weight:400; }
 #model-summary button.flow-row:hover,#probe-service:hover { background:var(--chip); }
