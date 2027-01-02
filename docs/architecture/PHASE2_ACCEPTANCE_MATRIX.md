@@ -103,8 +103,8 @@ flowchart LR
 | P2-2 任务恢复和副作用安全 | 恢复前事实核对、checkpoint/Event 对账、幂等键、未知副作用核查 | 依赖 P2-1。可与 P2-3 并行 | 不自动恢复。结果不明先核查，重复 resume 不生成第二个副作用 | 中断、迟到返回、超时、取消、重复 resume、序列缺口和 checkpoint 落后场景 | 无法核查外部状态、事件失配、盲目重放或恢复后直接 completed |
 | P2-3 原文、Artifact 和验证引用 | 保留 ToolResult 原文或受控 Artifact，建立 digest、预览和 VerificationEvidence 引用 | 依赖 P2-1。可与 P2-2 并行 | 证据可由 task、call 或 step 回取原文。缺失、截断不一致或 digest 不符只能是 inconclusive/failed | 长结果、截断、原文缺失、digest 不符、脱敏和恢复回取样例 | 只能看摘要、稳定引用缺失、脱敏破坏核验或 Artifact 无法对账 |
 | P2-4 完成硬门槛 | 统一正常、澄清、恢复、子任务、停止、超时和修复回合的交付判定 | 串行等待 P2-2、P2-3 | 所有必需交付物都有 VerificationEvidence，未处理失败、未知、缺口和关键同步事件不能 completed | 固定输入覆盖正常、恢复、工具失败、结果不明、验证失败和修复失败 | 模型一句话、UI、摘要或独立检查意见不能影响最终状态 |
-| P2-5 MemoryProposal 隔离 | 将记忆提取改成带来源和适用性的候选提案 | 依赖 P2-0。字段和禁网替身可与 P2-2 并行 | 治理前候选不进入普通检索、profile、CoreIndex 或默认上下文 | 原话、ToolResult、VerificationEvidence、摘要、范围冲突、拒绝、撤回和重复提交样例 | 候选在审核前命中、缓存绕过 scope、来源失效仍复用或本地形成第二权威 |
-| P2-6 KnowledgeView、Grant、Scope 和撤回屏障 | 让长期知识读取经过 PI 当前授权、适用性和撤回检查 | 串行等待 P2-5。接口文档和禁网替身可提前 | 普通检索只返回 accepted、适用、授权有效且未撤回的视图，缓存重新核验 | 合成 PI 或本地 Postgres 覆盖 accepted、candidate、rejected、withdrawn、scope、过期 Grant、撤回缓存和版本冲突 | 无服务端授权、撤回不能阻断、客户端自授权或无效知识继续注入 |
+| P2-5 MemoryProposal 隔离 | 将记忆提取改成带来源和适用性的候选提案 | 依赖 P2-0。字段和禁网替身可与 P2-2 并行，运行接入需等待 P2-3 的证据引用稳定 | 治理前候选不进入普通检索、profile、CoreIndex 或默认上下文 | 原话、ToolResult、VerificationEvidence、摘要、范围冲突、拒绝、撤回和重复提交样例 | 候选在审核前命中、缓存绕过 scope、来源失效仍复用或本地形成第二权威 |
+| P2-6 KnowledgeView、Grant、Scope 和撤回屏障 | 让长期知识读取经过 PI 当前授权、适用性和撤回检查 | 串行等待 P2-5。接口文档和禁网替身可提前 | 普通检索只返回 accepted、适用、授权有效且未撤回的视图，缓存重新核验 | 合成 PI 或本地 Postgres 覆盖 accepted、candidate、denied、withdrawn、scope、过期 Grant、撤回缓存和版本冲突 | 无服务端授权、撤回不能阻断、客户端自授权或无效知识继续注入 |
 | P2-7 模型和工具切换连续性 | 记录路由尝试并证明切换保留身份、任务、授权、结果和验证关系 | 依赖 P2-1。恢复联验依赖 P2-2 | fallback 只改变资源选择，不改变 Identity、Turn、Task、Grant、Scope、ToolResult 或 VerificationEvidence | 主模型成功、失败后备用、备用再失败、视觉分支和只读子任务回放 | 切换丢上下文、复制旧授权、吞掉失败、改变状态或绕过验证 |
 | P2-8 Plan、Review、Lessons 治理 | 让复盘和经验改进方法，同时保住来源、独立评估和回滚 | 运行接入等待 P2-4、P2-6。文档整理可提前 | Review 只提建议，控制动作另记事件。Lesson 有来源，新方法经独立判分和旧能力回归后才准入 | 已知失败、未参与调试变体和旧能力回归，记录版本、准入和撤回 | Review 直接改状态、Lesson 无来源、方法自动执行、独立判分缺失或旧能力退化 |
 | P2-9 六类结果交叉验收和薄投影 | 用同一 Runtime、Task、Evidence、KnowledgeView 投影验收用户结果 | 核心验收等待 P2-4、P2-6、P2-7、P2-8。载体读测可并行 | 载体只读稳定投影，不签 Grant、写长期知识或决定完成状态 | 本地隔离服务、合成 PI、模拟模型和固定回放，外部环境单独登记 | 载体持有核心决策权、外部环境被写成完成证据或交叉表缺来源 |
@@ -135,7 +135,7 @@ flowchart LR
 | KnowledgeView | 当前授权下的 accepted 知识只读投影 | 返回版本、来源、适用性和 revocation_state，旧缓存重新核验 | 返回 candidate、过期授权或撤回后的知识作为普通上下文 |
 | UI 和窗口 | 展示来源、候选、适用性、审核、撤回和恢复结果 | 只消费稳定投影，用户动作传给 Runtime 或 PI 接口 | 直接写长期知识、签发 Grant、替代验证器或决定 Task 完成 |
 
-候选记忆必须有证据、授权、适用性、可追溯、可撤回和可回退。只有 `accepted` 且当前适用、授权有效和未撤回的 KnowledgeView 可以进入普通上下文。`candidate`、`rejected`、`withdrawn`、`superseded` 和来源失效的记录只能在明确审计权限下查看，不能被普通检索或 profile 注入使用。
+候选记忆必须有证据、授权、适用性、可追溯、可撤回和可回退。只有 `accepted` 且当前适用、授权有效和未撤回的 KnowledgeView 可以进入普通上下文。`candidate`、`denied`、`withdrawn`、`superseded` 和来源失效的记录只能在明确审计权限下查看，不能被普通检索或 profile 注入使用。
 
 ## 7. 阶段停止点和交接要求
 

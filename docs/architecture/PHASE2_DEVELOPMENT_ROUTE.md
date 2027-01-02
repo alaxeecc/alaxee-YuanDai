@@ -166,7 +166,7 @@ flowchart LR
 | 交付物 | 只读 KnowledgeView 接口、Grant 和 Scope 检查、revocation_state 快照、缓存版本和 PI 不可用时的降级语义。 |
 | 前置与并行 | 必须等待 P2-5 的候选生命周期。接口文档和禁网替身可提前准备，运行接入必须串行。 |
 | 完成标准 | 普通检索只返回 accepted、当前适用、授权有效且未撤回的视图。撤回 Grant 或知识后，后续读取和已有缓存都重新检查。PI 不可用时不把旧候选或旧授权当成新权威。 |
-| 验收证据 | 禁网 PI 替身或本地 Postgres 合成数据覆盖 accepted、candidate、rejected、withdrawn、scope 不匹配、Grant 过期、撤回后缓存和版本冲突。记录每次读取的 grant_ids、scope、as_of 和 revocation_state。 |
+| 验收证据 | 禁网 PI 替身或本地 Postgres 合成数据覆盖 accepted、candidate、denied、withdrawn、scope 不匹配、Grant 过期、撤回后缓存和版本冲突。记录每次读取的 grant_ids、scope、as_of 和 revocation_state。 |
 | 停止点 | 没有服务端授权判定、撤回不能阻断普通读取、客户端参数可以自授权、或降级路径继续注入无效知识时停止。 |
 
 ### P2-7 模型和工具切换下的连续性
@@ -268,4 +268,4 @@ flowchart LR
 
 每个 P2 任务进入实现前必须单独登记责任窗口、目标主线 SHA、允许改动路径、合成夹具、定向测试、回滚点和停止条件。P2-1 到 P2-4 是 Runtime 主线，P2-5 到 P2-6 是记忆权威主线，P2-7 到 P2-8 是连续性和成长支撑，P2-9 是结果交叉验收和载体投影。逐任务的证据包、状态登记和验收表见 [PHASE2_ACCEPTANCE_MATRIX](PHASE2_ACCEPTANCE_MATRIX.md)。
 
-阶段一审阅仍是前置治理节点。阶段二路线文档可以先审阅和拆卡，不能用它跳过阶段一对对象命名、权威关系、候选准入、完成硬门槛和责任窗口的确认。
+阶段一文档审阅完成前，阶段二不得进入运行实现。PR #501 已合入且阶段一审阅已完成，当前阶段二路线和验收矩阵处于 🔄 文档审阅与拆卡状态，仍不能把文档停止点解释为运行能力完成；任何新增边界若未完成阶段一审阅，继续停在文档审阅。
