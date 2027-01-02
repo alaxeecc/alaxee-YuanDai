@@ -8,6 +8,7 @@ import time
 import pytest
 
 from yuandai import research as rs
+import yuandai.tools as tools_mod
 import yuandai.tasks as task_module
 from yuandai.agent import Agent
 from yuandai.config import Settings
@@ -102,6 +103,50 @@ def test_research_unknown_tool_result_has_unknown_status(tmp_path):
     assert event["data"]["unknown"] is True
     assert event["data"]["status"] == "unknown"
     assert event["data"]["result_preview"].startswith(UNKNOWN_OUTCOME)
+
+
+def test_research_tool_timeout_has_timed_out_status(tmp_path, monkeypatch):
+    reg, _log = web(tmp_path)
+    reg.settings.tool_timeout = 0.05
+    monkeypatch.setattr(tools_mod, "TOOL_GRACE", 0)
+    started, release = threading.Event(), threading.Event()
+
+    def slow_search(query):
+        started.set()
+        release.wait(2)
+        return "迟到的搜索结果"
+
+    reg.all_tools()["web_search"].fn = slow_search
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对超时的搜索")
+    child = store.start_child(parent.task_id, "搜索")
+    researcher = rs.Researcher(MockLLM([]), reg, "搜索", run=child)
+
+    try:
+        researcher._call("web_search", {"query": "q"})
+    finally:
+        release.set()
+
+    assert started.is_set()
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["ok"] is False
+    assert event["data"]["unknown"] is False
+    assert event["data"]["status"] == "timed_out"
+
+
+@pytest.mark.parametrize(("winds_down", "expected"), [(False, "cancelled"), (True, "wound_down")])
+def test_research_stopped_tool_maps_terminal_status(tmp_path, winds_down, expected):
+    reg, _log = web(tmp_path)
+    reg.all_tools()["web_search"].winds_down = winds_down
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对停止的搜索")
+    child = store.start_child(parent.task_id, "搜索")
+    researcher = rs.Researcher(MockLLM([]), reg, "搜索", stopped=lambda: True, run=child)
+
+    researcher._call("web_search", {"query": "q"})
+
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["status"] == expected
 
 
 @pytest.mark.parametrize("recovery", ["recover", "recover_stuck"])

@@ -19,8 +19,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
-from .verify import UNKNOWN_OUTCOME
-
 TOOL_NAME = "delegate"
 STEPS = 10            # 一个助手最多用几次工具（够干完一件小事；到了没写报告就按已有的写）
 MAX_SUBTASKS = 3      # 一次最多拆几件
@@ -141,25 +139,16 @@ class Worker:
     def _call(self, name: str, args: dict) -> str:
         if name not in self.allow:
             return f"错误：你没有 {name} 这个工具（给你的只有：{'、'.join(sorted(self.allow))}）"
+        from .agent import call_tool_with_status
+
         self.log(f"用：{name}")
         t0 = time.time()
-        try:
-            out = self.tools.call(name, args)
-        except Exception as e:  # noqa: BLE001
-            out = f"错误：{type(e).__name__}: {e}"
-        out = str(out)
+        out, status, unknown = call_tool_with_status(self.tools, name, args, self.stopped)
         if out.startswith("错误"):
             self.log("↳ " + out[:100])
         else:
             self.log(f"↳ {len(out):,} 字")
         self.tool_calls_n += 1
-        unknown = out.startswith(UNKNOWN_OUTCOME)
-        if self.stopped():
-            status = "wound_down" if self.tools.winds_down(name) else "cancelled"
-        elif unknown:
-            status = "unknown"
-        else:
-            status = "failed" if out.startswith("错误") else "succeeded"
         self._event("tool.finished", name=name, ok=not out.startswith("错误") and not unknown,
                     unknown=unknown, status=status, result_chars=len(out),
                     result_preview=out[:1000],
