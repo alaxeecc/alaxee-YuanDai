@@ -15,7 +15,7 @@ from yuandai.config import load_settings
 from yuandai.memory import (ACTIVE, NEGATED, DeniedGuess, FileMemoryService, Memory, select_for_prompt,
                             _warehouse_scope_evidence, warehouse_candidates)
 from yuandai.memory_keeper import MemoryKeeper
-from yuandai.memory_tools import correct, looks_secret, remember
+from yuandai.memory_tools import correct, looks_secret, memory_action_receipt, remember
 from yuandai.models import MockLLM
 from yuandai.tools import ToolRegistry
 
@@ -265,6 +265,59 @@ def test_correct_memory_success_content_can_contain_failure_words(settings):
     finished = [e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished"][-1]
     assert finished["data"]["status"] == "succeeded"
     assert finished["data"]["ok"] is True
+
+
+@pytest.mark.parametrize("failure", ["；没有记：未写入新记忆", "；错误：写入失败", "；先没记：需要再核对"])
+def test_correct_receipt_recognizes_structured_failure_after_withdrawal(settings, failure):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户喜欢吃辣", "preference", True, "我爱吃辣")
+    _, replacement = correct(mem, old.id, "撤回旧说法")
+    assert replacement is None and mem.get(old.id).status == NEGATED
+
+    receipt = memory_action_receipt(
+        mem,
+        "correct_memory",
+        {"memory_id": old.id, "reason": "撤回旧说法", "new_content": "用户喜欢清淡"},
+        f"已否定 [{old.id}]：{old.content}（原文保留，用户可以在记忆页撤回）{failure}",
+    )
+
+    assert receipt["status"] == "failed"
+    assert receipt["memory_ids"] == [old.id]
+
+
+def test_correct_receipt_does_not_match_unlinked_active_replacement_before_withdrawal(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户住在北京", "fact", True, "我在北京")
+    _, unrelated = remember(mem, "用户住在杭州", "fact", True, "我在杭州")
+
+    receipt = memory_action_receipt(
+        mem,
+        "correct_memory",
+        {"memory_id": old.id, "reason": "拒绝这次更正", "new_content": "用户住在杭州"},
+        "错误：拒绝调用",
+    )
+
+    assert receipt["status"] == "failed"
+    assert receipt["memory_ids"] == [old.id]
+    assert unrelated.id not in receipt["memory_ids"]
+
+
+def test_correct_receipt_matches_truncated_withdrawal_reason(settings):
+    mem = FileMemoryService(settings.memory_file)
+    _, old = remember(mem, "用户喜欢吃辣", "preference", True, "我爱吃辣")
+    reason = "撤回这条记忆的理由" * 30
+    msg, replacement = correct(mem, old.id, reason)
+    assert replacement is None and "已否定" in msg
+    assert mem.get(old.id).events[-1]["reason"] == reason[:200]
+
+    receipt = memory_action_receipt(
+        mem,
+        "correct_memory",
+        {"memory_id": old.id, "reason": reason},
+    )
+
+    assert receipt["status"] == "succeeded"
+    assert receipt["effect"] == "negated"
 
 
 # ---------------------------------------------------------------- 自动整理

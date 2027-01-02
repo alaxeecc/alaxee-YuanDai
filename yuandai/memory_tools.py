@@ -121,13 +121,17 @@ def remember_tool(memory: FileMemoryService, content: str, kind: str = "other", 
     return remember(memory, content, kind, said_by_user, evidence)[0]
 
 
+def _correct_reason(value: Any) -> str:
+    return " ".join(str(value or "").split())[:200] or "用户说这条不对"
+
+
 def correct(memory: FileMemoryService, memory_id: str, reason: str, new_content: str = "",
             kind: str = "", evidence: str = "", via: str = "agent", created_at: float = 0.0) -> tuple[str, Memory | None]:
     """否定一条记忆（保留原文），可选地记下正确的说法。"""
     old = memory.get(str(memory_id or "").strip().strip("[]"))
     if old is None:
         return f"错误：没有编号为 {memory_id} 的记忆", None
-    reason = " ".join(str(reason or "").split())[:200] or "用户说这条不对"
+    reason = _correct_reason(reason)
     replacement = " ".join(str(new_content or "").split())
     if looks_secret(reason) or looks_secret(evidence) or looks_secret(replacement) or len(replacement) > 300:
         return "错误：请去掉敏感信息，并把新说法控制在 300 字以内", None
@@ -181,19 +185,21 @@ def _memory_matches(rows: list[Memory], content: Any) -> list[Memory]:
     return [m for m in rows if key and _memory_text(m.content) == key]
 
 
-def _replacement(rows: list[Memory], old_id: str, content: Any) -> Memory | None:
+def _replacement(rows: list[Memory], old: Memory, content: Any) -> Memory | None:
     key = _memory_text(content)
-    linked = next((m for m in rows if m.status == ACTIVE and m.replaces == old_id
+    linked = next((m for m in rows if m.status == ACTIVE and m.replaces == old.id
                    and key and _memory_text(m.content) == key), None)
     if linked is not None:
         return linked
+    if old.status != NEGATED:
+        return None
     # 旧记忆已经撤回时，本地已有同样的有效新说法也足以证明动作已经落地。
     # 兼容手动写入或旧版本没有保存 replaces 的记忆，不要求新记录必须带链接。
     return next((m for m in rows if m.status == ACTIVE and key and _memory_text(m.content) == key), None)
 
 
 def _reason_recorded(old: Memory, reason: Any) -> bool:
-    key = _memory_text(reason)
+    key = _memory_text(_correct_reason(reason))
     return bool(key and any(_memory_text(e.get("reason")) == key for e in old.events if isinstance(e, dict)))
 
 
@@ -203,7 +209,7 @@ def _correct_failure_signal(text: str, old: Memory | None) -> bool:
         return True
     if old is None:
         return False
-    prefix = f"已否定 [{old.id}]：{old.content}"
+    prefix = f"已否定 [{old.id}]：{old.content}（原文保留，用户可以在记忆页撤回）"
     if not text.startswith(prefix):
         return False
     tail = text[len(prefix):]
@@ -246,7 +252,7 @@ def memory_action_receipt(memory: FileMemoryService, name: str, args: dict, resu
     if name == "correct_memory":
         old_id = _memory_id(args.get("memory_id"))
         old = next((m for m in after if m.id == old_id), None)
-        replacement = _replacement(after, old_id, args.get("new_content")) if old is not None else None
+        replacement = _replacement(after, old, args.get("new_content")) if old is not None else None
         if old is not None:
             receipt["memory_ids"].append(old.id)
         if replacement is not None:
