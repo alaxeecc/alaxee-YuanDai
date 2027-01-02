@@ -311,8 +311,7 @@ try {
       console.log(`${width}px：状态文案 ${copyIssues.length} 项异常`, copyIssues);
       if (copyIssues.length) process.exitCode = 1;
       await auditDisabledPaginationContrast(page, width);
-      await page.close();
-      continue;
+      console.log(`${width}px：交互审计完成，继续执行视觉断言`);
     }
     await new Promise(r => setTimeout(r, 2000)); // 启动阶段可能重载一次
     if (process.env.UI_AUDIT_SCAN === '1') {
