@@ -69,6 +69,7 @@ flowchart TD
 | 批 4 时长收敛 + !important 清算 | ✅ | UI_UNITY 批 4（12-09）：三档时长令牌化（新增 --move 240ms；--spring 仍为缓动曲线）；全站无原始 170/380/400/.25/.28s；16 处 !important 每条补 why 注释；`test_webui_feel.py` +2 守门；全量 2214 passed |
 | 批 6 Logo 品牌位矩阵 | ✅ | 12-09 主人定“做”并裁定：`docs/BRAND_MATRIX.md`——软件内无框 V13 / Windows 位与 README 远山 C、12 个位逐行（源文件/尺寸/状态）、6 条禁用规则；裁定项全不采用（不加“关于远黛”卡 / README 维持二态 / 开屏不改） |
 | 界面 v8 · 流光 | 🔄 | 12-14 #458 v1.7.1 实机退回：[复盘与修复](postmortems/2026-12-14-flow-171.md) · [原型](../design/ui/mockups/v8/index.html) · [换边实拍](../design/ui/flow-v8-live/repair-dock.webp) · [冷启动首帧](../design/ui/flow-v8-live/cold-start-first-frames.webp)。#459 已发 v1.7.2。12-15 `ui/flow-clarity` 顶部单行简称，回复固定显示 token、时间、tok/s，移除详情和召回入口。切页保留阅读位置，已验证挂断续答、整包计时和历史重开。[多轮截图](../design/ui/flow-v8-live/reply-clarity.webp) · [验收依据](W_UI_COPY.md) · [独立设计：星海潮汐与鱼](../design/ui/TIDE_DESIGN.md)。 |
+| UI 来源、状态、快照与离线检查 | 🔄 | [`UI-SYSTEM-AUDIT-20270102`](tasks/UI-SYSTEM-AUDIT-20270102.md)：生产页面、v8 模板、alaxee-kit 来源和五页状态矩阵已冻结；`scripts/ui_system_audit.py`、隔离布局/交互回归和页面自检 `88/88` 已通过；下一批生产视觉迁移等主人选择。 |
 
 ## D · 她自己进化（docs/EVOLVE.md + EVOLVE_ROADMAP.md）
 

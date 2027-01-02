@@ -1,6 +1,7 @@
 # PROJECT_STATE
 
 只记重要检查点、关键决策和验证结果。**新的写在最上面。**
+2027-01-02 UI 只读审计续作基于 `main@9f8f9c4464b43a14e2867632e8303a17a67fa954`。新增 [`docs/tasks/UI-SYSTEM-AUDIT-20270102.md`](docs/tasks/UI-SYSTEM-AUDIT-20270102.md)、`scripts/ui_system_audit.py` 和 `tests/test_ui_system_audit.py`，统一登记生产页面、v8 模板、alaxee-kit 样式来源、五页与 19 个设置页签、五类空状态、离线资源检查和 v8 生成一致性。离线预检 `python scripts/ui_system_audit.py` 通过，专项 `tests/test_ui_system_audit.py` 为 `2 passed`。隔离布局回归在 `1568/1180/760/390/320` 五个宽度通过，交互审计五个宽度均为 0 项异常，四时分页禁用按钮实际渲染对比度均 ≥4.5。补齐本地 `.venv` 与语音依赖后，隔离页面自检在桌面、小窗口和手机宽度为 `88/88` 通过；`memory/supabase` 依赖、真实设备、模型、云端数据和生产服务未验证。生产视觉迁移等待主人决定。停止点是交接方案与证据，不启动任务执行、记忆、模型路由、窗口启动退出、发布或数据契约改动。
 2026-12-02 重新梳理以前的记录（#1–#147：桌面版、语音、记忆、UE、本机模型……）在 [`docs/archive/PROJECT_STATE_2026-11.md`](docs/archive/PROJECT_STATE_2026-11.md)。
 2026-12-08 再整理：12-02～12-05 的记录在 [`docs/archive/PROJECT_STATE_2026-12-early.md`](docs/archive/PROJECT_STATE_2026-12-early.md)。
 长期记忆模块的状态见 [`memory/PROJECT_STATE.md`](memory/PROJECT_STATE.md)。
