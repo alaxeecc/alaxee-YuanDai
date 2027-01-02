@@ -17,6 +17,7 @@ from yuandai.pulse import Pulse, bind
 from yuandai.recall import recall
 from yuandai.tasks import FAILED, TaskStore
 from yuandai.tools import ToolRegistry
+from yuandai.verify import UNKNOWN_OUTCOME
 
 PAGE = ("Qwen4-35B 发布说明\n发布日期：2026-11-20\nQwen4-35B 支持 262144 个 token 的上下文。\n"
         "许可证为 Apache-2.0，可以商用。\n" + "其他介绍文字。\n" * 400)
@@ -84,6 +85,23 @@ def test_a_researcher_reports_back_with_quotes_checked_and_keeps_the_pages(tmp_p
     assert events and events[0][0] == "research.done" and events[0][1]["quotes"] == 2 and events[0][1]["unverified"] == 0
     child_finished = [e for e in store.events(kids[0]["task_id"]) if e["type"] == "tool.finished"]
     assert [e["data"]["status"] for e in child_finished] == ["succeeded", "succeeded"]
+
+
+def test_research_unknown_tool_result_has_unknown_status(tmp_path):
+    reg, _log = web(tmp_path)
+    reg.all_tools()["web_search"].fn = lambda query: f"{UNKNOWN_OUTCOME}搜索尚未确认"
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对结果不明的搜索")
+    child = store.start_child(parent.task_id, "搜索")
+    researcher = rs.Researcher(MockLLM([]), reg, "搜索", run=child)
+
+    researcher._call("web_search", {"query": "q"})
+
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["ok"] is False
+    assert event["data"]["unknown"] is True
+    assert event["data"]["status"] == "unknown"
+    assert event["data"]["result_preview"].startswith(UNKNOWN_OUTCOME)
 
 
 @pytest.mark.parametrize("recovery", ["recover", "recover_stuck"])
@@ -317,7 +335,10 @@ def test_stop_this_step_waits_for_the_researcher_to_hand_back(tmp_path):
     r = agent.chat("查一下 Qwen4")
     tool_msg = next(m for m in llm.calls[3] if m["role"] == "tool")
     assert "他点了停止" in tool_msg["content"] and "qwen.example.com" in tool_msg["content"]
-    assert "tool.wound_down" in [e["type"] for e in agent.tasks.events(r.task_id)]
+    events = agent.tasks.events(r.task_id)
+    assert "tool.wound_down" in [e["type"] for e in events]
+    finished = [e for e in events if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "wound_down"
 
 
 def test_cloud_machine_commands_get_the_time_they_ask_for(tmp_path):

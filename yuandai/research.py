@@ -27,6 +27,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
+from .verify import UNKNOWN_OUTCOME
+
 TOOL_NAME = "research"
 WEB_TOOLS = ("web_search", "web_fetch")
 STEPS = 14             # 一个助手最多用几次工具（查够了就停；到了还没写报告就让它按已有的写）
@@ -165,8 +167,16 @@ class Researcher:
         else:
             self.pages[_norm_url(q)] = out
             self.log(f"↳ 读了 {len(out):,} 字")
-        self._event("tool.finished", name=name, ok=not out.startswith("错误"),
-                    status="failed" if out.startswith("错误") else "succeeded", result_chars=len(out),
+        unknown = out.startswith(UNKNOWN_OUTCOME)
+        if self.stopped():
+            status = "wound_down" if self.tools.winds_down(name) else "cancelled"
+        elif unknown:
+            status = "unknown"
+        else:
+            status = "failed" if out.startswith("错误") else "succeeded"
+        self._event("tool.finished", name=name, ok=not out.startswith("错误") and not unknown,
+                    unknown=unknown, status=status, result_chars=len(out),
+                    result_preview=out[:1000],
                     ms=int((time.time() - t0) * 1000), arguments={k: str(v)[:300] for k, v in args.items()})
         return out
 

@@ -20,6 +20,7 @@ from yuandai.models import MockLLM
 from yuandai.pulse import Pulse, bind
 from yuandai.tasks import TaskStore
 from yuandai.tools import Tool, ToolRegistry
+from yuandai.verify import UNKNOWN_OUTCOME
 
 
 def reg_with(tmp_path):
@@ -89,6 +90,23 @@ def test_subtasks_run_in_parallel_readonly_and_report_back(tmp_path):
     finished = [e for kid in kids for e in store.events(kid["task_id"]) if e["type"] == "tool.finished"]
     assert [e["data"]["status"] for e in finished] == ["succeeded", "succeeded"]
     assert events and events[0][0] == "delegate.done" and events[0][1]["parallel"] is True
+
+
+def test_subagent_unknown_tool_result_has_unknown_status(tmp_path):
+    reg = reg_with(tmp_path)
+    reg.all_tools()["read_a"].fn = lambda path="": f"{UNKNOWN_OUTCOME}读取尚未确认"
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对结果不明的子代理工具")
+    child = store.start_child(parent.task_id, "读取")
+    worker = sa.Worker(MockLLM([]), reg, "读取", {"read_a"}, run=child)
+
+    worker._call("read_a", {"path": "甲"})
+
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["ok"] is False
+    assert event["data"]["unknown"] is True
+    assert event["data"]["status"] == "unknown"
+    assert event["data"]["result_preview"].startswith(UNKNOWN_OUTCOME)
 
 
 @pytest.mark.parametrize("recovery", ["recover", "recover_stuck"])
