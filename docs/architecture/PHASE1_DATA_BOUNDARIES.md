@@ -2,13 +2,13 @@
 
 > 文档 ID `YD-DATA-BOUNDARIES-1`
 >
-> 版本 `0.1-draft`
+> 版本 `0.2-review-draft`
 >
 > 基线 `main@d7f99072917a69986e2f7f4e10f570124ded7c1a`
 >
 > 日期 `2027-01-02`
 >
-> 状态 阶段一设计冻结候选，等待协调者审阅
+> 状态 阶段一补充审阅版，等待协调者审阅
 
 ## 1. 目的和状态标记
 
@@ -228,6 +228,14 @@ Task 关联 Turn、Event、ToolCall、ToolResult、VerificationEvidence、Memory
 
 `tool.finished` 已记录 `name`、`call_id`、`ok`、`unknown`、`result_preview`、`result_chars` 和耗时。现状没有独立 `tool_result_id`、统一 `status` 枚举或副作用摘要字段，属于待实现。
 
+**原文保留和复盘关系**
+
+ToolResult 的原文权威属于当前 Task 的完整消息和 checkpoint。现有 `agent.py` 将工具消息以 `role=tool` 和完整 `content` 放进 `_task_messages`，`task_recall` 可以按 Task、step 或 query 取回原文。`tool.finished` 事件只保存受控 `result_preview` 和 `result_chars`，不能替代完整结果。
+
+复盘可以使用 `thinking.Digest` 的有界摘要。当前 Digest 保留工具名、参数要点和每个结果的短预览，默认最多 5000 字，并把中间内容压缩掉。摘要只服务于复盘输入，必须保留对应 `tool_call_id`、Event 或 checkpoint step 的来源引用。复盘结论、Lesson 和 VerificationEvidence 都不能把 Digest 当成原文权威。
+
+需要验证的主张必须引用原始 ToolResult 或受控 Artifact。VerificationEvidence 可以保存短摘录、`content_digest` 和 `source_refs`，但读取者必须能够从这些引用回到原文。原文不可读、只有摘要或摘要与原文不一致时，证据只能是 `inconclusive` 或 `failed`，不能凭复盘文本通过完成硬门槛。
+
 ### 3.7 VerificationEvidence
 
 **定义**
@@ -257,6 +265,8 @@ Task 关联 Turn、Event、ToolCall、ToolResult、VerificationEvidence、Memory
 **现状**
 
 当前代码有 `verification.finished` 事件，载荷包括 `verdict`、`reason`、`problems`、`checks`、`by_model` 和可选的 `rechecked`。`checkpoint.json` 还可以保存 `document_proofs`。现状仍缺少统一证据 ID、来源引用和完整性摘要，且部分简单澄清路径会直接完成任务而不产生验证事件。这些是兼容缺口，阶段一不在运行路径修复。
+
+VerificationEvidence 与复盘的关系是单向引用。复盘可以提出“继续”“换方向”“暂停”或“停止”的建议，验证器仍要依据原始 ToolResult、Artifact、任务要求和独立检查形成证据。Review 的方向字段不能替代 `verdict`，Review 的短文本也不能替代 `source_refs`、`artifact_refs` 或原始结果完整性摘要。
 
 ### 3.8 MemoryProposal
 
@@ -398,6 +408,22 @@ Scope 的判断必须是可审计的。任务历史 ID、相同用户身份或�
 
 现有记忆使用 `status=negated`、`events`、`negate()`、`restore()` 和 `replaces` 表达部分撤回、否定和更正。普通本地搜索会跳过非 `active` 记忆。统一的 RevocationState 对象和跨对象撤回屏障属于待实现。
 
+### 3.13 项目 Plan、Review 和 Lessons
+
+这组对象属于本地项目运行域，当前由 `yuandai/ventures.py` 管理。它们与 Task Event、MemoryProposal 和 KnowledgeView 保持来源关联，不能互相冒充长期 PI 知识。
+
+| 对象 | 权威来源 | 当前状态 | 关联关系和规则 |
+|---|---|---|---|
+| 项目 Plan | 当前代码的 `data/ventures/ventures.json` 中对应项目的 `plan` 字段 | 随项目保存，当前没有独立版本状态 | 由 `venture_id` 归属。每次 `run_session` 生成的本段思路通过任务消息和 checkpoint 进入该段 Task 记录，引用项目 Plan 和本段任务。 |
+| Review | 同一项目记录的 `reviews` 列表 | 当前每个项目保留最近 5 条，记录 `{t, text, direction}` | 由 `venture_id` 归属。Review 必须关联本段的 Plan、Task、工具结果摘要和最终运行状态。当前代码只保存时间、文本和方向，缺少稳定 `review_id`、`task_id`、`plan_ref` 和 `tool_result_refs`，这些字段属于待实现。 |
+| Lessons | `data/ventures/lessons.json`，由 `Ventures.lessons_path` 读取和原子替换 | 当前文件中存在的条目视为可显示经验，去重后最多保留 12 条 | 每条当前记录为 `{t, text, from}`，其中 `from` 是来源 `venture_id`。Lesson 只能由 Review 的 `lesson` 字段派生，必须能回查 Review、Task、ToolResult 和 VerificationEvidence。 |
+
+当前仓库没有名为 `plan/review/lessons.json` 的独立文件。若后续将这个路径作为契约中的逻辑分组，权威仍按上表分别落在项目记录、项目复盘列表和共享经验文件，不能把它解释为一个新的 PI 存储或 Memory 文件。
+
+Plan、Review 和 Lesson 的目标字段应至少补充 `plan_id` 或稳定版本、`review_id`、`lesson_id`、`venture_id`、`task_id`、`source_refs`、`evidence_refs`、`status`、`created_at` 和 `updated_at`。目标状态建议使用 `draft`、`active`、`recorded`、`withdrawn`、`superseded` 和 `expired`，但现有代码尚未实现这些显式状态，当前兼容映射以文件存在、项目归属、时间、方向和来源编号为准。
+
+Review 文本中的方向是建议结果。它不能单独改变项目状态，也不能把 Lesson 自动提升为 KnowledgeView。状态转换必须由项目控制动作和生命周期 Event 记录，经验使用仍需走证据、适用性和授权规则。
+
 ## 4. 权威来源和状态关系
 
 ### 4.1 四类持久状态
@@ -435,6 +461,14 @@ Scope 的判断必须是可审计的。任务历史 ID、相同用户身份或�
 | 验证交付 | 交付物、目标、要求、工具结果、Artifact 和验证规则 | VerificationEvidence、任务状态建议和问题列表 | 结果是否满足目标的独立判定 | 模型自评不能单独完成硬门槛 |
 | UI 展示 | Runtime 投影、Event、VerificationEvidence 摘要和同步状态 | 用户可见文本、按钮和停止/恢复请求 | 临时展示和用户交互 | 不直接写长期权威，不凭显示结果完成任务 |
 
+### 5.1 项目中的 Pro 与 Flash 边界
+
+项目分段的既有约束是 `pro` 只负责想和复盘，`flash` 负责执行。`pro` 在 `thinking.think` 中给出本段计划，在 `thinking.review` 中对照执行记录复盘。它不能调用项目工具、写项目文件、记项目日志、改变项目状态或直接产生交付物。项目 Agent 的 `chat` 和工具调用继续由日常执行模型承担，历史上该角色称为 `flash`。
+
+这条约束只冻结 `thinking.py` 和 `ventures.run_session` 这条项目分段链路。它不改写通用模型路由、检查员、后台任务或用户明确选择的其他模型配置。`model.escalated` 等通用路由事件仍按各自契约记录，不能被解释为项目复盘链路自动把执行切换到 `pro`。
+
+复杂任务模型未配置时，`think` 和 `review` 跳过，项目仍按原有单模型流程执行，计划注入、复盘保存、Lesson 写入和新增状态转换都不发生。`pro` 调用失败时，当前 `thinking.think()` 和 `thinking.review()` 会吞异常并返回空字符串或空对象，`ventures.run_session` 继续既有日常流程，但不会持久化失败原因、异常类型或可回查的失败 Event。因而“继续执行”是现状兼容行为，“记录可审计的失败或缺失原因”只是待实现契约，不能写成当前能力；后续实现必须在不改变单模型继续执行语义的前提下补齐持久化和引用关系。
+
 模块之间只传稳定契约对象和引用。不得把内部数据库表、内存对象、UI DOM 状态或模型提示词当跨边界 API。
 
 ## 6. 记忆和撤回契约
@@ -458,6 +492,21 @@ MemoryProposal 的产生只证明“有人提出了一个候选”。普通使�
 ### 6.3 与当前记忆行为的兼容关系
 
 阶段一不改变 `remember`、`correct_memory`、自动整理、`Memory.status`、本地文件和 PI 同步现有行为。当前 `Memory` 的 `source`、`evidence`、`via`、`replaces` 和否定事件继续按现有代码运行。Proposal 与 KnowledgeView 的独立生命周期、PI 侧撤回屏障和适用性授权检查必须在后续阶段以适配层和专项测试落地，不能在本文发布后被默认为已经接入。
+
+### 6.4 Review 方向和项目状态转换
+
+Review 先产出建议，项目控制动作再提交状态变更。以下转换冻结了四种方向的边界。
+
+| Review 方向 | 项目状态转换 | 必须保留的关联 | 当前代码对照 |
+|---|---|---|---|
+| `继续` | 保持 `running`，生成下一段 `run_session`。项目原有 `plan`、Review 历史和 Lessons 继续可读。 | 当前 Review、原始 ToolResult、下一段计划和 `venture_id` | `thinking.review` 只返回方向，`run_session` 不自动改状态，项目保持现状继续排程。 |
+| `换方向` | 先用 `start_venture` 创建新项目，再用 `venture_finish(decision=pivot)` 将旧项目置为 `stopped`，写入 `ended_at`、`end_why` 和 `decision=pivot`。 | 旧项目、Review、证据、新项目和 `origin=从项目 <旧 id> 来的` | `Ventures.finish` 已实现旧项目结束和新项目来源约定，创建新项目仍需由执行链路显式调用。 |
+| `暂停` | 用 `venture_control(action=pause)` 将项目置为 `paused`，写入 `paused_why`，保留计划、Review、工具结果和 Lessons，等待恢复。 | 暂停原因、触发 Review、当前 Task 和项目 ID | 当前 `thinking.review` 解析器不产生 `暂停`，暂停由显式控制动作处理。Review 到暂停的自动适配属于待实现。 |
+| `停止` | 用 `venture_finish(decision=stop)` 将项目置为 `stopped`，写入 `ended_at` 和 `end_why`，保留完整历史，不创建新项目。 | 停止理由、Review、验证证据、任务和项目 ID | `Ventures.finish` 已实现 `stop`。Review 只提供建议，不能直接改变状态。 |
+
+`继续` 不能把已经 `stopped` 的项目静默复活。已暂停项目的恢复必须使用 `venture_control(resume)`，已停止项目若要重新尝试应创建新项目或由明确的恢复契约重新打开，并追加来源事件。`换方向`、`暂停` 和 `停止` 都不能删除原计划、原始 ToolResult、Review 或 VerificationEvidence。
+
+当前运行路径没有统一的 Review 状态转换事件，也没有稳定 `review_id`。阶段一先固定上述映射，后续实现必须为建议、控制动作和最终状态分别追加 Event，并让 UI 展示中间的“建议”和已经提交的“状态”两个事实。
 
 ## 7. 任务完成硬门槛
 
@@ -520,6 +569,11 @@ Task 只有在以下条件同时满足时才能进入 `completed`。
 - [x] 已写出候选、证据、适用性、授权、KnowledgeView 和撤回后的普通检索规则。
 - [x] 已写出无验证证据时的完成硬门槛和失败、部分完成、等待处理结果。
 - [x] 已写出兼容迁移顺序和本阶段不改变的现有行为。
+- [x] 已明确项目 Plan、Review、Lessons 的当前权威文件、状态和关联关系。
+- [x] 已明确项目链路中 `pro` 只负责想和复盘，`flash` 负责执行的边界。
+- [x] 已明确工具结果原文、Digest 复盘摘要和 VerificationEvidence 之间的保留与引用关系。
+- [x] 已明确没有复杂任务模型或 `pro` 失败时保持原有单模型行为的规则。
+- [x] 已明确 Review 的继续、换方向、暂停和停止分别对应的项目状态转换。
 - [x] 已写出阶段一停止点，防止文档完成后直接扩大开发范围。
 
 ### 命名和现状核对
@@ -529,6 +583,9 @@ Task 只有在以下条件同时满足时才能进入 `completed`。
 - [x] 与 `yuandai/memory.py` 和 `yuandai/memory_tools.py` 的 `Memory` 字段、`source`、`evidence`、`via`、`replaces`、`active`、`negated`、`remember` 和 `correct` 对齐。
 - [x] 与 `yuandai/tools.py` 的 `Tool` 字段、`call_id`、`read_only`、`impact`、`when_to_use` 和 `winds_down` 对齐。
 - [x] 与 `yuandai/pi_cloud.py` 的 `outbox.jsonl`、`receipts.jsonl`、`tasks_sent.json`、`TaskShipper`、`pi_task_append` 和 `event_id` 幂等描述对齐。
+- [x] 与 `yuandai/ventures.py` 的 `ventures.json`、项目 `plan`、`reviews`、`lessons.json`、`venture_control` 和 `venture_finish` 对齐。
+- [x] 与 `yuandai/thinking.py` 和 `run_session` 的 `think`、`review`、`Digest`、`strong_llm` 及单模型兼容分支对齐。
+- [x] 已记录当前 Review 没有稳定 ID、Digest 只有有界预览、Review 不能自动改变项目状态等实现缺口。
 - [x] 无法由当前代码证明的统一 Identity、Turn ID、Grant、Scope、MemoryProposal、KnowledgeView、RevocationState、跨模块硬门槛和真实 PI 长期验收已标为待实现或待验证。
 
 ### 本阶段停止点
@@ -538,6 +595,7 @@ Task 只有在以下条件同时满足时才能进入 `completed`。
 - [ ] 协调者确认对象命名、权威关系和状态语义。
 - [ ] 协调者确认 `MemoryProposal` 与当前 `Memory` 兼容迁移的方向。
 - [ ] 协调者确认完成硬门槛中需要独立验证的入口集合。
+- [ ] 协调者确认 Plan、Review、Lessons、Pro/Flash、工具原文保留和 Review 状态转换补充契约。
 - [ ] 后续阶段有独立任务卡、隔离工作区和验证矩阵。
 
 ## 11. 本地检查结果
@@ -546,8 +604,8 @@ Task 只有在以下条件同时满足时才能进入 `completed`。
 
 | 检查 | 结果 |
 |---|---|
-| 基线 | `git rev-parse HEAD` 为 `d7f99072917a69986e2f7f4e10f570124ded7c1a` |
-| 工作区范围 | 仅新增本架构文档，并更新开发树索引与其生成 HTML |
+| 基线 | `main` 基线为 `d7f99072917a69986e2f7f4e10f570124ded7c1a` |
+| 当前工作区范围 | 基于阶段一提交 `200e2583d03f9d0ba1cc0d3142c866aec1c00880`，仅修改本架构文档、开发树 Markdown 索引和其生成 HTML |
 | 运行逻辑改动 | 未改动用户明确禁止的运行文件 |
 | 云端体检 | 未执行。用户明确禁止访问真实云端 |
 | `scripts/workflow_next.py` | 已执行。当前仓库报告存在未登记工作区和既有在途异常，本任务没有修改或清理这些外部工作区 |
@@ -555,4 +613,5 @@ Task 只有在以下条件同时满足时才能进入 `completed`。
 | `tests/test_guards.py -k dev_map` | 通过，5 passed，45 deselected |
 | `tests/test_context_contracts.py` | 通过，24 passed |
 | `scripts/context_audit.py --check` | 通过，预算内且引用可解析 |
+| 阶段一补充契约核对 | 已对照 `yuandai/ventures.py`、`yuandai/thinking.py`、`run_session`、`TaskRun`、`task_recall` 和历史项目状态记录，五项补充缺口已写入，并保留当前实现缺口标记 |
 | 开发树 HTML 同步 | 已运行 `python scripts/build_dev_map_html.py`，索引同步检查通过。生成的 HTML 含生成器既有行尾空格，未在本阶段做无关格式化 |
