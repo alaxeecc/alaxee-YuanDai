@@ -519,6 +519,67 @@ def wait_for(fn: Callable[[], Any], seconds: float, stopped: Callable[[], bool],
         raise box["error"]
     return "ok", box.get("value")
 
+
+def tool_finished_status(tool_result: str, tool_status: str = "") -> tuple[str, bool]:
+    """统一把工具原文和等待结果收成 tool.finished 的状态与 unknown 标记。"""
+    unknown = tool_result.startswith(UNKNOWN_OUTCOME)
+    if unknown:
+        # 保留超时 / 取消的精确原因，另用 unknown 表示副作用是否已经生效不明。
+        if tool_status in ("", "succeeded"):
+            tool_status = "unknown"
+    elif not tool_status:
+        tool_status = "failed" if tool_result.startswith("错误") else "succeeded"
+    elif tool_status in ("succeeded", "wound_down") and tool_result.startswith("错误"):
+        tool_status = "failed"
+    return tool_status, unknown
+
+
+def abandoned_tool_result(tools, name: str, how: str, limit: float) -> str:
+    """沿用前台工具中断时的结果文本，供隔离子任务复用。"""
+    why = ("用户点了停止，这一步还没做完就停下了" if how == "stopped"
+           else "等了很久还没结果，他把这一步停掉了（只停这一步，事情接着做）" if how == "skipped"
+           else f"超过 {int(limit)} 秒没有结果，远黛没有再等它")
+    if tools.is_read_only(name):
+        return f"错误：工具 {name} {why}（只读操作，没有改动任何东西）。可以换个办法，或稍后再试。"
+    return (f"{UNKNOWN_OUTCOME} 工具 {name} {why}，不知道它有没有生效。"
+            "不要直接重做：先用只读的方式检查当前状态（例如读文件、列目录），再决定是否需要重做。")
+
+
+def call_tool_with_status(tools, name: str, args: dict, stopped: Callable[[], bool]) -> tuple[str, str, bool]:
+    """用前台相同的 deadline / wait_for 路径调用一个子任务工具。"""
+    limit = tools.deadline(name, args)
+    winds_down = tools.winds_down(name)
+    stop_at: float | None = None
+    stop_requested = False
+
+    def call() -> str:
+        try:
+            return tools.call(name, args)
+        except Exception as e:  # noqa: BLE001 — 子任务工具失败要回传给模型
+            return f"错误：{type(e).__name__}: {e}"
+
+    def halt() -> bool:
+        nonlocal stop_at, stop_requested
+        if not stopped():
+            return False
+        stop_requested = True
+        if not winds_down:
+            return True
+        stop_at = stop_at or time.monotonic()
+        return time.monotonic() - stop_at > WIND_DOWN
+
+    how, value = wait_for(call, limit, halt)
+    if how == "ok":
+        out = str(value)
+        requested = "wound_down" if stop_requested and winds_down else (
+            "cancelled" if stop_requested else "")
+    elif how == "timeout":
+        out, requested = abandoned_tool_result(tools, name, how, limit), "timed_out"
+    else:
+        out, requested = abandoned_tool_result(tools, name, how, limit), "cancelled"
+    status, unknown = tool_finished_status(out, requested)
+    return out, status, unknown
+
 # 12-01 云端：检查员说她“没回答方案能不能走通、直接推登录”，她改完的回答开头是“你说得对，我直接推登录，跳过了最重要的判断”——
 # 他什么都没说过（以前这条提示看着就像他发的）；刚才那版里给他的二维码也没了（他只看得到改完的这版），
 # 那版里用 promise_later 定的“14:50 回来看登录成没成”还挂着，改完的回答却换了方向。
@@ -1909,13 +1970,7 @@ class Agent:
                                 self.tools.is_read_only, self.tools.is_bookkeeping)
 
     def _abandoned_result(self, name: str, how: str, limit: float) -> str:
-        why = ("用户点了停止，这一步还没做完就停下了" if how == "stopped"
-               else "等了很久还没结果，他把这一步停掉了（只停这一步，事情接着做）" if how == "skipped"
-               else f"超过 {int(limit)} 秒没有结果，远黛没有再等它")
-        if self.tools.is_read_only(name):
-            return f"错误：工具 {name} {why}（只读操作，没有改动任何东西）。可以换个办法，或稍后再试。"
-        return (f"{UNKNOWN_OUTCOME} 工具 {name} {why}，不知道它有没有生效。"
-                "不要直接重做：先用只读的方式检查当前状态（例如读文件、列目录），再决定是否需要重做。")
+        return abandoned_tool_result(self.tools, name, how, limit)
 
     def _precheck(self, run: TaskRun, name: str, args: dict) -> str:
         """做了收不回来的工具，这个任务里第一次用：记忆里有他立过的相关规矩就先拦一次（precheck.py）。"""
@@ -2046,6 +2101,7 @@ class Agent:
         """做一个工具调用，结果放进 messages。返回工具原本的结果（不含附加的提醒，用来判断有没有原地打转）。"""
         name, args = tc["name"], tc.get("arguments", {})
         recall_meta = {} if name == RECALL_TOOL else None
+        tool_status = ""
         result.tool_calls += 1
         emit(StepRecord("tool_call", {"name": name, "id": tc.get("id", ""), "arguments": args}))
         run.event("tool.called", name=name, call_id=tc.get("id", ""), arguments=_clip_args(args),
@@ -2055,13 +2111,17 @@ class Agent:
         if tc.get("arguments_error"):
             # 参数解析失败：不执行工具，把错误告诉模型，让它重新给出参数
             tool_result = f"错误：工具 {name} 的{tc['arguments_error']}。请重新发起调用，参数必须是合法的 JSON 对象。"
+            tool_status = "failed"
         elif name == "load_skill" and str(args.get("name", "")) in loaded_skill_names(messages):
             # 同一个任务里加载过了：说明还在上文里，不再重复放一遍（省上下文，也不会两份互相干扰）
             tool_result = f"技能 {args.get('name')} 的说明前面已经加载过了（上文的 skill_content），直接照着做，不用再加载。"
+            tool_status = "succeeded"
         elif self.planning and (held := self._precheck(run, name, args)):
             tool_result = held                              # 做了收不回来：先对一下他立过的规矩（precheck.py）
+            tool_status = "cancelled"
         elif self.planning and (same := self._watch.blocked(name, args)):
             tool_result = same                              # 一模一样地失败过、环境也没变：不再跑（12-06 同一段代码跑了 6 次）
+            tool_status = "failed"
             run.event("loop.blocked", name=name)
         elif name in ("remember", "correct_memory"):
             from .memory_tools import evidence_issue
@@ -2133,7 +2193,12 @@ class Agent:
             if how == "stopped" and skip.is_set() and not stopped():
                 how = "skipped"
             if how == "ok" and asked["at"]:
+                tool_status = "wound_down"
                 run.event("tool.wound_down", name=name, call_id=tc.get("id", ""), after_s=round(time.time() - t0, 1))
+            elif how == "timeout":
+                tool_status = "timed_out"
+            elif how != "ok":
+                tool_status = "cancelled"
             skip.clear()
             if how == "ok":
                 tool_result = value if isinstance(value, str) else str(value or "")
@@ -2185,10 +2250,10 @@ class Agent:
                       summary=self._plan.check_summary())
             run.update(plan=plan)
             emit(StepRecord("plan", self._in_mind(plan)))
-        unknown = tool_result.startswith(UNKNOWN_OUTCOME)
+        tool_status, unknown = tool_finished_status(tool_result, tool_status)
         self._ledger_tool(name, ok=not tool_result.startswith("错误") and not unknown)
         run.event("tool.finished", name=name, call_id=tc.get("id", ""),
-                  ok=not tool_result.startswith("错误") and not unknown, unknown=unknown,
+                  ok=not tool_result.startswith("错误") and not unknown, unknown=unknown, status=tool_status,
                   result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
         bench = getattr(self.tools, "workbench", None)
         for type_, data in (bench.drain(run.task_id) if bench is not None else []):

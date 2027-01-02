@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from yuandai import subagents as sa
+import yuandai.agent as agent_mod
+import yuandai.tools as tools_mod
 import yuandai.tasks as task_module
 from yuandai.agent import Agent
 from yuandai.config import Settings
@@ -20,6 +22,7 @@ from yuandai.models import MockLLM
 from yuandai.pulse import Pulse, bind
 from yuandai.tasks import TaskStore
 from yuandai.tools import Tool, ToolRegistry
+from yuandai.verify import UNKNOWN_OUTCOME
 
 
 def reg_with(tmp_path):
@@ -86,7 +89,116 @@ def test_subtasks_run_in_parallel_readonly_and_report_back(tmp_path):
     kids = store.children(parent.task_id)
     assert len(kids) == 2 and all(k["status"] == "completed" for k in kids)
     assert [m["task_id"] for m in store.list()] == [parent.task_id]
+    finished = [e for kid in kids for e in store.events(kid["task_id"]) if e["type"] == "tool.finished"]
+    assert [e["data"]["status"] for e in finished] == ["succeeded", "succeeded"]
     assert events and events[0][0] == "delegate.done" and events[0][1]["parallel"] is True
+
+
+def test_subagent_unknown_tool_result_has_unknown_status(tmp_path):
+    reg = reg_with(tmp_path)
+    reg.all_tools()["read_a"].fn = lambda path="": f"{UNKNOWN_OUTCOME}读取尚未确认"
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对结果不明的子代理工具")
+    child = store.start_child(parent.task_id, "读取")
+    worker = sa.Worker(MockLLM([]), reg, "读取", {"read_a"}, run=child)
+
+    worker._call("read_a", {"path": "甲"})
+
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["ok"] is False
+    assert event["data"]["unknown"] is True
+    assert event["data"]["status"] == "unknown"
+    assert event["data"]["result_preview"].startswith(UNKNOWN_OUTCOME)
+
+
+def test_subagent_tool_timeout_has_timed_out_status(tmp_path, monkeypatch):
+    reg = reg_with(tmp_path)
+    reg.settings.tool_timeout = 0.05
+    monkeypatch.setattr(tools_mod, "TOOL_GRACE", 0)
+    started, release = threading.Event(), threading.Event()
+
+    def slow_read(path=""):
+        started.set()
+        release.wait(2)
+        return "迟到的读取结果"
+
+    reg.all_tools()["read_a"].fn = slow_read
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对超时的子代理工具")
+    child = store.start_child(parent.task_id, "读取")
+    worker = sa.Worker(MockLLM([]), reg, "读取", {"read_a"}, run=child)
+
+    try:
+        worker._call("read_a", {"path": "甲"})
+    finally:
+        release.set()
+
+    assert started.is_set()
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["ok"] is False
+    assert event["data"]["unknown"] is False
+    assert event["data"]["status"] == "timed_out"
+
+
+@pytest.mark.parametrize(("winds_down", "expected"), [(False, "cancelled"), (True, "wound_down")])
+def test_subagent_stopped_tool_maps_terminal_status(tmp_path, winds_down, expected):
+    reg = reg_with(tmp_path)
+    reg.all_tools()["read_a"].winds_down = winds_down
+    started, stop_requested, stop_observed, release = (threading.Event() for _ in range(4))
+
+    def read(path=""):
+        started.set()
+        release.wait(2)
+        return "已完成的读取结果"
+
+    def stopped():
+        if stop_requested.is_set():
+            stop_observed.set()
+            return True
+        return False
+
+    reg.all_tools()["read_a"].fn = read
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对停止的子代理工具")
+    child = store.start_child(parent.task_id, "读取")
+    worker = sa.Worker(MockLLM([]), reg, "读取", {"read_a"}, stopped=stopped, run=child)
+
+    call_thread = threading.Thread(target=worker._call, args=("read_a", {"path": "甲"}))
+    call_thread.start()
+    assert started.wait(1)
+    stop_requested.set()
+    assert stop_observed.wait(1)
+    if winds_down:
+        release.set()
+    call_thread.join(1)
+    release.set()
+    assert not call_thread.is_alive()
+
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["status"] == expected
+
+
+def test_subagent_immediate_tool_uses_wait_result_for_stop_race(tmp_path, monkeypatch):
+    reg = reg_with(tmp_path)
+    after_wait = threading.Event()
+    original_wait_for = agent_mod.wait_for
+
+    def wrapped_wait_for(*args, **kwargs):
+        result = original_wait_for(*args, **kwargs)
+        after_wait.set()
+        return result
+
+    monkeypatch.setattr(agent_mod, "wait_for", wrapped_wait_for)
+    reg.all_tools()["read_a"].fn = lambda path="": "立即返回的读取结果"
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对立即返回的子代理工具")
+    child = store.start_child(parent.task_id, "读取")
+    worker = sa.Worker(MockLLM([]), reg, "读取", {"read_a"}, stopped=after_wait.is_set, run=child)
+
+    worker._call("read_a", {"path": "甲"})
+
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["status"] == "succeeded"
 
 
 @pytest.mark.parametrize("recovery", ["recover", "recover_stuck"])

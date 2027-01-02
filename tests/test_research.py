@@ -8,6 +8,8 @@ import time
 import pytest
 
 from yuandai import research as rs
+import yuandai.agent as agent_mod
+import yuandai.tools as tools_mod
 import yuandai.tasks as task_module
 from yuandai.agent import Agent
 from yuandai.config import Settings
@@ -17,6 +19,7 @@ from yuandai.pulse import Pulse, bind
 from yuandai.recall import recall
 from yuandai.tasks import FAILED, TaskStore
 from yuandai.tools import ToolRegistry
+from yuandai.verify import UNKNOWN_OUTCOME
 
 PAGE = ("Qwen4-35B 发布说明\n发布日期：2026-11-20\nQwen4-35B 支持 262144 个 token 的上下文。\n"
         "许可证为 Apache-2.0，可以商用。\n" + "其他介绍文字。\n" * 400)
@@ -82,6 +85,115 @@ def test_a_researcher_reports_back_with_quotes_checked_and_keeps_the_pages(tmp_p
     whole = recall([], {"task": kids[0]["task_id"], "step": 2}, store, parent.task_id)
     assert "发布日期：2026-11-20" in whole
     assert events and events[0][0] == "research.done" and events[0][1]["quotes"] == 2 and events[0][1]["unverified"] == 0
+    child_finished = [e for e in store.events(kids[0]["task_id"]) if e["type"] == "tool.finished"]
+    assert [e["data"]["status"] for e in child_finished] == ["succeeded", "succeeded"]
+
+
+def test_research_unknown_tool_result_has_unknown_status(tmp_path):
+    reg, _log = web(tmp_path)
+    reg.all_tools()["web_search"].fn = lambda query: f"{UNKNOWN_OUTCOME}搜索尚未确认"
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对结果不明的搜索")
+    child = store.start_child(parent.task_id, "搜索")
+    researcher = rs.Researcher(MockLLM([]), reg, "搜索", run=child)
+
+    researcher._call("web_search", {"query": "q"})
+
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["ok"] is False
+    assert event["data"]["unknown"] is True
+    assert event["data"]["status"] == "unknown"
+    assert event["data"]["result_preview"].startswith(UNKNOWN_OUTCOME)
+
+
+def test_research_tool_timeout_has_timed_out_status(tmp_path, monkeypatch):
+    reg, _log = web(tmp_path)
+    reg.settings.tool_timeout = 0.05
+    monkeypatch.setattr(tools_mod, "TOOL_GRACE", 0)
+    started, release = threading.Event(), threading.Event()
+
+    def slow_search(query):
+        started.set()
+        release.wait(2)
+        return "迟到的搜索结果"
+
+    reg.all_tools()["web_search"].fn = slow_search
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对超时的搜索")
+    child = store.start_child(parent.task_id, "搜索")
+    researcher = rs.Researcher(MockLLM([]), reg, "搜索", run=child)
+
+    try:
+        researcher._call("web_search", {"query": "q"})
+    finally:
+        release.set()
+
+    assert started.is_set()
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["ok"] is False
+    assert event["data"]["unknown"] is False
+    assert event["data"]["status"] == "timed_out"
+
+
+@pytest.mark.parametrize(("winds_down", "expected"), [(False, "cancelled"), (True, "wound_down")])
+def test_research_stopped_tool_maps_terminal_status(tmp_path, winds_down, expected):
+    reg, _log = web(tmp_path)
+    reg.all_tools()["web_search"].winds_down = winds_down
+    started, stop_requested, stop_observed, release = (threading.Event() for _ in range(4))
+
+    def search(query):
+        started.set()
+        release.wait(2)
+        return "已完成的搜索结果"
+
+    def stopped():
+        if stop_requested.is_set():
+            stop_observed.set()
+            return True
+        return False
+
+    reg.all_tools()["web_search"].fn = search
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对停止的搜索")
+    child = store.start_child(parent.task_id, "搜索")
+    researcher = rs.Researcher(MockLLM([]), reg, "搜索", stopped=stopped, run=child)
+
+    call_thread = threading.Thread(target=researcher._call, args=("web_search", {"query": "q"}))
+    call_thread.start()
+    assert started.wait(1)
+    stop_requested.set()
+    assert stop_observed.wait(1)
+    if winds_down:
+        release.set()
+    call_thread.join(1)
+    release.set()
+    assert not call_thread.is_alive()
+
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["status"] == expected
+
+
+def test_research_immediate_tool_uses_wait_result_for_stop_race(tmp_path, monkeypatch):
+    reg, _log = web(tmp_path)
+    after_wait = threading.Event()
+    original_wait_for = agent_mod.wait_for
+
+    def wrapped_wait_for(*args, **kwargs):
+        result = original_wait_for(*args, **kwargs)
+        after_wait.set()
+        return result
+
+    monkeypatch.setattr(agent_mod, "wait_for", wrapped_wait_for)
+    reg.all_tools()["web_search"].fn = lambda query: "立即返回的搜索结果"
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对立即返回的搜索")
+    child = store.start_child(parent.task_id, "搜索")
+    researcher = rs.Researcher(MockLLM([]), reg, "搜索", stopped=after_wait.is_set, run=child)
+
+    researcher._call("web_search", {"query": "q"})
+
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["status"] == "succeeded"
 
 
 @pytest.mark.parametrize("recovery", ["recover", "recover_stuck"])
@@ -315,7 +427,10 @@ def test_stop_this_step_waits_for_the_researcher_to_hand_back(tmp_path):
     r = agent.chat("查一下 Qwen4")
     tool_msg = next(m for m in llm.calls[3] if m["role"] == "tool")
     assert "他点了停止" in tool_msg["content"] and "qwen.example.com" in tool_msg["content"]
-    assert "tool.wound_down" in [e["type"] for e in agent.tasks.events(r.task_id)]
+    events = agent.tasks.events(r.task_id)
+    assert "tool.wound_down" in [e["type"] for e in events]
+    finished = [e for e in events if e["type"] == "tool.finished"][-1]
+    assert finished["data"]["status"] == "wound_down"
 
 
 def test_cloud_machine_commands_get_the_time_they_ask_for(tmp_path):

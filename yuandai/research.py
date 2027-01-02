@@ -143,6 +143,8 @@ class Researcher:
     def _call(self, name: str, args: dict) -> str:
         if name not in WEB_TOOLS:
             return f"错误：你只有 web_search 和 web_fetch，没有 {name}"
+        from .agent import call_tool_with_status
+
         if name == "web_search":
             q = str(args.get("query") or "").strip()
             self.searches += 1
@@ -152,11 +154,7 @@ class Researcher:
             self.reads += 1
             self.log(f"读：{q}")
         t0 = time.time()
-        try:
-            out = self.tools.call(name, args)
-        except Exception as e:  # noqa: BLE001
-            out = f"错误：{type(e).__name__}: {e}"
-        out = str(out)
+        out, status, unknown = call_tool_with_status(self.tools, name, args, self.stopped)
         if name == "web_search":
             self.seen_urls.update(_norm_url(u) for u in _URL.findall(out))
             self.log(f"↳ 找到 {len(set(_URL.findall(out)))} 个结果" if not out.startswith("错误") else "↳ " + out[:100])
@@ -165,7 +163,9 @@ class Researcher:
         else:
             self.pages[_norm_url(q)] = out
             self.log(f"↳ 读了 {len(out):,} 字")
-        self._event("tool.finished", name=name, ok=not out.startswith("错误"), result_chars=len(out),
+        self._event("tool.finished", name=name, ok=not out.startswith("错误") and not unknown,
+                    unknown=unknown, status=status, result_chars=len(out),
+                    result_preview=out[:1000],
                     ms=int((time.time() - t0) * 1000), arguments={k: str(v)[:300] for k, v in args.items()})
         return out
 
