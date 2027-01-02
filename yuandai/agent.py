@@ -571,8 +571,8 @@ def call_tool_with_status(tools, name: str, args: dict, stopped: Callable[[], bo
     how, value = wait_for(call, limit, halt)
     if how == "ok":
         out = str(value)
-        requested = "wound_down" if (stop_requested or stopped()) and winds_down else (
-            "cancelled" if (stop_requested or stopped()) else "")
+        requested = "wound_down" if stop_requested and winds_down else (
+            "cancelled" if stop_requested else "")
     elif how == "timeout":
         out, requested = abandoned_tool_result(tools, name, how, limit), "timed_out"
     else:

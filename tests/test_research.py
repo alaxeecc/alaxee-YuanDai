@@ -8,6 +8,7 @@ import time
 import pytest
 
 from yuandai import research as rs
+import yuandai.agent as agent_mod
 import yuandai.tools as tools_mod
 import yuandai.tasks as task_module
 from yuandai.agent import Agent
@@ -138,15 +139,61 @@ def test_research_tool_timeout_has_timed_out_status(tmp_path, monkeypatch):
 def test_research_stopped_tool_maps_terminal_status(tmp_path, winds_down, expected):
     reg, _log = web(tmp_path)
     reg.all_tools()["web_search"].winds_down = winds_down
+    started, stop_requested, stop_observed, release = (threading.Event() for _ in range(4))
+
+    def search(query):
+        started.set()
+        release.wait(2)
+        return "已完成的搜索结果"
+
+    def stopped():
+        if stop_requested.is_set():
+            stop_observed.set()
+            return True
+        return False
+
+    reg.all_tools()["web_search"].fn = search
     store = TaskStore(tmp_path / "tasks")
     parent = store.start("核对停止的搜索")
     child = store.start_child(parent.task_id, "搜索")
-    researcher = rs.Researcher(MockLLM([]), reg, "搜索", stopped=lambda: True, run=child)
+    researcher = rs.Researcher(MockLLM([]), reg, "搜索", stopped=stopped, run=child)
+
+    call_thread = threading.Thread(target=researcher._call, args=("web_search", {"query": "q"}))
+    call_thread.start()
+    assert started.wait(1)
+    stop_requested.set()
+    assert stop_observed.wait(1)
+    if winds_down:
+        release.set()
+    call_thread.join(1)
+    release.set()
+    assert not call_thread.is_alive()
+
+    event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
+    assert event["data"]["status"] == expected
+
+
+def test_research_immediate_tool_uses_wait_result_for_stop_race(tmp_path, monkeypatch):
+    reg, _log = web(tmp_path)
+    after_wait = threading.Event()
+    original_wait_for = agent_mod.wait_for
+
+    def wrapped_wait_for(*args, **kwargs):
+        result = original_wait_for(*args, **kwargs)
+        after_wait.set()
+        return result
+
+    monkeypatch.setattr(agent_mod, "wait_for", wrapped_wait_for)
+    reg.all_tools()["web_search"].fn = lambda query: "立即返回的搜索结果"
+    store = TaskStore(tmp_path / "tasks")
+    parent = store.start("核对立即返回的搜索")
+    child = store.start_child(parent.task_id, "搜索")
+    researcher = rs.Researcher(MockLLM([]), reg, "搜索", stopped=after_wait.is_set, run=child)
 
     researcher._call("web_search", {"query": "q"})
 
     event = [e for e in store.events(child.task_id) if e["type"] == "tool.finished"][-1]
-    assert event["data"]["status"] == expected
+    assert event["data"]["status"] == "succeeded"
 
 
 @pytest.mark.parametrize("recovery", ["recover", "recover_stuck"])
