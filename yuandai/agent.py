@@ -2046,6 +2046,7 @@ class Agent:
         """做一个工具调用，结果放进 messages。返回工具原本的结果（不含附加的提醒，用来判断有没有原地打转）。"""
         name, args = tc["name"], tc.get("arguments", {})
         recall_meta = {} if name == RECALL_TOOL else None
+        tool_status = ""
         result.tool_calls += 1
         emit(StepRecord("tool_call", {"name": name, "id": tc.get("id", ""), "arguments": args}))
         run.event("tool.called", name=name, call_id=tc.get("id", ""), arguments=_clip_args(args),
@@ -2055,13 +2056,17 @@ class Agent:
         if tc.get("arguments_error"):
             # 参数解析失败：不执行工具，把错误告诉模型，让它重新给出参数
             tool_result = f"错误：工具 {name} 的{tc['arguments_error']}。请重新发起调用，参数必须是合法的 JSON 对象。"
+            tool_status = "failed"
         elif name == "load_skill" and str(args.get("name", "")) in loaded_skill_names(messages):
             # 同一个任务里加载过了：说明还在上文里，不再重复放一遍（省上下文，也不会两份互相干扰）
             tool_result = f"技能 {args.get('name')} 的说明前面已经加载过了（上文的 skill_content），直接照着做，不用再加载。"
+            tool_status = "succeeded"
         elif self.planning and (held := self._precheck(run, name, args)):
             tool_result = held                              # 做了收不回来：先对一下他立过的规矩（precheck.py）
+            tool_status = "cancelled"
         elif self.planning and (same := self._watch.blocked(name, args)):
             tool_result = same                              # 一模一样地失败过、环境也没变：不再跑（12-06 同一段代码跑了 6 次）
+            tool_status = "failed"
             run.event("loop.blocked", name=name)
         elif name in ("remember", "correct_memory"):
             from .memory_tools import evidence_issue
@@ -2133,7 +2138,12 @@ class Agent:
             if how == "stopped" and skip.is_set() and not stopped():
                 how = "skipped"
             if how == "ok" and asked["at"]:
+                tool_status = "wound_down"
                 run.event("tool.wound_down", name=name, call_id=tc.get("id", ""), after_s=round(time.time() - t0, 1))
+            elif how == "timeout":
+                tool_status = "timed_out"
+            elif how != "ok":
+                tool_status = "cancelled"
             skip.clear()
             if how == "ok":
                 tool_result = value if isinstance(value, str) else str(value or "")
@@ -2186,9 +2196,17 @@ class Agent:
             run.update(plan=plan)
             emit(StepRecord("plan", self._in_mind(plan)))
         unknown = tool_result.startswith(UNKNOWN_OUTCOME)
+        if unknown:
+            # 保留超时/取消的精确原因，另用 unknown 表示副作用是否已经生效不明。
+            if tool_status in ("", "succeeded"):
+                tool_status = "unknown"
+        elif not tool_status:
+            tool_status = "failed" if tool_result.startswith("错误") else "succeeded"
+        elif tool_status in ("succeeded", "wound_down") and tool_result.startswith("错误"):
+            tool_status = "failed"
         self._ledger_tool(name, ok=not tool_result.startswith("错误") and not unknown)
         run.event("tool.finished", name=name, call_id=tc.get("id", ""),
-                  ok=not tool_result.startswith("错误") and not unknown, unknown=unknown,
+                  ok=not tool_result.startswith("错误") and not unknown, unknown=unknown, status=tool_status,
                   result_preview=tool_result[:1000], result_chars=len(tool_result), ms=ms)
         bench = getattr(self.tools, "workbench", None)
         for type_, data in (bench.drain(run.task_id) if bench is not None else []):

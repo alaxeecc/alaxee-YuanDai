@@ -108,6 +108,7 @@ def test_stop_during_a_tool_then_resume_checks_first(settings):
     assert msgs[-1]["role"] == "tool" and msgs[-1]["content"].startswith(UNKNOWN_OUTCOME)
     ev = [e for e in agent.tasks.events(r.task_id) if e["type"] == "tool.finished"][-1]
     assert ev["data"]["ok"] is False and ev["data"]["unknown"] is True
+    assert ev["data"]["status"] == "cancelled"
 
     # 继续：模型先收到进度说明（不确定的先检查），而不是从头再做
     llm.script = [answer("检查过了，已经做好。"), PASS]
@@ -149,6 +150,8 @@ def test_stuck_tool_is_given_up_and_the_task_goes_on(settings, monkeypatch):
     assert tool_msgs[1].startswith("错误") and "只读" in tool_msgs[1]                   # 只读：可以放心重试
     abandoned = [e["data"]["name"] for e in agent.tasks.events(r.task_id) if e["type"] == "tool.abandoned"]
     assert abandoned == ["stuck_write", "stuck_read"]
+    finished = [e for e in agent.tasks.events(r.task_id) if e["type"] == "tool.finished"]
+    assert [e["data"]["status"] for e in finished] == ["timed_out", "timed_out"]
 
 
 def test_no_step_or_time_limit_by_default(tmp_path):

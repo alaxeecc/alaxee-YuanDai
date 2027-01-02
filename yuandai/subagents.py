@@ -151,7 +151,8 @@ class Worker:
         else:
             self.log(f"↳ {len(out):,} 字")
         self.tool_calls_n += 1
-        self._event("tool.finished", name=name, ok=not out.startswith("错误"), result_chars=len(out),
+        self._event("tool.finished", name=name, ok=not out.startswith("错误"),
+                    status="failed" if out.startswith("错误") else "succeeded", result_chars=len(out),
                     ms=int((time.time() - t0) * 1000), arguments={k: str(v)[:300] for k, v in args.items()})
         return out
 

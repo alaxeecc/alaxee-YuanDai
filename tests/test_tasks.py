@@ -16,7 +16,7 @@ from yuandai.memory import FileMemoryService
 from yuandai.models import MockLLM
 from yuandai.tasks import (COMPLETED, FAILED, INTERRUPTED, PAUSED, RUNNING, STOPPED, TaskStore, check_sequence,
                            redact)
-from yuandai.tools import ToolRegistry
+from yuandai.tools import Tool, ToolRegistry
 from yuandai.verify import UNKNOWN_OUTCOME, objective_checks, parse_verdict, trace_from_messages
 
 PASS = {"role": "assistant", "content": '{"verdict": "pass", "reason": "有证据", "problems": []}'}
@@ -74,6 +74,28 @@ def test_task_has_id_ordered_events_and_meta(settings):
     assert meta["tool_calls"] == 1 and meta["model_calls"] == 3  # 2 次远黛 + 1 次检查员
     assert meta["verification"]["verdict"] == "pass"
     assert agent.tasks.list()[0]["task_id"] == r.task_id
+    tool_finished = next(e for e in events if e["type"] == "tool.finished")
+    assert tool_finished["data"]["status"] == "succeeded"
+
+
+def test_tool_finished_status_marks_gateway_failure(settings):
+    agent, _ = make_agent(settings, [call("missing_tool", {}), answer("这个工具不可用。")])
+    result = agent.chat("试一下不存在的工具")
+    event = next(e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished")
+    assert event["data"]["ok"] is False
+    assert event["data"]["unknown"] is False
+    assert event["data"]["status"] == "failed"
+
+
+def test_tool_finished_status_marks_unknown_result(settings):
+    agent, _ = make_agent(settings, [call("uncertain_tool", {}), answer("先检查状态。")])
+    agent.tools.register(Tool(name="uncertain_tool", description="返回不确定结果", parameters={"type": "object", "properties": {}},
+                              fn=lambda: f"{UNKNOWN_OUTCOME}动作可能已经生效", read_only=False))
+    result = agent.chat("做一件结果不确定的事")
+    event = next(e for e in agent.tasks.events(result.task_id) if e["type"] == "tool.finished")
+    assert event["data"]["ok"] is False
+    assert event["data"]["unknown"] is True
+    assert event["data"]["status"] == "unknown"
 
 
 def test_events_redact_secrets(settings, tmp_path):

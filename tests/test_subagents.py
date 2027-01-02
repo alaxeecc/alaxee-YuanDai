@@ -86,6 +86,8 @@ def test_subtasks_run_in_parallel_readonly_and_report_back(tmp_path):
     kids = store.children(parent.task_id)
     assert len(kids) == 2 and all(k["status"] == "completed" for k in kids)
     assert [m["task_id"] for m in store.list()] == [parent.task_id]
+    finished = [e for kid in kids for e in store.events(kid["task_id"]) if e["type"] == "tool.finished"]
+    assert [e["data"]["status"] for e in finished] == ["succeeded", "succeeded"]
     assert events and events[0][0] == "delegate.done" and events[0][1]["parallel"] is True
 
 

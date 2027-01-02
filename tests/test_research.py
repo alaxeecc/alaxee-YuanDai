@@ -82,6 +82,8 @@ def test_a_researcher_reports_back_with_quotes_checked_and_keeps_the_pages(tmp_p
     whole = recall([], {"task": kids[0]["task_id"], "step": 2}, store, parent.task_id)
     assert "发布日期：2026-11-20" in whole
     assert events and events[0][0] == "research.done" and events[0][1]["quotes"] == 2 and events[0][1]["unverified"] == 0
+    child_finished = [e for e in store.events(kids[0]["task_id"]) if e["type"] == "tool.finished"]
+    assert [e["data"]["status"] for e in child_finished] == ["succeeded", "succeeded"]
 
 
 @pytest.mark.parametrize("recovery", ["recover", "recover_stuck"])
