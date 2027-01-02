@@ -4,6 +4,7 @@
 > 复用骨架（别的仓库照着搭）见 `templates/dev-map/`。更新规则见文末「怎么更新」。
 > 主干 A–H 只留未收口节点；已完成/废案逐行收在文末「收起 · 已完成 / 废案」，不删证据。
 > 2026-12-09 从 `git log` + 现有文档**一次性回填**；之后每条改动同提交更新。
+> 当前主线锚点为 `main@9f8f9c4464b43a14e2867632e8303a17a67fa954`（PR #501 合入后的文档提交）；阶段一数据边界仍停在协调者审阅，不把文档冻结写成运行能力已接入。
 > 想图形化看：直接打开 `docs/DEV_MAP.html`（单文件，自带状态分栏、待你处理提示、开发线折叠图、搜索/筛选；无需网络）。本文件改完务必重跑 `python scripts/build_dev_map_html.py`。
 > 想连接任何仓库：双击 `tools/dev-map-viewer.html`（独立单文件查看器）。拖入只是临时副本、不会自动更新；要看最新，一次选中本仓 `docs/DEV_MAP.md`（下次打开自动读最新）或用固定跳转链接 + 只读 token 直连：<https://alaxeecc.github.io/alaxee-dev-map-template/>。查看器有“脑图（可缩放）”和“✎ 主人备注”：备注写进 `docs/DEV_MAP.md` 末尾的 `## ✎ 主人备注`，Agent 工作前先读；私有仓在查看器里有“一键打开预填只读 token 表单”和“读取仓库列表”。
 
@@ -41,6 +42,8 @@ flowchart TD
     H --> H1["✅ 12-08 第二轮梳理 66d3c0c"]
     H --> H2["🔄 结果优先的开发流程<br/>决策 0028"]
     H --> H3["🔄 主线语义整合<br/>docs/evidence/MAINLINE-INTEGRATION-1231.md"]
+    H --> H4["🔄 阶段一数据边界冻结 · #501<br/>docs/architecture/PHASE1_DATA_BOUNDARIES.md"]
+    H --> H5["🔄 阶段二连续开发路线<br/>PHASE2_DEVELOPMENT_ROUTE.md"]
 
     classDef root fill:#2b1b2b,stroke:#e8a0c4,color:#f7e6ef,stroke-width:2px;
 ```
@@ -102,7 +105,9 @@ flowchart TD
 | 节点 | 状态 | 证据 / 去向 |
 |---|---|---|
 | 结果优先的开发流程 | 🔄 | [决策 0028](decisions/0028-outcome-delivery.md) · [决策 0029](decisions/0029-workflow-dispatch.md) · [决策 0030](decisions/0030-acceptance-loop.md) · [排期](PRIORITIES.md) · [任务卡与收尾](COORDINATION.md) · [验收闭环](VERIFICATION.md#验收闭环开发前冻结反例)；主窗口恢复及交接时用 `scripts/workflow_next.py` 核对在途卡、尾注和合入证据，先收尾再选题。[#473 已合入](tasks/WORKFLOW-FOLLOWUP.md)，[MERGED-RECOVERY](tasks/MERGED-RECOVERY.md) 在当前主线仍为 `review`；[#476](https://github.com/alaxeecc/alaxee-YuanDai/pull/476) 是旧基线冲突 Draft，其分支 `done` 不作为主线完成证据。 |
-| 主线语义整合 | 🔄 | [本轮证据](evidence/MAINLINE-INTEGRATION-1231.md)；PR #482 已合入 `a1bc02dc`，PR #488 已合入 `c13616ad`，PR #489 已合入 `c28773ec8d1ac3a9c0c84317fc7cf4bf7ef7750e`，当前主树 `bc6815223807e1798cbafaec13ec634365774fae`，#488 GitHub fast check 成功。GitHub item 112（PR #112）保持 `MERGED`。旧仓区续读未修复态改作历史；浏览器 L3 本地重放入口保留，真实模型、云端、生产服务与云同步告警脱敏字段对账仍待验证。v1.9.6 发布证据来自 `alaxeecc/yuandai-releases`，主仓 `gh release list` 不含该版本。 |
+| 主线语义整合 | 🔄 | [本轮证据](evidence/MAINLINE-INTEGRATION-1231.md)；PR #482、#488、#489 的历史合入证据和 `bc6815223807e1798cbafaec13ec634365774fae` 验证树仍保留。PR #501 已合入 `main@9f8f9c4464b43a14e2867632e8303a17a67fa954`，本次为阶段一数据边界文档提交，未改变运行代码。真实模型、云端、生产服务与云同步告警脱敏字段对账仍待验证；v1.9.6 发布证据来自 `alaxeecc/yuandai-releases`，主仓 `gh release list` 不含该版本。 |
+| 阶段一数据边界冻结（PR #501） | 🔄 | [`PHASE1_DATA_BOUNDARIES`](architecture/PHASE1_DATA_BOUNDARIES.md)：以 `main@9f8f9c4464b43a14e2867632e8303a17a67fa954` 为主线锚点，冻结 Identity、Turn、Task、Event、ToolCall、ToolResult、VerificationEvidence、MemoryProposal、KnowledgeView、Grant、Scope 和撤回状态的边界、权威关系与兼容迁移顺序，并补齐 Plan/Review/Lessons、Pro/Flash、工具原文保留和 Review 状态转换契约。当前停止点是协调者审阅，Pro 失败持久化、候选治理、完成硬门槛和 PI 接入仍是待实现或待验证；本阶段只做文档和本地检查，不接入运行路径。 |
+| 阶段二连续开发路线 | 🔄 | [PHASE2_DEVELOPMENT_ROUTE](architecture/PHASE2_DEVELOPMENT_ROUTE.md)：以阶段一契约和 PR #502 工具结果状态提交 `671a675e` 为候选输入，拆出 P2-0 至 P2-9 的 Runtime、恢复、原始结果证据、完成硬门槛、MemoryProposal、KnowledgeView、路由连续、Review/Lessons 和六类用户结果交叉验收。已核对 `671a675e` 尚不是 `main@9f8f9c44` 的祖先，运行实现等待实际合入或重放后的主线 SHA；当前停止点是协调者确认任务卡、依赖关系、记忆边界和验收证据，不修改运行代码。 |
 | 2026-12-20 工作区整理与 GitHub 同步 | ✅ | 整理分支 `chore/organize-20261220`：组合版 56 个文件提交 `a0cda9c`；忽略 `.worker-call-baseline/`；目录分工、未纳入项与回滚见 [`docs/WORKSPACE_ORGANIZATION.md`](WORKSPACE_ORGANIZATION.md) |
 
 ---
