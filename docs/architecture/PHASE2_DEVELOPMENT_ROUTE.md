@@ -8,7 +8,7 @@
 >
 > PR #502 工具结果状态提交 671a675e
 >
-> 当前工作区基线 d7f99072917a69986e2f7f4e10f570124ded7c1a
+> 阶段二路线基线 d78e2421ba2a779f774e8dd5da2c790c3356d3bc
 >
 > 日期 2027-01-02
 >
@@ -54,6 +54,7 @@ Git 关系核对表明，PR #502 提交和 main@9f8f9c44 都直接基于 d7f9907
 
 ## 4. 依赖关系和并行边界
 
+```mermaid
 flowchart LR
     P20["P2-0 基线与夹具"] --> P21["P2-1 ToolResult 状态"]
     P21 --> P22["P2-2 任务恢复安全"]
@@ -70,6 +71,7 @@ flowchart LR
     P26 --> P29
     P27 --> P29
     P28 --> P29
+```
 
 必须串行的主线如下。
 
@@ -257,10 +259,13 @@ flowchart LR
 | 当前改动范围 | 目标是 docs/architecture、docs/DEV_MAP.md 和 docs/DEV_MAP.html |
 | 运行代码 | 本轮不修改 |
 | 数据迁移和真实服务 | 未执行 |
-| 定向检查 | 待文档修改完成后运行 scripts/context_audit.py --check、scripts/build_dev_map_html.py、链接和开发地图测试 |
+| Mermaid 依赖图 | 已补齐 `mermaid` 围栏并通过文档读取检查 |
+| 上下文审计 | `python scripts/context_audit.py --check` 通过 |
+| 开发地图生成 | `python scripts/build_dev_map_html.py` 通过，已重建 `docs/DEV_MAP.html` |
+| 文档和链接测试 | `tests/test_context_contracts.py` 24 passed；`tests/test_guards.py -k dev_map` 5 passed；`tests/test_guards.py tests/test_no_console_window.py tests/test_workflow_next.py` 121 passed |
 
 ## 10. 交接和后续任务卡要求
 
-每个 P2 任务进入实现前必须单独登记责任窗口、目标主线 SHA、允许改动路径、合成夹具、定向测试、回滚点和停止条件。P2-1 到 P2-4 是 Runtime 主线，P2-5 到 P2-6 是记忆权威主线，P2-7 到 P2-8 是连续性和成长支撑，P2-9 是结果交叉验收和载体投影。
+每个 P2 任务进入实现前必须单独登记责任窗口、目标主线 SHA、允许改动路径、合成夹具、定向测试、回滚点和停止条件。P2-1 到 P2-4 是 Runtime 主线，P2-5 到 P2-6 是记忆权威主线，P2-7 到 P2-8 是连续性和成长支撑，P2-9 是结果交叉验收和载体投影。逐任务的证据包、状态登记和验收表见 [PHASE2_ACCEPTANCE_MATRIX](PHASE2_ACCEPTANCE_MATRIX.md)。
 
 阶段一审阅仍是前置治理节点。阶段二路线文档可以先审阅和拆卡，不能用它跳过阶段一对对象命名、权威关系、候选准入、完成硬门槛和责任窗口的确认。

@@ -44,6 +44,7 @@ flowchart TD
     H --> H3["🔄 主线语义整合<br/>docs/evidence/MAINLINE-INTEGRATION-1231.md"]
     H --> H4["🔄 阶段一数据边界冻结 · #501<br/>docs/architecture/PHASE1_DATA_BOUNDARIES.md"]
     H --> H5["🔄 阶段二连续开发路线<br/>PHASE2_DEVELOPMENT_ROUTE.md"]
+    H --> H6["🔄 阶段二验收矩阵<br/>PHASE2_ACCEPTANCE_MATRIX.md"]
 
     classDef root fill:#2b1b2b,stroke:#e8a0c4,color:#f7e6ef,stroke-width:2px;
 ```
@@ -107,7 +108,8 @@ flowchart TD
 | 结果优先的开发流程 | 🔄 | [决策 0028](decisions/0028-outcome-delivery.md) · [决策 0029](decisions/0029-workflow-dispatch.md) · [决策 0030](decisions/0030-acceptance-loop.md) · [排期](PRIORITIES.md) · [任务卡与收尾](COORDINATION.md) · [验收闭环](VERIFICATION.md#验收闭环开发前冻结反例)；主窗口恢复及交接时用 `scripts/workflow_next.py` 核对在途卡、尾注和合入证据，先收尾再选题。[#473 已合入](tasks/WORKFLOW-FOLLOWUP.md)，[MERGED-RECOVERY](tasks/MERGED-RECOVERY.md) 在当前主线仍为 `review`；[#476](https://github.com/alaxeecc/alaxee-YuanDai/pull/476) 是旧基线冲突 Draft，其分支 `done` 不作为主线完成证据。 |
 | 主线语义整合 | 🔄 | [本轮证据](evidence/MAINLINE-INTEGRATION-1231.md)；PR #482、#488、#489 的历史合入证据和 `bc6815223807e1798cbafaec13ec634365774fae` 验证树仍保留。PR #501 已合入 `main@9f8f9c4464b43a14e2867632e8303a17a67fa954`，本次为阶段一数据边界文档提交，未改变运行代码。真实模型、云端、生产服务与云同步告警脱敏字段对账仍待验证；v1.9.6 发布证据来自 `alaxeecc/yuandai-releases`，主仓 `gh release list` 不含该版本。 |
 | 阶段一数据边界冻结（PR #501） | 🔄 | [`PHASE1_DATA_BOUNDARIES`](architecture/PHASE1_DATA_BOUNDARIES.md)：以 `main@9f8f9c4464b43a14e2867632e8303a17a67fa954` 为主线锚点，冻结 Identity、Turn、Task、Event、ToolCall、ToolResult、VerificationEvidence、MemoryProposal、KnowledgeView、Grant、Scope 和撤回状态的边界、权威关系与兼容迁移顺序，并补齐 Plan/Review/Lessons、Pro/Flash、工具原文保留和 Review 状态转换契约。当前停止点是协调者审阅，Pro 失败持久化、候选治理、完成硬门槛和 PI 接入仍是待实现或待验证；本阶段只做文档和本地检查，不接入运行路径。 |
-| 阶段二连续开发路线 | 🔄 | [PHASE2_DEVELOPMENT_ROUTE](architecture/PHASE2_DEVELOPMENT_ROUTE.md)：以阶段一契约和 PR #502 工具结果状态提交 `671a675e` 为候选输入，拆出 P2-0 至 P2-9 的 Runtime、恢复、原始结果证据、完成硬门槛、MemoryProposal、KnowledgeView、路由连续、Review/Lessons 和六类用户结果交叉验收。已核对 `671a675e` 尚不是 `main@9f8f9c44` 的祖先，运行实现等待实际合入或重放后的主线 SHA；当前停止点是协调者确认任务卡、依赖关系、记忆边界和验收证据，不修改运行代码。 |
+| 阶段二连续开发路线 | 🔄 | [PHASE2_DEVELOPMENT_ROUTE](architecture/PHASE2_DEVELOPMENT_ROUTE.md)：以阶段一契约和 PR #502 工具结果状态提交 `671a675e` 为候选输入，拆出 P2-0 至 P2-9 的 Runtime、恢复、原始结果证据、完成硬门槛、MemoryProposal、KnowledgeView、路由连续、Review/Lessons 和六类用户结果交叉验收。已核对 `671a675e` 尚不是 `main@9f8f9c44` 的祖先，运行实现等待实际合入或重放后的主线 SHA；当前停止点是协调者确认任务卡、依赖关系、记忆边界和验收证据，不修改运行代码。逐任务证据包和状态登记见阶段二验收矩阵。 |
+| 阶段二验收矩阵 | 🔄 | [PHASE2_ACCEPTANCE_MATRIX](architecture/PHASE2_ACCEPTANCE_MATRIX.md)：把 P2-0 至 P2-9 固化为责任登记、证据包、串并行门槛、六类用户结果交叉验收和停止点；明确当前已核实、候选、建议与待现场验证的边界。载体专项只消费稳定投影，不构成 Runtime、PI 或核心交付路线阻塞；当前停止点是协调者确认唯一任务卡和责任窗口，不修改运行代码。 |
 | 2026-12-20 工作区整理与 GitHub 同步 | ✅ | 整理分支 `chore/organize-20261220`：组合版 56 个文件提交 `a0cda9c`；忽略 `.worker-call-baseline/`；目录分工、未纳入项与回滚见 [`docs/WORKSPACE_ORGANIZATION.md`](WORKSPACE_ORGANIZATION.md) |
 
 ---
