@@ -2,13 +2,13 @@
 
 > 文档 ID `YD-DATA-BOUNDARIES-1`
 >
-> 版本 `0.2-review-draft`
+> 版本 `0.3-review-draft`
 >
-> 基线 `main@d7f99072917a69986e2f7f4e10f570124ded7c1a`
+> 主线锚点 `main@9f8f9c4464b43a14e2867632e8303a17a67fa954`（PR #501 合入后的文档提交）
 >
 > 日期 `2027-01-02`
 >
-> 状态 阶段一补充审阅版，等待协调者审阅
+> 状态 阶段一审阅完成，阶段二文档路线与验收矩阵审阅中
 
 ## 1. 目的和状态标记
 
@@ -35,6 +35,39 @@
 远黛不得绕过 PI 的长期记忆写入入口直接维护 PI 的长期权威数据。PI 的历史时间线不能反过来接管远黛的实时调度。任何模型、工具结果、网页内容或 UI 临时状态都不能自行提升权限、改变授权、把候选变成知识或证明任务完成。
 
 跨边界数据必须携带来源、状态、时间和关联 ID。无法提供来源或无法判断适用范围的内容只能作为未验证背景，不能作为执行依据或完成证据。
+
+
+## 2.1 六类用户结果与阶段一边界的对齐
+
+下面六类是本轮依据 `docs/PRODUCT_VISION.md`、`docs/PRIORITIES.md` 和 `docs/DECISIONS_AND_OPEN_QUESTIONS.md` 归并的用户结果主轴。它们不是新的管理模块，也不替代 `PRIORITIES.md` 的 P0、P1、P2、P3 排序。
+
+| 用户结果主轴 | 阶段一必须守住的边界 | 主要依据 |
+|---|---|---|
+| 统一身份与关系连续 | Companion 与办事能力共享同一身份、会话连续性和经授权的长期背景；Identity、Turn 和 Grant 不能由模型或客户端临时自造 | [产品愿景](../PRODUCT_VISION.md)、[已确认方向](../DECISIONS_AND_OPEN_QUESTIONS.md) |
+| 认识你与记忆连续 | 记忆候选要有证据、适用性和授权，撤回、更正、来源失效和回退可追溯；候选不能在治理前自动作为知识使用 | [记忆范围决策](../decisions/0023-memory-scope.md)、[PI 集成契约](YUANDAI_PI_INTEGRATION_CONTRACT.md) |
+| 授权内办事与可靠交付 | Task、ToolCall、ToolResult、VerificationEvidence 和 Delivery 必须可关联；没有有效验证证据不能宣称 `completed` | [近期优先级](../PRIORITIES.md)、[结果优先决策](../decisions/0028-outcome-delivery.md) |
+| 模型与工具切换下的能力连续 | 路由可以替换模型或工具适配器，但不能丢失任务状态、身份、授权、原始结果和验证关系；失败和降级要留下可复核事实 | [核心认知架构](CORE_COGNITIVE_ARCHITECTURE.md)、[任务与路由实现](../../yuandai/tasks.py) |
+| 在成长且保住旧能力 | Lesson、Review 和方法候选不能自动升级为可执行知识；改进须有独立判分、回归、撤回和版本关系 | [Agent Harness 设计](AGENT_HARNESS_AND_EVOLUTION.md)、[进化路线](../EVOLVE_ROADMAP.md) |
+| 交互载体保持同一段关系 | 文字、语音、形象和生活世界都消费同一 Runtime/PI 契约；呈现层不能持有决策、权限、长期记忆或完成状态权威 | [产品愿景](../PRODUCT_VISION.md)、[优先级 P3](../PRIORITIES.md) |
+
+这些主轴是产品结果的交叉检查表。UI、桌面窗口、语音、形象、外部环境、CUA、扬声器和 KR2 不构成本阶段的产品架构阻塞项，它们只在各自获得授权后作为呈现、适配或现场验证范围处理。阶段一不因它们未接入而改变数据边界，也不把其环境证据写成 Runtime、PI 或核心产品能力的完成证据。
+
+## 2.2 当前独立窗口与责任状态
+
+以下状态只依据 2027-01-02 的 Git 分支、任务卡和 scripts/workflow_next.py 输出核对，未把 worker 报告当作事实。未登记工作区只作为现场提示，不能作为完成证据或下一步授权。
+
+| 窗口或来源 | 已核对状态 | 责任与停止点 |
+|---|---|---|
+| main@9f8f9c4464b43a14e2867632e8303a17a67fa954 | PR #501 已合入，内容是阶段一数据边界文档 | 阶段一审阅已完成；对象命名和停止点作为阶段二文档的前置边界，运行接入仍受阶段一门槛约束 |
+| alaxeecc/architecture-audit-20270102 | 当前工作树从 d7f99072917a69986e2f7f4e10f570124ded7c1a 带入文档改动 | 本窗口只维护本文件、DEV_MAP.md 和生成 HTML；定向检查后回报并停止 |
+| alaxeecc/phase1-data-boundaries-20270102 | 分支停在 aab40c7852，属于 PR #501 的来源窗口 | PR #501 已由 main 锚点核实，来源分支不再替代主线证据，也不继续派生实现 |
+| alaxeecc/phase1-pr501-review | 分支停在 d7f99072917a69986e2f7f4e10f570124ded7c1a | 旧审阅指针，不能覆盖 main@9f8f9c4 的状态 |
+| alaxeecc/ui-system-audit-20270102 | 分支指向 9f8f9c4464b43a14e2867632e8303a17a67fa954，工作流扫描标为未登记 | UI 窗口独立推进，不等待、不接管阶段一数据边界，也不构成远黛产品阻塞 |
+| TERMINAL-EVENT-META | 任务卡为 review，下一责任人为 coordinator | 只核对其冻结矩阵和定向证据，不改本阶段文档范围 |
+| MODEL-ROUTING-STABILITY | 工作流扫描报告任务卡缺失字段，状态无效 | 不把该窗口报告当作当前主线事实，等待任务卡补齐或协调者重新核对 |
+| MERGED-RECOVERY / ACCEPTANCE-LOOP | 两张任务卡仍为 review，分别由 main 和 acceptance-loop 责任窗口收口 | 继续按卡上的 next_action 复核，不把 review 当 done，也不阻塞本阶段文档审阅 |
+
+已完成事项包括 PR #501 文档提交进入目标主线、阶段一文档审阅、P1.2 合入核验和 WORKFLOW-FOLLOWUP 的既有收口。当前等待事项包括 MERGED-RECOVERY 与 ACCEPTANCE-LOOP 的卡片收口、TERMINAL-EVENT-META 的独立复核；P1.3 尚未启动。阶段一文档审阅完成前，阶段二清单保持 ⬜，不得派生运行代码或数据迁移。当前门槛已经满足，阶段二路线和验收矩阵进入 🔄 文档审阅与拆卡状态，但不代表运行能力已完成。
 
 ## 3. 统一对象定义
 
@@ -598,20 +631,40 @@ Task 只有在以下条件同时满足时才能进入 `completed`。
 - [ ] 协调者确认 Plan、Review、Lessons、Pro/Flash、工具原文保留和 Review 状态转换补充契约。
 - [ ] 后续阶段有独立任务卡、隔离工作区和验证矩阵。
 
-## 11. 本地检查结果
+
+## 11. 下一阶段文档维护清单
+
+阶段一停止点通过前，只维护契约文档、代码对照和验收矩阵，不接入运行路径。协调者审阅通过后，下一阶段按以下顺序更新文档，每项都要保留主线 SHA、适用范围、责任窗口和停止点。
+
+1. **对象与代码入口对照**。把 Identity、Turn、Task、Event、ToolCall、ToolResult、VerificationEvidence、MemoryProposal、KnowledgeView、Grant、Scope 和 RevocationState 逐项映射到 `yuandai/agent.py`、`tasks.py`、`tools.py`、`routing.py`、`memory*.py`、`pi_cloud.py` 和 API 入口，分开记录现状、兼容字段和待实现字段。
+2. **任务账本与 PI 时间线权威关系**。维护本地 `TaskStore`、`events.jsonl`、`checkpoint.json`、`outbox.jsonl`、`receipts.jsonl`、`tasks_sent.json` 与 PI 长期时间线的对账说明，明确本地已写、已发送、已确认和未同步的不同状态。
+3. **工具原文和 Artifact 引用**。补齐 ToolResult 原文、`tool.finished` 预览、Digest 摘要、受控 Artifact 和 VerificationEvidence 的引用表，确保摘要不能替代原文，未知副作用不能被盲目重做。
+4. **完成硬门槛入口矩阵**。以正常任务、澄清、恢复、子任务、停止/超时和交付失败入口为行，记录每个入口的必需交付物、证据来源、独立性、失败状态和回退点。没有矩阵前不把 `completed` 硬门槛接入运行代码。
+5. **记忆治理迁移说明**。维护 `MemoryProposal`、`KnowledgeView`、Grant、Scope、RevocationState 的生命周期、候选隔离、来源失效、适用性、授权、审计、撤回和回退示例。候选在治理前不得进入普通上下文注入，不能用“有限灰度”代替治理语义。
+6. **Plan、Review、Lessons 与 Pro/Flash**。继续记录当前文件权威、稳定 ID 缺口、Review 建议与实际状态变更的分离、Pro 失败原因持久化缺口，以及单模型兼容路径。不得把“流程继续”写成“失败已审计”。
+7. **路由与降级证据**。维护主模型、复杂任务模型、后台模型、备用模型和视觉模型的路由事件、预算、失败原因、切换后的任务连续性和不可证明项。路由记录不等于任务完成证据。
+8. **用户结果验收交叉表**。用 P1.1/P1.2/P1.3、P2.1/P2.2 和 P3 的现有验收口径覆盖六类用户结果，记录合成验证、未验证现场和停止条件，不以界面显示、外部环境、CUA、扬声器或 KR2 作为远黛产品阻塞或核心完成证据。
+9. **发布和窗口支撑说明**。仅维护窗口、更新、发布、语音和其他呈现支撑与 Runtime/PI 契约的接口关系，注明它们是独立支撑窗口和现场验证项。它们不能写入长期权威、签发 Grant 或替代任务验证。
+
+下一阶段的停止点是：对象命名、权威关系、候选准入、完成硬门槛和责任窗口仍有未决分歧时停在文档审阅；只有在每项都有独立任务卡、隔离工作区、定向验证矩阵和回滚说明后，才可进入兼容适配或受控接线。真实云端、生产服务、凭据、数据迁移、部署、发布和现场硬件验证继续按原授权边界单独处理。
+
+本轮已把上述清单整理为 [阶段二连续开发路线](PHASE2_DEVELOPMENT_ROUTE.md)。路线只用于审阅和拆卡，阶段一停止点仍约束运行实现、兼容适配和受控接线的启动。
+
+## 12. 本地检查结果
 
 本次只做本地文档和仓库结构检查。没有访问真实云端、生产服务、凭据、KR2、CUA 或扬声器环境。
 
 | 检查 | 结果 |
 |---|---|
-| 基线 | `main` 基线为 `d7f99072917a69986e2f7f4e10f570124ded7c1a` |
-| 当前工作区范围 | 基于阶段一提交 `200e2583d03f9d0ba1cc0d3142c866aec1c00880`，仅修改本架构文档、开发树 Markdown 索引和其生成 HTML |
+| 主线锚点 | `main@9f8f9c4464b43a14e2867632e8303a17a67fa954`，对应 PR #501 合入后的文档提交 |
+| 当前工作区范围 | 仅修改 `docs/architecture/PHASE1_DATA_BOUNDARIES.md`、`docs/DEV_MAP.md` 和由脚本生成的 `docs/DEV_MAP.html`，不改运行代码、迁移或产品行为 |
 | 运行逻辑改动 | 未改动用户明确禁止的运行文件 |
 | 云端体检 | 未执行。用户明确禁止访问真实云端 |
-| `scripts/workflow_next.py` | 已执行。当前仓库报告存在未登记工作区和既有在途异常，本任务没有修改或清理这些外部工作区 |
-| `git diff --check` | 通过，覆盖新增架构文档和 `docs/DEV_MAP.md` |
+| `scripts/workflow_next.py` | 已执行，仍报告仓库既有未登记工作区和在途异常；本任务没有修改或清理这些外部工作区 |
+| `git diff --check` | 通过，使用 `core.whitespace=cr-at-eol` 兼容生成 HTML 的既有行尾格式 |
 | `tests/test_guards.py -k dev_map` | 通过，5 passed，45 deselected |
-| `tests/test_context_contracts.py` | 通过，24 passed |
+| `tests/test_guards.py tests/test_no_console_window.py tests/test_workflow_next.py` | 通过，121 passed |
+| `tests/test_context_contracts.py` | 通过，24 passed；相对 Markdown 链接专项 1 passed |
 | `scripts/context_audit.py --check` | 通过，预算内且引用可解析 |
 | 阶段一补充契约核对 | 已对照 `yuandai/ventures.py`、`yuandai/thinking.py`、`run_session`、`TaskRun`、`task_recall` 和历史项目状态记录，五项补充缺口已写入，并保留当前实现缺口标记 |
 | 开发树 HTML 同步 | 已运行 `python scripts/build_dev_map_html.py`，索引同步检查通过。生成的 HTML 含生成器既有行尾空格，未在本阶段做无关格式化 |
