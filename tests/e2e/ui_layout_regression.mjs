@@ -542,6 +542,41 @@ try {
       });
       assert.deepEqual(stickyTabs, {scrolled:true,visible:true,clickable:true}, '长设置页的子页导航没有保持可用');
     }
+    const motionChoices = await page.evaluate(() => {
+      const prior = document.querySelector('.set-tab.active')?.dataset.tab || 'model';
+      showSettingsTab('room-display');
+      const group = document.querySelector('#view-settings .theme-pick:has(input[name="ui-motion"])');
+      const labels = [...group.querySelectorAll('.theme-opt')];
+      const selected = labels.find(label => label.querySelector('input:checked'));
+      const unselected = labels.find(label => label !== selected);
+      const style = getComputedStyle(labels[0]), selectedStyle = getComputedStyle(selected), unselectedStyle = getComputedStyle(unselected);
+      const groupRect = group.getBoundingClientRect();
+      const fits = labels.every(label => {
+        const rect = label.getBoundingClientRect();
+        return rect.left >= groupRect.left - 1 && rect.right <= groupRect.right + 1 &&
+          rect.top >= groupRect.top - 1 && rect.bottom <= groupRect.bottom + 1 && rect.height >= 36;
+      });
+      const result = {
+        count: labels.length,
+        role: group.getAttribute('role'),
+        display: style.display,
+        border: style.borderTopWidth,
+        radius: style.borderRadius,
+        minHeight: parseFloat(style.minHeight),
+        selectedBackground: selectedStyle.backgroundColor,
+        selectedColor: selectedStyle.color,
+        unselectedColor: unselectedStyle.color,
+        selectedVisible: selectedStyle.backgroundColor !== 'rgba(0, 0, 0, 0)' && selectedStyle.color !== unselectedStyle.color,
+        radios: labels.every(label => label.querySelector('input[type="radio"]')),
+        fits,
+      };
+      showSettingsTab(prior);
+      return result;
+    });
+    assert.deepEqual(motionChoices, {
+      count: 3, role: 'radiogroup', display: 'flex', border: '0px', radius: '16px', minHeight: 36,
+      selectedVisible: true, radios: true, fits: true,
+    }, '输入框动效选择条未保持 v8 紧凑视觉、单选语义或窄屏边界');
     const sheetSizing = await page.evaluate(() => {
       const oldView = document.body.dataset.view, active = document.querySelector('.view.active'), panel = document.querySelector('.views');
       const sky = document.querySelector('#mem-sky'), skyState = sky.dataset.open, result = {};
