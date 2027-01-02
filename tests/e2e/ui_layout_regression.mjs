@@ -7,7 +7,7 @@ import { inflateSync } from 'node:zlib';
 import puppeteer from 'puppeteer-core';
 const base = process.env.BASE, guard = process.env.UI_AUDIT_TOKEN;
 const interactionAudit = process.argv.includes('--interaction-audit');
-const emptyAudit = process.env.UI_AUDIT_SCAN === '1' && process.env.UI_AUDIT_EMPTY === '1';
+let emptyAudit = process.env.UI_AUDIT_SCAN === '1' && process.env.UI_AUDIT_EMPTY === '1';
 
 function decodePng(buffer) {
   buffer = Buffer.from(buffer);
@@ -311,8 +311,7 @@ try {
       console.log(`${width}px：状态文案 ${copyIssues.length} 项异常`, copyIssues);
       if (copyIssues.length) process.exitCode = 1;
       await auditDisabledPaginationContrast(page, width);
-      await page.close();
-      continue;
+      console.log(`${width}px：交互审计完成，继续执行视觉断言`);
     }
     await new Promise(r => setTimeout(r, 2000)); // 启动阶段可能重载一次
     if (process.env.UI_AUDIT_SCAN === '1') {
@@ -373,8 +372,11 @@ try {
       }
       await fs.writeFile(`${dir}/inventory.json`, JSON.stringify({auditFont, fixture: emptyAudit ? 'empty memory/tasks/groups' : 'populated', inventory}, null, 2));
       console.log(`界面盘点 ${width}px: ${dir}（字体：${auditFont}；${emptyAudit ? '部分空状态' : '模拟数据'}）\n${JSON.stringify(inventory)}`);
-      await page.close();
-      continue;
+      emptyAudit = false;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => typeof state !== 'undefined' && state && state.settings && Array.isArray(state.providers), { timeout: 20000 });
+      await page.evaluate(() => { document.querySelector('#welcome').hidden = true; showView('settings'); showSettingsTab('cloud'); });
+      console.log(`${width}px：界面盘点完成，继续执行视觉断言`);
     }
     const fonts = await page.evaluate(async () => (await document.fonts.load('400 16px "YD Serif"', '守夜')).length);
     assert.ok(fonts > 0, '中文衬线字体 400 字重没有注册');
@@ -542,6 +544,44 @@ try {
       });
       assert.deepEqual(stickyTabs, {scrolled:true,visible:true,clickable:true}, '长设置页的子页导航没有保持可用');
     }
+    const motionChoices = await page.evaluate(() => {
+      const prior = document.querySelector('.set-tab.active')?.dataset.tab || 'model';
+      showSettingsTab('room-display');
+      const group = document.querySelector('#view-settings .theme-pick:has(input[name="ui-motion"])');
+      const labels = [...group.querySelectorAll('.theme-opt')];
+      const selected = labels.find(label => label.querySelector('input:checked'));
+      const unselected = labels.find(label => label !== selected);
+      const style = getComputedStyle(labels[0]), selectedStyle = getComputedStyle(selected), unselectedStyle = getComputedStyle(unselected);
+      const groupRect = group.getBoundingClientRect();
+      const fits = labels.every(label => {
+        const rect = label.getBoundingClientRect();
+        return rect.left >= groupRect.left - 1 && rect.right <= groupRect.right + 1 &&
+          rect.top >= groupRect.top - 1 && rect.bottom <= groupRect.bottom + 1 && rect.height >= 36;
+      });
+      const result = {
+        count: labels.length,
+        role: group.getAttribute('role'),
+        display: style.display,
+        border: style.borderTopWidth,
+        radius: style.borderRadius,
+        minHeight: parseFloat(style.minHeight),
+        selectedBackground: selectedStyle.backgroundColor,
+        selectedColor: selectedStyle.color,
+        unselectedColor: unselectedStyle.color,
+        selectedVisible: selectedStyle.backgroundColor !== 'rgba(0, 0, 0, 0)' && selectedStyle.color !== unselectedStyle.color,
+        radios: labels.every(label => label.querySelector('input[type="radio"]')),
+        fits,
+      };
+      showSettingsTab(prior);
+      return result;
+    });
+    assert.deepEqual(motionChoices, {
+      count: 3, role: 'radiogroup', display: 'flex', border: '0px', radius: '16px', minHeight: 36,
+      selectedBackground: motionChoices.selectedBackground,
+      selectedColor: motionChoices.selectedColor,
+      unselectedColor: motionChoices.unselectedColor,
+      selectedVisible: true, radios: true, fits: true,
+    }, '输入框动效选择条未保持 v8 紧凑视觉、单选语义或窄屏边界');
     const sheetSizing = await page.evaluate(() => {
       const oldView = document.body.dataset.view, active = document.querySelector('.view.active'), panel = document.querySelector('.views');
       const sky = document.querySelector('#mem-sky'), skyState = sky.dataset.open, result = {};
@@ -4041,6 +4081,22 @@ try {
     });
     assert.deepEqual(syncAskSafety, { locked: true, uncertain: true, failed: true, reloaded: true, changed: true, sent: true, success: true, missing: true, missingNotSent: true, missingReviewed: true }, '设置同步冲突的核对或结果保护失败');
     await page.waitForSelector('#task-now .task-events summary', { visible: true });
+    const taskActionStyle = await page.evaluate(() => {
+      const button = document.querySelector('#task-now .task-acts .ghost.small');
+      const style = getComputedStyle(button);
+      return {
+        border: style.borderTopWidth,
+        radius: style.borderRadius,
+        backgroundVisible: style.backgroundColor !== 'rgba(0, 0, 0, 0)',
+        paddingTop: style.paddingTop,
+        paddingInline: style.paddingLeft,
+        compact: button.getBoundingClientRect().height >= 28 && button.getBoundingClientRect().height <= 40,
+      };
+    });
+    assert.deepEqual(taskActionStyle, {
+      border: '0px', radius: '16px', backgroundVisible: true,
+      paddingTop: '6px', paddingInline: '12px', compact: true,
+    }, '任务页操作按钮未保持 v8 紧凑视觉');
     const taskStopSafety = await page.evaluate(async () => {
       const old = { api, load: loadTasks }, pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
       api = (path, body, ...args) => path.startsWith('/api/tasks/') && path.endsWith('/stop') ? new Promise((resolve, reject) => { calls.push(path); pending.push({ resolve, reject }); }) : old.api(path, body, ...args);
