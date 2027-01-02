@@ -165,7 +165,7 @@ def main() -> int:
             cmd = ["node", str(ROOT / "tests/e2e/ui_layout_regression.mjs")]
             if sys.argv[1:] == ["--interaction-audit"]:
                 cmd.append("--interaction-audit")
-                env.setdefault("UI_WIDTHS", "1280,760,390,320")
+                env.setdefault("UI_WIDTHS", "1568,760,390,320")
                 env.setdefault("UI_HEIGHT", "720")
             return subprocess.run(cmd, cwd=ROOT, env=env, check=False).returncode
         finally:

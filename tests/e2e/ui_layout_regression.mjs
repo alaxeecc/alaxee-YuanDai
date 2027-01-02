@@ -372,8 +372,10 @@ try {
       }
       await fs.writeFile(`${dir}/inventory.json`, JSON.stringify({auditFont, fixture: emptyAudit ? 'empty memory/tasks/groups' : 'populated', inventory}, null, 2));
       console.log(`界面盘点 ${width}px: ${dir}（字体：${auditFont}；${emptyAudit ? '部分空状态' : '模拟数据'}）\n${JSON.stringify(inventory)}`);
-      await page.close();
-      continue;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => typeof state !== 'undefined' && state && state.settings && Array.isArray(state.providers), { timeout: 20000 });
+      await page.evaluate(() => { document.querySelector('#welcome').hidden = true; showView('settings'); showSettingsTab('cloud'); });
+      console.log(`${width}px：界面盘点完成，继续执行视觉断言`);
     }
     const fonts = await page.evaluate(async () => (await document.fonts.load('400 16px "YD Serif"', '守夜')).length);
     assert.ok(fonts > 0, '中文衬线字体 400 字重没有注册');
