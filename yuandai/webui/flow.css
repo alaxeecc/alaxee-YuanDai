@@ -190,6 +190,13 @@ body.mode-her[data-view=chat] #xi #composer:not([inert]) { pointer-events:auto; 
 #flow-dock #view-tasks :is(.memory.task,.task-history,.task-idle,.money-board),#flow-dock #view-settings .set-pane > .card {
   background:none; border:none; border-top:1px solid var(--line); border-radius:0; padding:14px 0; box-shadow:none;
 }
+#flow-dock #view-tasks .task-acts .ghost.small {
+  padding:6px 12px; border:0; border-radius:16px; background:var(--chip); color:var(--quiet); box-shadow:none;
+}
+#flow-dock #view-tasks .task-acts .ghost.small:hover:not(:disabled) {
+  border-color:transparent; background:var(--chip); color:var(--tint);
+}
+#flow-dock #view-tasks .task-acts .ghost.go { color:var(--tint); }
 #view-tasks .tasks-projects { margin-top:20px; }
 /* 她自己 */
 #room-now { display:flex; flex-direction:column; align-items:flex-start; text-align:left; width:100%; height:clamp(140px,23vh,206px); border-radius:20px; overflow:hidden; position:relative; color:white; padding:22px; background:linear-gradient(125deg,#140d22c9,#140d228c 41%,transparent 76%),var(--room-image,none) center/cover; }

@@ -4079,6 +4079,22 @@ try {
     });
     assert.deepEqual(syncAskSafety, { locked: true, uncertain: true, failed: true, reloaded: true, changed: true, sent: true, success: true, missing: true, missingNotSent: true, missingReviewed: true }, '设置同步冲突的核对或结果保护失败');
     await page.waitForSelector('#task-now .task-events summary', { visible: true });
+    const taskActionStyle = await page.evaluate(() => {
+      const button = document.querySelector('#task-now .task-acts .ghost.small');
+      const style = getComputedStyle(button);
+      return {
+        border: style.borderTopWidth,
+        radius: style.borderRadius,
+        backgroundVisible: style.backgroundColor !== 'rgba(0, 0, 0, 0)',
+        paddingTop: style.paddingTop,
+        paddingInline: style.paddingLeft,
+        compact: button.getBoundingClientRect().height >= 28 && button.getBoundingClientRect().height <= 40,
+      };
+    });
+    assert.deepEqual(taskActionStyle, {
+      border: '0px', radius: '16px', backgroundVisible: true,
+      paddingTop: '6px', paddingInline: '12px', compact: true,
+    }, '任务页操作按钮未保持 v8 紧凑视觉');
     const taskStopSafety = await page.evaluate(async () => {
       const old = { api, load: loadTasks }, pending = [], calls = [], tick = () => new Promise(r => setTimeout(r, 0));
       api = (path, body, ...args) => path.startsWith('/api/tasks/') && path.endsWith('/stop') ? new Promise((resolve, reject) => { calls.push(path); pending.push({ resolve, reject }); }) : old.api(path, body, ...args);
